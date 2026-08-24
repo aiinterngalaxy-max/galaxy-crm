@@ -485,15 +485,17 @@ export async function joinClips(
  * 'none' is our own value (not an xfade transition) meaning a hard cut.
  */
 export type TransitionType =
-  | 'none' | 'fade' | 'dissolve'
+  | 'none' | 'fade' | 'dissolve' | 'fadeblack' | 'fadewhite'
   | 'wipeleft' | 'wiperight' | 'wipeup' | 'wipedown'
   | 'slideleft' | 'slideright' | 'slideup' | 'slidedown'
-  | 'circleopen' | 'circleclose' | 'radial'
+  | 'circleopen' | 'circleclose' | 'radial' | 'zoomin' | 'pixelize'
 
 export const TRANSITION_TYPES: { value: TransitionType; label: string }[] = [
   { value: 'none', label: 'Hard cut (no transition)' },
   { value: 'fade', label: 'Fade' },
   { value: 'dissolve', label: 'Dissolve' },
+  { value: 'fadeblack', label: 'Dip to Black' },
+  { value: 'fadewhite', label: 'Dip to White' },
   { value: 'circleopen', label: 'Circle open (iris)' },
   { value: 'circleclose', label: 'Circle close (iris)' },
   { value: 'radial', label: 'Radial' },
@@ -505,6 +507,8 @@ export const TRANSITION_TYPES: { value: TransitionType; label: string }[] = [
   { value: 'slideright', label: 'Slide right' },
   { value: 'slideup', label: 'Slide up' },
   { value: 'slidedown', label: 'Slide down' },
+  { value: 'zoomin', label: 'Zoom in' },
+  { value: 'pixelize', label: 'Pixelate' },
 ]
 
 export interface InsertClipOptions {
