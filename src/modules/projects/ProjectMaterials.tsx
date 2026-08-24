@@ -62,6 +62,11 @@ interface MappingRow {
   isGeneric?: boolean
   genericItemCode?: string
   genericItemName?: string
+  // Delivery status as stated on the quotation itself (a "Status"/"Delivered"
+  // column) — 'delivered' pre-fills deliveredQty and deducts stock on import
+  // exactly like a manual dispatch; undefined/'pending' leaves it pending,
+  // same as before. Editable per-row in the review step in case the AI misreads it.
+  deliveredStatus?: 'delivered' | 'pending'
 }
 
 // ─── Curtain detection ─────────────────────────────────────────────────────────
@@ -261,7 +266,7 @@ function cleanJsonReply(raw: string): string {
   return raw.replace(/```json|```/g, '').trim()
 }
 
-interface PdfOrderRow { label: string; quantity: number; unitPrice: number; feet: number }
+interface PdfOrderRow { label: string; quantity: number; unitPrice: number; feet: number; status: 'delivered' | 'pending' | '' }
 
 async function extractOrderRowsFromPdf(text: string): Promise<PdfOrderRow[]> {
   const trimmed = text.trim()
@@ -278,19 +283,20 @@ SOURCE TEXT:
 ${source}
 
 Return this exact JSON and nothing else — an array of rows, one per line item, in the same order as the source:
-[{"label":"","quantity":0,"unitPrice":0,"feet":0}]
+[{"label":"","quantity":0,"unitPrice":0,"feet":0,"status":""}]
 
 Where:
-- label: the full text that identifies the line — item code/model AND item name/panel description if both are present (e.g. "GS/CM/001 Curtain Motor Standard"), not just one or the other. Required for every row.
-- quantity: the ordered quantity as a plain number. Skip a row entirely only if it truly has no quantity or a quantity of 0.
-- unitPrice: the unit price/rate as a plain number, no currency symbols or commas. Check every column on that row before giving up — a price is very often present even when it's not directly next to the label. If a row instead shows a line total/amount and a quantity, divide total by quantity to get the unit price. Only use 0 if genuinely no price or total appears anywhere on that row.
+- label: copy the full text that identifies the line VERBATIM from the source — item code/model AND item name/panel description if both are present (e.g. "GS/CM/001 Curtain Motor Standard"), not just one or the other. Do not paraphrase, abbreviate, correct spelling, or reword it. Required for every row.
+- quantity: the ordered quantity as a plain number, copied exactly as printed — never rounded or estimated. Skip a row entirely only if it truly has no quantity or a quantity of 0.
+- unitPrice: the unit price/rate as a plain number, no currency symbols or commas, copied exactly as printed. Check every column on that row before giving up — a price is very often present even when it's not directly next to the label. If a row instead shows a line total/amount and a quantity, divide total by quantity to get the unit price. Only use 0 if genuinely no price or total appears anywhere on that row.
 - feet: ONLY for a curtain/track motor row (label mentions "curtain", "motor", "track", or a code like GS/CM/001) that states a track/window length somewhere on that row or right next to it — e.g. "10 ft", "12 feet", "15'", "Track: 10ft", or a bare number in a column headed "Length"/"Feet"/"Ft". Extract that length in feet as a plain number. Use 0 if no length is stated or the row isn't a curtain/track motor.
+- status: the delivery/fulfillment status for this row if the document states one explicitly — a "Status"/"Delivery"/"Remarks" column or note saying things like "Delivered", "Completed", "Installed", "Done", "Pending", "Not Delivered", "Yet to Deliver", "In Progress". Return exactly "delivered" or "pending" when one is stated for that specific row. Return "" (empty string) if no status is indicated for that row anywhere — do not guess or assume delivered.
 - Ignore totals, subtotals, tax, and header/footer rows — only real line items.
-- Before returning, re-scan the source once more and confirm no row was missed, no unitPrice was left at 0 when a price/rate/amount column was actually present, and no curtain motor row's track length was missed.`
+- Before returning, re-scan the source once more and confirm: no row was missed, no unitPrice was left at 0 when a price/rate/amount column was actually present, no curtain motor row's track length was missed, every label is copied verbatim, and every stated status was captured.`
 
   const raw = await callClaude(
     prompt,
-    'You are an expert at reading business documents and extracting structured line-item data, meticulous about not missing rows or numeric columns. Never invent values that are not present in the source text. Return ONLY a JSON array with no surrounding text or markdown.',
+    'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, or status notes, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON array with no surrounding text or markdown.',
     4000,
   )
 
@@ -302,13 +308,14 @@ Where:
   }
   if (!Array.isArray(parsed)) throw new Error('The AI reply was not valid data — please try again.')
 
-  return (parsed as Array<{ label?: string; quantity?: number; unitPrice?: number; feet?: number }>)
+  return (parsed as Array<{ label?: string; quantity?: number; unitPrice?: number; feet?: number; status?: string }>)
     .filter(r => typeof r.label === 'string' && r.label.trim() && typeof r.quantity === 'number' && r.quantity > 0)
     .map(r => ({
       label: r.label!.trim(),
       quantity: r.quantity!,
       unitPrice: typeof r.unitPrice === 'number' && r.unitPrice >= 0 ? r.unitPrice : 0,
       feet: typeof r.feet === 'number' && r.feet > 0 ? r.feet : 0,
+      status: r.status === 'delivered' || r.status === 'pending' ? r.status : '',
     }))
 }
 
@@ -375,6 +382,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         const label = r.label
         const orderedQty = r.quantity
         const unitPrice = r.unitPrice
+        const deliveredStatus = r.status === 'delivered' || r.status === 'pending' ? r.status : undefined
 
         // Exact code/name match against a real inventory item. Elysia items reverse-derive
         // their module so it's pre-filled; anything else (an already-imported generic item,
@@ -384,7 +392,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           if ((exact.productLine ?? 'elysia') === 'elysia') {
             return {
               csvLabel: label,
-              orderedQty, unitPrice,
+              orderedQty, unitPrice, deliveredStatus,
               module: moduleOfItem(exact),
               material: exact.material || 'Aluminium',
               color: exact.color || 'Grey',
@@ -393,7 +401,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             }
           }
           return {
-            csvLabel: label, orderedQty, unitPrice,
+            csvLabel: label, orderedQty, unitPrice, deliveredStatus,
             module: '', material: '', color: '', auto: true, isCurtain: false,
             isGeneric: true, genericItemCode: exact.itemCode, genericItemName: exact.itemName,
           } as MappingRow
@@ -404,7 +412,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         const curtainDetected = detectCurtainRow(label)
         if (curtainDetected) {
           return {
-            csvLabel: label, orderedQty, unitPrice,
+            csvLabel: label, orderedQty, unitPrice, deliveredStatus,
             module: 'CURTAIN', material: '', color: '', auto: true,
             ...curtainDetected,
             ...(curtainDetected.curtainFeet !== undefined && r.feet > 0 ? { curtainFeet: r.feet } : {}),
@@ -416,7 +424,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         if (dictModule) {
           return {
             csvLabel: label,
-            orderedQty, unitPrice,
+            orderedQty, unitPrice, deliveredStatus,
             module: dictModule,
             material: 'Aluminium',
             color: 'Grey',
@@ -429,7 +437,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         // item instead of stalling on a manual Module pick. Nothing gets dropped; the
         // item name/qty/price are still editable in the review step below.
         return {
-          csvLabel: label, orderedQty, unitPrice,
+          csvLabel: label, orderedQty, unitPrice, deliveredStatus,
           module: '', material: '', color: '', auto: true, isCurtain: false,
           isGeneric: true, genericItemCode: label.trim().toUpperCase(), genericItemName: label.trim(),
         } as MappingRow
@@ -465,6 +473,34 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       return
     }
 
+    // A row the quotation itself marks "delivered" needs its stock deducted the same
+    // way a manual Dispatch does — otherwise closingStock would stay as if the item
+    // were still sitting in the warehouse when it's already gone to the client.
+    // Unlike a manual dispatch this never blocks on insufficient stock: the delivery
+    // already happened in reality: the number just needs recording, even if that
+    // pushes closing stock negative and flags for reconciliation.
+    const applyDeliveredStock = async (itemId: string, itemCode: string, itemName: string, qty: number) => {
+      await runTransaction(db, async (tx) => {
+        const invRef = doc(db, 'inventory', itemId)
+        const invSnap = await tx.get(invRef)
+        if (!invSnap.exists()) return
+        const inv = invSnap.data() as InventoryItem
+        const newIssued = (inv.issuedQty ?? 0) + qty
+        const newClosing = closingOf({ ...inv, issuedQty: newIssued })
+        tx.update(invRef, {
+          issuedQty: newIssued, closingStock: newClosing,
+          stockStatus: computeStatus(newClosing, inv.reorderLevel ?? 0),
+          updatedAt: serverTimestamp(),
+        })
+        const txRef = doc(collection(db, 'stockTransactions'))
+        tx.set(txRef, {
+          itemId, itemCode, itemName, type: 'issue', quantity: qty, projectId,
+          note: `Project ${projectCode} — marked delivered on quotation import`,
+          recordedBy: userId, recordedByName: userName, createdAt: serverTimestamp(),
+        })
+      })
+    }
+
     setImporting(true)
     try {
       // ── Elysia rows ──────────────────────────────────────────────────────────
@@ -485,11 +521,13 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           })
           itemId = newRef.id
         }
+        const delivered = m.deliveredStatus === 'delivered'
         await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
           itemId, itemCode, itemName,
-          unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: 0,
+          unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
           createdAt: serverTimestamp(),
         })
+        if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
       }
 
       // ── Generic rows — plain named items, no Module/Material/Colour ──────────
@@ -509,11 +547,13 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           })
           itemId = newRef.id
         }
+        const delivered = m.deliveredStatus === 'delivered'
         await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
           itemId, itemCode, itemName,
-          unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: 0,
+          unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
           createdAt: serverTimestamp(),
         })
+        if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
       }
 
       // ── Curtain rows — dispatch from curtain inventory ───────────────────────
@@ -970,6 +1010,27 @@ function ComboField({ value, onChange, options, placeholder, className }: {
   )
 }
 
+// Delivery status pill — read from a "Status"/"Delivered" column on the quotation
+// where present, but always editable in case the AI misread it. Delivered marks
+// the row as fully delivered on import (deliveredQty = orderedQty) and deducts
+// stock the same way a manual Dispatch would.
+function DeliveryToggle({ value, onChange }: { value?: 'delivered' | 'pending'; onChange: (v: 'delivered' | 'pending') => void }) {
+  const delivered = value === 'delivered'
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(delivered ? 'pending' : 'delivered')}
+      className={cn(
+        'text-[11px] px-2 py-0.5 rounded-full shrink-0 transition-colors',
+        delivered ? 'bg-green-900/40 text-green-400' : 'bg-gray-800 text-gray-400',
+      )}
+      title="Click to toggle delivered/pending"
+    >
+      {delivered ? 'Delivered' : 'Pending'}
+    </button>
+  )
+}
+
 // ─── Mapping review modal ──────────────────────────────────────────────────────
 
 function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
@@ -1135,9 +1196,12 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                       onChange={e => set(idx, { csvLabel: e.target.value })}
                       title="Item name — click to edit"
                     />
-                    {m.module
-                      ? (m.auto ? <span className="text-[11px] text-green-400 shrink-0">auto-resolved</span> : <span className="text-[11px] text-indigo-400 shrink-0">manual</span>)
-                      : <span className="text-[11px] text-red-400 flex items-center gap-1 shrink-0"><AlertTriangle className="w-3 h-3" /> needs Module</span>}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <DeliveryToggle value={m.deliveredStatus} onChange={v => set(idx, { deliveredStatus: v })} />
+                      {m.module
+                        ? (m.auto ? <span className="text-[11px] text-green-400">auto-resolved</span> : <span className="text-[11px] text-indigo-400">manual</span>)
+                        : <span className="text-[11px] text-red-400 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> needs Module</span>}
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <div className="col-span-2 sm:col-span-1">
@@ -1193,7 +1257,10 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                       onChange={e => set(idx, { genericItemName: e.target.value })}
                       title="Item name — click to edit"
                     />
-                    <span className="text-[11px] text-green-400 shrink-0">auto-resolved</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <DeliveryToggle value={m.deliveredStatus} onChange={v => set(idx, { deliveredStatus: v })} />
+                      <span className="text-[11px] text-green-400">auto-resolved</span>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
