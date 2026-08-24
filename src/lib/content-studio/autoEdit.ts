@@ -424,6 +424,12 @@ export interface ClipInput {
  * concatenating, because two phone clips are rarely shot at identical
  * settings and ffmpeg's concat filter requires matching streams to join them.
  * Each clip can also be trimmed (start/end) before it's joined in.
+ *
+ * The resize uses `flags=lanczos` rather than ffmpeg's default bilinear
+ * scaler — bilinear is soft enough to be visible as a blur right at the
+ * join, especially on any clip that's upscaled to match the first clip's
+ * frame size. Lanczos costs nothing extra at this resolution and keeps
+ * detail sharp through the resize.
  */
 export async function joinClips(
   clips: ClipInput[],
@@ -452,7 +458,7 @@ export async function joinClips(
         const trimArgs = [trimStart ? `start=${trimStart}` : '', trimEnd ? `end=${trimEnd}` : ''].filter(Boolean).join(':')
         const vTrim = trimArgs ? `trim=${trimArgs},setpts=PTS-STARTPTS,` : ''
         const aTrim = trimArgs ? `atrim=${trimArgs},asetpts=PTS-STARTPTS,` : ''
-        return `[${i}:v]${vTrim}scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+        return `[${i}:v]${vTrim}scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,` +
           `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v${i}];` +
           `[${i}:a]${aTrim}aresample=44100,aformat=channel_layouts=stereo[a${i}]`
       })
@@ -539,13 +545,13 @@ export function buildInsertClipFilter(
   transition: TransitionType,
 ): { filterComplex: string; clampedDuration: number } {
   const normalize = (idx: number, label: string) =>
-    `[${idx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `[${idx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,` +
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[${label}];` +
     `[${idx}:a]aresample=44100,aformat=channel_layouts=stereo[a${label.slice(1)}]`
 
   const dur = Math.max(0.1, Math.min(duration, insertAt, 3))
   const before =
-    `[0:v]trim=end=${insertAt},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `[0:v]trim=end=${insertAt},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,` +
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v0];` +
     `[0:a]atrim=end=${insertAt},asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo[a0]`
   const after = normalize(1, 'v1')
