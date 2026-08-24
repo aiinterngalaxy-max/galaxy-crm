@@ -71,18 +71,33 @@ function extractColor(text: string): string | null {
   return null
 }
 
+// Normalizes stored color values to a consistent casing so e.g. "ROSE GOLD" and "Rose Gold"
+// (both entered for the same color at different times) collapse into a single filter option.
+function normalizeColorValue(raw: string): string {
+  const trimmed = raw.trim()
+  const known = KNOWN_COLORS.find(c => c.toLowerCase() === trimmed.toLowerCase())
+  return known ?? trimmed
+}
+
 function getItemColor(item: InventoryItem): string | null {
-  return item.color || extractColor(item.itemName) || extractColor(item.itemCode)
+  if (item.color) return normalizeColorValue(item.color)
+  return extractColor(item.itemName) || extractColor(item.itemCode)
 }
 
 function getItemType(item: InventoryItem): 'Switch' | 'Socket' {
   return item.category?.toUpperCase() === 'SOCKET' ? 'Socket' : 'Switch'
 }
 
+// Collapses inconsistent spacing in stored switch module codes, e.g. "4 T" and "4T", so they
+// don't appear as separate filter options.
+function normalizeModuleValue(raw: string): string {
+  return raw.trim().replace(/(\d)\s+T\b/gi, '$1T')
+}
+
 // Switch items store their module directly as category. Socket items all share category "SOCKET",
 // so the specific module (Single Socket USB C, etc) is recovered from the item name prefix instead.
 function getItemModule(item: InventoryItem): string {
-  if (getItemType(item) === 'Switch') return item.category
+  if (getItemType(item) === 'Switch') return normalizeModuleValue(item.category)
   return ELYSIA_SOCKET_MODULES.find(m => item.itemName.toUpperCase().startsWith(m.toUpperCase())) ?? ''
 }
 
