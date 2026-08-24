@@ -300,10 +300,31 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const byCode = new Map(inventory.map(i => [i.itemCode.trim().toUpperCase(), i]))
     const byName = new Map(inventory.map(i => [i.itemName.trim().toUpperCase(), i]))
 
+    // A quotation often lists the same Elysia panel twice: once on a priced
+    // per-item table (Part Code + Rate/Amount) and again on a room-allocation
+    // table (just Panel name × room quantities, no price column at all) — the
+    // AI extracts both as real rows since it has no way to know they're the
+    // same physical product from one chunk's text alone. Rather than leaving
+    // the room-allocation row's price blank when the PDF genuinely does state
+    // a price for that exact module elsewhere, key the two tables together by
+    // the same PANEL_DICTIONARY module they both resolve to and backfill.
+    const bestPriceByModule = new Map<string, number>()
+    for (const item of items) {
+      const dictModule = PANEL_DICTIONARY[normalizePanelName(item.label)]
+      const price = item.unitPrice ?? (item.quantity === 1 ? item.amount : null)
+      if (dictModule && price && price > 0 && !bestPriceByModule.has(dictModule)) {
+        bestPriceByModule.set(dictModule, price)
+      }
+    }
+
     return items.map(item => {
       const label = item.label
       const orderedQty = item.quantity ?? 0
-      const unitPrice = item.unitPrice ?? 0
+      // A quantity-1 row's price is deliberately stated in `amount`, not `unitPrice`
+      // (the extractor never invents a per-unit rate when qty is 1 — see
+      // quotationPdfExtraction.ts's unitPrice-vs-amount rule) — for a qty-1 row the
+      // amount IS the unit price, so that's what belongs in this per-unit field.
+      const unitPrice = item.unitPrice ?? (item.quantity === 1 ? item.amount : null) ?? 0
       const deliveredStatus = item.status === 'delivered' || item.status === 'pending' ? item.status : undefined
       // Carried through untouched regardless of which resolution branch a row takes —
       // none of this is needed to decide productLine/dispatch, but it's still real
@@ -321,10 +342,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       const exact = byCode.get(label.toUpperCase()) || byName.get(label.toUpperCase()) || null
       if (exact) {
         if ((exact.productLine ?? 'elysia') === 'elysia') {
+          const module = moduleOfItem(exact)
           return {
             csvLabel: label,
-            orderedQty, unitPrice, deliveredStatus, ...dims,
-            module: moduleOfItem(exact),
+            orderedQty, unitPrice: unitPrice || bestPriceByModule.get(module) || 0, deliveredStatus, ...dims,
+            module,
             material: exact.material || 'Aluminium',
             color: exact.color || 'Grey',
             auto: true,
@@ -357,7 +379,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       if (dictModule) {
         return {
           csvLabel: label,
-          orderedQty, unitPrice, deliveredStatus, ...dims,
+          orderedQty, unitPrice: unitPrice || bestPriceByModule.get(dictModule) || 0, deliveredStatus, ...dims,
           module: dictModule,
           material: 'Aluminium',
           color: 'Grey',
@@ -405,6 +427,26 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const genericValid = mapping.filter(m => m.isGeneric && m.genericItemCode?.trim() && m.orderedQty > 0)
     if (!elysiaValid.length && !curtainValid.length && !genericValid.length) {
       toast.error('No valid rows to import')
+      return
+    }
+
+    // Every row the quotation stated must actually land in Firestore, or come back
+    // as an explicit, named reason it didn't — never vanish quietly into a generic
+    // "Imported N row(s)" count that doesn't add up to what was reviewed. A row
+    // fails the Valid filters above for exactly one of two reasons: its quantity
+    // was never resolved (still 0), or — Elysia rows only — the Module was never
+    // resolved. Block the whole import and name every offending row so nothing
+    // gets left behind without the user knowing.
+    const unresolved = mapping.filter(m => !m.isCurtain && !m.isGeneric && (!m.module || m.module === 'CURTAIN' || !m.color))
+    const noQty = mapping.filter(m => {
+      if (m.isCurtain) return false
+      if (m.isGeneric) return !m.genericItemCode?.trim() || m.orderedQty <= 0
+      return (m.module && m.module !== 'CURTAIN' && m.color) && m.orderedQty <= 0
+    })
+    if (unresolved.length || noQty.length) {
+      const names = (rows: MappingRow[]) => rows.slice(0, 3).map(m => m.csvLabel.slice(0, 30)).join(', ') + (rows.length > 3 ? ` +${rows.length - 3} more` : '')
+      if (unresolved.length) toast.error(`${unresolved.length} row(s) still need a Module picked before importing: ${names(unresolved)}`)
+      if (noQty.length) toast.error(`${noQty.length} row(s) still need a Qty before importing: ${names(noQty)}`)
       return
     }
 

@@ -6,8 +6,10 @@
  * is unreliable both ways: too much input text risks losing rows the model
  * never really "read," and a single giant JSON response risks getting cut
  * off mid-array by the output token cap, which corrupts the entire result.
- * So this reads every page, groups pages into text-sized chunks (never
- * splitting a page across two chunks), and calls the AI once per chunk —
+ * So this reads every page, groups pages into text-sized chunks (splitting
+ * a single oversized page into several row-safe pieces first, so one dense
+ * product table can't alone force an oversized AI call), and calls the AI
+ * once per chunk —
  * carrying the "current room" forward from the end of one chunk into the
  * start of the next, since a room heading doesn't necessarily repeat on
  * every page. Chunks are processed sequentially (not in parallel) because
@@ -132,13 +134,42 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
 
 // ─── Stage 2: chunk pages, extract each chunk with room carry-forward ──────────
 
-const CHUNK_CHAR_BUDGET = 6000 // leaves headroom under the model's context/output budget
+const CHUNK_CHAR_BUDGET = 4500 // leaves headroom under the model's context/output budget
+
+// A single dense page (a 50+ row product table is common in these quotations)
+// can alone blow past CHUNK_CHAR_BUDGET. Forcing it into one oversized AI call
+// anyway routinely trips Groq's per-request size/rate limit ("AI service is
+// busy"), which drops the ENTIRE page's line items — on a page like the
+// per-unit product table, that's the one place the real quantities live. So
+// an oversized page is split into several row-safe pieces (never splitting
+// mid-row, since rows are already newline-joined) that each get their own AI
+// call; they still carry the same page number and are processed in order, so
+// room carry-forward across the split is unaffected.
+function splitOversizedPage(p: PageText): PageText[] {
+  if (p.text.length <= CHUNK_CHAR_BUDGET) return [p]
+  const lines = p.text.split('\n')
+  const pieces: PageText[] = []
+  let current: string[] = []
+  let currentChars = 0
+  for (const line of lines) {
+    if (current.length > 0 && currentChars + line.length > CHUNK_CHAR_BUDGET) {
+      pieces.push({ page: p.page, text: current.join('\n') })
+      current = []
+      currentChars = 0
+    }
+    current.push(line)
+    currentChars += line.length + 1
+  }
+  if (current.length) pieces.push({ page: p.page, text: current.join('\n') })
+  return pieces
+}
 
 function buildChunks(pages: PageText[]): PageText[][] {
+  const pieces = pages.flatMap(splitOversizedPage)
   const chunks: PageText[][] = []
   let current: PageText[] = []
   let currentChars = 0
-  for (const p of pages) {
+  for (const p of pieces) {
     if (current.length > 0 && currentChars + p.text.length > CHUNK_CHAR_BUDGET) {
       chunks.push(current)
       current = []
@@ -190,21 +221,28 @@ Field rules:
 - discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
 - Skip pure totals/subtotals/section-header/blank rows with no actual item, but do not skip a real line item just because it resembles one you already added — every distinct row must produce an item.
+- Also skip an entire COVER/INDEX table: a short table (often the very first page of a section) titled or column-headed like "Sr. / Division / Amount" whose every row is just a category name — "Automation Setup", "LCD Panel", "Curtain Setup", "Locks", "WiFi Setup", "Fiber Optics" and similar — paired with one lump total and no Part Code/Qty/Rate column at all. That is a table of contents pointing at a detailed priced table appearing later in this same document; extracting its rows creates fake duplicate line items with no real quantity or per-unit price. A real product/category-summary row always has more than just a category name + one number (a Part Code, Qty, Rate, or per-room breakdown) — when a whole table has none of that, skip the whole table.
 - roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
 - Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
 
   // A transient "AI service is busy" error on one chunk must not cost the pages
   // that already extracted successfully in earlier chunks — retry with backoff
-  // before this chunk is allowed to fail at all.
-  const MAX_ATTEMPTS = 3
+  // before this chunk is allowed to fail at all. Groq's TPM cap resets on a
+  // rolling ~60s window, so a short 3s/6s backoff barely ever lands after it's
+  // actually cleared; give it real headroom (6s/12s/18s) and one extra attempt.
+  const MAX_ATTEMPTS = 4
   let lastErr: unknown
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
+      // Requesting a smaller maxTokens for a smaller chunk keeps the request
+      // itself under Groq's per-request size cap — a fixed 4000 regardless of
+      // input size is what pushed a dense single-page chunk over that limit.
+      const maxTokens = Math.min(4000, Math.max(1200, Math.round(chunkText.length * 1.5)))
       const raw = await callClaude(
         prompt,
         'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
-        4000,
+        maxTokens,
       )
 
       let parsed: unknown
@@ -224,7 +262,7 @@ Field rules:
       }
     } catch (err) {
       lastErr = err
-      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 3000 * attempt))
+      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 6000 * attempt))
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF.`)
@@ -330,41 +368,81 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // surfaced explicitly via a validation issue, never silently swallowed.
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  for (let i = 0; i < chunks.length; i++) {
-    const chunk = chunks[i]
-    const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
-    const pageNumbers = chunk.map(p => p.page)
+  // Chunks were processed one at a time (a strict for-await loop), which made a
+  // many-chunk PDF slow — every chunk paid for the previous one's full round trip
+  // even though only the room-carry-forward value actually depends on chunk order.
+  // Running a small batch of chunks concurrently keeps that same room-carry
+  // sequencing between batches (every chunk in a batch starts from the room known
+  // BEFORE the batch; the carry is only advanced once the whole batch resolves,
+  // using the last chunk in the batch — in page order — that actually succeeded)
+  // while still cutting wall-clock time meaningfully. Kept small (2) rather than
+  // higher: several chunks hitting Groq's shared rate limit at the exact same
+  // moment was actively causing MORE chunk failures (i.e. more missing pages),
+  // which matters far more than shaving off a few more seconds.
+  const BATCH_SIZE = 2
+  let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
-    let result
-    try {
-      result = await extractChunk(chunkText, roomCarry, pageNumbers, totalPagesInPdf, i + 1, chunks.length)
-    } catch (err) {
-      chunkFailures.push({ pages: pageNumbers, message: err instanceof Error ? err.message : String(err) })
-      continue
+  // Every page must actually make it into the result — a chunk failure here isn't
+  // an acceptable outcome to just report and move on from, since it silently drops
+  // real line items (this bit the per-unit product table specifically). So on top
+  // of extractChunk's own internal retries, any chunk still failing after the
+  // concurrent pass gets one more attempt, run strictly one at a time (no
+  // concurrent pile-up) after everything else has had a chance to clear the rate
+  // limit, before it's finally recorded as failed.
+  for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
+    const stillFailing: typeof pendingChunks = []
+    const batchSize = round === 0 ? BATCH_SIZE : 1
+    if (round > 0) await new Promise(r => setTimeout(r, 10000))
+
+    for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
+      const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
+      const roomAtBatchStart = roomCarry
+
+      const settled = await Promise.all(batch.map(({ chunk, index }) => {
+        const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
+        const pageNumbers = chunk.map(p => p.page)
+        return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+          .then(result => ({ ok: true as const, result, pageNumbers, chunk, index }))
+          .catch(err => ({ ok: false as const, err, pageNumbers, chunk, index }))
+      }))
+
+      for (const s of settled) {
+        if (!s.ok) {
+          stillFailing.push({ chunk: s.chunk, index: s.index })
+          continue
+        }
+        roomCarry = s.result.roomAtEnd || roomCarry
+        if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
+
+        for (const raw of s.result.items) {
+          items.push({
+            id: uid(),
+            room: (raw.room || roomCarry || '').trim(),
+            category: normalizeCategory(raw.category),
+            label: (raw.label || '').trim(),
+            description: (raw.description || '').trim(),
+            quantity: numOrNull(raw.quantity),
+            width: dimOrNull(raw.width),
+            height: dimOrNull(raw.height),
+            length: dimOrNull(raw.length),
+            unitPrice: numOrNull(raw.unitPrice),
+            amount: numOrNull(raw.amount),
+            discount: numOrNull(raw.discount),
+            tax: numOrNull(raw.tax),
+            status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
+            sourcePage: typeof raw.page === 'number' ? raw.page : null,
+          })
+        }
+      }
     }
+    pendingChunks = stillFailing
+  }
 
-    roomCarry = result.roomAtEnd || roomCarry
-    if (statedGrandTotal == null && result.statedGrandTotal != null) statedGrandTotal = result.statedGrandTotal
-
-    for (const raw of result.items) {
-      items.push({
-        id: uid(),
-        room: (raw.room || roomCarry || '').trim(),
-        category: normalizeCategory(raw.category),
-        label: (raw.label || '').trim(),
-        description: (raw.description || '').trim(),
-        quantity: numOrNull(raw.quantity),
-        width: dimOrNull(raw.width),
-        height: dimOrNull(raw.height),
-        length: dimOrNull(raw.length),
-        unitPrice: numOrNull(raw.unitPrice),
-        amount: numOrNull(raw.amount),
-        discount: numOrNull(raw.discount),
-        tax: numOrNull(raw.tax),
-        status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
-        sourcePage: typeof raw.page === 'number' ? raw.page : null,
-      })
-    }
+  for (const { chunk } of pendingChunks) {
+    chunkFailures.push({
+      pages: chunk.map(p => p.page),
+      message: 'The AI service is busy right now — please try again in a moment.',
+    })
   }
 
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
