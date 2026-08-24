@@ -55,6 +55,13 @@ interface MappingRow {
   curtainKaan?: CurtainKaan        // kaan type (standard motor rows)
   curtainDirectQty?: number        // for remote/controller rows: dispatch directly
   curtainInventoryCode?: string    // itemCode to dispatch directly
+  // Generic fields — for rows that are neither a recognized Elysia panel nor a
+  // curtain item (e.g. "IR-RF Controller", "Hub for controlling all devices").
+  // These pass straight through as a named inventory item, no Module/Material/
+  // Colour needed, so nothing gets stuck waiting on a manual pick.
+  isGeneric?: boolean
+  genericItemCode?: string
+  genericItemName?: string
 }
 
 // ─── Curtain detection ─────────────────────────────────────────────────────────
@@ -220,7 +227,32 @@ async function extractPdfText(file: File): Promise<string> {
   for (let n = 1; n <= pdf.numPages; n++) {
     const page = await pdf.getPage(n)
     const content = await page.getTextContent()
-    text += content.items.map(it => ('str' in it ? it.str : '')).join(' ') + '\n'
+
+    // pdfjs emits text items in the order they appear in the PDF's content
+    // stream, not necessarily left-to-right/top-to-bottom reading order — on
+    // a wrapped or multi-column table row that scrambles which price ends up
+    // next to which item. Clustering by y-position into rows, then sorting
+    // each row left-to-right by x, rebuilds real table rows before the AI
+    // ever sees the text — the fix for prices/quantities landing on the
+    // wrong item.
+    type Pos = { str: string; x: number; y: number }
+    const items: Pos[] = content.items
+      .filter((it): it is typeof it & { str: string; transform: number[] } => 'str' in it && 'transform' in it && it.str.trim() !== '')
+      .map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))
+
+    const Y_TOLERANCE = 3
+    const rows: Pos[][] = []
+    for (const it of items) {
+      const row = rows.find(r => Math.abs(r[0].y - it.y) <= Y_TOLERANCE)
+      if (row) row.push(it)
+      else rows.push([it])
+    }
+    // Top of page first, then left-to-right within each row.
+    rows.sort((a, b) => b[0].y - a[0].y)
+    for (const row of rows) {
+      row.sort((a, b) => a.x - b.x)
+      text += row.map(it => it.str).join(' \t ') + '\n'
+    }
   }
   return text
 }
@@ -240,24 +272,25 @@ async function extractOrderRowsFromPdf(text: string): Promise<PdfOrderRow[]> {
   const MAX_CHARS = 24000
   const source = trimmed.length > MAX_CHARS ? trimmed.slice(0, MAX_CHARS) + '\n[...truncated...]' : trimmed
 
-  const prompt = `The text below was extracted from a customer's order PDF, quotation, or product list. Pull out every line item as a row.
+  const prompt = `The text below was extracted from a customer's order PDF, quotation, or product list — each line of the source is one row of the original table, columns left to right separated by tabs. Go through it row by row, top to bottom, and pull out EVERY line item. Do not stop early and do not skip a row because it looks similar to one you already added — every distinct row in the source must produce a row in the output, including things like controllers, hubs, sensors, remotes, or any other product type, not just switches/sockets.
 
 SOURCE TEXT:
 ${source}
 
-Return this exact JSON and nothing else — an array of rows:
+Return this exact JSON and nothing else — an array of rows, one per line item, in the same order as the source:
 [{"label":"","quantity":0,"unitPrice":0}]
 
 Where:
-- label: the text that identifies the line — an item code, item name, model, or panel/product description. Required for every row.
-- quantity: the ordered quantity as a plain number. Skip rows with no quantity or a quantity of 0.
-- unitPrice: the unit price/rate as a plain number, no currency symbols or commas. Use 0 if not stated — never guess.
-- Ignore totals, subtotals, tax, and header/footer rows — only real line items.`
+- label: the full text that identifies the line — item code/model AND item name/panel description if both are present (e.g. "GS/CM/001 Curtain Motor Standard"), not just one or the other. Required for every row.
+- quantity: the ordered quantity as a plain number. Skip a row entirely only if it truly has no quantity or a quantity of 0.
+- unitPrice: the unit price/rate as a plain number, no currency symbols or commas. Check every column on that row before giving up — a price is very often present even when it's not directly next to the label. If a row instead shows a line total/amount and a quantity, divide total by quantity to get the unit price. Only use 0 if genuinely no price or total appears anywhere on that row.
+- Ignore totals, subtotals, tax, and header/footer rows — only real line items.
+- Before returning, re-scan the source once more and confirm no row was missed and no unitPrice was left at 0 when a price/rate/amount column was actually present.`
 
   const raw = await callClaude(
     prompt,
-    'You are an expert at reading business documents and extracting structured line-item data. Never invent values that are not present in the source text. Return ONLY a JSON array with no surrounding text or markdown.',
-    3000,
+    'You are an expert at reading business documents and extracting structured line-item data, meticulous about not missing rows or numeric columns. Never invent values that are not present in the source text. Return ONLY a JSON array with no surrounding text or markdown.',
+    4000,
   )
 
   let parsed: unknown
@@ -341,18 +374,27 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         const orderedQty = r.quantity
         const unitPrice = r.unitPrice
 
-        // Exact code/name match against a real inventory item — reverse-derive its module so it's pre-filled.
+        // Exact code/name match against a real inventory item. Elysia items reverse-derive
+        // their module so it's pre-filled; anything else (an already-imported generic item,
+        // a curtain item matched by name, etc.) passes straight through as itself.
         const exact = byCode.get(label.toUpperCase()) || byName.get(label.toUpperCase()) || null
         if (exact) {
-          return {
-            csvLabel: label,
-            orderedQty, unitPrice,
-            module: moduleOfItem(exact),
-            material: exact.material || 'Aluminium',
-            color: exact.color || 'Grey',
-            auto: true,
-            isCurtain: false,
+          if ((exact.productLine ?? 'elysia') === 'elysia') {
+            return {
+              csvLabel: label,
+              orderedQty, unitPrice,
+              module: moduleOfItem(exact),
+              material: exact.material || 'Aluminium',
+              color: exact.color || 'Grey',
+              auto: true,
+              isCurtain: false,
+            }
           }
+          return {
+            csvLabel: label, orderedQty, unitPrice,
+            module: '', material: '', color: '', auto: true, isCurtain: false,
+            isGeneric: true, genericItemCode: exact.itemCode, genericItemName: exact.itemName,
+          } as MappingRow
         }
 
         // Check if this is a curtain item first
@@ -365,17 +407,28 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           } as MappingRow
         }
 
-        // Quotation-style: resolve Panel name via the dictionary, default Material/Color.
+        // Quotation-style: resolve Panel name via the Elysia dictionary.
         const dictModule = PANEL_DICTIONARY[normalizePanelName(label)]
-        return {
-          csvLabel: label,
-          orderedQty, unitPrice,
-          module: dictModule ?? '',
-          material: 'Aluminium',
-          color: 'Grey',
-          auto: !!dictModule,
-          isCurtain: false,
+        if (dictModule) {
+          return {
+            csvLabel: label,
+            orderedQty, unitPrice,
+            module: dictModule,
+            material: 'Aluminium',
+            color: 'Grey',
+            auto: true,
+            isCurtain: false,
+          }
         }
+
+        // Not a recognized Elysia panel or curtain item — import it as a generic named
+        // item instead of stalling on a manual Module pick. Nothing gets dropped; the
+        // item name/qty/price are still editable in the review step below.
+        return {
+          csvLabel: label, orderedQty, unitPrice,
+          module: '', material: '', color: '', auto: true, isCurtain: false,
+          isGeneric: true, genericItemCode: label.trim().toUpperCase(), genericItemName: label.trim(),
+        } as MappingRow
       }).filter(m => m.csvLabel && m.orderedQty > 0)
 
       if (!built.length) { toast.error('No rows with quantity > 0 found'); return }
@@ -400,9 +453,10 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       }
     }
 
-    const elysiaValid = mapping.filter(m => !m.isCurtain && m.module && m.module !== 'CURTAIN' && m.color && m.orderedQty > 0)
+    const elysiaValid = mapping.filter(m => !m.isCurtain && !m.isGeneric && m.module && m.module !== 'CURTAIN' && m.color && m.orderedQty > 0)
     const curtainValid = mapping.filter(m => m.isCurtain)
-    if (!elysiaValid.length && !curtainValid.length) {
+    const genericValid = mapping.filter(m => m.isGeneric && m.genericItemCode?.trim() && m.orderedQty > 0)
+    if (!elysiaValid.length && !curtainValid.length && !genericValid.length) {
       toast.error('No valid rows to import')
       return
     }
@@ -422,6 +476,30 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             material: m.material, color: m.color, productLine: 'elysia',
             openingStock: 0, importedQty: 0, issuedQty: 0, closingStock: 0, reorderLevel: 0,
             stockStatus: computeStatus(0, 0),
+            createdBy: userId, createdByName: userName,
+            createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+          })
+          itemId = newRef.id
+        }
+        await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
+          itemId, itemCode, itemName,
+          unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: 0,
+          createdAt: serverTimestamp(),
+        })
+      }
+
+      // ── Generic rows — plain named items, no Module/Material/Colour ──────────
+      for (const m of genericValid) {
+        const itemCode = m.genericItemCode!.trim().toUpperCase()
+        const itemName = (m.genericItemName?.trim() || itemCode)
+        const existing = inventory.find(i => i.itemCode.trim().toUpperCase() === itemCode)
+        let itemId = existing?.id
+        if (!existing) {
+          const newRef = await addDoc(collection(db, 'inventory'), {
+            itemCode, itemName, category: itemCode, location: '',
+            material: '', color: '', productLine: 'other',
+            openingStock: 0, importedQty: 0, issuedQty: 0, closingStock: 0, reorderLevel: 0,
+            stockStatus: 'out_of_stock',
             createdBy: userId, createdByName: userName,
             createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
           })
@@ -472,7 +550,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         }
       }
 
-      toast.success(`Imported ${elysiaValid.length + curtainValid.length} row(s)`)
+      toast.success(`Imported ${elysiaValid.length + curtainValid.length + genericValid.length} row(s)`)
       setMapping(null)
     } catch (err) {
       toast.error('Failed to save order')
@@ -900,8 +978,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
   const set = (idx: number, patch: Partial<MappingRow>) =>
     onChange(mapping.map((m, i) => i === idx ? { ...m, ...patch } : m))
 
-  const elysiaRows  = mapping.filter(m => !m.isCurtain)
+  const elysiaRows  = mapping.filter(m => !m.isCurtain && !m.isGeneric)
   const curtainRows = mapping.filter(m => m.isCurtain)
+  const genericRows = mapping.filter(m => m.isGeneric)
   const elysiaResolved = elysiaRows.filter(m => m.module && m.module !== 'CURTAIN').length
   const curtainReady   = curtainRows.filter(m => m.curtainInventoryCode || (m.curtainFeet && m.curtainFeet > 0)).length
 
@@ -1041,7 +1120,7 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
               in the list yet, a "+ Add" option appears at the top so you can add it.
             </p>
             {mapping.map((m, idx) => {
-              if (m.isCurtain) return null
+              if (m.isCurtain || m.isGeneric) return null
               return (
                 <div key={idx} className={cn('rounded-lg border p-3 space-y-2', m.module ? 'border-gray-800' : 'border-red-900/50 bg-red-900/10')}>
                   <div className="flex items-center justify-between gap-2">
@@ -1077,6 +1156,42 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                       className="form-input text-xs w-full"
                     />
 
+                    <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
+                      value={m.orderedQty || ''} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
+                    <input type="number" min="0" className="form-input text-xs" placeholder="Unit ₹"
+                      value={m.unitPrice || ''} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* ── Generic rows — anything not a recognized Elysia panel or curtain item ── */}
+        {genericRows.length > 0 && (
+          <div className="space-y-2">
+            {(curtainRows.length > 0 || elysiaRows.length > 0) && (
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Other Items</p>
+            )}
+            <p className="text-xs text-gray-500">
+              Not a recognized switch/socket panel or curtain item — imported as-is under the name from the PDF.
+              Item name, Qty, and Price are editable below.
+            </p>
+            {mapping.map((m, idx) => {
+              if (!m.isGeneric) return null
+              return (
+                <div key={idx} className="rounded-lg border border-gray-800 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      className="form-input text-xs flex-1 bg-transparent border-transparent hover:border-gray-800 focus:border-gray-700 px-1 py-0.5"
+                      value={m.genericItemName ?? ''}
+                      onChange={e => set(idx, { genericItemName: e.target.value })}
+                      title="Item name — click to edit"
+                    />
+                    <span className="text-[11px] text-green-400 shrink-0">auto-resolved</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
                     <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
                       value={m.orderedQty || ''} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
                     <input type="number" min="0" className="form-input text-xs" placeholder="Unit ₹"
