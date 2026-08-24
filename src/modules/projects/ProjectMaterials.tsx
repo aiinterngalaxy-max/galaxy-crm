@@ -68,13 +68,20 @@ interface MappingRow {
   // exactly like a manual dispatch; undefined/'pending' leaves it pending,
   // same as before. Editable per-row in the review step in case the AI misreads it.
   deliveredStatus?: 'delivered' | 'pending'
-  // Room + dimensions carried through from the quotation extraction, for
-  // traceability on the resulting orderItems docs — display/record-keeping
-  // only, does not change which productLine/dispatch path a row takes.
+  // Room + dimensions + everything else the quotation stated for this row,
+  // carried through for traceability on the resulting orderItems docs —
+  // display/record-keeping only, does not change which productLine/dispatch
+  // path a row takes. Zero data loss means none of this gets dropped just
+  // because the existing Elysia/Curtain/Generic dispatch logic doesn't need
+  // it to decide what to create.
   room?: string
   width?: Dimension | null
   height?: Dimension | null
   length?: Dimension | null
+  description?: string
+  discount?: number | null
+  tax?: number | null
+  statedAmount?: number | null      // the PDF's own printed line total, kept verbatim even if it disagrees with qty×rate
 }
 
 // ─── Curtain detection ─────────────────────────────────────────────────────────
@@ -298,7 +305,15 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       const orderedQty = item.quantity ?? 0
       const unitPrice = item.unitPrice ?? 0
       const deliveredStatus = item.status === 'delivered' || item.status === 'pending' ? item.status : undefined
-      const dims = { room: item.room || undefined, width: item.width, height: item.height, length: item.length }
+      // Carried through untouched regardless of which resolution branch a row takes —
+      // none of this is needed to decide productLine/dispatch, but it's still real
+      // information the PDF stated and must not be dropped on the way to Firestore.
+      const dims = {
+        room: item.room || undefined,
+        width: item.width, height: item.height, length: item.length,
+        description: item.description || undefined,
+        discount: item.discount, tax: item.tax, statedAmount: item.amount,
+      }
 
       // Exact code/name match against a real inventory item. Elysia items reverse-derive
       // their module so it's pre-filled; anything else (an already-imported generic item,
@@ -359,13 +374,16 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         module: '', material: '', color: '', auto: true, isCurtain: false,
         isGeneric: true, genericItemCode: label.trim().toUpperCase(), genericItemName: label.trim(),
       } as MappingRow
-    }).filter(m => m.csvLabel && m.orderedQty > 0)
+      // A row with no quantity found is kept, not dropped — it still shows up in the
+      // next review step so the qty can be filled in there rather than the row (and
+      // everything else correctly extracted for it) silently vanishing.
+    }).filter(m => m.csvLabel)
   }
 
   const proceedToMapping = () => {
     if (!quotationExtraction) return
     const built = resolveExtractionToMapping(quotationExtraction.items)
-    if (!built.length) { toast.error('No rows with quantity > 0 found'); return }
+    if (!built.length) { toast.error('No rows found'); return }
     setQuotationExtraction(null)
     setMapping(built)
   }
@@ -418,14 +436,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       })
     }
 
-    // Firestore rejects a literal `undefined` field value, so room/dimensions only
-    // get spread in when actually present — kept purely for traceability back to
-    // the quotation (requirement: never lose the room/item relationship).
+    // Firestore rejects a literal `undefined` field value, so each of these only
+    // gets spread in when actually present — kept purely for traceability back to
+    // the quotation (zero data loss: nothing the PDF stated gets dropped just
+    // because the Elysia/Curtain/Generic dispatch logic didn't need it to decide
+    // what to create).
     const traceFields = (m: MappingRow) => ({
       ...(m.room ? { room: m.room } : {}),
       ...(m.width ? { width: m.width } : {}),
       ...(m.height ? { height: m.height } : {}),
       ...(m.length ? { length: m.length } : {}),
+      ...(m.description ? { description: m.description } : {}),
+      ...(m.discount != null ? { discount: m.discount } : {}),
+      ...(m.tax != null ? { tax: m.tax } : {}),
+      ...(m.statedAmount != null ? { statedAmount: m.statedAmount } : {}),
     })
 
     setImporting(true)

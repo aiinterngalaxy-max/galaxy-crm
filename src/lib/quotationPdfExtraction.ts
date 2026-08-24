@@ -45,7 +45,7 @@ export interface QuotationItem {
 
 export interface ValidationIssue {
   itemId: string                    // '' for document-level issues
-  kind: 'amount_mismatch' | 'missing_pages' | 'grand_total_mismatch'
+  kind: 'amount_mismatch' | 'missing_pages' | 'grand_total_mismatch' | 'missing_quantity' | 'chunk_failed'
   message: string
 }
 
@@ -194,27 +194,40 @@ Field rules:
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
 - Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
 
-  const raw = await callClaude(
-    prompt,
-    'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
-    4000,
-  )
+  // A transient "AI service is busy" error on one chunk must not cost the pages
+  // that already extracted successfully in earlier chunks — retry with backoff
+  // before this chunk is allowed to fail at all.
+  const MAX_ATTEMPTS = 3
+  let lastErr: unknown
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const raw = await callClaude(
+        prompt,
+        'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
+        4000,
+      )
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(cleanJsonReply(raw))
-  } catch {
-    throw new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF — the AI reply wasn't valid data. Try uploading again.`)
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(cleanJsonReply(raw))
+      } catch {
+        throw new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF — the AI reply wasn't valid data.`)
+      }
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as ChunkReply).items)) {
+        throw new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF — unexpected AI reply.`)
+      }
+      const p = parsed as ChunkReply
+      return {
+        items: p.items,
+        roomAtEnd: typeof p.roomAtEnd === 'string' ? p.roomAtEnd.trim() : '',
+        statedGrandTotal: typeof p.statedGrandTotal === 'number' && isFinite(p.statedGrandTotal) ? p.statedGrandTotal : null,
+      }
+    } catch (err) {
+      lastErr = err
+      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 3000 * attempt))
+    }
   }
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as ChunkReply).items)) {
-    throw new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF — unexpected AI reply. Try uploading again.`)
-  }
-  const p = parsed as ChunkReply
-  return {
-    items: p.items,
-    roomAtEnd: typeof p.roomAtEnd === 'string' ? p.roomAtEnd.trim() : '',
-    statedGrandTotal: typeof p.statedGrandTotal === 'number' && isFinite(p.statedGrandTotal) ? p.statedGrandTotal : null,
-  }
+  throw lastErr instanceof Error ? lastErr : new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF.`)
 }
 
 function numOrNull(v: unknown): number | null {
@@ -241,6 +254,7 @@ function normalizeCategory(raw?: string): QuotationCategory {
 
 function validateItems(
   items: QuotationItem[], statedGrandTotal: number | null, totalPagesInPdf: number, pagesProcessed: number[],
+  chunkFailures: { pages: number[]; message: string }[],
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = []
 
@@ -256,13 +270,31 @@ function validateItems(
         })
       }
     }
+    // A row with no quantity is kept in the result (never dropped), but flagged so
+    // it doesn't quietly sit there looking "done" when it actually needs a look.
+    if (it.quantity == null) {
+      issues.push({
+        itemId: it.id,
+        kind: 'missing_quantity',
+        message: `"${it.label.slice(0, 50)}": no quantity found for this row — check it before importing.`,
+      })
+    }
   }
 
   if (pagesProcessed.length !== totalPagesInPdf) {
+    const missing = Array.from({ length: totalPagesInPdf }, (_, i) => i + 1).filter(p => !pagesProcessed.includes(p))
     issues.push({
       itemId: '',
       kind: 'missing_pages',
-      message: `Only ${pagesProcessed.length} of ${totalPagesInPdf} page(s) could be read — the result may be incomplete.`,
+      message: `Page(s) ${missing.join(', ')} of ${totalPagesInPdf} could not be read — the result is incomplete.`,
+    })
+  }
+
+  for (const failure of chunkFailures) {
+    issues.push({
+      itemId: '',
+      kind: 'chunk_failed',
+      message: `Page(s) ${failure.pages.join(', ')} were read but could not be extracted (${failure.message}) — items from those pages are missing. Try uploading again.`,
     })
   }
 
@@ -291,12 +323,25 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   const items: QuotationItem[] = []
   let roomCarry = ''
   let statedGrandTotal: number | null = null
+  // extractChunk already retries transient failures internally — if a chunk still
+  // fails after that, the pages it already tried to read must not take the rest of
+  // the document down with them. Their items are simply absent (impossible to
+  // recover without the AI call succeeding), but that absence is recorded and
+  // surfaced explicitly via a validation issue, never silently swallowed.
+  const chunkFailures: { pages: number[]; message: string }[] = []
 
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i]
     const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
     const pageNumbers = chunk.map(p => p.page)
-    const result = await extractChunk(chunkText, roomCarry, pageNumbers, totalPagesInPdf, i + 1, chunks.length)
+
+    let result
+    try {
+      result = await extractChunk(chunkText, roomCarry, pageNumbers, totalPagesInPdf, i + 1, chunks.length)
+    } catch (err) {
+      chunkFailures.push({ pages: pageNumbers, message: err instanceof Error ? err.message : String(err) })
+      continue
+    }
 
     roomCarry = result.roomAtEnd || roomCarry
     if (statedGrandTotal == null && result.statedGrandTotal != null) statedGrandTotal = result.statedGrandTotal
@@ -322,9 +367,12 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     }
   }
 
-  const validItems = items.filter(it => it.label && (it.quantity ?? 0) > 0)
+  // Only a genuinely empty row (no label at all) is dropped — a row with a label
+  // but a missing quantity/price is kept and flagged (see missing_quantity above),
+  // never silently discarded just because one field wasn't found.
+  const validItems = items.filter(it => it.label)
   const pagesProcessed = pages.map(p => p.page)
-  const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed)
+  const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed, chunkFailures)
 
   return { items: validItems, totalPagesInPdf, pagesProcessed, issues, statedGrandTotal }
 }

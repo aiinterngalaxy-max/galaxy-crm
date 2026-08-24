@@ -63,12 +63,15 @@ export function QuotationReviewModal({ result, onChange, onConfirm, onClose }: {
             Processed pages {minPage}–{maxPage} of {totalPagesInPdf} · {items.length} line item(s) across {rooms.length} room(s)
           </p>
           {issues.length > 0 ? (
-            <div className="space-y-1 pt-1">
-              {issues.map((iss, i) => (
+            <div className="space-y-1 pt-1 max-h-40 overflow-y-auto">
+              {issues.slice(0, 25).map((iss, i) => (
                 <p key={i} className="text-xs text-amber-400 flex items-start gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" /> {iss.message}
                 </p>
               ))}
+              {issues.length > 25 && (
+                <p className="text-xs text-gray-500 pl-5">+ {issues.length - 25} more — scroll or fix the ones above first.</p>
+              )}
             </div>
           ) : (
             <p className="text-xs text-green-400">No validation issues found.</p>
@@ -122,8 +125,16 @@ export function QuotationReviewModal({ result, onChange, onConfirm, onClose }: {
                               )}
                             </div>
                           </div>
-                          {it.description && <p className="text-[11px] text-gray-500 px-1">{it.description}</p>}
-                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 items-end">
+                          {it.description ? (
+                            <input
+                              type="text"
+                              className="form-input text-[11px] w-full bg-transparent border-transparent hover:border-gray-800 focus:border-gray-700 px-1 py-0.5 text-gray-500"
+                              value={it.description}
+                              onChange={e => set(it.id, { description: e.target.value })}
+                              title="Description / notes — click to edit"
+                            />
+                          ) : null}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
                             <div>
                               <label className="block mb-0.5 text-[11px] text-gray-500">Qty</label>
                               {it.quantity == null ? <NotFound /> : (
@@ -140,7 +151,24 @@ export function QuotationReviewModal({ result, onChange, onConfirm, onClose }: {
                             </div>
                             <div>
                               <label className="block mb-0.5 text-[11px] text-gray-500">Amount</label>
-                              {it.amount == null ? <NotFound /> : <span className="text-xs text-gray-300">{it.amount}</span>}
+                              {it.amount == null ? <NotFound /> : (
+                                <input type="number" className="form-input text-xs w-full"
+                                  value={it.amount} onChange={e => set(it.id, { amount: Number(e.target.value) || 0 })} />
+                              )}
+                            </div>
+                            <div>
+                              <label className="block mb-0.5 text-[11px] text-gray-500">Discount</label>
+                              {it.discount == null ? <NotFound /> : (
+                                <input type="number" className="form-input text-xs w-full"
+                                  value={it.discount} onChange={e => set(it.id, { discount: Number(e.target.value) || 0 })} />
+                              )}
+                            </div>
+                            <div>
+                              <label className="block mb-0.5 text-[11px] text-gray-500">Tax</label>
+                              {it.tax == null ? <NotFound /> : (
+                                <input type="number" className="form-input text-xs w-full"
+                                  value={it.tax} onChange={e => set(it.id, { tax: Number(e.target.value) || 0 })} />
+                              )}
                             </div>
                             <div>
                               <label className="block mb-0.5 text-[11px] text-gray-500">Width</label>
