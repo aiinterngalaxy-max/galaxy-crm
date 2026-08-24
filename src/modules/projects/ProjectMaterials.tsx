@@ -261,7 +261,7 @@ function cleanJsonReply(raw: string): string {
   return raw.replace(/```json|```/g, '').trim()
 }
 
-interface PdfOrderRow { label: string; quantity: number; unitPrice: number }
+interface PdfOrderRow { label: string; quantity: number; unitPrice: number; feet: number }
 
 async function extractOrderRowsFromPdf(text: string): Promise<PdfOrderRow[]> {
   const trimmed = text.trim()
@@ -278,14 +278,15 @@ SOURCE TEXT:
 ${source}
 
 Return this exact JSON and nothing else — an array of rows, one per line item, in the same order as the source:
-[{"label":"","quantity":0,"unitPrice":0}]
+[{"label":"","quantity":0,"unitPrice":0,"feet":0}]
 
 Where:
 - label: the full text that identifies the line — item code/model AND item name/panel description if both are present (e.g. "GS/CM/001 Curtain Motor Standard"), not just one or the other. Required for every row.
 - quantity: the ordered quantity as a plain number. Skip a row entirely only if it truly has no quantity or a quantity of 0.
 - unitPrice: the unit price/rate as a plain number, no currency symbols or commas. Check every column on that row before giving up — a price is very often present even when it's not directly next to the label. If a row instead shows a line total/amount and a quantity, divide total by quantity to get the unit price. Only use 0 if genuinely no price or total appears anywhere on that row.
+- feet: ONLY for a curtain/track motor row (label mentions "curtain", "motor", "track", or a code like GS/CM/001) that states a track/window length somewhere on that row or right next to it — e.g. "10 ft", "12 feet", "15'", "Track: 10ft", or a bare number in a column headed "Length"/"Feet"/"Ft". Extract that length in feet as a plain number. Use 0 if no length is stated or the row isn't a curtain/track motor.
 - Ignore totals, subtotals, tax, and header/footer rows — only real line items.
-- Before returning, re-scan the source once more and confirm no row was missed and no unitPrice was left at 0 when a price/rate/amount column was actually present.`
+- Before returning, re-scan the source once more and confirm no row was missed, no unitPrice was left at 0 when a price/rate/amount column was actually present, and no curtain motor row's track length was missed.`
 
   const raw = await callClaude(
     prompt,
@@ -301,12 +302,13 @@ Where:
   }
   if (!Array.isArray(parsed)) throw new Error('The AI reply was not valid data — please try again.')
 
-  return (parsed as Array<{ label?: string; quantity?: number; unitPrice?: number }>)
+  return (parsed as Array<{ label?: string; quantity?: number; unitPrice?: number; feet?: number }>)
     .filter(r => typeof r.label === 'string' && r.label.trim() && typeof r.quantity === 'number' && r.quantity > 0)
     .map(r => ({
       label: r.label!.trim(),
       quantity: r.quantity!,
       unitPrice: typeof r.unitPrice === 'number' && r.unitPrice >= 0 ? r.unitPrice : 0,
+      feet: typeof r.feet === 'number' && r.feet > 0 ? r.feet : 0,
     }))
 }
 
@@ -397,13 +399,15 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           } as MappingRow
         }
 
-        // Check if this is a curtain item first
+        // Check if this is a curtain item first — if the quotation stated a track
+        // length for this motor row, pre-fill it instead of leaving it for manual entry.
         const curtainDetected = detectCurtainRow(label)
         if (curtainDetected) {
           return {
             csvLabel: label, orderedQty, unitPrice,
             module: 'CURTAIN', material: '', color: '', auto: true,
             ...curtainDetected,
+            ...(curtainDetected.curtainFeet !== undefined && r.feet > 0 ? { curtainFeet: r.feet } : {}),
           } as MappingRow
         }
 
