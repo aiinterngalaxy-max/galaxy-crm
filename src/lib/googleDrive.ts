@@ -122,20 +122,92 @@ async function withTokenRetry<T>(run: (accessToken: string) => Promise<T>): Prom
 
 class DriveUnauthorizedError extends Error {}
 
+/** Must be a multiple of 256 KiB per Drive's resumable-upload spec (except the
+ *  final chunk, which may be shorter). 8 MiB balances retry granularity (a
+ *  dropped connection loses at most one chunk, not the whole file) against
+ *  per-chunk request overhead. */
+const CHUNK_SIZE = 8 * 1024 * 1024
+const MAX_CHUNK_ATTEMPTS = 5
+
+/** Result of one PUT: either the file is fully received (with its id), or
+ *  Drive reports how many bytes it has so far so the caller knows where to
+ *  resume from. */
+type ChunkOutcome = { done: true; fileId: string } | { done: false; receivedUpTo: number }
+
+/** Parses Drive's `Range: bytes=0-<n>` response header into the number of
+ *  bytes received so far (n+1). Absent on a fresh session (nothing received yet). */
+function parseReceivedBytes(rangeHeader: string | null): number {
+  const m = rangeHeader?.match(/bytes=0-(\d+)/)
+  return m ? Number(m[1]) + 1 : 0
+}
+
+/** PUTs one chunk (or, with an empty chunk, just queries how much Drive has
+ *  already received — the standard way to resume after a dropped connection).
+ *  Uses XHR rather than fetch() for real upload-progress events. */
+function putChunk(
+  sessionUrl: string,
+  chunk: Blob | null,
+  start: number,
+  total: number,
+  onChunkProgress?: (loaded: number) => void,
+): Promise<ChunkOutcome> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', sessionUrl, true)
+    const end = chunk ? start + chunk.size - 1 : start - 1
+    xhr.setRequestHeader('Content-Range', chunk ? `bytes ${start}-${end}/${total}` : `bytes */${total}`)
+    if (chunk) xhr.upload.onprogress = e => { if (e.lengthComputable) onChunkProgress?.(e.loaded) }
+    xhr.onload = () => {
+      if (xhr.status === 200 || xhr.status === 201) {
+        try {
+          resolve({ done: true, fileId: JSON.parse(xhr.responseText).id })
+        } catch {
+          reject(new DriveAuthError('Upload finished but the response was unreadable.'))
+        }
+      } else if (xhr.status === 308) {
+        resolve({ done: false, receivedUpTo: parseReceivedBytes(xhr.getResponseHeader('Range')) })
+      } else if (xhr.status === 401) {
+        reject(new DriveUnauthorizedError())
+      } else if (xhr.status === 404) {
+        // The resumable session itself expired (they last ~1 week, but a
+        // multi-hour stall on a bad connection can still hit this) — nothing
+        // to resume, the caller must start a whole new session.
+        reject(new DriveSessionExpiredError())
+      } else {
+        reject(new DriveAuthError(`Upload failed (${xhr.status}).`))
+      }
+    }
+    xhr.onerror = () => reject(new DriveNetworkError())
+    xhr.send(chunk ?? null)
+  })
+}
+
+class DriveSessionExpiredError extends Error {}
+class DriveNetworkError extends Error {}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 /**
  * Uploads a file directly from the browser to Google Drive via the resumable
- * upload protocol.
+ * upload protocol, in fixed-size chunks with automatic retry.
  *
- * This is a single-shot PUT of the whole file rather than a chunked, retryable
- * transfer — if the connection drops mid-upload the whole thing has to be
- * retried from scratch. Google's resumable-session URL would support proper
- * chunk-level resume; that is a worthwhile follow-up for very large files on
- * flaky connections, not built here yet.
+ * This exists because a large video on a weak or flaky connection would
+ * otherwise fail a single-shot upload and have to restart from byte zero —
+ * on a bad enough connection that can mean it effectively never finishes.
+ * Chunking bounds the damage from one dropped connection to a single chunk:
+ * on failure this asks Drive how many bytes it actually has (a plain query,
+ * no re-upload) and resumes from there, with a short backoff between
+ * attempts. Only after several consecutive failures on the same chunk does
+ * it give up and surface an error.
  */
 export async function uploadToDrive(
   file: File,
   onProgress?: (fraction: number) => void,
 ): Promise<DriveUploadResult> {
+  // A zero-byte file has no bytes to range over — the resumable protocol's
+  // chunking has nothing to do here, so this reuses the plain multipart path.
+  if (file.size === 0) return uploadBlobToDrive(file, file.name)
+
   return withTokenRetry(async accessToken => {
     const folderId = await getOrCreateFolderId(accessToken)
 
@@ -165,31 +237,47 @@ export async function uploadToDrive(
       throw new DriveAuthError('Google did not return an upload session. Please try again.')
     }
 
-    // Step 2 — PUT the file bytes, with progress. fetch() has no reliable
-    // upload-progress event in browsers, so this uses XHR specifically for that.
-    const fileId = await new Promise<string>((resolve, reject) => {
-      const xhr = new XMLHttpRequest()
-      xhr.open('PUT', sessionUrl, true)
-      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
-      xhr.upload.onprogress = e => {
-        if (e.lengthComputable) onProgress?.(e.loaded / e.total)
-      }
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText).id)
-          } catch {
-            reject(new DriveAuthError('Upload finished but the response was unreadable.'))
-          }
-        } else {
-          reject(new DriveAuthError(`Upload failed (${xhr.status}). Please try again.`))
+    // Step 2 — PUT the file in chunks, resuming from Drive's own confirmed
+    // byte count whenever a chunk attempt fails.
+    let offset = 0
+    let attemptsOnThisChunk = 0
+    while (offset < file.size) {
+      const chunk = file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size))
+      try {
+        const outcome = await putChunk(sessionUrl, chunk, offset, file.size, loaded =>
+          onProgress?.((offset + loaded) / file.size),
+        )
+        attemptsOnThisChunk = 0
+        if (outcome.done) return { driveFileId: outcome.fileId, driveViewUrl: `https://drive.google.com/file/d/${outcome.fileId}/view` }
+        offset = outcome.receivedUpTo
+        onProgress?.(offset / file.size)
+      } catch (err) {
+        if (err instanceof DriveUnauthorizedError || err instanceof DriveSessionExpiredError) throw err
+        attemptsOnThisChunk++
+        if (attemptsOnThisChunk >= MAX_CHUNK_ATTEMPTS) {
+          throw new DriveAuthError('Upload failed after several retries — check your connection and try again.')
+        }
+        // Ask Drive what it actually has before retrying — the failed attempt
+        // may have partially landed, and re-sending bytes it already has
+        // would desync the session.
+        await sleep(Math.min(1000 * 2 ** (attemptsOnThisChunk - 1), 8000))
+        try {
+          const status = await putChunk(sessionUrl, null, offset, file.size)
+          offset = status.done ? file.size : status.receivedUpTo
+          if (status.done) return { driveFileId: status.fileId, driveViewUrl: `https://drive.google.com/file/d/${status.fileId}/view` }
+        } catch {
+          // Status check itself failed (still offline) — loop and retry the
+          // same chunk from the last confirmed offset.
         }
       }
-      xhr.onerror = () => reject(new DriveAuthError('Upload failed — check your connection.'))
-      xhr.send(file)
-    })
-
-    return { driveFileId: fileId, driveViewUrl: `https://drive.google.com/file/d/${fileId}/view` }
+    }
+    // Every normal path above returns from inside the loop. This is only
+    // reached if a resume reported every byte received without Drive ever
+    // sending the finishing 200/201 — a defensive final check, not the
+    // common case.
+    const finalStatus = await putChunk(sessionUrl, null, offset, file.size)
+    if (finalStatus.done) return { driveFileId: finalStatus.fileId, driveViewUrl: `https://drive.google.com/file/d/${finalStatus.fileId}/view` }
+    throw new DriveAuthError('Upload failed. Please try again.')
   })
 }
 
