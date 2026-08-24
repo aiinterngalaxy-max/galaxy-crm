@@ -11,7 +11,8 @@ import { formatCurrency } from '../../lib/utils'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
 import { closingOf } from '../../lib/stock'
-import { callClaude } from '../../lib/ai'
+import { extractQuotationPdf, dimensionToFeet, type Dimension, type QuotationExtractionResult, type QuotationItem } from '../../lib/quotationPdfExtraction'
+import { QuotationReviewModal } from './QuotationReviewModal'
 
 // ─── Types ───────────────────────────────────────────────────────────────────────
 
@@ -67,6 +68,13 @@ interface MappingRow {
   // exactly like a manual dispatch; undefined/'pending' leaves it pending,
   // same as before. Editable per-row in the review step in case the AI misreads it.
   deliveredStatus?: 'delivered' | 'pending'
+  // Room + dimensions carried through from the quotation extraction, for
+  // traceability on the resulting orderItems docs — display/record-keeping
+  // only, does not change which productLine/dispatch path a row takes.
+  room?: string
+  width?: Dimension | null
+  height?: Dimension | null
+  length?: Dimension | null
 }
 
 // ─── Curtain detection ─────────────────────────────────────────────────────────
@@ -213,112 +221,6 @@ const PANEL_DICTIONARY: Record<string, string> = {
   // "Galaxy Intelligent Fan Controller With 1 Switch" intentionally left unmapped for now.
 }
 
-// ─── PDF order parsing ──────────────────────────────────────────────────────────
-// PDFs don't carry column structure the way a CSV does, so this pulls the raw
-// text out of the file (pdfjs) and hands it to the AI to turn into a flat list
-// of {label, quantity, unitPrice} rows — label being whatever identifies the
-// line (item code, item name, or a quotation "Panel" description). Those rows
-// then flow through the exact same resolution logic CSV rows used to
-// (exact code/name match → curtain detection → panel dictionary).
-
-async function extractPdfText(file: File): Promise<string> {
-  const pdfjsLib = await import('pdfjs-dist')
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
-
-  const buf = await file.arrayBuffer()
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise
-
-  let text = ''
-  for (let n = 1; n <= pdf.numPages; n++) {
-    const page = await pdf.getPage(n)
-    const content = await page.getTextContent()
-
-    // pdfjs emits text items in the order they appear in the PDF's content
-    // stream, not necessarily left-to-right/top-to-bottom reading order — on
-    // a wrapped or multi-column table row that scrambles which price ends up
-    // next to which item. Clustering by y-position into rows, then sorting
-    // each row left-to-right by x, rebuilds real table rows before the AI
-    // ever sees the text — the fix for prices/quantities landing on the
-    // wrong item.
-    type Pos = { str: string; x: number; y: number }
-    const items: Pos[] = content.items
-      .filter((it): it is typeof it & { str: string; transform: number[] } => 'str' in it && 'transform' in it && it.str.trim() !== '')
-      .map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))
-
-    const Y_TOLERANCE = 3
-    const rows: Pos[][] = []
-    for (const it of items) {
-      const row = rows.find(r => Math.abs(r[0].y - it.y) <= Y_TOLERANCE)
-      if (row) row.push(it)
-      else rows.push([it])
-    }
-    // Top of page first, then left-to-right within each row.
-    rows.sort((a, b) => b[0].y - a[0].y)
-    for (const row of rows) {
-      row.sort((a, b) => a.x - b.x)
-      text += row.map(it => it.str).join(' \t ') + '\n'
-    }
-  }
-  return text
-}
-
-function cleanJsonReply(raw: string): string {
-  return raw.replace(/```json|```/g, '').trim()
-}
-
-interface PdfOrderRow { label: string; quantity: number; unitPrice: number; feet: number; status: 'delivered' | 'pending' | '' }
-
-async function extractOrderRowsFromPdf(text: string): Promise<PdfOrderRow[]> {
-  const trimmed = text.trim()
-  if (!trimmed) throw new Error('No readable text found in that PDF')
-
-  // A very long source (e.g. a big multi-page quotation) is truncated rather
-  // than sent whole — the model has a context limit.
-  const MAX_CHARS = 24000
-  const source = trimmed.length > MAX_CHARS ? trimmed.slice(0, MAX_CHARS) + '\n[...truncated...]' : trimmed
-
-  const prompt = `The text below was extracted from a customer's order PDF, quotation, or product list — each line of the source is one row of the original table, columns left to right separated by tabs. Go through it row by row, top to bottom, and pull out EVERY line item. Do not stop early and do not skip a row because it looks similar to one you already added — every distinct row in the source must produce a row in the output, including things like controllers, hubs, sensors, remotes, or any other product type, not just switches/sockets.
-
-SOURCE TEXT:
-${source}
-
-Return this exact JSON and nothing else — an array of rows, one per line item, in the same order as the source:
-[{"label":"","quantity":0,"unitPrice":0,"feet":0,"status":""}]
-
-Where:
-- label: copy the full text that identifies the line VERBATIM from the source — item code/model AND item name/panel description if both are present (e.g. "GS/CM/001 Curtain Motor Standard"), not just one or the other. Do not paraphrase, abbreviate, correct spelling, or reword it. Required for every row.
-- quantity: the ordered quantity as a plain number, copied exactly as printed — never rounded or estimated. Skip a row entirely only if it truly has no quantity or a quantity of 0.
-- unitPrice: the unit price/rate as a plain number, no currency symbols or commas, copied exactly as printed. Check every column on that row before giving up — a price is very often present even when it's not directly next to the label. If a row instead shows a line total/amount and a quantity, divide total by quantity to get the unit price. Only use 0 if genuinely no price or total appears anywhere on that row.
-- feet: ONLY for a curtain/track motor row (label mentions "curtain", "motor", "track", or a code like GS/CM/001) that states a track/window length somewhere on that row or right next to it — e.g. "10 ft", "12 feet", "15'", "Track: 10ft", or a bare number in a column headed "Length"/"Feet"/"Ft". Extract that length in feet as a plain number. Use 0 if no length is stated or the row isn't a curtain/track motor.
-- status: the delivery/fulfillment status for this row if the document states one explicitly — a "Status"/"Delivery"/"Remarks" column or note saying things like "Delivered", "Completed", "Installed", "Done", "Pending", "Not Delivered", "Yet to Deliver", "In Progress". Return exactly "delivered" or "pending" when one is stated for that specific row. Return "" (empty string) if no status is indicated for that row anywhere — do not guess or assume delivered.
-- Ignore totals, subtotals, tax, and header/footer rows — only real line items.
-- Before returning, re-scan the source once more and confirm: no row was missed, no unitPrice was left at 0 when a price/rate/amount column was actually present, no curtain motor row's track length was missed, every label is copied verbatim, and every stated status was captured.`
-
-  const raw = await callClaude(
-    prompt,
-    'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, or status notes, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON array with no surrounding text or markdown.',
-    4000,
-  )
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(cleanJsonReply(raw))
-  } catch {
-    throw new Error('The AI reply was not valid data — please try again.')
-  }
-  if (!Array.isArray(parsed)) throw new Error('The AI reply was not valid data — please try again.')
-
-  return (parsed as Array<{ label?: string; quantity?: number; unitPrice?: number; feet?: number; status?: string }>)
-    .filter(r => typeof r.label === 'string' && r.label.trim() && typeof r.quantity === 'number' && r.quantity > 0)
-    .map(r => ({
-      label: r.label!.trim(),
-      quantity: r.quantity!,
-      unitPrice: typeof r.unitPrice === 'number' && r.unitPrice >= 0 ? r.unitPrice : 0,
-      feet: typeof r.feet === 'number' && r.feet > 0 ? r.feet : 0,
-      status: r.status === 'delivered' || r.status === 'pending' ? r.status : '',
-    }))
-}
-
 interface ProjectMaterialsProps {
   projectId: string
   projectCode: string
@@ -339,6 +241,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [showHistory, setShowHistory] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
   const [parsingFile, setParsingFile] = useState(false)
+  const [quotationExtraction, setQuotationExtraction] = useState<QuotationExtractionResult | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -361,96 +264,110 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
   const invById = useMemo(() => new Map(inventory.map(i => [i.id, i])), [inventory])
 
-  // ── PDF upload → build mapping rows ───────────────────────────────────────────
-  // The AI extracts flat {label, quantity, unitPrice} rows from the PDF's text.
-  // Each label is then resolved the same way CSV rows used to be:
+  // ── PDF upload → full-document fetch, then resolve to mapping rows ───────────
+  // Stage 1 (extractQuotationPdf, src/lib/quotationPdfExtraction.ts): reads
+  // every page, room/category/dimension-tagged, validated — shown in
+  // QuotationReviewModal for the user to check/correct before anything is
+  // resolved against inventory. Stage 2 (resolveExtractionToMapping below):
+  // the same resolution logic PDF/CSV rows have always used —
   //  - Exact: the label matches a real inventory item's code or name directly.
   //  - Curtain: the label matches a known curtain product code/description.
   //  - Quotation: the label is a Panel description — resolved via the
   //    Panel→Module dictionary, with Material/Color defaulting to Aluminium/Grey.
+  //  - Generic: anything else passes through as a plain named item.
   const handleFile = async (file: File) => {
     setParsingFile(true)
     try {
-      const text = await extractPdfText(file)
-      const rows = await extractOrderRowsFromPdf(text)
-      if (!rows.length) { toast.error('No line items with a quantity found in that PDF'); return }
-
-      const byCode = new Map(inventory.map(i => [i.itemCode.trim().toUpperCase(), i]))
-      const byName = new Map(inventory.map(i => [i.itemName.trim().toUpperCase(), i]))
-
-      const built: MappingRow[] = rows.map(r => {
-        const label = r.label
-        const orderedQty = r.quantity
-        const unitPrice = r.unitPrice
-        const deliveredStatus = r.status === 'delivered' || r.status === 'pending' ? r.status : undefined
-
-        // Exact code/name match against a real inventory item. Elysia items reverse-derive
-        // their module so it's pre-filled; anything else (an already-imported generic item,
-        // a curtain item matched by name, etc.) passes straight through as itself.
-        const exact = byCode.get(label.toUpperCase()) || byName.get(label.toUpperCase()) || null
-        if (exact) {
-          if ((exact.productLine ?? 'elysia') === 'elysia') {
-            return {
-              csvLabel: label,
-              orderedQty, unitPrice, deliveredStatus,
-              module: moduleOfItem(exact),
-              material: exact.material || 'Aluminium',
-              color: exact.color || 'Grey',
-              auto: true,
-              isCurtain: false,
-            }
-          }
-          return {
-            csvLabel: label, orderedQty, unitPrice, deliveredStatus,
-            module: '', material: '', color: '', auto: true, isCurtain: false,
-            isGeneric: true, genericItemCode: exact.itemCode, genericItemName: exact.itemName,
-          } as MappingRow
-        }
-
-        // Check if this is a curtain item first — if the quotation stated a track
-        // length for this motor row, pre-fill it instead of leaving it for manual entry.
-        const curtainDetected = detectCurtainRow(label)
-        if (curtainDetected) {
-          return {
-            csvLabel: label, orderedQty, unitPrice, deliveredStatus,
-            module: 'CURTAIN', material: '', color: '', auto: true,
-            ...curtainDetected,
-            ...(curtainDetected.curtainFeet !== undefined && r.feet > 0 ? { curtainFeet: r.feet } : {}),
-          } as MappingRow
-        }
-
-        // Quotation-style: resolve Panel name via the Elysia dictionary.
-        const dictModule = PANEL_DICTIONARY[normalizePanelName(label)]
-        if (dictModule) {
-          return {
-            csvLabel: label,
-            orderedQty, unitPrice, deliveredStatus,
-            module: dictModule,
-            material: 'Aluminium',
-            color: 'Grey',
-            auto: true,
-            isCurtain: false,
-          }
-        }
-
-        // Not a recognized Elysia panel or curtain item — import it as a generic named
-        // item instead of stalling on a manual Module pick. Nothing gets dropped; the
-        // item name/qty/price are still editable in the review step below.
-        return {
-          csvLabel: label, orderedQty, unitPrice, deliveredStatus,
-          module: '', material: '', color: '', auto: true, isCurtain: false,
-          isGeneric: true, genericItemCode: label.trim().toUpperCase(), genericItemName: label.trim(),
-        } as MappingRow
-      }).filter(m => m.csvLabel && m.orderedQty > 0)
-
-      if (!built.length) { toast.error('No rows with quantity > 0 found'); return }
-      setMapping(built)
+      const result = await extractQuotationPdf(file)
+      if (!result.items.length) { toast.error('No line items with a quantity found in that PDF'); return }
+      setQuotationExtraction(result)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not read PDF')
       console.error(err)
     } finally {
       setParsingFile(false)
     }
+  }
+
+  const resolveExtractionToMapping = (items: QuotationItem[]): MappingRow[] => {
+    const byCode = new Map(inventory.map(i => [i.itemCode.trim().toUpperCase(), i]))
+    const byName = new Map(inventory.map(i => [i.itemName.trim().toUpperCase(), i]))
+
+    return items.map(item => {
+      const label = item.label
+      const orderedQty = item.quantity ?? 0
+      const unitPrice = item.unitPrice ?? 0
+      const deliveredStatus = item.status === 'delivered' || item.status === 'pending' ? item.status : undefined
+      const dims = { room: item.room || undefined, width: item.width, height: item.height, length: item.length }
+
+      // Exact code/name match against a real inventory item. Elysia items reverse-derive
+      // their module so it's pre-filled; anything else (an already-imported generic item,
+      // a curtain item matched by name, etc.) passes straight through as itself.
+      const exact = byCode.get(label.toUpperCase()) || byName.get(label.toUpperCase()) || null
+      if (exact) {
+        if ((exact.productLine ?? 'elysia') === 'elysia') {
+          return {
+            csvLabel: label,
+            orderedQty, unitPrice, deliveredStatus, ...dims,
+            module: moduleOfItem(exact),
+            material: exact.material || 'Aluminium',
+            color: exact.color || 'Grey',
+            auto: true,
+            isCurtain: false,
+          }
+        }
+        return {
+          csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+          module: '', material: '', color: '', auto: true, isCurtain: false,
+          isGeneric: true, genericItemCode: exact.itemCode, genericItemName: exact.itemName,
+        } as MappingRow
+      }
+
+      // Check if this is a curtain item first — a track length stated anywhere on
+      // the quotation (mm/ft/in/cm/m) pre-fills track length instead of leaving it
+      // for manual entry; only feet values genuinely can't be converted are left blank.
+      const curtainDetected = detectCurtainRow(label)
+      if (curtainDetected) {
+        const feet = dimensionToFeet(item.length)
+        return {
+          csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+          module: 'CURTAIN', material: '', color: '', auto: true,
+          ...curtainDetected,
+          ...(curtainDetected.curtainFeet !== undefined && feet != null && feet > 0 ? { curtainFeet: feet } : {}),
+        } as MappingRow
+      }
+
+      // Quotation-style: resolve Panel name via the Elysia dictionary.
+      const dictModule = PANEL_DICTIONARY[normalizePanelName(label)]
+      if (dictModule) {
+        return {
+          csvLabel: label,
+          orderedQty, unitPrice, deliveredStatus, ...dims,
+          module: dictModule,
+          material: 'Aluminium',
+          color: 'Grey',
+          auto: true,
+          isCurtain: false,
+        }
+      }
+
+      // Not a recognized Elysia panel or curtain item — import it as a generic named
+      // item instead of stalling on a manual Module pick. Nothing gets dropped; the
+      // item name/qty/price are still editable in the review step below.
+      return {
+        csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+        module: '', material: '', color: '', auto: true, isCurtain: false,
+        isGeneric: true, genericItemCode: label.trim().toUpperCase(), genericItemName: label.trim(),
+      } as MappingRow
+    }).filter(m => m.csvLabel && m.orderedQty > 0)
+  }
+
+  const proceedToMapping = () => {
+    if (!quotationExtraction) return
+    const built = resolveExtractionToMapping(quotationExtraction.items)
+    if (!built.length) { toast.error('No rows with quantity > 0 found'); return }
+    setQuotationExtraction(null)
+    setMapping(built)
   }
 
   const confirmMapping = async () => {
@@ -501,6 +418,16 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       })
     }
 
+    // Firestore rejects a literal `undefined` field value, so room/dimensions only
+    // get spread in when actually present — kept purely for traceability back to
+    // the quotation (requirement: never lose the room/item relationship).
+    const traceFields = (m: MappingRow) => ({
+      ...(m.room ? { room: m.room } : {}),
+      ...(m.width ? { width: m.width } : {}),
+      ...(m.height ? { height: m.height } : {}),
+      ...(m.length ? { length: m.length } : {}),
+    })
+
     setImporting(true)
     try {
       // ── Elysia rows ──────────────────────────────────────────────────────────
@@ -526,6 +453,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           itemId, itemCode, itemName,
           unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
           createdAt: serverTimestamp(),
+          ...traceFields(m),
         })
         if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
       }
@@ -552,6 +480,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           itemId, itemCode, itemName,
           unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
           createdAt: serverTimestamp(),
+          ...traceFields(m),
         })
         if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
       }
@@ -879,6 +808,16 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             </div>
           )}
         </div>
+      )}
+
+      {/* Quotation extraction review — full-document fetch, shown before resolution */}
+      {quotationExtraction && (
+        <QuotationReviewModal
+          result={quotationExtraction}
+          onChange={items => setQuotationExtraction(r => (r ? { ...r, items } : r))}
+          onConfirm={proceedToMapping}
+          onClose={() => setQuotationExtraction(null)}
+        />
       )}
 
       {/* Mapping review modal */}

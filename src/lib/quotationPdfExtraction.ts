@@ -1,0 +1,330 @@
+/**
+ * Full-document quotation PDF extraction — the "fetch" stage for Project
+ * Materials' PDF order upload (src/modules/projects/ProjectMaterials.tsx).
+ *
+ * A quotation can run many pages, and a single AI call over the whole thing
+ * is unreliable both ways: too much input text risks losing rows the model
+ * never really "read," and a single giant JSON response risks getting cut
+ * off mid-array by the output token cap, which corrupts the entire result.
+ * So this reads every page, groups pages into text-sized chunks (never
+ * splitting a page across two chunks), and calls the AI once per chunk —
+ * carrying the "current room" forward from the end of one chunk into the
+ * start of the next, since a room heading doesn't necessarily repeat on
+ * every page. Chunks are processed sequentially (not in parallel) because
+ * of that carry-forward dependency.
+ *
+ * Every numeric/text field is null/'' rather than 0/guessed when the PDF
+ * doesn't state it — callers must render that as "not found," never treat
+ * it as a real zero. A deterministic (non-AI) validation pass then checks
+ * qty×rate against the stated amount, confirms every page was actually
+ * read, and cross-checks a stated grand total against the line-item sum.
+ */
+import { callClaude } from './ai'
+
+export interface Dimension { value: number; unit: string }
+
+export type QuotationCategory = 'Elysia' | 'Vitrum' | 'Curtain' | 'WiFi/Camera' | 'Other'
+
+export interface QuotationItem {
+  id: string
+  room: string                      // '' if no room/area was ever stated
+  category: QuotationCategory
+  label: string                     // verbatim item code/model + name/description
+  description: string               // verbatim extra notes, '' if none
+  quantity: number | null
+  width: Dimension | null
+  height: Dimension | null
+  length: Dimension | null
+  unitPrice: number | null
+  amount: number | null
+  discount: number | null
+  tax: number | null
+  status: 'delivered' | 'pending' | ''
+  sourcePage: number | null
+}
+
+export interface ValidationIssue {
+  itemId: string                    // '' for document-level issues
+  kind: 'amount_mismatch' | 'missing_pages' | 'grand_total_mismatch'
+  message: string
+}
+
+export interface QuotationExtractionResult {
+  items: QuotationItem[]
+  totalPagesInPdf: number
+  pagesProcessed: number[]
+  issues: ValidationIssue[]
+  statedGrandTotal: number | null
+}
+
+function uid(): string {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+function cleanJsonReply(raw: string): string {
+  return raw.replace(/```json|```/g, '').trim()
+}
+
+// mm/in/cm/m → ft, for the one place a computed feet-equivalent is actually
+// needed (curtain motor-count math) — never overwrites the original
+// value/unit, which stays exactly as printed on the QuotationItem itself.
+export function dimensionToFeet(d: Dimension | null): number | null {
+  if (!d || typeof d.value !== 'number' || !isFinite(d.value)) return null
+  const unit = d.unit.trim().toLowerCase()
+  if (unit === 'ft' || unit === 'feet' || unit === "'") return d.value
+  if (unit === 'in' || unit === 'inch' || unit === 'inches' || unit === '"') return d.value / 12
+  if (unit === 'mm') return d.value / 304.8
+  if (unit === 'cm') return d.value / 30.48
+  if (unit === 'm' || unit === 'meter' || unit === 'meters' || unit === 'mtr') return d.value * 3.28084
+  return null // unrecognized unit — don't guess a conversion
+}
+
+// ─── Stage 1: read every page, row-clustered ────────────────────────────────────
+
+interface PageText { page: number; text: string }
+
+async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
+  const pdfjsLib = await import('pdfjs-dist')
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
+
+  const buf = await file.arrayBuffer()
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise
+  const totalPagesInPdf = pdf.numPages
+
+  const pages: PageText[] = []
+  for (let n = 1; n <= totalPagesInPdf; n++) {
+    try {
+      const page = await pdf.getPage(n)
+      const content = await page.getTextContent()
+
+      // pdfjs emits text items in content-stream order, not reading order —
+      // clustering by y-position into rows, then sorting each row
+      // left-to-right by x, rebuilds real table rows before the AI ever
+      // sees the text (otherwise a wrapped row can scramble which price/qty
+      // belongs to which item).
+      type Pos = { str: string; x: number; y: number }
+      const posItems: Pos[] = content.items
+        .filter((it): it is typeof it & { str: string; transform: number[] } => 'str' in it && 'transform' in it && it.str.trim() !== '')
+        .map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))
+
+      const Y_TOLERANCE = 3
+      const rows: Pos[][] = []
+      for (const it of posItems) {
+        const row = rows.find(r => Math.abs(r[0].y - it.y) <= Y_TOLERANCE)
+        if (row) row.push(it)
+        else rows.push([it])
+      }
+      rows.sort((a, b) => b[0].y - a[0].y)
+      const pageText = rows
+        .map(row => { row.sort((a, b) => a.x - b.x); return row.map(it => it.str).join(' \t ') })
+        .join('\n')
+      pages.push({ page: n, text: pageText })
+    } catch (err) {
+      // One unreadable page shouldn't take down the whole extraction — it's
+      // simply excluded from pagesProcessed, which the validation pass below
+      // turns into a visible "N of M pages processed" warning rather than a
+      // silently incomplete result.
+      console.error(`Could not read page ${n} of the PDF`, err)
+    }
+  }
+  return { pages, totalPagesInPdf }
+}
+
+// ─── Stage 2: chunk pages, extract each chunk with room carry-forward ──────────
+
+const CHUNK_CHAR_BUDGET = 6000 // leaves headroom under the model's context/output budget
+
+function buildChunks(pages: PageText[]): PageText[][] {
+  const chunks: PageText[][] = []
+  let current: PageText[] = []
+  let currentChars = 0
+  for (const p of pages) {
+    if (current.length > 0 && currentChars + p.text.length > CHUNK_CHAR_BUDGET) {
+      chunks.push(current)
+      current = []
+      currentChars = 0
+    }
+    current.push(p)
+    currentChars += p.text.length
+  }
+  if (current.length) chunks.push(current)
+  return chunks
+}
+
+interface RawDim { value?: number; unit?: string }
+interface RawItem {
+  page?: number; room?: string; category?: string; label?: string; description?: string
+  quantity?: number; width?: RawDim | null; height?: RawDim | null; length?: RawDim | null
+  unitPrice?: number; amount?: number; discount?: number; tax?: number; status?: string
+}
+interface ChunkReply {
+  items: RawItem[]
+  roomAtEnd?: string
+  statedGrandTotal?: number | null
+}
+
+async function extractChunk(
+  chunkText: string, roomAtStart: string, pageNumbers: number[], totalPages: number, chunkIndex: number, totalChunks: number,
+): Promise<{ items: RawItem[]; roomAtEnd: string; statedGrandTotal: number | null }> {
+  const prompt = `You are extracting line items from a customer quotation PDF. This is chunk ${chunkIndex} of ${totalChunks}, covering pages ${pageNumbers.join(', ')} of a ${totalPages}-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "${roomAtStart || 'unknown'}"
+Every line item in this chunk belongs to that room UNTIL a new room/area heading appears in the text below (e.g. "Master Bedroom", "Living Room", standalone heading lines) — then switch to the new room for items after that heading.
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+${chunkText}
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number (from the "=== PAGE n ===" marker) this row's text appeared under.
+- room: copy the room/area name VERBATIM from its heading in the text (or carried forward per the rule above). "" only if truly no room/area is ever stated anywhere in the document.
+- category: one of exactly "Elysia", "Vitrum", "Curtain", "WiFi/Camera", "Other". Elysia = smart switch/socket/dimmer panels — this includes items named things like "Zero fire N key switch(es)", "Single/Double Socket (USB)", "Wired Charger", "Intelligent Dimming Switch", "Fan Controller", touch/LCD switch panels, or anything read as a wall switch/socket panel even without the word "Elysia" printed. Curtain = motor/track/remote/curtain items. WiFi/Camera = camera/sensor/hub/router/networking items (e.g. "HUB for controlling devices", "IR/RF Controller"). Vitrum = glass-panel switch items explicitly labeled Vitrum. Everything else → Other.
+- label: copy VERBATIM — item code/model AND product/panel name/description if both are present. Never paraphrase, reword, abbreviate, or correct spelling.
+- description: any extra descriptive text for the row beyond the label (spec notes, remarks), verbatim; "" if none.
+- quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated for that row (never 0 as a stand-in for missing).
+- width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
+- unitPrice: plain number, no currency symbols/commas, exactly as printed. If only a line total + quantity are given and no explicit rate, compute unitPrice = total / quantity — but never alter amount itself. null if truly no price/total exists for the row.
+- amount: the line's stated total, exactly as printed. null if not stated.
+- discount / tax: only if this specific row states one, as a plain number; null otherwise.
+- status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
+- Skip pure totals/subtotals/section-header/blank rows with no actual item, but do not skip a real line item just because it resembles one you already added — every distinct row must produce an item.
+- roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
+- statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
+- Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
+
+  const raw = await callClaude(
+    prompt,
+    'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
+    4000,
+  )
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(cleanJsonReply(raw))
+  } catch {
+    throw new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF — the AI reply wasn't valid data. Try uploading again.`)
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as ChunkReply).items)) {
+    throw new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF — unexpected AI reply. Try uploading again.`)
+  }
+  const p = parsed as ChunkReply
+  return {
+    items: p.items,
+    roomAtEnd: typeof p.roomAtEnd === 'string' ? p.roomAtEnd.trim() : '',
+    statedGrandTotal: typeof p.statedGrandTotal === 'number' && isFinite(p.statedGrandTotal) ? p.statedGrandTotal : null,
+  }
+}
+
+function numOrNull(v: unknown): number | null {
+  return typeof v === 'number' && isFinite(v) ? v : null
+}
+
+function dimOrNull(v: unknown): Dimension | null {
+  if (!v || typeof v !== 'object') return null
+  const d = v as RawDim
+  if (typeof d.value !== 'number' || !isFinite(d.value)) return null
+  return { value: d.value, unit: typeof d.unit === 'string' ? d.unit.trim() : '' }
+}
+
+function normalizeCategory(raw?: string): QuotationCategory {
+  const v = (raw || '').trim().toLowerCase()
+  if (v === 'elysia') return 'Elysia'
+  if (v === 'vitrum') return 'Vitrum'
+  if (v === 'curtain') return 'Curtain'
+  if (v === 'wifi/camera' || v === 'wifi' || v === 'camera') return 'WiFi/Camera'
+  return 'Other'
+}
+
+// ─── Stage 3: deterministic validation (no AI — exact arithmetic) ─────────────
+
+function validateItems(
+  items: QuotationItem[], statedGrandTotal: number | null, totalPagesInPdf: number, pagesProcessed: number[],
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = []
+
+  for (const it of items) {
+    if (it.quantity != null && it.unitPrice != null && it.amount != null) {
+      const expected = it.quantity * it.unitPrice
+      const tolerance = Math.max(1, Math.abs(it.amount) * 0.01)
+      if (Math.abs(expected - it.amount) > tolerance) {
+        issues.push({
+          itemId: it.id,
+          kind: 'amount_mismatch',
+          message: `"${it.label.slice(0, 50)}": qty ${it.quantity} × rate ${it.unitPrice} = ${expected}, but the PDF states amount ${it.amount}.`,
+        })
+      }
+    }
+  }
+
+  if (pagesProcessed.length !== totalPagesInPdf) {
+    issues.push({
+      itemId: '',
+      kind: 'missing_pages',
+      message: `Only ${pagesProcessed.length} of ${totalPagesInPdf} page(s) could be read — the result may be incomplete.`,
+    })
+  }
+
+  if (statedGrandTotal != null) {
+    const sum = items.reduce((s, it) => s + (it.amount ?? 0), 0)
+    const tolerance = Math.max(5, Math.abs(statedGrandTotal) * 0.01)
+    if (Math.abs(sum - statedGrandTotal) > tolerance) {
+      issues.push({
+        itemId: '',
+        kind: 'grand_total_mismatch',
+        message: `Line items sum to ${sum.toFixed(2)}, but the PDF states a total of ${statedGrandTotal}.`,
+      })
+    }
+  }
+
+  return issues
+}
+
+// ─── Entry point ────────────────────────────────────────────────────────────────
+
+export async function extractQuotationPdf(file: File): Promise<QuotationExtractionResult> {
+  const { pages, totalPagesInPdf } = await readAllPages(file)
+  if (!pages.length) throw new Error('No readable text found in that PDF')
+
+  const chunks = buildChunks(pages)
+  const items: QuotationItem[] = []
+  let roomCarry = ''
+  let statedGrandTotal: number | null = null
+
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i]
+    const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
+    const pageNumbers = chunk.map(p => p.page)
+    const result = await extractChunk(chunkText, roomCarry, pageNumbers, totalPagesInPdf, i + 1, chunks.length)
+
+    roomCarry = result.roomAtEnd || roomCarry
+    if (statedGrandTotal == null && result.statedGrandTotal != null) statedGrandTotal = result.statedGrandTotal
+
+    for (const raw of result.items) {
+      items.push({
+        id: uid(),
+        room: (raw.room || roomCarry || '').trim(),
+        category: normalizeCategory(raw.category),
+        label: (raw.label || '').trim(),
+        description: (raw.description || '').trim(),
+        quantity: numOrNull(raw.quantity),
+        width: dimOrNull(raw.width),
+        height: dimOrNull(raw.height),
+        length: dimOrNull(raw.length),
+        unitPrice: numOrNull(raw.unitPrice),
+        amount: numOrNull(raw.amount),
+        discount: numOrNull(raw.discount),
+        tax: numOrNull(raw.tax),
+        status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
+        sourcePage: typeof raw.page === 'number' ? raw.page : null,
+      })
+    }
+  }
+
+  const validItems = items.filter(it => it.label && (it.quantity ?? 0) > 0)
+  const pagesProcessed = pages.map(p => p.page)
+  const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed)
+
+  return { items: validItems, totalPagesInPdf, pagesProcessed, issues, statedGrandTotal }
+}
