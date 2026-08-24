@@ -1191,6 +1191,24 @@ export interface ZoomPanOp {
 }
 
 /**
+ * ffmpeg's `zoompan` is well known to soften footage even when nothing is
+ * zoomed in: it crops a (possibly full-frame) window per output frame and
+ * resizes it to `s=` with its own basic internal scaler, no `flags=` knob
+ * to improve that. The standard fix is to hand it a much higher-resolution
+ * source than it needs, so its own resize step is a safe downscale instead
+ * of stretching already-limited detail — this scales the input up first
+ * with a real high-quality scaler (lanczos) by enough to cover the
+ * strongest zoom level the clip will ever reach, so zoompan is never
+ * upsampling. Floored at 2x (there's no zoom level at which zoompan's own
+ * resize step stops needing help) and capped at 4x so an extreme AI-picked
+ * zoom doesn't blow up render time.
+ */
+function zoompanSuperscaleFilter(width: number, height: number, maxZoom: number): string {
+  const factor = Math.min(4, Math.max(2, Math.ceil(maxZoom)))
+  return `scale=${width * factor}:${height * factor}:flags=lanczos,`
+}
+
+/**
  * A single time-windowed zoom and/or pan: scale and position change
  * linearly from the "from" values to the "to" values across [start,end],
  * holding the start state before `start` and the end state after `end`
@@ -1244,10 +1262,12 @@ export async function applyZoomPan(
     const xExpr = `clip(iw*(${cx})-(iw/zoom/2)\\,0\\,iw-iw/zoom)`
     const yExpr = `clip(ih*(${cy})-(ih/zoom/2)\\,0\\,ih-ih/zoom)`
 
+    const superscale = zoompanSuperscaleFilter(width, height, Math.max(op.fromScale, op.toScale))
+
     onProgress?.({ phase: 'rendering' })
     await ffmpeg.exec([
       '-i', inputName,
-      '-vf', `zoompan=z='${zExpr}':x='${xExpr}':y='${yExpr}':d=1:s=${width}x${height}:fps=${fps}`,
+      '-vf', `${superscale}zoompan=z='${zExpr}':x='${xExpr}':y='${yExpr}':d=1:s=${width}x${height}:fps=${fps}`,
       ...VIDEO_ENCODE_ARGS,
       '-c:a', 'copy',
       outputName,
@@ -2246,10 +2266,13 @@ export async function applyBounce(file: Blob, { start, end, strength }: BounceOp
     const startFrame = Math.max(0, Math.round(start * fps))
     const endFrame = Math.max(startFrame + 1, Math.round(end * fps))
     const zExpr = buildBounceZoomExpr(strength, startFrame, endFrame)
+    // Peak scale of the decaying sine (see buildBounceZoomExpr): 1 + amp.
+    const maxZoom = 1 + (0.04 + strength * 0.018)
+    const superscale = zoompanSuperscaleFilter(width, height, maxZoom)
     onProgress?.({ phase: 'rendering' })
     await ffmpeg.exec([
       '-i', inputName,
-      '-vf', `zoompan=z='${zExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${height}:fps=${fps}`,
+      '-vf', `${superscale}zoompan=z='${zExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${height}:fps=${fps}`,
       ...VIDEO_ENCODE_ARGS,
       '-c:a', 'copy',
       outputName,
