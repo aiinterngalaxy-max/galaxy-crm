@@ -11,6 +11,7 @@ import { formatCurrency } from '../../lib/utils'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
 import { closingOf } from '../../lib/stock'
+import { callClaude } from '../../lib/ai'
 
 // ─── Types ───────────────────────────────────────────────────────────────────────
 
@@ -200,56 +201,80 @@ const PANEL_DICTIONARY: Record<string, string> = {
   // "Galaxy Intelligent Fan Controller With 1 Switch" intentionally left unmapped for now.
 }
 
-// Excel's "regional" export settings vary by system locale — some write
-// comma-separated files, others (common outside the US) write semicolon- or
-// tab-separated ones and still call the file .csv. Guessing wrong makes every
-// header keyword end up crammed into one giant first field, which is exactly
-// what "could not find header row" looks like from the outside. Picking
-// whichever delimiter actually splits the first real line into the most
-// columns avoids that failure mode instead of assuming comma.
-function detectDelimiter(text: string): string {
-  const firstLine = text.split(/\r\n|\n|\r/).find(l => l.trim() !== '') ?? ''
-  const counts: [string, number][] = [',', ';', '\t'].map(d => [d, firstLine.split(d).length - 1])
-  counts.sort((a, b) => b[1] - a[1])
-  return counts[0][1] > 0 ? counts[0][0] : ','
+// ─── PDF order parsing ──────────────────────────────────────────────────────────
+// PDFs don't carry column structure the way a CSV does, so this pulls the raw
+// text out of the file (pdfjs) and hands it to the AI to turn into a flat list
+// of {label, quantity, unitPrice} rows — label being whatever identifies the
+// line (item code, item name, or a quotation "Panel" description). Those rows
+// then flow through the exact same resolution logic CSV rows used to
+// (exact code/name match → curtain detection → panel dictionary).
+
+async function extractPdfText(file: File): Promise<string> {
+  const pdfjsLib = await import('pdfjs-dist')
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
+
+  const buf = await file.arrayBuffer()
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise
+
+  let text = ''
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n)
+    const content = await page.getTextContent()
+    text += content.items.map(it => ('str' in it ? it.str : '')).join(' ') + '\n'
+  }
+  return text
 }
 
-// Minimal RFC-4180-ish CSV parser (mirrors the inventory page parser).
-function parseCsv(text: string, delimiter = ','): string[][] {
-  // A UTF-8 BOM (common from "Save As CSV" on Windows Excel) lands on the
-  // very first character of the very first header cell — String.trim()
-  // strips it in most engines, but stripping it here up front means the
-  // header-matching logic never has to think about it either way.
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+function cleanJsonReply(raw: string): string {
+  return raw.replace(/```json|```/g, '').trim()
+}
 
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let inQuotes = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++ } else inQuotes = false
-      } else field += c
-    } else if (c === '"') {
-      inQuotes = true
-    } else if (c === delimiter) {
-      row.push(field); field = ''
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      row.push(field); field = ''
-      if (row.some(v => v !== '')) rows.push(row)
-      row = []
-    } else {
-      field += c
-    }
+interface PdfOrderRow { label: string; quantity: number; unitPrice: number }
+
+async function extractOrderRowsFromPdf(text: string): Promise<PdfOrderRow[]> {
+  const trimmed = text.trim()
+  if (!trimmed) throw new Error('No readable text found in that PDF')
+
+  // A very long source (e.g. a big multi-page quotation) is truncated rather
+  // than sent whole — the model has a context limit.
+  const MAX_CHARS = 24000
+  const source = trimmed.length > MAX_CHARS ? trimmed.slice(0, MAX_CHARS) + '\n[...truncated...]' : trimmed
+
+  const prompt = `The text below was extracted from a customer's order PDF, quotation, or product list. Pull out every line item as a row.
+
+SOURCE TEXT:
+${source}
+
+Return this exact JSON and nothing else — an array of rows:
+[{"label":"","quantity":0,"unitPrice":0}]
+
+Where:
+- label: the text that identifies the line — an item code, item name, model, or panel/product description. Required for every row.
+- quantity: the ordered quantity as a plain number. Skip rows with no quantity or a quantity of 0.
+- unitPrice: the unit price/rate as a plain number, no currency symbols or commas. Use 0 if not stated — never guess.
+- Ignore totals, subtotals, tax, and header/footer rows — only real line items.`
+
+  const raw = await callClaude(
+    prompt,
+    'You are an expert at reading business documents and extracting structured line-item data. Never invent values that are not present in the source text. Return ONLY a JSON array with no surrounding text or markdown.',
+    3000,
+  )
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(cleanJsonReply(raw))
+  } catch {
+    throw new Error('The AI reply was not valid data — please try again.')
   }
-  if (field !== '' || row.length) {
-    row.push(field)
-    if (row.some(v => v !== '')) rows.push(row)
-  }
-  return rows
+  if (!Array.isArray(parsed)) throw new Error('The AI reply was not valid data — please try again.')
+
+  return (parsed as Array<{ label?: string; quantity?: number; unitPrice?: number }>)
+    .filter(r => typeof r.label === 'string' && r.label.trim() && typeof r.quantity === 'number' && r.quantity > 0)
+    .map(r => ({
+      label: r.label!.trim(),
+      quantity: r.quantity!,
+      unitPrice: typeof r.unitPrice === 'number' && r.unitPrice >= 0 ? r.unitPrice : 0,
+    }))
 }
 
 interface ProjectMaterialsProps {
@@ -271,6 +296,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [dispatchHistory, setDispatchHistory] = useState<DispatchRecord[]>([])
   const [showHistory, setShowHistory] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
+  const [parsingFile, setParsingFile] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -293,65 +319,33 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
   const invById = useMemo(() => new Map(inventory.map(i => [i.id, i])), [inventory])
 
-  // ── CSV upload → build mapping rows ──────────────────────────────────────────
-  // Two input styles, auto-detected by header:
-  //  - Exact: an Item Code (or Item Name) column matches a real inventory item directly.
-  //  - Quotation: a Panel name + total quantity column (Rooms/Quantity) — resolved via the
+  // ── PDF upload → build mapping rows ───────────────────────────────────────────
+  // The AI extracts flat {label, quantity, unitPrice} rows from the PDF's text.
+  // Each label is then resolved the same way CSV rows used to be:
+  //  - Exact: the label matches a real inventory item's code or name directly.
+  //  - Curtain: the label matches a known curtain product code/description.
+  //  - Quotation: the label is a Panel description — resolved via the
   //    Panel→Module dictionary, with Material/Color defaulting to Aluminium/Grey.
   const handleFile = async (file: File) => {
+    setParsingFile(true)
     try {
-      const text = await file.text()
-      const rows = parseCsv(text, detectDelimiter(text))
-      if (rows.length < 2) { toast.error('CSV has no data rows'); return }
-
-      // Dynamically find the header row — quotation sheets often have title/client/date
-      // rows above the actual column headers (e.g. row 5 is "Sr | Panels | Module | ...").
-      // Normalize aggressively (collapse whitespace, strip trailing dots) since real-world
-      // sheets vary: "Qty." vs "Qty", "Model" vs "Item Code", etc.
-      const normalizeHeader = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\.+$/, '')
-      const HEADER_KEYWORDS = ['panels', 'panel', 'panel name', 'item code', 'code', 'sku', 'item name', 'sr', 'model', 'description', 'no']
-      const headerIdx = rows.findIndex(r =>
-        r.some(c => HEADER_KEYWORDS.includes(normalizeHeader(c)))
-      )
-      if (headerIdx === -1) {
-        toast.error('Could not find header row — CSV must have a Panels, Item Code, Model, or Item Name column')
-        return
-      }
-
-      const header = rows[headerIdx].map(normalizeHeader)
-      // Exact match first, then a substring fallback for verbose/varied headers
-      // (e.g. "Normal  Lights   Rate" for "rate", "Qty." already stripped to "qty").
-      const find = (...names: string[]) => {
-        for (const n of names) { const i = header.indexOf(n); if (i !== -1) return i }
-        for (const n of names) { const i = header.findIndex(h => h.includes(n)); if (i !== -1) return i }
-        return -1
-      }
-      const iCode = find('item code', 'code', 'sku', 'model')
-      const iName = find('item name', 'name', 'product', 'description')
-      const iPanel = find('panels', 'panel', 'panel name')
-      const iQty = find('quantity', 'qty', 'ordered', 'ordered qty', 'rooms', 'total qty')
-      const iPrice = find('unit price', 'price', 'rate', 'discounted rate', 'discountd rate', 'discount rate')
-
-      if (iCode === -1 && iName === -1 && iPanel === -1) {
-        toast.error('CSV needs an Item Code, Item Name, or Panels column')
-        return
-      }
+      const text = await extractPdfText(file)
+      const rows = await extractOrderRowsFromPdf(text)
+      if (!rows.length) { toast.error('No line items with a quantity found in that PDF'); return }
 
       const byCode = new Map(inventory.map(i => [i.itemCode.trim().toUpperCase(), i]))
       const byName = new Map(inventory.map(i => [i.itemName.trim().toUpperCase(), i]))
 
-      const built: MappingRow[] = rows.slice(headerIdx + 1).map(r => {
-        const codeRaw = iCode !== -1 ? (r[iCode]?.trim() ?? '') : ''
-        const nameRaw = iName !== -1 ? (r[iName]?.trim() ?? '') : ''
-        const panelRaw = iPanel !== -1 ? (r[iPanel]?.trim() ?? '') : ''
-        const orderedQty = Number(r[iQty]) || 0
-        const unitPrice = Number(r[iPrice]) || 0
+      const built: MappingRow[] = rows.map(r => {
+        const label = r.label
+        const orderedQty = r.quantity
+        const unitPrice = r.unitPrice
 
         // Exact code/name match against a real inventory item — reverse-derive its module so it's pre-filled.
-        const exact = (codeRaw && byCode.get(codeRaw.toUpperCase())) || (nameRaw && byName.get(nameRaw.toUpperCase())) || null
+        const exact = byCode.get(label.toUpperCase()) || byName.get(label.toUpperCase()) || null
         if (exact) {
           return {
-            csvLabel: codeRaw || nameRaw,
+            csvLabel: label,
             orderedQty, unitPrice,
             module: moduleOfItem(exact),
             material: exact.material || 'Aluminium',
@@ -362,20 +356,19 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         }
 
         // Check if this is a curtain item first
-        const rawLabel = panelRaw || codeRaw || nameRaw
-        const curtainDetected = detectCurtainRow(rawLabel)
+        const curtainDetected = detectCurtainRow(label)
         if (curtainDetected) {
           return {
-            csvLabel: rawLabel, orderedQty, unitPrice,
+            csvLabel: label, orderedQty, unitPrice,
             module: 'CURTAIN', material: '', color: '', auto: true,
             ...curtainDetected,
           } as MappingRow
         }
 
         // Quotation-style: resolve Panel name via the dictionary, default Material/Color.
-        const dictModule = panelRaw ? PANEL_DICTIONARY[normalizePanelName(panelRaw)] : undefined
+        const dictModule = PANEL_DICTIONARY[normalizePanelName(label)]
         return {
-          csvLabel: panelRaw || codeRaw || nameRaw,
+          csvLabel: label,
           orderedQty, unitPrice,
           module: dictModule ?? '',
           material: 'Aluminium',
@@ -388,8 +381,10 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       if (!built.length) { toast.error('No rows with quantity > 0 found'); return }
       setMapping(built)
     } catch (err) {
-      toast.error('Could not read CSV')
+      toast.error(err instanceof Error ? err.message : 'Could not read PDF')
       console.error(err)
+    } finally {
+      setParsingFile(false)
     }
   }
 
@@ -614,15 +609,29 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                   <span className="text-red-400">Clear Order</span>
                 </Button>
               )}
-              <Button size="sm" variant="secondary" icon={<Upload className="w-3.5 h-3.5" />} onClick={() => fileRef.current?.click()}>
-                Upload Order (CSV)
+              <Button
+                size="sm" variant="secondary" icon={<Upload className="w-3.5 h-3.5" />}
+                loading={parsingFile} disabled={parsingFile}
+                onClick={() => fileRef.current?.click()}
+              >
+                {parsingFile ? 'Reading PDF…' : 'Upload Order (PDF)'}
               </Button>
               <Button size="sm" variant="secondary" onClick={() => setShowAddItem(true)}>
                 + Add Item
               </Button>
               <input
-                ref={fileRef} type="file" accept=".csv" className="hidden"
-                onChange={e => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }}
+                ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden"
+                onChange={e => {
+                  const f = e.target.files?.[0]
+                  if (f) {
+                    if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) {
+                      toast.error('Only PDF files are accepted')
+                    } else {
+                      handleFile(f)
+                    }
+                  }
+                  e.target.value = ''
+                }}
               />
             </>
           )}
@@ -631,8 +640,8 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
       {orderItems.length === 0 ? (
         <p className="p-6 text-xs text-gray-600 text-center">
-          No order uploaded yet. Upload a CSV with <span className="text-gray-400">Item Code</span> (or Item Name) and{' '}
-          <span className="text-gray-400">Quantity</span> columns — optionally a Unit Price.
+          No order uploaded yet. Upload a PDF listing <span className="text-gray-400">Item Code</span> (or Item Name) and{' '}
+          <span className="text-gray-400">Quantity</span> — optionally a Unit Price.
         </p>
       ) : (
         <>
