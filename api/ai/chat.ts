@@ -75,16 +75,18 @@ async function callGroq(
   return String(data?.choices?.[0]?.message?.content ?? '')
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
 /**
  * Tries every model in MODEL_CHAIN in order, moving to the next ONLY on a
  * 429 — any other failure (bad request, network error) surfaces right away,
- * since trying more models won't fix a malformed prompt. If every model in
- * the chain is rate-limited (rare — they have separate quota pools), one
- * short delay-and-retry pass is given before finally giving up, so a
- * caller only ever sees a rate-limit message after genuinely exhausting
- * every option, not on the first transient 429.
+ * since trying more models won't fix a malformed prompt. This used to do a
+ * second full pass over the chain after a 1.5s sleep if every model was
+ * rate-limited — reasonable for a brief blip, but live testing during a
+ * sustained account-wide quota exhaustion showed that extra pass never once
+ * recovered, it just added a flat 1.5s+ of latency to EVERY failing request,
+ * which compounds fast across the many sequential calls a large PDF
+ * extraction makes. One pass through the chain is what's left: enough to
+ * still benefit from a model with genuinely separate headroom, without
+ * paying for a repeat that's proven not to help.
  */
 async function callGroqWithFallback(
   messages: Array<{ role: string; content: string }>,
@@ -92,16 +94,13 @@ async function callGroqWithFallback(
   temperature: number,
 ): Promise<string> {
   let lastErr: unknown
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0) await sleep(1500)
-    for (const model of MODEL_CHAIN) {
-      try {
-        return await callGroq(model, messages, maxTokens, temperature)
-      } catch (err) {
-        lastErr = err
-        if (isRateLimited(err)) continue
-        throw err
-      }
+  for (const model of MODEL_CHAIN) {
+    try {
+      return await callGroq(model, messages, maxTokens, temperature)
+    } catch (err) {
+      lastErr = err
+      if (isRateLimited(err)) continue
+      throw err
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('The AI service is busy right now — please try again in a moment.')
