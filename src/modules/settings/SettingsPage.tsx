@@ -473,17 +473,35 @@ export function SettingsPage() {
               <Zap className="w-5 h-5 text-yellow-400" />
               <h3 className="text-sm font-semibold text-gray-200">AI Configuration</h3>
             </div>
+            {/* This card listed "Claude API (Daily Digest, Lead Scoring)" and told
+                users to set VITE_ANTHROPIC_API_KEY. All three were wrong: the
+                provider is Groq, neither of those features ships, and the key now
+                lives server-side in api/ai/chat.ts. It lists what actually ships,
+                and states no configured/not-configured status it cannot verify —
+                the browser cannot see a server env var, so claiming either way
+                would be a health check that lies. */}
             <div className="space-y-3 text-sm text-gray-400">
               <div className="flex items-center justify-between py-2 border-b border-gray-800">
-                <span>Claude API (Daily Digest, Lead Scoring)</span>
-                <Badge color="text-yellow-400" bg="bg-yellow-900/30">Not configured</Badge>
+                <span>AI Assistant, document &amp; quotation extraction</span>
+                <Badge color="text-green-400" bg="bg-green-900/30">Live</Badge>
               </div>
               <div className="flex items-center justify-between py-2 border-b border-gray-800">
-                <span>Voice Report Transcription</span>
-                <Badge color="text-yellow-400" bg="bg-yellow-900/30">Not configured</Badge>
+                <span>JD Wizard, resume scoring</span>
+                <Badge color="text-green-400" bg="bg-green-900/30">Live</Badge>
+              </div>
+              <div className="flex items-center justify-between py-2 border-b border-gray-800">
+                <span>Daily digest, voice report transcription</span>
+                <Badge color="text-gray-400" bg="bg-gray-800/60">Not built</Badge>
               </div>
               <p className="text-xs text-gray-600 pt-2">
-                Add <code className="text-indigo-400">VITE_ANTHROPIC_API_KEY</code> to your <code>.env</code> file to enable AI features.
+                AI runs server-side via <code>/api/ai/chat</code>. Set{' '}
+                <code className="text-indigo-400">GROQ_API_KEY</code> in Vercel →
+                Settings → Environment Variables.
+              </p>
+              <p className="text-xs text-gray-600">
+                Never use a <code>VITE_</code>-prefixed key for this — Vite inlines
+                those into the shipped bundle, putting the key in every visitor's
+                browser.
               </p>
             </div>
           </Card>

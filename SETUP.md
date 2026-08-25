@@ -104,14 +104,21 @@ Open http://localhost:5173
 
 ## Optional — Enable AI features
 
-Add to `.env`:
+AI runs **server-side** through `api/ai/chat.ts`. Set the key in
+Vercel → Settings → Environment Variables (not in `.env`, and never with a
+`VITE_` prefix — Vite inlines those into the shipped browser bundle):
+
 ```
-VITE_ANTHROPIC_API_KEY=sk-ant-...
+GROQ_API_KEY=your_groq_key_here
+GROQ_TEXT_MODEL=openai/gpt-oss-120b   # optional; falls back to gpt-oss-20b on a 429
 ```
 
 This enables:
-- Daily Executive Digest (Claude API)
-- Lead Qualification scoring
+- AI Assistant (CRM chatbot)
+- Document and quotation PDF extraction
+- JD Wizard and resume scoring
+
+Not built yet: daily executive digest, voice report transcription.
 - Voice report transcription
 - Content Studio (real AI instead of templates)
 

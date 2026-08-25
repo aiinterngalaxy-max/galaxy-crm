@@ -30,11 +30,11 @@ export function Layout() {
   useScrollRestoration(mainRef)
 
   return (
-    <div className="relative w-full h-screen overflow-hidden">
+    <div className="app-shell relative w-full h-screen overflow-hidden">
       {/* App layout */}
-      <div className="flex h-screen overflow-hidden">
+      <div className="app-shell flex h-screen overflow-hidden">
         {/* Sidebar — desktop only */}
-        <div className="hidden md:block shrink-0">
+        <div className="print-hide hidden md:block shrink-0">
           <Sidebar collapsed={collapsed} />
         </div>
 
@@ -49,15 +49,17 @@ export function Layout() {
         )}
 
         {/* Main content */}
-        <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-          <Header
-            collapsed={collapsed}
-            onToggle={() => {
-              if (window.innerWidth < 768) setMobileOpen(o => !o)
-              else setCollapsed(c => !c)
-            }}
-          />
-          <main ref={mainRef} className="flex-1 overflow-y-auto">
+        <div className="app-shell flex flex-col flex-1 min-w-0 overflow-hidden">
+          <div className="print-hide">
+            <Header
+              collapsed={collapsed}
+              onToggle={() => {
+                if (window.innerWidth < 768) setMobileOpen(o => !o)
+                else setCollapsed(c => !c)
+              }}
+            />
+          </div>
+          <main ref={mainRef} className="app-main flex-1 overflow-y-auto">
             <div className="p-5 md:p-6 max-w-screen-2xl mx-auto animate-fade-in">
               <Outlet />
             </div>
@@ -65,10 +67,15 @@ export function Layout() {
         </div>
       </div>
 
-      <HelpTour />
-      <CRMChatbot />
+      {/* Floating chrome. Wrapped so one print rule hides both — they render
+          position:fixed children, which a display:none parent still suppresses. */}
+      <div className="print-hide">
+        <HelpTour />
+        <CRMChatbot />
+      </div>
 
       <Toaster
+        containerClassName="print-hide-toaster"
         position="top-right"
         toastOptions={{
           style: {

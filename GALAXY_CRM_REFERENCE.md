@@ -50,7 +50,8 @@ VITE_FIREBASE_PROJECT_ID
 VITE_FIREBASE_STORAGE_BUCKET
 VITE_FIREBASE_MESSAGING_SENDER_ID
 VITE_FIREBASE_APP_ID
-VITE_ANTHROPIC_API_KEY   # optional, for future AI features
+# AI is NOT configured here. It runs server-side via api/ai/chat.ts using
+# GROQ_API_KEY, set in Vercel env. Never use a VITE_ prefix for it.
 ```
 
 ---

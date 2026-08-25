@@ -541,3 +541,53 @@ select option:hover, select option:focus, select option:checked { background-col
     box-shadow: 0 8px 24px #C9A84044;
   }
 }
+
+/* ─── Print ──────────────────────────────────────────────────────────────────
+   Kept LAST so nothing above re-overrides it.
+
+   The app shell is `h-screen overflow-hidden` on three nested containers, with
+   <main> as the only scroll container. That is right for the app and wrong for
+   printing: the browser paginates the document flow, not a scrolled element, so
+   anything longer than one viewport was silently clipped to a single page — and
+   the sidebar, header and floating chatbot were printed on top of it.
+
+   Un-clip every shell ancestor and hide the chrome, so a long document (a BOQ,
+   a quotation, an invoice) paginates properly as multi-page A4. Page-level
+   styling (margins, @page size) stays with each document that prints. */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  /* The three `h-screen overflow-hidden` containers in Layout.tsx. */
+  .app-shell {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  /* <main> is the scroll container in the app; in print it must simply flow. */
+  .app-main {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    flex: none !important;
+  }
+
+  /* Sidebar, header, help tour, chatbot. A display:none parent also suppresses
+     position:fixed children, which is why the floating chrome is wrapped. */
+  .print-hide {
+    display: none !important;
+  }
+
+  /* Toasts portal outside the shell; the Toaster is given this class in
+     Layout.tsx via containerClassName (never a generated class name — those
+     change between library versions and fail silently). */
+  .print-hide-toaster {
+    display: none !important;
+  }
+}
