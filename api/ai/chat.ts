@@ -95,6 +95,48 @@ async function callGroq(
  * still benefit from a model with genuinely separate headroom, without
  * paying for a repeat that's proven not to help.
  */
+/**
+ * Last-resort fallback when every Groq model in the chain is rate-limited:
+ * a locally-hosted Qwen3:8b, reachable only through a Cloudflare tunnel +
+ * shared-secret proxy sitting in front of it (Ollama itself has no auth).
+ * Deliberately tried AFTER Groq, never instead of it — Groq is the stronger
+ * model when it has headroom, this is only here for the times it doesn't.
+ * Both env vars are required; if either is unset (or the proxy/tunnel/PC is
+ * simply offline), this throws and the caller falls back to surfacing the
+ * original Groq rate-limit error instead of a confusing new one.
+ */
+async function callQwenFallback(
+  messages: Array<{ role: string; content: string }>,
+  maxTokens: number,
+  temperature: number,
+): Promise<string> {
+  const tunnelUrl = process.env.QWEN_TUNNEL_URL
+  const secret = process.env.QWEN_PROXY_SECRET
+  if (!tunnelUrl || !secret) throw new Error('Qwen fallback not configured')
+
+  // Ollama's /api/generate takes one flat prompt, not a messages array — fold the
+  // conversation into a plain transcript, matching the standard flatten-to-prompt
+  // approach for adapting a chat-shaped input to a completion-shaped endpoint.
+  const prompt = messages
+    .map(m => (m.role === 'system' ? m.content : `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`))
+    .join('\n\n')
+
+  const res = await fetch(tunnelUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'qwen3:8b',
+      prompt,
+      stream: false,
+      think: false,
+      options: { temperature, num_predict: maxTokens },
+    }),
+  })
+  if (!res.ok) throw new Error(`Qwen fallback HTTP ${res.status}`)
+  const data = await res.json()
+  return String(data?.response ?? '')
+}
+
 async function callGroqWithFallback(
   messages: Array<{ role: string; content: string }>,
   maxTokens: number,
@@ -108,6 +150,14 @@ async function callGroqWithFallback(
       lastErr = err
       if (isRateLimited(err)) continue
       throw err
+    }
+  }
+  if (isRateLimited(lastErr)) {
+    try {
+      return await callQwenFallback(messages, maxTokens, temperature)
+    } catch {
+      // Qwen not configured/reachable — fall through to the original Groq error below,
+      // which already has the right rate-limited handling (503 + Groq's own retry-after).
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('The AI service is busy right now — please try again in a moment.')
