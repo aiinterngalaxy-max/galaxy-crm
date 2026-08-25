@@ -154,8 +154,20 @@ export default async function handler(req: Req, res: Res) {
     // still reported — but as a short, plain message, never the raw Groq
     // JSON body (token counts, org ids, upgrade links) a caller has no use
     // for and that reads as a broken/scary error rather than "try again".
+    //
+    // Groq's own rate-limit error body states the exact wait ("...Please try
+    // again in 12.34s...") — that's the real, authoritative answer to "when
+    // will this work again," and better than telling the caller to guess or
+    // check a dashboard themselves. Surfaced here instead of discarded; the
+    // generic message is still the fallback if that pattern isn't present.
     if (isRateLimited(err)) {
-      res.status(503).json({ error: 'The AI service is busy right now — please try again in a moment.' })
+      const raw = err instanceof Error ? err.message : ''
+      const retryMatch = raw.match(/try again in ([\d.]+m?s)/i)
+      res.status(503).json({
+        error: retryMatch
+          ? `The AI service is rate-limited — Groq says try again in ${retryMatch[1]}.`
+          : 'The AI service is busy right now — please try again in a moment.',
+      })
       return
     }
     res.status(err instanceof GroqError ? 502 : 500).json({ error: err instanceof Error ? err.message : String(err) })
