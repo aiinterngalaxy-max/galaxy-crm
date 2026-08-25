@@ -256,17 +256,19 @@ Field rules:
 - discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
 - Skip pure totals/subtotals/section-header/blank rows with no actual item, but do not skip a real line item just because it resembles one you already added — every distinct row must produce an item.
-- Also skip an entire COVER/INDEX table: a short table (often the very first page of a section) titled or column-headed like "Sr. / Division / Amount" whose every row is just a category name — "Automation Setup", "LCD Panel", "Curtain Setup", "Locks", "WiFi Setup", "Fiber Optics" and similar — paired with one lump total and no Part Code/Qty/Rate column at all. That is a table of contents pointing at a detailed priced table appearing later in this same document; extracting its rows creates fake duplicate line items with no real quantity or per-unit price. A real product/category-summary row always has more than just a category name + one number (a Part Code, Qty, Rate, or per-room breakdown) — when a whole table has none of that, skip the whole table.
 - roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
 - Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
 
   // A transient "AI service is busy" error on one chunk must not cost the pages
   // that already extracted successfully in earlier chunks — retry with backoff
-  // before this chunk is allowed to fail at all. Groq's TPM cap resets on a
-  // rolling ~60s window, so a short 3s/6s backoff barely ever lands after it's
-  // actually cleared; give it real headroom (6s/12s/18s) and one extra attempt.
-  const MAX_ATTEMPTS = 4
+  // before this chunk is allowed to fail at all. Kept to 3 attempts with a
+  // moderate backoff (4s/8s) rather than piling on more: extractQuotationPdf's
+  // own final sequential retry pass (see below) is what actually recovers a
+  // chunk that's still failing here, so this loop no longer needs to burn a
+  // long time budget doing that itself — it can fail fast and let that outer
+  // pass, run after everything else, take over.
+  const MAX_ATTEMPTS = 3
   let lastErr: unknown
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -297,7 +299,7 @@ Field rules:
       }
     } catch (err) {
       lastErr = err
-      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 6000 * attempt))
+      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 4000 * attempt))
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF.`)
@@ -403,14 +405,16 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // surfaced explicitly via a validation issue, never silently swallowed.
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Chunks run one at a time. A concurrent batch was tried here to cut wall-clock
-  // time, but several chunks hitting Groq's shared rate limit at the exact same
-  // moment was actively causing MORE chunk failures — i.e. more of the document's
-  // real product rows going missing. A slower extraction that reliably reads every
-  // page beats a faster one that drops most of a 200+-product catalog, so this
-  // stays strictly sequential; the deterministic cover-page filter above and the
-  // per-chunk token-size scaling below are what actually cut AI-call overhead now.
-  const BATCH_SIZE = 1
+  // Concurrency previously caused more chunk failures because the whole document
+  // (11 pages, ~9 AI calls) was being sent to the AI, including the junk cover and
+  // room-allocation pages — several genuinely large calls landing on Groq's shared
+  // rate limit at once. Now that those junk pages are filtered out deterministically
+  // before any AI call happens (see isCoverIndexPage / isRoomAllocationPage above),
+  // a typical document needs far fewer chunks, so a small batch of 2 concurrent
+  // calls meaningfully cuts wall-clock time without reintroducing that collision
+  // risk — and the sequential final-retry pass below still catches anything that
+  // does fail, so nothing silently goes missing either way.
+  const BATCH_SIZE = 2
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
   // Every page must actually make it into the result — a chunk failure here isn't
