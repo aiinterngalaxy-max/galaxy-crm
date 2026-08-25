@@ -4,8 +4,17 @@ import { useNavigate } from 'react-router-dom'
 import { Bell, Clock, AlertCircle, ChevronRight, CheckCheck } from 'lucide-react'
 import { db, collection, query, where, orderBy, getDocs, onSnapshot, updateDoc, doc } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
-import type { Lead } from '../../types'
+import type { Lead, UserRole } from '../../types'
 import type { AppNotification } from '../../types'
+
+// Must mirror firestore.rules' `match /leads/{leadId} { allow read: ... }` role
+// set exactly (same fix as src/hooks/useFollowUpReminders.ts). This bell lives
+// in the global header for every logged-in user regardless of role, so without
+// this check a marketing/hr/accounts/etc. user hits a real permission-denied
+// on `leads` every time this panel's effect runs — previously swallowed by a
+// bare `.catch(() => {})`, which hid the failure but also meant Overdue/Today's
+// Follow-ups silently never populated for those roles with zero indication why.
+const CAN_READ_LEADS: UserRole[] = ['super_admin', 'management', 'dept_head', 'bd_exec', 'project_manager']
 
 function toMs(ts: any): number {
   const d: Date = ts?.toDate ? ts.toDate() : new Date(ts)
@@ -63,7 +72,7 @@ export function NotificationPanel() {
 
   // Fetch follow-ups
   useEffect(() => {
-    if (!user) return
+    if (!user || !CAN_READ_LEADS.includes(user.role)) return
     getDocs(query(collection(db, 'leads'), where('nextFollowUp', '!=', null), orderBy('nextFollowUp')))
       .then(snap => {
         const now = new Date()
