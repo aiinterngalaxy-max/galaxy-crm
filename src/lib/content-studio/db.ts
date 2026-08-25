@@ -1,28 +1,69 @@
 // @ts-nocheck
-import { createClient, type Client as LibsqlClient, type InValue } from '@libsql/client/web'
+/**
+ * Content Studio database access.
+ *
+ * This file used to build a libsql client in the BROWSER from
+ * `import.meta.env.VITE_TURSO_DATABASE_URL` and `VITE_TURSO_AUTH_TOKEN`. Vite
+ * inlines every VITE_-prefixed value as a literal string into the shipped JS
+ * bundle, so the Turso URL and auth token were downloadable by anyone who opened
+ * the deployed app and read `/assets/index-*.js`. That was confirmed against the
+ * live production bundle, not inferred.
+ *
+ * It now goes through `api/turso/query.ts`, which holds the credentials
+ * server-side, requires a valid Firebase ID token, and refuses any statement that
+ * touches a table outside `cmo_*`. Same pattern `api/ai/chat.ts` already uses for
+ * the Groq key.
+ *
+ * The exported surface (`all` / `one` / `run` / `batch` / `resetClient`) is
+ * deliberately unchanged, so `queries.ts` and `integrations/` need no edits.
+ *
+ * ROTATE THE OLD TOKEN. Moving the code server-side does not un-publish a
+ * credential that has already shipped in a public bundle.
+ */
 
-let _client: LibsqlClient | undefined
+type InValue = unknown
 
-function buildUrl(raw: string): string {
-  return raw.startsWith('libsql://') ? raw.replace('libsql://', 'https://') : raw
+interface ResultLike {
+  rows: unknown[]
+  rowsAffected: number
+  /** Sent as a string because it is a BigInt server-side and BigInt is not JSON. */
+  lastInsertRowid: string | null
 }
 
-export const isTursoConfigured = !!import.meta.env.VITE_TURSO_DATABASE_URL
+/**
+ * Content Studio is reachable whenever the app is served — the credentials live
+ * on the server now, so the browser cannot know whether Turso is configured until
+ * it asks. A failed call surfaces the server's message rather than a guess.
+ */
+export const isTursoConfigured = true
 
-export function db(): LibsqlClient {
-  if (_client) return _client
-  const url = import.meta.env.VITE_TURSO_DATABASE_URL as string | undefined
-  const authToken = import.meta.env.VITE_TURSO_AUTH_TOKEN as string | undefined
-  if (!url) {
-    throw new Error('VITE_TURSO_DATABASE_URL is not set. Add it (and VITE_TURSO_AUTH_TOKEN) to .env.local.')
+async function idToken(): Promise<string> {
+  // Imported lazily so this module stays usable in tests that mock it wholesale.
+  const { auth } = await import('../firebase')
+  const user = auth.currentUser
+  if (!user) throw new Error('You are signed out. Sign in again to load Content Studio.')
+  return user.getIdToken()
+}
+
+async function post(statements: { sql: string; args?: InValue[] }[], mode: 'read' | 'write'): Promise<ResultLike[]> {
+  const res = await fetch('/api/turso/query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken: await idToken(), statements, mode }),
+  })
+
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    // Surfaced, never swallowed: a permission or config failure that renders as an
+    // empty screen is indistinguishable from genuinely having no data.
+    throw new Error(data?.error || `Database request failed (${res.status})`)
   }
-  _client = createClient({ url: buildUrl(url), authToken })
-  return _client
+  return (data?.results ?? []) as ResultLike[]
 }
 
 export async function all<T = any>(sql: string, args: InValue[] = []): Promise<T[]> {
-  const rs = await db().execute({ sql, args })
-  return rs.rows as unknown as T[]
+  const [rs] = await post([{ sql, args }], 'read')
+  return (rs?.rows ?? []) as unknown as T[]
 }
 
 export async function one<T = any>(sql: string, args: InValue[] = []): Promise<T | null> {
@@ -30,22 +71,21 @@ export async function one<T = any>(sql: string, args: InValue[] = []): Promise<T
   return rows.length ? rows[0] : null
 }
 
-export async function run(sql: string, args: InValue[] = []) {
-  return db().execute({ sql, args })
+export async function run(sql: string, args: InValue[] = []): Promise<ResultLike> {
+  const [rs] = await post([{ sql, args }], 'write')
+  return rs
 }
 
-export async function batch(statements: { sql: string; args?: InValue[] }[]) {
-  return db().batch(
-    statements.map((s) => ({ sql: s.sql, args: s.args ?? [] })),
-    'write',
-  )
+export async function batch(statements: { sql: string; args?: InValue[] }[]): Promise<ResultLike[]> {
+  if (!statements.length) return []
+  return post(statements, 'write')
 }
 
-export function resetClient() {
-  try {
-    _client?.close()
-  } catch {
-    // ignore
-  }
-  _client = undefined
+/**
+ * Kept for API compatibility. There is no longer a client-side connection to
+ * reset — each call is a stateless request — but `queries.ts` calls this after a
+ * settings change and removing it would be a breaking change for no gain.
+ */
+export function resetClient(): void {
+  /* no client-side connection to close */
 }

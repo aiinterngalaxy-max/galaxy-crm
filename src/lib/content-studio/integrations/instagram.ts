@@ -5,8 +5,25 @@ const G = `https://graph.facebook.com/${V}`
 
 export const IG_NEEDS = ['VITE_IG_ACCESS_TOKEN (long-lived)', 'VITE_IG_USER_ID (ig business id)']
 
+/**
+ * Static env table — do NOT go back to `import.meta.env[key]`.
+ *
+ * A dynamic index into import.meta.env cannot be statically analysed, so Vite
+ * emits the ENTIRE env object into the bundle — every VITE_ variable in the
+ * project, including ones this file never touches. That is how the Turso auth
+ * token and an Anthropic key ended up in the shipped production JS despite no
+ * code reading them here.
+ *
+ * Naming each key explicitly means Vite inlines only these.
+ */
+const ENV: Record<string, string | undefined> = {
+  VITE_IG_ACCESS_TOKEN: import.meta.env.VITE_IG_ACCESS_TOKEN,
+  VITE_IG_BRAND_ID: import.meta.env.VITE_IG_BRAND_ID,
+  VITE_IG_USER_ID: import.meta.env.VITE_IG_USER_ID,
+}
+
 function env(key: string): string | undefined {
-  const val = (import.meta.env as any)[key]
+  const val = ENV[key]
   if (!val) return val
   const prefix = key + '='
   return String(val).startsWith(prefix) ? String(val).slice(prefix.length) : String(val)
