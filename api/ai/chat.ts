@@ -32,8 +32,15 @@ function groqKey(): string {
  * api/content-studio/creative.ts's TEXT_MODEL_CHAIN) means a caller almost
  * never actually sees the rate-limit error the primary model hit; it just
  * transparently gets an answer from the fallback instead.
+ *
+ * Checked live on the account's own Groq dashboard during a sustained outage:
+ * 120b's request graph was pinned near/over its rate limit while 20b's own
+ * graph showed real headroom underneath its limit. Every failing request was
+ * wasting its first attempt on 120b before ever reaching 20b — put 20b first
+ * so every request gets its best shot immediately instead of paying for a
+ * near-certain failure before the fallback even runs.
  */
-const MODEL_CHAIN = [process.env.GROQ_TEXT_MODEL || 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'].filter(
+const MODEL_CHAIN = [process.env.GROQ_TEXT_MODEL || 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'].filter(
   (m, i, arr) => arr.indexOf(m) === i,
 )
 
