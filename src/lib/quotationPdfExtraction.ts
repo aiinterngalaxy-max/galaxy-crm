@@ -68,7 +68,18 @@ function uid(): string {
 }
 
 function cleanJsonReply(raw: string): string {
-  return raw.replace(/```json|```/g, '').trim()
+  let s = raw.replace(/```json|```/g, '').trim()
+  // The model occasionally wraps the JSON in a stray sentence despite being told not
+  // to ("Here is the JSON: {...}") — slice to the outermost braces so that doesn't
+  // fail parsing outright.
+  const start = s.indexOf('{')
+  const end = s.lastIndexOf('}')
+  if (start >= 0 && end > start) s = s.slice(start, end + 1)
+  // JSON strings must escape control chars (0x00-0x1F); a raw newline/tab left inside
+  // a string value by the model breaks JSON.parse even though the rest of the reply
+  // is otherwise well-formed. Strip them to a space rather than fail the whole chunk.
+  s = s.replace(new RegExp('[\\x00-\\x1F]', 'g'), ' ')
+  return s
 }
 
 // mm/in/cm/m → ft, for the one place a computed feet-equivalent is actually
@@ -154,10 +165,22 @@ const CHUNK_CHAR_BUDGET = 3500
 // anyway routinely trips Groq's per-request size/rate limit ("AI service is
 // busy"), which drops the ENTIRE page's line items — on a page like the
 // per-unit product table, that's the one place the real quantities live. So
-// an oversized page is split into several row-safe pieces (never splitting
-// mid-row, since rows are already newline-joined) that each get their own AI
+// an oversized page is split into several pieces that each get their own AI
 // call; they still carry the same page number and are processed in order, so
 // room carry-forward across the split is unaffected.
+//
+// "Never splitting mid-row" needs a stronger definition than "only cut between
+// newlines" — a single product's cell text can itself wrap across several of
+// those newline-joined lines (its label/description on their own lines, price
+// several lines later), and the row-clustering in readAllPages doesn't merge
+// those since the wrapped lines sit at genuinely different Y positions. Live
+// testing confirmed cutting between a wrapped label and its own price line is
+// unrecoverable — the piece with only the label can never regain the price,
+// and the piece with only the price has no way to know which product it
+// belongs to. So a cut only happens right after a line that itself contains a
+// price-like number; the piece is allowed to grow past CHUNK_CHAR_BUDGET
+// rather than risk that split.
+const PRICE_LIKE_RE = /\b\d{1,3}(?:,\d{3})+\b/
 function splitOversizedPage(p: PageText): PageText[] {
   if (p.text.length <= CHUNK_CHAR_BUDGET) return [p]
   const lines = p.text.split('\n')
@@ -165,13 +188,13 @@ function splitOversizedPage(p: PageText): PageText[] {
   let current: string[] = []
   let currentChars = 0
   for (const line of lines) {
-    if (current.length > 0 && currentChars + line.length > CHUNK_CHAR_BUDGET) {
+    current.push(line)
+    currentChars += line.length + 1
+    if (currentChars > CHUNK_CHAR_BUDGET && PRICE_LIKE_RE.test(line)) {
       pieces.push({ page: p.page, text: current.join('\n') })
       current = []
       currentChars = 0
     }
-    current.push(line)
-    currentChars += line.length + 1
   }
   if (current.length) pieces.push({ page: p.page, text: current.join('\n') })
   return pieces
@@ -278,7 +301,7 @@ Field rules:
 - amount: the line's stated total/price, exactly as printed. null if not stated.
 - discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
-- Skip pure totals/subtotals/section-header/blank rows with no actual item, but do not skip a real line item just because it resembles one you already added — every distinct row must produce an item.
+- Skip rows that are not real line items — do not turn any of these into an item even though they appear in the source text: column/table headers ("Sr", "Description", "Qty", "Rate", "Amount", "Discount", "G.S.P.", etc.); a "Terms & Conditions" heading and every numbered clause under it; company letterhead/address/contact/date/quote-number lines; "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", and standard-rate disclaimer lines; a bare section/category title with no total of its own. Do not skip a real line item just because it resembles one you already added, and do not skip a real item just because it has no stated price (see the quantity/amount null rules above) — every distinct product/service row must still produce an item.
 - roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
 - Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
@@ -306,9 +329,20 @@ Field rules:
       // only one of them, so it gets a correspondingly larger output cap —
       // otherwise a real multi-row document sent as one big chunk risks its
       // JSON reply getting cut off mid-array by too small a cap.
+      //
+      // The multi-chunk cap was 2500 — live testing against a local model on
+      // this same chunking/prompt shape showed a CHUNK_CHAR_BUDGET-sized chunk
+      // (up to 3500 chars) can need well over 2500 output tokens once the
+      // model restates every column of every row, and a cap that tight
+      // truncated the reply mid-array, corrupting the whole chunk's JSON.
+      // Matching the single-call path's already-accepted 4000 ceiling here
+      // costs more tokens per multi-chunk call (this path makes more of them,
+      // so it's a real tradeoff against Groq's TPM budget — see MODEL_CHAIN
+      // above) but a truncated chunk was a bigger cost: a whole page's real
+      // rows lost outright, not just a slower request.
       const maxTokens = totalChunks === 1
         ? Math.min(4000, Math.max(1200, Math.round(chunkText.length * 1.5)))
-        : Math.min(2500, Math.max(800, Math.round(chunkText.length * 1.5)))
+        : Math.min(4000, Math.max(800, Math.round(chunkText.length * 1.5)))
       const raw = await callClaude(
         prompt,
         'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
