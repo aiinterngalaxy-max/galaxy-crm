@@ -3,7 +3,7 @@ import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2 } from 'lucide-
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import {
-  db, collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy, where,
+  db, collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy,
   serverTimestamp, runTransaction, getDocs, writeBatch,
 } from '../../lib/firebase'
 import type { InventoryItem, StockStatus } from '../../types'
@@ -24,15 +24,6 @@ interface OrderItem {
   unitPrice: number
   orderedQty: number
   deliveredQty: number
-}
-
-interface DispatchRecord {
-  id: string
-  itemCode: string
-  itemName: string
-  quantity: number
-  recordedByName: string
-  createdAt: any
 }
 
 type CurtainMotorType = 'standard' | 'tabular'
@@ -244,8 +235,6 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [dispatchTarget, setDispatchTarget] = useState<OrderItem | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkDispatchOpen, setBulkDispatchOpen] = useState(false)
-  const [dispatchHistory, setDispatchHistory] = useState<DispatchRecord[]>([])
-  const [showHistory, setShowHistory] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
   const [parsingFile, setParsingFile] = useState(false)
   const [quotationExtraction, setQuotationExtraction] = useState<QuotationExtractionResult | null>(null)
@@ -258,15 +247,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const unsubOrders = onSnapshot(query(collection(db, 'projects', projectId, 'orderItems'), orderBy('itemName')), snap => {
       setOrderItems(snap.docs.map(d => ({ id: d.id, ...d.data() }) as OrderItem))
     })
-    const unsubHistory = onSnapshot(
-      query(collection(db, 'stockTransactions'), where('projectId', '==', projectId), where('type', '==', 'issue')),
-      snap => {
-        const records = snap.docs.map(d => ({ id: d.id, ...d.data() }) as DispatchRecord)
-        records.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0))
-        setDispatchHistory(records)
-      }
-    )
-    return () => { unsubInv(); unsubOrders(); unsubHistory() }
+    return () => { unsubInv(); unsubOrders() }
   }, [projectId])
 
   const invById = useMemo(() => new Map(inventory.map(i => [i.id, i])), [inventory])
@@ -850,45 +831,6 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             </table>
           </div>
         </>
-      )}
-
-      {/* Dispatch history */}
-      {dispatchHistory.length > 0 && (
-        <div className="border-t border-gray-800">
-          <button
-            onClick={() => setShowHistory(h => !h)}
-            className="w-full px-4 py-2.5 text-left text-xs font-medium text-gray-500 hover:text-gray-300 flex items-center justify-between"
-          >
-            <span>Dispatch History ({dispatchHistory.length})</span>
-            <span>{showHistory ? '▲' : '▼'}</span>
-          </button>
-          {showHistory && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-800">
-                    {['Date & Time', 'Code', 'Item', 'Qty', 'By'].map(h => (
-                      <th key={h} className="px-4 py-2 text-left text-xs font-medium text-gray-600 uppercase tracking-wider whitespace-nowrap">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-800/50">
-                  {dispatchHistory.map(r => (
-                    <tr key={r.id} className="hover:bg-gray-800/20">
-                      <td className="px-4 py-2 text-xs text-gray-500 whitespace-nowrap">
-                        {r.createdAt?.toDate ? r.createdAt.toDate().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
-                      </td>
-                      <td className="px-4 py-2 text-xs font-mono text-gray-400 whitespace-nowrap">{r.itemCode}</td>
-                      <td className="px-4 py-2 text-xs text-gray-300">{r.itemName}</td>
-                      <td className="px-4 py-2 text-xs text-green-400 font-semibold text-right">{r.quantity}</td>
-                      <td className="px-4 py-2 text-xs text-gray-500">{r.recordedByName}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
       )}
 
       {/* Quotation extraction review — full-document fetch, shown before resolution */}
