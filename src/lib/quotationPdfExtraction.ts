@@ -208,8 +208,22 @@ function isRoomAllocationPage(text: string): boolean {
   return /\bModule\b/.test(text) && /\bTouch\b/.test(text) && !/\bAmount\b/i.test(text) && !/\bRate\b/i.test(text)
 }
 
+// A real live case showed the actual failure signature: a small document only
+// needing 3 sequential chunks still had its FIRST TWO calls fail and only the
+// LAST (smallest) one succeed — that's a short-term request-count/burst limit,
+// not a per-request size limit, since making each request smaller doesn't help
+// against that shape of constraint; making fewer of them does. So when the
+// document's entire real content comfortably fits in one request, it's sent as
+// exactly one AI call instead of several — every extra call is another
+// independent chance to land on a saturated window.
+const SINGLE_CALL_TOTAL_BUDGET = 9000
+
 function buildChunks(pages: PageText[]): PageText[][] {
-  const pieces = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text)).flatMap(splitOversizedPage)
+  const filtered = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text))
+  const totalChars = filtered.reduce((s, p) => s + p.text.length, 0)
+  if (filtered.length && totalChars <= SINGLE_CALL_TOTAL_BUDGET) return [filtered]
+
+  const pieces = filtered.flatMap(splitOversizedPage)
   const chunks: PageText[][] = []
   let current: PageText[] = []
   let currentChars = 0
@@ -284,8 +298,15 @@ Field rules:
       // Requesting a smaller maxTokens for a smaller chunk keeps the request
       // itself under Groq's per-request size cap — a fixed cap regardless of
       // input size is what pushed a dense single-page chunk over that limit
-      // and forced it through a full retry cycle before ever succeeding.
-      const maxTokens = Math.min(2500, Math.max(800, Math.round(chunkText.length * 1.5)))
+      // and forced it through a full retry cycle before ever succeeding. The
+      // single-call path (totalChunks === 1, see SINGLE_CALL_TOTAL_BUDGET
+      // above) deliberately accepts a larger request in exchange for making
+      // only one of them, so it gets a correspondingly larger output cap —
+      // otherwise a real multi-row document sent as one big chunk risks its
+      // JSON reply getting cut off mid-array by too small a cap.
+      const maxTokens = totalChunks === 1
+        ? Math.min(4000, Math.max(1200, Math.round(chunkText.length * 1.5)))
+        : Math.min(2500, Math.max(800, Math.round(chunkText.length * 1.5)))
       const raw = await callClaude(
         prompt,
         'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
