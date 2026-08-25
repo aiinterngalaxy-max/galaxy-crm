@@ -1,0 +1,46 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 3 of 9, covering pages 2 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 2 ===
+10 	 11 	 Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product. 	 Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.
+12 	 Five Scenes per room free setup, Addtional / Changes in scenes will be charged.
+For Galaxy Home Automation LLP 	 By :
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+IMPORTANT: A previous attempt at this exact extraction only found 2 product row(s), which is suspiciously few for this much source text — it likely stopped early or skipped rows. Re-read the SOURCE TEXT above carefully from top to bottom and make sure EVERY row with a price in the rightmost "Amount" column produces an item. Do not stop before reaching the end of the source text.
+
+=== RAW RESPONSE ===
+{"items":[{"page":1,"room":"","category":"Other","label":"Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product.","description":"Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""},{"page":1,"room":"","category":"Other","label":"Five Scenes per room free setup, Addtional / Changes in scenes will be charged.","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+=== CLEANED (pre-JSON.parse) ===
+{"items":[{"page":1,"room":"","category":"Other","label":"Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product.","description":"Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""},{"page":1,"room":"","category":"Other","label":"Five Scenes per room free setup, Addtional / Changes in scenes will be charged.","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+=== RESULT ===
+OK

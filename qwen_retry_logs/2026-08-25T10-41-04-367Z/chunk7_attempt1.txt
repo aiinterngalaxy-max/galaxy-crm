@@ -1,0 +1,249 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 7 of 8, covering pages 9 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 9 ===
+GALAXY HOME AUTOMATION LLP
+Experience Center : 508, Conwood Paragon, Cama Estate, Opp. IOP Pump,
+Goregaon East, Mumbai 400 063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road, Jogeshwari East, Mumbai 400
+060.
+Email: galaxy.homeauto.llp@gmail.com 	 M.:8369351704,9372874906
+www.galaxyhomeautomation.com
+To 	 Date
+Qt.No. 	 2605/
+Curtain Setup
+Sr. 	 Images 	 Qty 	 G.S.P. 	 Disc. 	 Rate 	 Amount
+Description
+Offer 	 After 	 (INR)
+5 Wire Curtain Motor GS/CM/002
+(Upto 10ft all accessories.).
+1 	 1 	 - 	 28,350 	 - 	 35% 	 - 	 18,428 	 - - 	 18,428 	 -
+Automation Compatible /
+Manual/ Remote Control
+Wi 	 fi 	 Curtain Motor-
+GS/CM/001(Upto 10ft
+2 	 1 	 - 	 24,570 	 - 	 35% 	 - 	 15,971 	 - - 	 15,971 	 -
+accessories). Automation in built /
+Manual / Remote Control.
+Curtain Motor- GS/CM/001(Upto
+3 	 10ft accessories) Manuall / 	 1 	 - 	 19,740 	 - 	 35% 	 - 	 12,831 	 - - 	 12,831 	 -
+Remote Control
+Tabular Curtain Motor
+GS/CM/003 (Upto 10ft
+5 	 1 	 - 	 20,160 	 - 	 35% 	 - 	 13,104 	 - - 	 13,104 	 -
+accessories). Automation
+Compatible / Manual / Remote
+Tabular Curtain Motor
+6 	 GS/CM/003 (Upto 10ft 	 1 	 - 	 16,700 	 - 	 35% 	 - 	 10,855 	 - - 	 10,855 	 -
+accessories). Manual / Remote
+Motor Controller Double
+7 	 1 	 - 	 2,840 	 - 	 35% 	 - 	 1,846 	 - - 	 1,846 	 -
+Channel-GS/CM/005
+Motor Controller Single
+8 	 1 	 - 	 2,450 	 - 	 35% 	 - 	 1,593 	 - - 	 1,593 	 -
+Channel-GS/CM/004
+9 	 Curtain Track (Ft.) Straight 	 1 	 - 	 1,160 	 - 	 35% 	 - 	 754 	 - - 	 754 	 -
+Customized Curtain Track(Ft)
+10 	 1 	 - 	 3,100 	 - 	 35% 	 - 	 2,015 	 - - 	 2,015 	 -
+(Special Shape / Heavy )
+Subtotal 	 9 	 - 	 77,396 	 -
+Installation & Setup 	 15% 	 - 	 11,609 	 -
+Quote Value 	 - 	 89,005 	 -
+Terms & Conditions:
+1 	 GST Extra 18%
+2 	 Quote Validity 30 days.
+3 	 Payment: 90% Advance along with the the Purchase Order.
+4 	 Wiring & Cabling not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+5 	 Warranty Period starts once material delivered at Site.
+6 	 Cost of the Accessories will be charged extra.
+7 	 Delivery: 10 -15 Days after receipt of PO with Advance Payment.
+8 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client
+9 	 responsibility.
+For Galaxy Home Automation LLP
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{
+  "items": [
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "5 Wire Curtain Motor GS/CM/002 (Upto 10ft all accessories.)",
+      "description": "Automation Compatible / Manual/ Remote Control",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "18,428",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Wi fi Curtain Motor- GS/CM/001(Upto 10ft accessories). Automation in built / Manual / Remote Control",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "15,971",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Curtain Motor- GS/CM/001(Upto 10ft accessories) Manuall / Remote Control",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "12,831",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Tabular Curtain Motor GS/CM/003 (Upto 10ft accessories). Automation Compatible / Manual / Remote",
+      "description": "Control",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "13,104",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Tabular Curtain Motor GS/CM/003 (Upto 10ft accessories). Manual / Remote",
+      "description": "Control",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "10,855",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Motor Controller Double Channel-GS/CM/005",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "1,846",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Motor Controller Single Channel-GS/CM/004",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "1,593",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Curtain Track (Ft.) Straight",
+      "description": "Customized Curtain Track(Ft) (Special Shape / Heavy )",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "754",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 8,
+      "room": "",
+      "category": "Curtain",
+      "label": "Customized Curtain Track(Ft)",
+      "description": "(Special Shape / Heavy )",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "2,015",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    }
+  ],
+  "roomAtEnd": "unknown",
+  "statedGrandTotal": "89,005"
+}
+
+=== CLEANED (pre-JSON.parse) ===
+{   "items": [     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "5 Wire Curtain Motor GS/CM/002 (Upto 10ft all accessories.)",       "description": "Automation Compatible / Manual/ Remote Control",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "18,428",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Wi fi Curtain Motor- GS/CM/001(Upto 10ft accessories). Automation in built / Manual / Remote Control",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "15,971",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Curtain Motor- GS/CM/001(Upto 10ft accessories) Manuall / Remote Control",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "12,831",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Tabular Curtain Motor GS/CM/003 (Upto 10ft accessories). Automation Compatible / Manual / Remote",       "description": "Control",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "13,104",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Tabular Curtain Motor GS/CM/003 (Upto 10ft accessories). Manual / Remote",       "description": "Control",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "10,855",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Motor Controller Double Channel-GS/CM/005",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "1,846",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Motor Controller Single Channel-GS/CM/004",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "1,593",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Curtain Track (Ft.) Straight",       "description": "Customized Curtain Track(Ft) (Special Shape / Heavy )",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "754",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 8,       "room": "",       "category": "Curtain",       "label": "Customized Curtain Track(Ft)",       "description": "(Special Shape / Heavy )",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "2,015",       "discount": 35,       "tax": null,       "status": ""     }   ],   "roomAtEnd": "unknown",   "statedGrandTotal": "89,005" }
+
+=== RESULT ===
+OK

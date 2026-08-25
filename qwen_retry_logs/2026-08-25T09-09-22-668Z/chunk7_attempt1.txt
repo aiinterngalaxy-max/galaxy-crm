@@ -1,0 +1,64 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 7 of 9, covering pages 8 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 8 ===
+(Built-in 	 be held in hand and operated. The 	 fl 	 exible
+Gateway) 	 con 	 fi 	 guration mode can meet the needs of users
+11 	 1 	 25,580 	 35% 	 - 	 16,627 	 - - 	 16,627 	 -
+Smart 	 in more smart home scenarios.
+Handheld
+(Remote)
+Subtotal 	 - 	 11 	 - 	 - 	 373,969 	 -
+Installation Instruction and Setup Charges 	 - 	 - 	 -
+Quote Value 	 - 	 373,969 	 -
+Terms & Conditions:
+1 	 GST Extra 18%
+2 	 Quote Validity 30 days.
+3 	 Payment: 90% Advance along with the the Purchase Order.
+4 	 Wiring & Cabling not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+5 	 Any Supporting Civil and/or Carpentory and/or any such supporting works to be done by Client side.
+6 	 Warranty 3 years. Warranty Period starts once material delivered at Site.
+7 	 Delivery: 15-20 Days after receipt of PO with Advance Payment.
+8 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+9 	 Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client responsibility.
+10 	 Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product.
+11 	 Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.
+12 	 Two Scenes per room free setup, Addtional / Changes in scenes will be charged.
+For Galaxy Home Automation LLP
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{"items":[{"page":7,"room":"","category":"Other","label":"Built-in Gateway","description":"Smart Handheld (Remote)","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"11","discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":373969}
+
+=== CLEANED (pre-JSON.parse) ===
+{"items":[{"page":7,"room":"","category":"Other","label":"Built-in Gateway","description":"Smart Handheld (Remote)","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"11","discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":373969}
+
+=== RESULT ===
+OK

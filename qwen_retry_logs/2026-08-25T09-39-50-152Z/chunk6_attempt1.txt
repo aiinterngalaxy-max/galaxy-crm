@@ -1,0 +1,115 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 6 of 9, covering pages 8 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 8 ===
+GALAXY HOME AUTOMATION LLP
+Experience Center : 508, Conwood Paragon, Cama Estate, Opp. IOP Pump, Goregaon East, Mumbai 400
+063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road, Jogeshwari East, Mumbai 400 060.
+Email: galaxy.homeauto.llp@gmail.com 	 M.:8369351704, 9372874906
+www.galaxyhomeautomation.com
+To 	 Date
+Qt. No. 	 2605/
+LCD Panels
+Disc. 	 Rate 	 Amount
+Sr. 	 Part Code 	 Description 	 Images 	 Qty 	 G.S.P. 	 After 	 Entry 	 Living 	 Kitchen 	 Daughter Master
+Offer 	 Discount 	 (INR)
+GS-4CDH 	 Stand for Suitable for model GS-TPP06,
+T1E-TPP01-Z, GS-T6E, GS-T2E-TPA10-M2E and
+1 	 1 	 1,725 	 35% 	 - 	 1,121 	 - - 	 1,121 	 -
+T8E Control Panels. Allow Smart Home Control
+Panel to become a desktop controller.
+GS-TPP06 	 Smart Control Panel Mini is a new released
+(Smart App.) 	 Smart Control Panel mini version. It is a
+multifunctional interactive device that
+2 	 1 	 25,470 	 35% 	 - 	 16,556 	 - - 	 16,556 	 -
+integrates a screen, three physical buttons,
+three relay channels, and infrared remote
+control.
+Smart Control Panel Mini is a new released
+Smart Control Panel mini version. It is a
+3 	 GF-LCD-4S 	 1 	 33,900 	 50% 	 - 	 16,950 	 -
+multifunctional interactive device that
+integrates a screen, Four physical buttons.
+T1E-TPP01-Z 	 T1E is a Smart Central Control Panel integrated
+(Built-in 	 with Smart home gateway. Built- in Alexa voice
+4 	 Gateway & 	 control + Super Zigbee device compatibility + 	 1 	 33,950 	 35% 	 - 	 22,068 	 - - 	 22,068 	 -
+Alexa) 	 Group dimming system.
+GS-T5E-TPP0 	 T5E is a Smart central control panel integrated
+5 (Built-in 	 with Smart Home Gateway + built-in Alexa voice
+5 	 1 	 43,400 	 35% 	 - 	 28,210 	 - - 	 28,210 	 -
+Gateway) 	 control + Super Zigbee device compatibility +
+(Verticle) 	 Group Dimming system.
+F6-1 (Built-in 	 F6 is 6" 	 touch screen Music Playback & Smart
+6 	 2 Touch 	 Home Control Panel with buil-in gateway. 	 1 	 62,400 	 35% 	 - 	 40,560 	 - - 	 40,560 	 -
+Switch)
+GS-F7 	 F7 is a Smart Home Gateway with 	 7 inch touch
+(Built-in 	 screen 	 , Android operation system, supports
+Gateway) 	 music playback.
+It comes with WiFi and LAN connection, ZigBee
+7 	 3.0, added 100 sub-devices Local control and 	 1 	 75,350 	 35% 	 - 	 48,978 	 - - 	 48,978 	 -
+local smart scene.
+Can support wired and bluetooth audio
+speakers, play music on with one-touch screen.
+Supports working with zigbee devices.
+GS-S8 	 S8 is a Touch control panel integrated Smart
+(Built-in 	 Gateway capability, devices and scenes control,
+Gateway) 	 calendar and weather, alarm lock and etc. It has
+8 	 1 	 81,760 	 35% 	 - 	 53,144 	 - - 	 53,144 	 -
+8" touch LCD 	 screen and a rotaryswitch for easy
+thermostat control and smart home central
+control.
+1- 	 MAX is a Smart Central Control Panel, Zigbee &
+GS-T2E-TPA1 	 Bluetooth support chips, integrate Zigbee and
+9 	 1 	 98,700 	 35% 	 - 	 64,155 	 - - 	 64,155 	 -
+0-M2A 	 Bluetooth gateway functions, support Bluetooth
+BLE & BLE mesh Sub-devicee.
+GS-F12 	 F12 is 	 12.30" Touch Screen 	 music playback &
+(Built-in 	 Smart Home Control panel with buil-in gateway.
+Gateway) 	 It comes with WiFi and Lan connection, ZigBee
+3.0, added 100 sub-devices can be control.
+Built-in speakers, and also can connect external
+10 	 1 	 127,000 	 35% 	 - 	 82,550 	 - - 	 82,550 	 -
+speakers/ampli 	 fi 	 ler
+Customize your home scene.
+2-gang relay switch, support wire lights,
+fans,etc.
+Supports working with zigbee sub-device.
+GS-Z1 	 Z1 is a Handheld Smart screen gateway. It can
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{"items":[{"page":7,"room":"","category":"Other","label":"GS-4CDH","description":"Stand for Suitable for model GS-TPP06, T1E-TPP01-Z, GS-T6E, GS-T2E-TPA10-M2E and T8E Control Panels. Allow Smart Home Control Panel to become a desktop controller.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"1,121","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-TPP06","description":"Smart Control Panel Mini is a new released (Smart App.) Smart Control Panel mini version. It is a multifunctional interactive device that integrates a screen, three physical buttons, three relay channels, and infrared remote control.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"16,556","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GF-LCD-4S","description":"multifunctional interactive device that integrates a screen, Four physical buttons.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"16,950","discount":50,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"T1E-TPP01-Z","description":"T1E is a Smart Central Control Panel integrated with Smart home gateway. Built- in Alexa voice control + Super Zigbee device compatibility + Group dimming system.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"22,068","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-T5E-TPP0","description":"T5E is a Smart central control panel integrated with Smart Home Gateway + built-in Alexa voice control + Super Zigbee device compatibility + Group Dimming system.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"28,210","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"F6-1 Touch","description":"F6 is 6\" touch screen Music Playback & Smart Home Control Panel with buil-in gateway. Switch","quantity":2,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"40,560","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-F7","description":"F7 is a Smart Home Gateway with 7 inch touch screen , Android operation system, supports music playback. It comes with WiFi and LAN connection, ZigBee 3.0, added 100 sub-devices Local control and local smart scene. Can support wired and bluetooth audio speakers, play music on with one-touch screen. Supports working with zigbee devices.","quantity":3,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"48,978","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-S8","description":"S8 is a Touch control panel integrated Smart Gateway capability, devices and scenes control, calendar and weather, alarm lock and etc. It has 8\" touch LCD screen and a rotaryswitch for easy thermostat control and smart home central control.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"53,144","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-T2E-TPA10-M2A","description":"MAX is a Smart Central Control Panel, Zigbee & Bluetooth support chips, integrate Zigbee and Bluetooth gateway functions, support Bluetooth BLE & BLE mesh Sub-devicee.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"64,155","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-F12","description":"F12 is 12.30\" Touch Screen music playback & Smart Home Control panel with buil-in gateway. It comes with WiFi and Lan connection, ZigBee 3.0, added 100 sub-devices can be control. Built-in speakers, and also can connect external speakers/ampli fi ler Customize your home scene. 2-gang relay switch, support wire lights, fans,etc. Supports working with zigbee sub-device.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"82,550","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-Z1","description":"Z1 is a Handheld Smart screen gateway. It can","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"unknown","statedGrandTotal":null}
+
+=== CLEANED (pre-JSON.parse) ===
+{"items":[{"page":7,"room":"","category":"Other","label":"GS-4CDH","description":"Stand for Suitable for model GS-TPP06, T1E-TPP01-Z, GS-T6E, GS-T2E-TPA10-M2E and T8E Control Panels. Allow Smart Home Control Panel to become a desktop controller.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"1,121","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-TPP06","description":"Smart Control Panel Mini is a new released (Smart App.) Smart Control Panel mini version. It is a multifunctional interactive device that integrates a screen, three physical buttons, three relay channels, and infrared remote control.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"16,556","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GF-LCD-4S","description":"multifunctional interactive device that integrates a screen, Four physical buttons.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"16,950","discount":50,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"T1E-TPP01-Z","description":"T1E is a Smart Central Control Panel integrated with Smart home gateway. Built- in Alexa voice control + Super Zigbee device compatibility + Group dimming system.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"22,068","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-T5E-TPP0","description":"T5E is a Smart central control panel integrated with Smart Home Gateway + built-in Alexa voice control + Super Zigbee device compatibility + Group Dimming system.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"28,210","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"F6-1 Touch","description":"F6 is 6\" touch screen Music Playback & Smart Home Control Panel with buil-in gateway. Switch","quantity":2,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"40,560","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-F7","description":"F7 is a Smart Home Gateway with 7 inch touch screen , Android operation system, supports music playback. It comes with WiFi and LAN connection, ZigBee 3.0, added 100 sub-devices Local control and local smart scene. Can support wired and bluetooth audio speakers, play music on with one-touch screen. Supports working with zigbee devices.","quantity":3,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"48,978","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-S8","description":"S8 is a Touch control panel integrated Smart Gateway capability, devices and scenes control, calendar and weather, alarm lock and etc. It has 8\" touch LCD screen and a rotaryswitch for easy thermostat control and smart home central control.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"53,144","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-T2E-TPA10-M2A","description":"MAX is a Smart Central Control Panel, Zigbee & Bluetooth support chips, integrate Zigbee and Bluetooth gateway functions, support Bluetooth BLE & BLE mesh Sub-devicee.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"64,155","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-F12","description":"F12 is 12.30\" Touch Screen music playback & Smart Home Control panel with buil-in gateway. It comes with WiFi and Lan connection, ZigBee 3.0, added 100 sub-devices can be control. Built-in speakers, and also can connect external speakers/ampli fi ler Customize your home scene. 2-gang relay switch, support wire lights, fans,etc. Supports working with zigbee sub-device.","quantity":1,"width":null,"height":null,"length":null,"unitPrice":null,"amount":"82,550","discount":35,"tax":null,"status":""},{"page":7,"room":"","category":"Other","label":"GS-Z1","description":"Z1 is a Handheld Smart screen gateway. It can","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"unknown","statedGrandTotal":null}
+
+=== RESULT ===
+OK

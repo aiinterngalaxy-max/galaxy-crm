@@ -1,0 +1,563 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 1 of 8, covering pages 2 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 2 ===
+GALAXY HOME AUTOMATION LLP
+Experience Center : 508, Conwood Paragon, Cama Estate, Opp. IOP Pump, Goregaon East, Mumbai 400 	 063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road, Jogeshwari East, Mumbai 400 060.
+Email: galaxy.homeauto.llp@gmail.com 	 www.galaxyhomeautomation.com 	 M. 8369351704, 9372874906
+M. 	 To 	 Rev. Date : 	 Date : 	 dd/mm/2026
+Site Address : 	 Prepare by: 	 Quot No.: 2605/
+Galaxy Vitrum Automation Setup 	 ZIGBEE
+Sr. 	 Part Code 	 Speci 	 fi 	 cations 	 Images 	 Size 	 Qty 	 G.S.P. 	 Offer 	 Disc. 	 Rate 	 Amount 	 (INR)
+1 	 GF-2M- 1S 	 2M 1 GANG Bell 	 86x86x35.7 	 1 	 7,720 	 35% 	 - 	 5,018 	 - 	 5,018
+2 	 GF-2M- 	 1HP-1S 	 2M 1 (30A) 1 GANG 	 86x86x35.7 	 1 	 8,560 	 35% 	 - 	 5,564 	 - 	 5,564
+3 	 GF-2M-3S 	 2M 3 GANG 	 86x86x35.7 	 1 	 8,490 	 35% 	 - 	 5,519 	 - 	 5,519
+4 	 GF-2M-4S 	 2M 4 GANG 	 86x86x35.7 	 1 	 8,600 	 35% 	 - 	 5,590 	 - 	 5,590
+5 	 GF-2M-2SF 	 2M 2GANG +1FAN 	 86x86x35.7 	 1 	 9,400 	 35% 	 - 	 6,110 	 - 	 6,110
+6 	 GF-2M-1SD 	 2M 1GANG +1 DIMM 	 86x86x35.7 	 1 	 10,230 	 35% 	 - 	 6,650 	 - 	 6,650
+7 	 GF-2M- 2S1C 	 2M 2GANG + 1 CURTAIN 	 86x86x35.7 	 1 	 10,230 	 35% 	 - 	 6,650 	 - 	 6,650
+8 	 GF-2M-1SO 	 2M SOCKET 	 86x86x35.7 	 1 	 10,230 	 35% 	 - 	 6,650 	 - 	 6,650
+9 	 GF-4M-2S1F 	 -socket 	 +1 FAN + SOCKET 	 4M 2 GANG 	 150x86x38.9 	 1 	 19,400 	 35% 	 - 	 12,610 	 - 	 12,610
+10 	 GF-4M-2S1F 	 -USBsocket 	 c 	 4M 2GANG + 1FAN 	 + USB + C TYPE 	 150x86x38.9 	 1 	 20,630 	 35% 	 - 	 13,410 	 - 	 13,410
+11 	 GF-4M-4S 	 -socket 	 4M 4GANG + SOCKET 	 150x86x38.9 	 1 	 17,680 	 35% 	 - 	 11,492 	 - 	 11,492
+12 	 -USBsocket 	 GF-4M-4S 	 c 	 +USB + C TYPE 	 4M 4GANG 	 150x86x38.9 	 1 	 18,890 	 35% 	 - 	 12,279 	 - 	 12,279
+13 	 GF-4M-4S2F 	 4M 4 GANG + 2 FAN 	 150x86x38.9 	 1 	 22,360 	 35% 	 - 	 14,534 	 - 	 14,534
+14 	 GF-4M-6S1F 	 4M 6 GANG + 1 FAN 	 150x86x38.9 	 1 	 20,630 	 35% 	 - 	 13,410 	 - 	 13,410
+15 	 GF-4M-8S 	 4M 8 GANG 	 150x86x38.9 	 1 	 18,720 	 35% 	 - 	 12,168 	 - 	 12,168
+16 	 GF-6M-12S 	 6M 12 GANG 	 234x86x35.7 	 1 	 29,350 	 35% 	 - 	 19,078 	 - 	 19,078
+17 	 1HP-11S 	 GF-6M- 	 6M / 8M 1HP + 11GANG 	 234x86x35.7 	 1 	 29,760 	 35% 	 - 	 19,344 	 - 	 19,344
+18 	 GF-6M-9S1F 	 6M 9 GANG + 1 FAN 	 234x86x35.7 	 1 	 30,610 	 35% 	 - 	 19,897 	 - 	 19,897
+19 	 1H-9S1F 	 GF-6M- 	 6M / 8M 1HP + 9 GANG + 	 1 FAN 	 234x86x35.7 	 1 	 31,270 	 35% 	 - 	 20,326 	 - 	 20,326
+20 	 GF-6M-9S1D 	 6M 9 GANG + 1 DIMM 	 234x86x35.7 	 1 	 30,610 	 35% 	 - 	 19,897 	 - 	 19,897
+21 	 -6S1F1D 	 GF-6M 	 + 1 DIMM + 1 FAN 	 6M 6 GANG 	 234x86x35.7 	 1 	 30,610 	 35% 	 - 	 19,897 	 - 	 19,897
+22 	 GF-6M - 	 8S1D1F 	 6M / 8M 8 GANG + 1 	 DIMM + 1 FAN 	 234x86x35.7 	 1 	 31,120 	 35% 	 - 	 20,228 	 - 	 20,228
+23 	 GF-6M-10S 	 6M 10 GANG 	 234x86x37 	 1 	 26,270 	 35% 	 - 	 17,076 	 - 	 17,076
+24 	 GF-8M 	 10S1F 	 8M 10GANG + FAN 	 234x86x37 	 1 	 27,020 	 35% 	 - 	 17,563 	 - 	 17,563
+25 	 GF-6M - 4S+ 	 2 SKT 	 6M 4GANG + 2 SOCKET 	 234x86x37 	 1 	 23,370 	 35% 	 - 	 15,191 	 - 	 15,191
+26 	 GF-6M - 8S 	 + 1 SKT 	 6M 8 GANG + SOCKET 	 234x86x37 	 1 	 24,460 	 35% 	 - 	 15,899 	 - 	 15,899
+27 	 GF-6M 8S2F 	 6M 8 GANG + 2 FAN 	 234x86x37 	 1 	 24,660 	 35% 	 - 	 16,029 	 - 	 16,029
+28 	 GF-8M-10S+ 	 1SKT 	 8M 10 GANG + SOCKET 	 253x86x38 	 1 	 26,810 	 35% 	 - 	 17,427 	 - 	 17,427
+29 	 GF-8M-6S+1 	 D+1F +SKT 	 8M 6GANG + DIMM 	 + 1FAN + SOCKET 	 253x86x38 	 1 	 32,430 	 35% 	 - 	 21,080 	 - 	 21,080
+30 	 7S1F1S 	 GF-8M 	 8M 7GANG + FAN + 	 SOCKET 	 253x86x38 	 1 	 26,310 	 35% 	 - 	 17,102 	 - 	 17,102
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{
+  "items": [
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M- 1S",
+      "description": "2M 1 GANG Bell",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,018",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M- 1HP-1S",
+      "description": "2M 1 (30A) 1 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,564",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M-3S",
+      "description": "2M 3 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,519",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M-4S",
+      "description": "2M 4 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,590",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M-2SF",
+      "description": "2M 2GANG +1FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,110",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M-1SD",
+      "description": "2M 1GANG +1 DIMM",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,650",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M- 2S1C",
+      "description": "2M 2GANG + 1 CURTAIN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,650",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-2M-1SO",
+      "description": "2M SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,650",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-4M-2S1F",
+      "description": "-socket +1 FAN + SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "12,610",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-4M-2S1F",
+      "description": "-USBsocket c 4M 2GANG + 1FAN + USB + C TYPE",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "13,410",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-4M-4S",
+      "description": "-socket 4M 4GANG + SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "11,492",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "-USBsocket GF-4M-4S c +USB + C TYPE",
+      "description": "4M 4GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "12,279",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-4M-4S2F",
+      "description": "4M 4 GANG + 2 FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "14,534",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-4M-6S1F",
+      "description": "4M 6 GANG + 1 FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "13,410",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-4M-8S",
+      "description": "4M 8 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "12,168",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M-12S",
+      "description": "6M 12 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "19,078",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "1HP-11S GF-6M-",
+      "description": "6M / 8M 1HP + 11GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "19,344",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M-9S1F",
+      "description": "6M 9 GANG + 1 FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "19,897",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "1H-9S1F GF-6M-",
+      "description": "6M / 8M 1HP + 9 GANG + 1 FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "20,326",
+      "discount": 3,"tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M-9S1D",
+      "description": "6M 9 GANG + 1 DIMM",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "19,897",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "-6S1F1D GF-6M",
+      "description": "+ 1 DIMM + 1 FAN 6M 6 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "19,897",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M - 8S1D1F",
+      "description": "6M / 8M 8 GANG + 1 DIMM + 1 FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "20,228",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M-10S",
+      "description": "6M 10 GANG",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "17,076",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-8M 10S1F",
+      "description": "8M 10GANG + FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "17,563",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M - 4S+ 2 SKT",
+      "description": "6M 4GANG + 2 SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "15,191",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M - 8S + 1 SKT",
+      "description": "6M 8 GANG + SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "15,899",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-6M 8S2F",
+      "description": "6M 8 GANG + 2 FAN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "16,029",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-8M-10S+ 1SKT",
+      "description": "8M 10 GANG + SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "17,427",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "GF-8M-6S+1 D+1F +SKT",
+      "description": "8M 6GANG + DIMM + 1FAN + SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "21,080",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Vitrum",
+      "label": "7S1F1S GF-8M",
+      "description": "8M 7GANG + FAN + SOCKET",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "17,102",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    }
+  ],
+  "roomAtEnd": "",
+  "statedGrandTotal": null
+}
+
+=== CLEANED (pre-JSON.parse) ===
+{   "items": [     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M- 1S",       "description": "2M 1 GANG Bell",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,018",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M- 1HP-1S",       "description": "2M 1 (30A) 1 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,564",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M-3S",       "description": "2M 3 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,519",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M-4S",       "description": "2M 4 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,590",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M-2SF",       "description": "2M 2GANG +1FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,110",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M-1SD",       "description": "2M 1GANG +1 DIMM",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,650",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M- 2S1C",       "description": "2M 2GANG + 1 CURTAIN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,650",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-2M-1SO",       "description": "2M SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,650",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-4M-2S1F",       "description": "-socket +1 FAN + SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "12,610",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-4M-2S1F",       "description": "-USBsocket c 4M 2GANG + 1FAN + USB + C TYPE",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "13,410",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-4M-4S",       "description": "-socket 4M 4GANG + SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "11,492",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "-USBsocket GF-4M-4S c +USB + C TYPE",       "description": "4M 4GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "12,279",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-4M-4S2F",       "description": "4M 4 GANG + 2 FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "14,534",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-4M-6S1F",       "description": "4M 6 GANG + 1 FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "13,410",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-4M-8S",       "description": "4M 8 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "12,168",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M-12S",       "description": "6M 12 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "19,078",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "1HP-11S GF-6M-",       "description": "6M / 8M 1HP + 11GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "19,344",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M-9S1F",       "description": "6M 9 GANG + 1 FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "19,897",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "1H-9S1F GF-6M-",       "description": "6M / 8M 1HP + 9 GANG + 1 FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "20,326",       "discount": 3,"tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M-9S1D",       "description": "6M 9 GANG + 1 DIMM",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "19,897",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "-6S1F1D GF-6M",       "description": "+ 1 DIMM + 1 FAN 6M 6 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "19,897",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M - 8S1D1F",       "description": "6M / 8M 8 GANG + 1 DIMM + 1 FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "20,228",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M-10S",       "description": "6M 10 GANG",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "17,076",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-8M 10S1F",       "description": "8M 10GANG + FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "17,563",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M - 4S+ 2 SKT",       "description": "6M 4GANG + 2 SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "15,191",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M - 8S + 1 SKT",       "description": "6M 8 GANG + SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "15,899",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-6M 8S2F",       "description": "6M 8 GANG + 2 FAN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "16,029",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-8M-10S+ 1SKT",       "description": "8M 10 GANG + SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "17,427",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "GF-8M-6S+1 D+1F +SKT",       "description": "8M 6GANG + DIMM + 1FAN + SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "21,080",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Vitrum",       "label": "7S1F1S GF-8M",       "description": "8M 7GANG + FAN + SOCKET",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "17,102",       "discount": 35,       "tax": null,       "status": ""     }   ],   "roomAtEnd": "",   "statedGrandTotal": null }
+
+=== RESULT ===
+OK

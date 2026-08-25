@@ -1,0 +1,391 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 4 of 8, covering pages 5, 7 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 5 ===
+Quote Value 	 - 	 205,779 	 -
+Terms & Conditions:
+1 	 GST Extra 18%
+2 	 Quote Validity 30 days.
+3 	 Payment: 90% Advance along with the the Purchase Order.
+4 	 Wiring & Cabling not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+5 	 Any Supporting Civil and/or Carpentory and/or any such supporting works to be done by Client side.
+6 	 Warranty 3 years. Warranty Period starts once material delivered at Site.
+7 	 Delivery: 15-20 Days after receipt of PO with Advance Payment.
+8 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+9 	 Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client
+10 	 Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product.
+11 	 Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.
+12 	 Five Scenes per room free setup, Addtional / Changes in scenes will be charged.
+For Galaxy Home Automation LLP
+
+=== PAGE 7 ===
+GALAXY HOME AUTOMATION LLP
+Experience Center : 508, Conwood Paragon, Cama Estate, Opp. IOP Pump,
+Goregaon East, Mumbai 400 063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road, Jogeshwari East, Mumbai
+400 060.
+Email: galaxy.homeauto.llp@gmail.com 	 M.:8369351704, 9372874906
+www.galaxyhomeautomation.com
+To
+Date
+Qt.No. 	 2605/
+Smart Locks
+Rate
+Disc. 	 Amount
+Sr. 	 Images 	 Description 	 Qty 	 G.S.P. 	 After
+Offer 	 (INR)
+Discount
+MAIN DOOR Lock 	 : 	 Face
+Recognition 	 Door lock with
+FACE RECOGNITION /VIDEO
+1 	 1 	 - 	 70,890 	 - 	 35% 	 - 	 46,079 	 - - 	 46,079 	 -
+DOOR BELL/Finger Print /
+Passcode / RFID / Keys /
+Mobile app.
+MAIN DOOR LOCK 	 with Face
+Recognition /Finger Print /
+2 	 1 	 - 	 44,000 	 - 	 35% 	 - 	 28,600 	 - - 	 28,600 	 -
+Passcode / RFID / Keys /
+Mobile app.
+MAIN DOOR LOCK with Finger
+1 	 - 	 35,000 	 - 	 35% 	 - 	 22,750 	 - - 	 22,750 	 -
+Print / Passcode / RFID / Keys .
+BEDROOM LOCKS 	 Open with
+3 	 Finger Print / Passcode / Keys 	 1 	 - 	 19,900 	 - 	 35% 	 - 	 12,935 	 - - 	 12,935 	 -
+/ Temp. Passcode
+Wardrobe /Drawer lock 	 open
+4 	 1 	 - 	 12,400 	 - 	 35% 	 - 	 8,060 	 - - 	 8,060 	 -
+with 	 fi 	 ngerprint & passcode
+Subtotal 	 5 	 - 	 118,424 	 -
+Installation Instruction & Setup Charges 	 10% 	 - 	 11,842 	 -
+Quote Value 	 - 	 130,266 	 -
+This is standard Rates, Actuall Rate will be as per Model.
+Terms & Conditions:
+1 	 GST Extra 18%
+2 	 Quote Validity 30 days.
+3 	 Payment: 90% Advance along with the the Purchase Order.
+4 	 Fixing & Fittings not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+5 	 Any Supporting Civing and/or Carpentory and/or any such supporting works to be done by Client side
+5 	 Delivery: 10 -15 Days after receipt of PO with Advance Payment.
+6 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client
+7
+responsibility.
+8 	 Warranty Period starts once material delivered at Site.
+For Galaxy Home Automation LLP
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+IMPORTANT: A previous attempt at this exact extraction only found 0 product row(s), which is suspiciously few for this much source text — it likely stopped early or skipped rows. Re-read the SOURCE TEXT above carefully from top to bottom and make sure EVERY row with a price in the rightmost "Amount" column produces an item. Do not stop before reaching the end of the source text.
+
+=== RAW RESPONSE ===
+{
+  "items": [
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Quote Value",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "205,779",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Wiring & Cabling not in our scope it is to be done as per our speci fi cations, by your team.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Any Supporting Civil and/or Carpentory and/or any such supporting works to be done by Client side.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Warranty 3 years. Warranty Period starts once material delivered at Site.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Delivery: 15-20 Days after receipt of PO with Advance Payment.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Courier and Freight charges will be extra for delivery out of Mumbai.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 5,
+      "room": "",
+      "category": "Other",
+      "label": "Five Scenes per room free setup, Addtional / Changes in scenes will be charged.",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "MAIN DOOR Lock : Face Recognition Door lock with FACE RECOGNITION /VIDEO",
+      "description": "Door lock with FACE RECOGNITION /VIDEO",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "46,079",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "MAIN DOOR LOCK with Face Recognition /Finger Print / Passcode / RFID / Keys / Mobile app.",
+      "description": "with Face Recognition /Finger Print / Passcode / RFID / Keys / Mobile app.",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "28,600",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "MAIN DOOR LOCK with Finger Print / Passcode / RFID / Keys .",
+      "description": "with Finger Print / Passcode / RFID / Keys .",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "22,750",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "BEDROOM LOCKS Open with Finger Print / Passcode / Keys / Temp. Passcode",
+      "description": "Open with Finger Print / Passcode / Keys / Temp. Passcode",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "12,935",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "Wardrobe /Drawer lock open with fi ngerprint & passcode",
+      "description": "open with fi ngerprint & passcode",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "8,060",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "Installation Instruction & Setup Charges",
+      "description": "",
+      "quantity": 10,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": "11,842",
+      "amount": null,
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 7,
+      "room": "",
+      "category": "Other",
+      "label": "Quote Value",
+      "description": "",
+      "quantity": null,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "130,266",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    }
+  ],
+  "roomAtEnd": "",
+  "statedGrandTotal": "130,266"
+}
+
+=== CLEANED (pre-JSON.parse) ===
+{   "items": [     {       "page": 5,       "room": "",       "category": "Other",       "label": "Quote Value",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "205,779",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Wiring & Cabling not in our scope it is to be done as per our speci fi cations, by your team.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Any Supporting Civil and/or Carpentory and/or any such supporting works to be done by Client side.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Warranty 3 years. Warranty Period starts once material delivered at Site.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Delivery: 15-20 Days after receipt of PO with Advance Payment.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Courier and Freight charges will be extra for delivery out of Mumbai.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Warranty not covered for cable, adaptors, Remote, Relays and/or accessories supply with main product.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Warranty deemed void for burnt goods, physical damage and damage due to voltage spickes.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 5,       "room": "",       "category": "Other",       "label": "Five Scenes per room free setup, Addtional / Changes in scenes will be charged.",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "MAIN DOOR Lock : Face Recognition Door lock with FACE RECOGNITION /VIDEO",       "description": "Door lock with FACE RECOGNITION /VIDEO",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "46,079",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "MAIN DOOR LOCK with Face Recognition /Finger Print / Passcode / RFID / Keys / Mobile app.",       "description": "with Face Recognition /Finger Print / Passcode / RFID / Keys / Mobile app.",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "28,600",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "MAIN DOOR LOCK with Finger Print / Passcode / RFID / Keys .",       "description": "with Finger Print / Passcode / RFID / Keys .",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "22,750",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "BEDROOM LOCKS Open with Finger Print / Passcode / Keys / Temp. Passcode",       "description": "Open with Finger Print / Passcode / Keys / Temp. Passcode",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "12,935",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "Wardrobe /Drawer lock open with fi ngerprint & passcode",       "description": "open with fi ngerprint & passcode",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "8,060",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "Installation Instruction & Setup Charges",       "description": "",       "quantity": 10,       "width": null,       "height": null,       "length": null,       "unitPrice": "11,842",       "amount": null,       "discount": null,       "tax": null,       "status": ""     },     {       "page": 7,       "room": "",       "category": "Other",       "label": "Quote Value",       "description": "",       "quantity": null,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "130,266",       "discount": null,       "tax": null,       "status": ""     }   ],   "roomAtEnd": "",   "statedGrandTotal": "130,266" }
+
+=== RESULT ===
+OK

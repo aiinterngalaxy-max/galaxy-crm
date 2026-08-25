@@ -1,0 +1,699 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 2 of 9, covering pages 2 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 2 ===
+30 	 7S1F1S 	 GF-8M 	 8M 7GANG + FAN + 	 SOCKET 	 253x86x38 	 1 	 26,310 	 35% 	 - 	 17,102 	 - 	 17,102
+31 	 10S+2 SKT 	 GF-12M 	 12M 10GANG + 2 SOCKET 	 234x172x37 	 1 	 30,640 	 25% 	 - 	 22,980 	 - 	 22,980
+32 	 -11S +1FAN 	 GF-12M 	 + SKT 	 12M 11GANG + 1FAN + 2 	 SOCKET 	 234x172x37 	 1 	 38,220 	 25% 	 - 	 28,665 	 - 	 28,665
+33 	 GF-12M 14S 	 + 2 SKT 	 12M 14 GANG + 2 SOCKET 	 234x172x37 	 1 	 38,200 	 25% 	 - 	 28,650 	 - 	 28,650
+34 	 GF-12M - 7S 	 + 1FAN + 2 	 SKT 	 12M 7 GANG + FAN + 2 	 SOCKET 	 234x172x37 	 1 	 35,330 	 25% 	 - 	 26,498 	 - 	 26,498
+35 	 8S+1C+ 2 	 GF-12M 	 SKT 	 12M 8 GANG + CURTAIN + 	 2 SOCKET 	 234x172x37 	 1 	 31,270 	 25% 	 - 	 23,453 	 - 	 23,453
+36 	 12S+1C + 	 GF-12M- 	 2SKT 	 12M 12 GANG + CURTAIN 	 + 2 SOCKET 	 234x172x37 	 1 	 39,190 	 25% 	 - 	 29,393 	 - 	 29,393
+37 	 GF-12M- 	 4S+2F+ 	 2SKT 	 12 M 4 GANG + 2 FAN + 2 	 SOCKET 	 234x172x37 	 1 	 33,830 	 25% 	 - 	 25,373 	 - 	 25,373
+38 	 GF-2S1F 	 + 1 FAN + 1 DIMM 	 3 Switch 	 85x51x22 	 1 	 10,200 	 25% 	 - 	 7,650 	 - 	 7,650
+39 	 GF-3R 	 3 GANG RELAY 	 50x50x28 	 1 	 7,100 	 25% 	 - 	 5,325 	 - 	 5,325
+40 	 GF-4R 	 4 GANG RELAY 	 50x50x28 	 1 	 7,520 	 25% 	 - 	 5,640 	 - 	 5,640
+41 	 GF-32A 	 32A RELAY 	 50x50x28 	 1 	 6,620 	 35% 	 - 	 4,303 	 - 	 4,303
+42 	 GF-FD 	 FAN RELAY 	 50x50x28 	 1 	 6,150 	 35% 	 - 	 3,998 	 - 	 3,998
+43 	 IR 	 IR Controller 	 1 	 5,670 	 35% 	 - 	 3,686 	 - 	 3,686
+44 	 IR RF 	 IR - RF Controller 	 1 	 7,670 	 35% 	 - 	 4,986 	 - 	 4,986
+45 	 LCD IR 	 RF 	 Smart IR+Universal 	 Controller 	 1 	 10,080 	 35% 	 - 	 6,552 	 - 	 6,552
+46 	 Sensor 	 Presence Sensor 	 1 	 3,950 	 35% 	 - 	 2,568 	 - 	 2,568
+47 	 Sensor 	 Motion Sensor 	 1 	 2,450 	 35% 	 - 	 1,593 	 - 	 1,593
+48 	 Sensor 	 Smart Motion 	 Sensor 	 1 	 7,950 	 35% 	 - 	 5,168 	 - 	 5,168
+48 	 Hub 	 Zigbee Hub 	 1 	 - 	 7,750 	 - 	 35% 	 - 	 5,038 	 - 	 5,038
+49 	 Hub 	 Matter Hub 	 1 	 12,840 	 35% 	 - 	 8,346 	 - 	 8,346
+50 	 VIDEO DOOR 	 PHONE 	 1 	 14,050 	 35% 	 - 	 9,133 	 - 	 9,133
+51 	 SMART VIDEO 	 DOOR PHONE 	 WITH LCD 	 1 	 33,870 	 35% 	 - 	 22,016 	 - 	 22,016
+52 	 ADDL. VDP SCREEN 	 1 	 15,550 	 35% 	 - 	 10,108 	 - 	 10,108
+53 	 GF-DT-4S- 	 KN 	 TUNNABLE PANEL 	 DIMMABLE - 	 WITH 4 BTN 	 86x86x35.7 	 1 	 14,500 	 35% 	 - 	 9,425 	 - 	 9,425
+54 	 GF-2M- 	 SKTU 	 Single Socket USB + C 	 86x86x35.7 	 1 	 - 	 7,200 	 - 	 35% 	 - 	 4,680 	 - 	 4,680
+55 	 GF-4M- 	 2.SKTU 	 Double Socket USB + 	 C 	 150x86x38.9 	 1 	 - 	 13,600 	 - 	 35% 	 - 	 8,840 	 - 	 8,840
+56 	 Flexi Wired Charger 	 USB + C 	 86x86x35.7 	 1 	 - 	 9,920 	 - 	 35% 	 - 	 6,448 	 - 	 6,448
+57 	 Addl. Scene per Room 	 1 	 - 	 1,500 	 - 	 0% 	 - 	 1,500 	 - 	 1,500
+Sub Total 	 - 	 58 	 - 	 735,703
+Installation Instruction and Setup Charges 	 Quote Value 	 15% 	 846,058 	 110,355
+1 	 2 	 Quote Validity 30 days. 	 Terms & Conditions: 	 GST Extra 18%
+3 	 4 	 Payment: 90% Advance along with the the Purchase Order. 	 Wiring & Cabling not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+5 	 6 	 Warranty 3 years. Warranty Period starts once material delivered at Site. 	 Any Supporting Civil and/or Carpentory and/or any such supporting works to be done by Client side.
+7 	 8 	 Delivery: 15-20 Days after receipt of PO with Advance Payment. 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+9 	 Its Client responsibility to take care of Material, once its delivered. Any physical damage or Lost will be Client responsibility.
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{
+  "items": [
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "30 	 7S1F1S 	 GF-8M 	 8M 7GANG + FAN + ",
+      "description": "SOCKET 	 253x86x38 	 1 	 26,310 	 35% 	 - 	 17,102 	 - 	 17,102",
+      "quantity": 1,
+      "width": {
+        "value": 253,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 38,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "17,102",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "31 	 10S+2 SKT 	 GF-12M 	 12M 10GANG + 2 SOCKET ",
+      "description": "234x172x37 	 1 	 30,640 	 25% 	 - 	 22,980 	 - 	 22,980",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "22,980",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "32 	 -11S +1FAN 	 GF-12M 	 + SKT ",
+      "description": "12M 11GANG + 1FAN + 2 	 SOCKET 	 234x172x37 	 1 	 38,220 	 25% 	 - 	 28,665 	 - 	 28,665",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "28,665",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "33 	 GF-12M 14S 	 + 2 SKT ",
+      "description": "12M 14 GANG + 2 SOCKET 	 234x172x37 	 1 	 38,200 	 25% 	 - 	 28,650 	 - 	 28,650",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "28,650",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "34 	 GF-12M - 7S 	 + 1FAN + 2 	 SKT ",
+      "description": "12M 7 GANG + FAN + 2 	 SOCKET 	 234x172x37 	 1 	 35,330 	 25% 	 - 	 26,498 	 - 	 26,498",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "26,498",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "35 	 8S+1C+ 2 	 GF-12M 	 SKT ",
+      "description": "12M 8 GANG + CURTAIN + 	 2 SOCKET 	 234x172x37 	 1 	 31,270 	 25% 	 - 	 23,453 	 - 	 23,453",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "23,453",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "36 	 12S+1C + 	 GF-12M- 	 2SKT ",
+      "description": "12M 12 GANG + CURTAIN 	 + 2 SOCKET 	 234x172x37 	 1 	 39,190 	 25% 	 - 	 29,393 	 - 	 29,393",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "29,393",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "37 	 GF-12M- 	 4S+2F+ 	 2SKT ",
+      "description": "12 M 4 GANG + 2 FAN + 2 	 SOCKET 	 234x172x37 	 1 	 33,830 	 25% 	 - 	 25,373 	 - 	 25,373",
+      "quantity": 1,
+      "width": {
+        "value": 234,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 172,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 37,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "25,373",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "38 	 GF-2S1F 	 + 1 FAN + 1 DIMM ",
+      "description": "3 Switch 	 85x51x22 	 1 	 10,200 	 25% 	 - 	 7,650 	 - 	 7,650",
+      "quantity": 1,
+      "width": {
+        "value": 85,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 51,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 22,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "7,650",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "39 	 GF-3R ",
+      "description": "3 GANG RELAY 	 50x50x28 	 1 	 7,100 	 25% 	 - 	 5,325 	 - 	 5,325",
+      "quantity": 1,
+      "width": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 28,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "5,325",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "40 	 GF-4R ",
+      "description": "4 GANG RELAY 	 50x50x28 	 1 	 7,520 	 25% 	 - 	 5,640 	 - 	 5,640",
+      "quantity": 1,
+      "width": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 28,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "5,640",
+      "discount": 25,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "41 	 GF-32A ",
+      "description": "32A RELAY 	 50x50x28 	 1 	 6,620 	 35% 	 - 	 4,303 	 - 	 4,303",
+      "quantity": 1,
+      "width": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 28,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "4,303",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "42 	 GF-FD ",
+      "description": "FAN RELAY 	 50x50x28 	 1 	 6,150 	 35% 	 - 	 3,998 	 - 	 3,998",
+      "quantity": 1,
+      "width": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 50,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 28,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "3,998",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "43 	 IR ",
+      "description": "IR Controller 	 1 	 5,670 	 35% 	 - 	 3,686 	 - 	 3,686",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "3,686",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "44 	 IR RF ",
+      "description": "IR - RF Controller 	 1 	 7,670 	 35% 	 - 	 4,986 	 - 	 4,986",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "4,986",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "45 	 LCD IR 	 RF ",
+      "description": "Smart IR+Universal 	 Controller 	 1 	 10,080 	 35% 	 - 	 6,552 	 - 	 6,552",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,552",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "46 	 Sensor ",
+      "description": "Presence Sensor 	 1 	 3,950 	 35% 	 - 	 2,568 	 - 	 2,568",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "2,568",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "47 	 Sensor ",
+      "description": "Motion Sensor 	 1 	 2,450 	 35% 	 - 	 1,593 	 - 	 1,593",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "1,593",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "48 	 Sensor ",
+      "description": "Smart Motion 	 Sensor 	 1 	 7,950 	 35% 	 - 	 5,168 	 - 	 5,168",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,168",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "48 	 Hub ",
+      "description": "Zigbee Hub 	 1 	 - 	 7,750 	 - 	 35% 	 - 	 5,038 	 - 	 5,038",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,038",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "49 	 Hub ",
+      "description": "Matter Hub 	 1 	 12,840 	 35% 	 - 	 8,346 	 - 	 8,346",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "8,346",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "50 	 VIDEO DOOR ",
+      "description": "PHONE 	 1 	 14,050 	 35% 	 - 	 9,133 	 - 	 9,133",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "9,133",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "51 	 SMART VIDEO ",
+      "description": "DOOR PHONE 	 WITH LCD 	 1 	 33,870 	 35% 	 - 	 22,016 	 - 	 22,016",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "22,016",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "52 	 ADDL. VDP SCREEN ",
+      "description": "1 	 15,550 	 35% 	 - 	 10,108 	 - 	 10,108",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "10,108",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "53 	 GF-DT-4S- ",
+      "description": "KN 	 TUNNABLE PANEL 	 DIMMABLE - 	 WITH 4 BTN 	 86x86x35.7 	 1 	 14,500 	 35% 	 - 	 9,425 	 - 	 9,425",
+      "quantity": 1,
+      "width": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 35.7,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "9,425",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "54 	 GF-2M- ",
+      "description": "SKTU 	 Single Socket USB + C 	 86x86x35.7 	 1 	 - 	 7,200 	 - 	 35% 	 - 	 4,680 	 - 	 4,680",
+      "quantity": 1,
+      "width": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 35.7,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "4,680",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "55 	 GF-4M- ",
+      "description": "2.SKTU 	 Double Socket USB + 	 C 	 150x86x38.9 	 1 	 - 	 13,600 	 - 	 35% 	 - 	 8,840 	 - 	 8,840",
+      "quantity": 1,
+      "width": {
+        "value": 150,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 38.9,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "8,840",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "56 	 Flexi Wired Charger ",
+      "description": "USB + C 	 86x86x35.7 	 1 	 - 	 9,920 	 - 	 35% 	 - 	 6,448 	 - 	 6,448",
+      "quantity": 1,
+      "width": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "height": {
+        "value": 86,
+        "unit": "mm"
+      },
+      "length": {
+        "value": 35.7,
+        "unit": "mm"
+      },
+      "unitPrice": null,
+      "amount": "6,448",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 1,
+      "room": "",
+      "category": "Elysia",
+      "label": "57 	 Addl. Scene per Room ",
+      "description": "1 	 - 	 1,500 	 - 	 0% 	 - 	 1,500 	 - 	 1,500",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "1,500",
+      "discount": 0,
+      "tax": null,
+      "status": ""
+    }
+  ],
+  "roomAtEnd": "",
+  "statedGrandTotal": "735,703"
+}
+
+=== CLEANED (pre-JSON.parse) ===
+{   "items": [     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "30   7S1F1S   GF-8M   8M 7GANG + FAN + ",       "description": "SOCKET   253x86x38   1   26,310   35%   -   17,102   -   17,102",       "quantity": 1,       "width": {         "value": 253,         "unit": "mm"       },       "height": {         "value": 86,         "unit": "mm"       },       "length": {         "value": 38,         "unit": "mm"       },       "unitPrice": null,       "amount": "17,102",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "31   10S+2 SKT   GF-12M   12M 10GANG + 2 SOCKET ",       "description": "234x172x37   1   30,640   25%   -   22,980   -   22,980",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "22,980",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "32   -11S +1FAN   GF-12M   + SKT ",       "description": "12M 11GANG + 1FAN + 2   SOCKET   234x172x37   1   38,220   25%   -   28,665   -   28,665",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "28,665",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "33   GF-12M 14S   + 2 SKT ",       "description": "12M 14 GANG + 2 SOCKET   234x172x37   1   38,200   25%   -   28,650   -   28,650",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "28,650",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "34   GF-12M - 7S   + 1FAN + 2   SKT ",       "description": "12M 7 GANG + FAN + 2   SOCKET   234x172x37   1   35,330   25%   -   26,498   -   26,498",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "26,498",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "35   8S+1C+ 2   GF-12M   SKT ",       "description": "12M 8 GANG + CURTAIN +   2 SOCKET   234x172x37   1   31,270   25%   -   23,453   -   23,453",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "23,453",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "36   12S+1C +   GF-12M-   2SKT ",       "description": "12M 12 GANG + CURTAIN   + 2 SOCKET   234x172x37   1   39,190   25%   -   29,393   -   29,393",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "29,393",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "37   GF-12M-   4S+2F+   2SKT ",       "description": "12 M 4 GANG + 2 FAN + 2   SOCKET   234x172x37   1   33,830   25%   -   25,373   -   25,373",       "quantity": 1,       "width": {         "value": 234,         "unit": "mm"       },       "height": {         "value": 172,         "unit": "mm"       },       "length": {         "value": 37,         "unit": "mm"       },       "unitPrice": null,       "amount": "25,373",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "38   GF-2S1F   + 1 FAN + 1 DIMM ",       "description": "3 Switch   85x51x22   1   10,200   25%   -   7,650   -   7,650",       "quantity": 1,       "width": {         "value": 85,         "unit": "mm"       },       "height": {         "value": 51,         "unit": "mm"       },       "length": {         "value": 22,         "unit": "mm"       },       "unitPrice": null,       "amount": "7,650",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "39   GF-3R ",       "description": "3 GANG RELAY   50x50x28   1   7,100   25%   -   5,325   -   5,325",       "quantity": 1,       "width": {         "value": 50,         "unit": "mm"       },       "height": {         "value": 50,         "unit": "mm"       },       "length": {         "value": 28,         "unit": "mm"       },       "unitPrice": null,       "amount": "5,325",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "40   GF-4R ",       "description": "4 GANG RELAY   50x50x28   1   7,520   25%   -   5,640   -   5,640",       "quantity": 1,       "width": {         "value": 50,         "unit": "mm"       },       "height": {         "value": 50,         "unit": "mm"       },       "length": {         "value": 28,         "unit": "mm"       },       "unitPrice": null,       "amount": "5,640",       "discount": 25,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "41   GF-32A ",       "description": "32A RELAY   50x50x28   1   6,620   35%   -   4,303   -   4,303",       "quantity": 1,       "width": {         "value": 50,         "unit": "mm"       },       "height": {         "value": 50,         "unit": "mm"       },       "length": {         "value": 28,         "unit": "mm"       },       "unitPrice": null,       "amount": "4,303",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "42   GF-FD ",       "description": "FAN RELAY   50x50x28   1   6,150   35%   -   3,998   -   3,998",       "quantity": 1,       "width": {         "value": 50,         "unit": "mm"       },       "height": {         "value": 50,         "unit": "mm"       },       "length": {         "value": 28,         "unit": "mm"       },       "unitPrice": null,       "amount": "3,998",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "43   IR ",       "description": "IR Controller   1   5,670   35%   -   3,686   -   3,686",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "3,686",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "44   IR RF ",       "description": "IR - RF Controller   1   7,670   35%   -   4,986   -   4,986",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "4,986",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "45   LCD IR   RF ",       "description": "Smart IR+Universal   Controller   1   10,080   35%   -   6,552   -   6,552",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,552",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "46   Sensor ",       "description": "Presence Sensor   1   3,950   35%   -   2,568   -   2,568",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "2,568",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "47   Sensor ",       "description": "Motion Sensor   1   2,450   35%   -   1,593   -   1,593",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "1,593",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "48   Sensor ",       "description": "Smart Motion   Sensor   1   7,950   35%   -   5,168   -   5,168",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,168",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "48   Hub ",       "description": "Zigbee Hub   1   -   7,750   -   35%   -   5,038   -   5,038",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,038",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "49   Hub ",       "description": "Matter Hub   1   12,840   35%   -   8,346   -   8,346",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "8,346",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "50   VIDEO DOOR ",       "description": "PHONE   1   14,050   35%   -   9,133   -   9,133",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "9,133",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "51   SMART VIDEO ",       "description": "DOOR PHONE   WITH LCD   1   33,870   35%   -   22,016   -   22,016",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "22,016",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "52   ADDL. VDP SCREEN ",       "description": "1   15,550   35%   -   10,108   -   10,108",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "10,108",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "53   GF-DT-4S- ",       "description": "KN   TUNNABLE PANEL   DIMMABLE -   WITH 4 BTN   86x86x35.7   1   14,500   35%   -   9,425   -   9,425",       "quantity": 1,       "width": {         "value": 86,         "unit": "mm"       },       "height": {         "value": 86,         "unit": "mm"       },       "length": {         "value": 35.7,         "unit": "mm"       },       "unitPrice": null,       "amount": "9,425",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "54   GF-2M- ",       "description": "SKTU   Single Socket USB + C   86x86x35.7   1   -   7,200   -   35%   -   4,680   -   4,680",       "quantity": 1,       "width": {         "value": 86,         "unit": "mm"       },       "height": {         "value": 86,         "unit": "mm"       },       "length": {         "value": 35.7,         "unit": "mm"       },       "unitPrice": null,       "amount": "4,680",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "55   GF-4M- ",       "description": "2.SKTU   Double Socket USB +   C   150x86x38.9   1   -   13,600   -   35%   -   8,840   -   8,840",       "quantity": 1,       "width": {         "value": 150,         "unit": "mm"       },       "height": {         "value": 86,         "unit": "mm"       },       "length": {         "value": 38.9,         "unit": "mm"       },       "unitPrice": null,       "amount": "8,840",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "56   Flexi Wired Charger ",       "description": "USB + C   86x86x35.7   1   -   9,920   -   35%   -   6,448   -   6,448",       "quantity": 1,       "width": {         "value": 86,         "unit": "mm"       },       "height": {         "value": 86,         "unit": "mm"       },       "length": {         "value": 35.7,         "unit": "mm"       },       "unitPrice": null,       "amount": "6,448",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 1,       "room": "",       "category": "Elysia",       "label": "57   Addl. Scene per Room ",       "description": "1   -   1,500   -   0%   -   1,500   -   1,500",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "1,500",       "discount": 0,       "tax": null,       "status": ""     }   ],   "roomAtEnd": "",   "statedGrandTotal": "735,703" }
+
+=== RESULT ===
+OK

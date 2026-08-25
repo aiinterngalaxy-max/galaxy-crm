@@ -1,0 +1,14 @@
+=== PROMPT ===
+The following text was supposed to be a single valid JSON object but fails to parse (error: "fetch failed"). Fix ONLY the JSON syntax issues (unescaped quotes/backslashes, stray control characters, missing commas/colons/brackets) — do not change any data values. Return ONLY the corrected, valid JSON object, nothing else.
+
+BROKEN JSON:
+
+
+=== RAW RESPONSE ===
+{"key1": "value1", "key2": "value2"}
+
+=== CLEANED (pre-JSON.parse) ===
+{"key1": "value1", "key2": "value2"}
+
+=== RESULT ===
+OK

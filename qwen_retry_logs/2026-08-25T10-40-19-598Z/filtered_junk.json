@@ -1,0 +1,38 @@
+[
+  {
+    "page": 7,
+    "room": "",
+    "category": "Other",
+    "label": "Installation Instruction and Setup Charges",
+    "description": "",
+    "quantity": null,
+    "width": null,
+    "height": null,
+    "length": null,
+    "unitPrice": null,
+    "amount": "-",
+    "discount": null,
+    "tax": null,
+    "status": "",
+    "sourcePage": 7,
+    "_chunk": 6
+  },
+  {
+    "page": 7,
+    "room": "",
+    "category": "Other",
+    "label": "Quote Value",
+    "description": "",
+    "quantity": null,
+    "width": null,
+    "height": null,
+    "length": null,
+    "unitPrice": null,
+    "amount": "373,969",
+    "discount": null,
+    "tax": null,
+    "status": "",
+    "sourcePage": 7,
+    "_chunk": 6
+  }
+]

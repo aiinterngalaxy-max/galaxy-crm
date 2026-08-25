@@ -1,0 +1,552 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 3 of 8, covering pages 5 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 5 ===
+GALAXY HOME AUTOMATION LLP
+Experience Center : 508, Conwood Paragon, Cama Estate, Opp. IOP Pump, Goregaon East,
+Mumbai 400 063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road, Jogeshwari East, Mumbai 400 060.
+Email: galaxy.homeauto.llp@gmail.com 	 M.:8369351704, 9372874906
+www.galaxyhomeautomation.com
+To 	 Mr.
+M. 	 Date :
+Site 	 Rev. Date :
+Quot No.: 	 2605/
+Prepare by:
+Galaxy Elysia Automation Setup
+Sr. 	 Product Image 	 Colors 	 Item Description 	 Qty 	 Rate 	 Offer 	 Disc. 	 Rate 	 Amount 	 (INR)
+1 	 Black / White / 	 Zero- 	 fi 	 re 4 -key switch 	 1 	 - 	 15,600 	 - 	 35% 	 - 	 10,140 	 - - 	 10,140 	 -
+Grey / Gold 	 (4-way load control)
+2 	 Black / White / 	 Galaxy Intelligent Dimming 	 Switch With 2 Way 	 1 	 - 	 14,500 	 - 	 35% 	 - 	 9,425 	 - - 	 9,425 	 -
+Grey / Gold 	 Composite Switch
+3 	 Black / White / 	 Zero 	 fi 	 re 1 Key Switch 	 1 	 - 	 8,510 	 - 	 35% 	 - 	 5,532 	 - - 	 5,532 	 -
+Grey / Gold
+4 	 Black / White / 	 Zero 	 fi 	 re 2 key switches 	 1 	 - 	 9,140 	 - 	 35% 	 - 	 5,941 	 - - 	 5,941 	 -
+Grey / Gold
+5 	 Black / White / 	 Zero 	 fi 	 re 3 key switches 	 1 	 - 	 9,770 	 - 	 35% 	 - 	 6,351 	 - - 	 6,351 	 -
+Grey / Gold
+6 	 Black / White / 	 Zero 	 fi 	 re 4 key switches 	 1 	 - 	 10,400 	 - 	 35% 	 - 	 6,760 	 - - 	 6,760 	 -
+Grey / Gold
+7 	 Black / White / 	 (2-way scenario + 4-way load 	 Zero- 	 fi 	 re 6-key switches 	 1 	 - 	 12,750 	 - 	 35% 	 - 	 8,288 	 - - 	 8,288 	 -
+Grey / Gold 	 control)
+8 	 Black / White / 	 (4-way scenario + 4-way load 	 Zero- 	 fi 	 re 8-key switches 	 1 	 - 	 16,400 	 - 	 35% 	 - 	 10,660 	 - - 	 10,660 	 -
+Grey / Gold 	 control)
+9 	 Black / White / 	 Galaxy Intelligent Fan 	 1 	 - 	 15,260 	 - 	 35% 	 - 	 9,919 	 - - 	 9,919 	 -
+Grey / Gold 	 Controller With 1 Switch
+10 	 IR Controller 	 IR Controller 	 1 	 - 	 5,670 	 - 	 35% 	 - 	 3,686 	 - - 	 3,686 	 -
+11 	 IR - RF 	 IR - RF Controller 	 1 	 - 	 7,670 	 - 	 35% 	 - 	 4,986 	 - - 	 4,986 	 -
+Controller
+Smart IR+RF 	 Smart IR+RF Universal
+12 	 Universal 	 Controller 	 1 	 - 	 10,080 	 - 	 35% 	 - 	 6,552 	 - - 	 6,552 	 -
+Controller
+13 	 Presence Sensor 	 1 	 - 	 3,950 	 - 	 35% 	 - 	 2,568 	 - - 	 2,568 	 -
+14 	 Motion Sensor 	 1 	 - 	 2,450 	 - 	 35% 	 - 	 1,593 	 - - 	 1,593 	 -
+15 	 Smart Motion Sensor 	 1 	 - 	 6,850 	 - 	 35% 	 - 	 4,453 	 - - 	 4,453 	 -
+16 	 Smart Video Door Bell 	 1 	 - 	 14,050 	 - 	 35% 	 - 	 9,133 	 - - 	 9,133 	 -
+17 	 VDP 	 SMART VIDEO DOOR PHONE 	 1 	 - 	 33,870 	 - 	 35% 	 - 	 22,016 	 - - 	 22,016 	 -
+WITH LCD SCREEN
+18 	 ADDL. VDP 	 ADDL. SCREEN FOR VDP 	 1 	 - 	 15,550 	 - 	 35% 	 - 	 10,108 	 - - 	 10,108 	 -
+SCREEN
+19 	 HUB for controlling All 	 1 	 - 	 7,750 	 - 	 35% 	 - 	 5,038 	 - - 	 5,038 	 -
+devices
+20 	 Matter Hub 	 Matter Hub 	 1 	 - 	 12,840 	 - 	 35% 	 - 	 8,346 	 - - 	 8,346 	 -
+21 	 Single Socket - USB 	 1 	 - 	 5,500 	 - 	 35% 	 - 	 3,575 	 - - 	 3,575 	 -
+22 	 Double Socket - USB 	 1 	 - 	 9,900 	 - 	 35% 	 - 	 6,435 	 - - 	 6,435 	 -
+23 	 Flexi Wired Charger USB + C 	 1 	 - 	 9,920 	 - 	 35% 	 - 	 6,448 	 - - 	 6,448 	 -
+24 	 Relay 	 Fan Controller Relay 	 1 	 - 	 3,800 	 - 	 35% 	 - 	 2,470 	 - - 	 2,470 	 -
+25 	 Relay 	 32A Relay for AC/Gyser 	 1 	 - 	 3,800 	 - 	 35% 	 - 	 2,470 	 - - 	 2,470 	 -
+26 	 COB Drivers 	 1 	 - 	 1,800 	 - 	 35% 	 - 	 1,170 	 - - 	 1,170 	 -
+27 	 LED Drivers 	 1 	 - 	 6,000 	 - 	 35% 	 - 	 3,900 	 - - 	 3,900 	 -
+28 	 Addl. Scene per Room 	 1 	 - 	 1,500 	 - 	 35% 	 - 	 975 	 - - 	 975 	 -
+Subtotal 	 28 	 - 	 178,938 	 -
+Installation Instruction & Setup Charges 	 15% 	 - 	 26,841 	 -
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{
+  "items": [
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 4 -key switch",
+      "description": "(4-way load control)",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "10,140",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Galaxy Intelligent Dimming Switch With 2 Way",
+      "description": "Composite Switch",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "9,425",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 1 Key Switch",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,532",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 2 key switches",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,941",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 3 key switches",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,351",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 4 key switches",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,760",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 6-key switches",
+      "description": "(2-way scenario + 4-way load control)",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "8,288",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "fi re 8-key switches",
+      "description": "(4-way scenario + 4-way load control)",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "10,660",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Galaxy Intelligent Fan Controller With 1 Switch",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "9,919",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "IR Controller",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "3,686",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "IR - RF Controller",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "4,986",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Smart IR+RF Universal Controller",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,552",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Presence Sensor",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "2,568",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Motion Sensor",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "1,593",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Smart Motion Sensor",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "4,453",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Smart Video Door Bell",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "9,133",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elys0ia",
+      "label": "VDP",
+      "description": "SMART VIDEO DOOR PHONE WITH LCD SCREEN",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "22,016",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "ADDL. VDP",
+      "description": "ADDL. SCREEN FOR VDP",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "10,108",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "HUB for controlling All devices",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,038",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Matter Hub",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "8,346",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Single Socket - USB",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "3,575",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Double Socket - USB",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,435",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Flexi Wired Charger USB + C",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,448",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Relay",
+      "description": "Fan Controller Relay",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "2,470",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Relay",
+      "description": "32A Relay for AC/Gyser",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "2,470",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "COB Drivers",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "1,170",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "LED Drivers",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "3,900",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 4,
+      "room": "",
+      "category": "Elysia",
+      "label": "Addl. Scene per Room",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "975",
+      "discount": 35,
+      "tax": null,
+      "status": ""
+    }
+  ],
+  "roomAtEnd": "",
+  "statedGrandTotal": "178,938"
+}
+
+=== CLEANED (pre-JSON.parse) ===
+{   "items": [     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 4 -key switch",       "description": "(4-way load control)",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "10,140",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Galaxy Intelligent Dimming Switch With 2 Way",       "description": "Composite Switch",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "9,425",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 1 Key Switch",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,532",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 2 key switches",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,941",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 3 key switches",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,351",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 4 key switches",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,760",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 6-key switches",       "description": "(2-way scenario + 4-way load control)",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "8,288",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "fi re 8-key switches",       "description": "(4-way scenario + 4-way load control)",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "10,660",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Galaxy Intelligent Fan Controller With 1 Switch",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "9,919",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "IR Controller",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "3,686",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "IR - RF Controller",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "4,986",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Smart IR+RF Universal Controller",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,552",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Presence Sensor",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "2,568",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Motion Sensor",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "1,593",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Smart Motion Sensor",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "4,453",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Smart Video Door Bell",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "9,133",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elys0ia",       "label": "VDP",       "description": "SMART VIDEO DOOR PHONE WITH LCD SCREEN",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "22,016",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "ADDL. VDP",       "description": "ADDL. SCREEN FOR VDP",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "10,108",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "HUB for controlling All devices",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,038",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Matter Hub",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "8,346",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Single Socket - USB",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "3,575",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Double Socket - USB",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,435",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Flexi Wired Charger USB + C",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,448",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Relay",       "description": "Fan Controller Relay",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "2,470",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Relay",       "description": "32A Relay for AC/Gyser",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "2,470",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "COB Drivers",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "1,170",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "LED Drivers",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "3,900",       "discount": 35,       "tax": null,       "status": ""     },     {       "page": 4,       "room": "",       "category": "Elysia",       "label": "Addl. Scene per Room",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "975",       "discount": 35,       "tax": null,       "status": ""     }   ],   "roomAtEnd": "",   "statedGrandTotal": "178,938" }
+
+=== RESULT ===
+OK

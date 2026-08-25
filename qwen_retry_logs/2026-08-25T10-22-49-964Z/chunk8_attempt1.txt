@@ -1,0 +1,250 @@
+=== PROMPT ===
+You are extracting line items from a customer quotation PDF. This is chunk 8 of 8, covering pages 10, 11 of a 11-page document.
+
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "unknown"
+
+SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
+=== PAGE 10 ===
+GALAXY HOME AUTOMATION LLP
+Experience Center : 508, Conwood Paragon, Cama Estate,
+Opp. IOP Pump, Goregaon East, Mumbai 400 063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road,
+Jogeshwari East, Mumbai 400 060.
+Email: galaxy.homeauto.llp@gmail.com 	 M.:8369351704
+www.galaxyhomeautomation.com
+To 	 Date
+Qt.No. 	 2605/
+WiFi Setup
+Sr. 	 Images 	 Qty 	 Rate 	 Amount
+Description
+(INR)
+5 MP Wi 	 fi 	 Camera with 2 way
+1 	 Audio, with Motion Detector, 	 1 	 5400 	 - 	 5,400 	 -
+Night Detector
+2 	 TP link Access System 	 1 	 - 	 - 	 -
+3 	 Deco - WiFi Mesch Router 	 1 	 - 	 4,900 	 - - 	 4,900 	 -
+4 	 Deco - X50 	 1 	 - 	 7,900 	 - - 	 7,900 	 -
+5 	 4 CH Giga Switch 10/1000 	 1 	 - 	 4,600 	 - - 	 4,600 	 -
+6 	 8 CH Giga Switch 10/1000 	 1 	 - 	 7,900 	 - - 	 7,900 	 -
+7 	 16 CH Giga Switch 10/1000 	 1 	 - 	 12,900 	 - 	 - 	 12,900 	 -
+Subtotal 	 6 	 - 	 43,600 	 -
+Installation & Setup Charges 	 15% 	 - 	 6,540 	 -
+Quote Value 	 - 	 50,140 	 -
+No Discount applicable on WiFi & Camera Material & Accessories.
+SD Card Charges Extra
+Terms & Conditions:
+1 	 GST Extra 18%
+2 	 Quote Validity 30 days.
+3 	 Payment: 90% Advance along with the the Purchase Order.
+4 	 Wiring & Cabling not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+Remote cost will be extra.
+5
+6 	 Cost of the Accessories Plug Sockets, Telephone Point, TV Point etc. will be charged extra.
+7 	 Delivery: 10 -15 Days after receipt of PO with Advance Payment.
+8 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+Its Client responsibility to take care of Material, once its delivered. Any physical damage or
+9
+Lost will be Client responsibility.
+For Galaxy Home Automation LLP
+
+=== PAGE 11 ===
+GALAXY (HOME AUTOMATION)
+Experience Center : 508, Conwood Paragon, Cama Estate,
+Opp. IOP Pump, Goregaon East, Mumbai 400 063.
+Regd.O 	 ff 	 .: Unit No. 1, P.P. Dias Compound, Service Road,
+Jogeshwari East, Mumbai 400 060.
+Email: galaxy.homeauto@gmail.com 	 M.:9820008979
+www.galaxyhomeautomation.com
+To
+Date
+WiFi Setup
+Sr. 	 Product Image 	 Item Description 	 Qty 	 Rate 	 Amount
+(INR)
+1 	 TP link access system 	 1 	 - 	 - 	 -
+2 	 Deco - WiFi Mesch Router 	 1 	 - 	 4,399 	 - - 	 4,399 	 -
+3 	 8 ch giga switch 10/1000 	 1 	 - 	 6,900 	 - - 	 6,900 	 -
+Subtotal 	 3 	 - 	 11,299 	 -
+Installation & Setup Charges 	 15% 	 - 	 1,695 	 -
+Quote Value 	 - 	 12,994 	 -
+Terms & Conditions:
+1 	 All the Taxes & Duties will be extra as applicable.
+2 	 Quote Validity 30 days.
+3 	 Payment: 90% Advance along with the the Purchase Order.
+4 	 Wiring & Cabling not in our scope it is to be done as per our speci 	 fi 	 cations, by your team.
+Remote cost will be extra.
+5
+6 	 Cost of the Accessories Plug Sockets, Telephone Point, TV Point etc. will be charged extra.
+7 	 Delivery: 10 -15 Days after receipt of PO with Advance Payment.
+8 	 Courier and Freight charges will be extra for delivery out of Mumbai.
+Its Client responsibility to take care of Material, once its delivered. Any physical damage or
+9
+Lost will be Client responsibility.
+For Galaxy
+(Home Automation Division)
+
+Return this exact JSON and nothing else:
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+
+Field rules:
+- page: the page number this row appeared under.
+- room: copy VERBATIM, "" if none stated.
+- category: one of exactly "Elysia","Vitrum","Curtain","WiFi/Camera","Other".
+- label: copy VERBATIM — never paraphrase.
+- description: extra text beyond label, verbatim, "" if none.
+- quantity: plain number, null if not stated.
+- width/height/length: {"value":<number>,"unit":"<unit>"} or null.
+- unitPrice: MUST be null unless quantity is a number greater than 1. If quantity is 1 or null, unitPrice MUST be null — do not put the rate/G.S.P./offer price there.
+- amount: the row's final total, exactly as printed.
+- discount/tax: plain number or null.
+- status: "delivered"/"pending"/"".
+- roomAtEnd, statedGrandTotal as described.
+- DO NOT emit an item for any of these — they are not products, skip them entirely even though they appear in the source text:
+  * Column headers ("Sr", "Images", "Description", "Qty", "G.S.P.", "Rate", "Disc.", "Amount", "Offer", "Discount", etc.)
+  * "Terms & Conditions" heading and every numbered clause under it (1., 2., 3., ...)
+  * Company letterhead/address/contact lines (e.g. "GALAXY HOME AUTOMATION LLP", "Experience Center", "Regd. Off", "Email:", website, "To", "Date", "Qt.No.")
+  * "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", "This is standard Rates..." disclaimer lines
+  * Section/category title lines with no price of their own (e.g. a bare "Smart Locks" line)
+  A real product row ALWAYS has a numeric price in the rightmost "Amount" column. If a line has no such price, do not emit it as an item.
+- CRITICAL: escape every double-quote and backslash inside string values properly, and never include a literal newline or control character inside a JSON string — replace it with a space instead. Output must be a single valid JSON object parseable by JSON.parse, nothing else.
+
+=== RAW RESPONSE ===
+{
+  "items": [
+    {
+      "page": 9,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "5 MP Wi fi Camera with 2 way Audio, with Motion Detector, Night Detector",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "5,400",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 9,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "Deco - WiFi Mesch Router",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "4,900",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 9,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "Deco - X50",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "7,900",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 9,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "4 CH Giga Switch 10/1000",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "4,600",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 9,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "8 CH Giga Switch 10/1000",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "7,900",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 9,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "16 CH Giga Switch 10/1000",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "12,900",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 10,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "TP link access system",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "4,399",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    },
+    {
+      "page": 10,
+      "room": "",
+      "category": "WiFi/Camera",
+      "label": "8 ch giga switch 10/1000",
+      "description": "",
+      "quantity": 1,
+      "width": null,
+      "height": null,
+      "length": null,
+      "unitPrice": null,
+      "amount": "6,900",
+      "discount": null,
+      "tax": null,
+      "status": ""
+    }
+  ],
+  "roomAtEnd": "",
+  "statedGrandTotal": "12,994"
+}
+
+=== CLEANED (pre-JSON.parse) ===
+{   "items": [     {       "page": 9,       "room": "",       "category": "WiFi/Camera",       "label": "5 MP Wi fi Camera with 2 way Audio, with Motion Detector, Night Detector",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "5,400",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 9,       "room": "",       "category": "WiFi/Camera",       "label": "Deco - WiFi Mesch Router",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "4,900",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 9,       "room": "",       "category": "WiFi/Camera",       "label": "Deco - X50",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "7,900",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 9,       "room": "",       "category": "WiFi/Camera",       "label": "4 CH Giga Switch 10/1000",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "4,600",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 9,       "room": "",       "category": "WiFi/Camera",       "label": "8 CH Giga Switch 10/1000",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "7,900",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 9,       "room": "",       "category": "WiFi/Camera",       "label": "16 CH Giga Switch 10/1000",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "12,900",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 10,       "room": "",       "category": "WiFi/Camera",       "label": "TP link access system",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "4,399",       "discount": null,       "tax": null,       "status": ""     },     {       "page": 10,       "room": "",       "category": "WiFi/Camera",       "label": "8 ch giga switch 10/1000",       "description": "",       "quantity": 1,       "width": null,       "height": null,       "length": null,       "unitPrice": null,       "amount": "6,900",       "discount": null,       "tax": null,       "status": ""     }   ],   "roomAtEnd": "",   "statedGrandTotal": "12,994" }
+
+=== RESULT ===
+OK
