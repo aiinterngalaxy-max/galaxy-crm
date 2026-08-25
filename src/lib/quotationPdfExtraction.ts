@@ -138,7 +138,14 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
 
 // ─── Stage 2: chunk pages, extract each chunk with room carry-forward ──────────
 
-const CHUNK_CHAR_BUDGET = 4500 // leaves headroom under the model's context/output budget
+// A 4500-char chunk plus its ~900-char fixed instruction text plus a ~4000-token
+// output request adds up to enough total tokens that a single call routinely trips
+// Groq's per-request token budget on the FIRST attempt — meaning most chunks were
+// paying for a full 4s/8s retry cycle every time rather than succeeding immediately,
+// which is what was actually making the upload take minutes. Smaller chunks need
+// proportionally less output too, so this keeps each individual request comfortably
+// under that budget even though it means a few more calls overall.
+const CHUNK_CHAR_BUDGET = 2500
 
 // A single dense page (a 50+ row product table is common in these quotations)
 // can alone blow past CHUNK_CHAR_BUDGET. Forcing it into one oversized AI call
@@ -273,9 +280,10 @@ Field rules:
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       // Requesting a smaller maxTokens for a smaller chunk keeps the request
-      // itself under Groq's per-request size cap — a fixed 4000 regardless of
-      // input size is what pushed a dense single-page chunk over that limit.
-      const maxTokens = Math.min(4000, Math.max(1200, Math.round(chunkText.length * 1.5)))
+      // itself under Groq's per-request size cap — a fixed cap regardless of
+      // input size is what pushed a dense single-page chunk over that limit
+      // and forced it through a full retry cycle before ever succeeding.
+      const maxTokens = Math.min(2500, Math.max(800, Math.round(chunkText.length * 1.5)))
       const raw = await callClaude(
         prompt,
         'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
@@ -405,16 +413,17 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // surfaced explicitly via a validation issue, never silently swallowed.
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Concurrency previously caused more chunk failures because the whole document
-  // (11 pages, ~9 AI calls) was being sent to the AI, including the junk cover and
-  // room-allocation pages — several genuinely large calls landing on Groq's shared
-  // rate limit at once. Now that those junk pages are filtered out deterministically
-  // before any AI call happens (see isCoverIndexPage / isRoomAllocationPage above),
-  // a typical document needs far fewer chunks, so a small batch of 2 concurrent
-  // calls meaningfully cuts wall-clock time without reintroducing that collision
-  // risk — and the sequential final-retry pass below still catches anything that
-  // does fail, so nothing silently goes missing either way.
-  const BATCH_SIZE = 2
+  // Concurrency previously caused more chunk failures because each request was
+  // large enough (big chunk + a big maxTokens ask) to trip Groq's per-request
+  // token budget on its own — several of those landing at once made it worse.
+  // Junk pages are now filtered out before any AI call (isCoverIndexPage /
+  // isRoomAllocationPage), and CHUNK_CHAR_BUDGET above was cut specifically so
+  // each individual request is small enough to clear that budget on the first
+  // try instead of needing a retry cycle — which is what was actually costing
+  // the multi-minute upload times, far more than call count itself. With
+  // requests this light, a slightly larger concurrent batch is safe; the
+  // sequential final-retry pass below still catches anything that does fail.
+  const BATCH_SIZE = 3
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
   // Every page must actually make it into the result — a chunk failure here isn't
