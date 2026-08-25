@@ -285,13 +285,15 @@ Field rules:
 
   // A 503 here already means the server (api/ai/chat.ts) exhausted BOTH models
   // in its fallback chain plus its own retry pass before ever replying — real
-  // saturation, not a fluke. Hammering more attempts on top of that from the
-  // client barely helps and just adds more load onto an already-strained
-  // account, so this stays to 2 attempts with one real wait (8s) between them;
-  // extractQuotationPdf's own final sequential retry pass (see below), run
-  // after every other chunk has had a chance to clear, is what actually
-  // recovers a chunk still failing after that.
-  const MAX_ATTEMPTS = 2
+  // saturation, not a fluke. A live multi-minute test confirmed this directly:
+  // retrying within this same window did NOT recover — the account was simply
+  // out of quota, not briefly throttled. Retrying here bought nothing but
+  // wasted time, so this makes exactly one attempt; extractQuotationPdf's own
+  // final retry pass (see below), run once after every chunk has had a chance
+  // and with a real cooldown, is the only retry layer left — one pass that
+  // might catch a genuinely transient blip, not several that just add up to a
+  // long wait for the same failure.
+  const MAX_ATTEMPTS = 1
   let lastErr: unknown
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -450,13 +452,16 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // an acceptable outcome to just report and move on from, since it silently drops
   // real line items (this bit the per-unit product table specifically). So on top
   // of extractChunk's own internal retries, any chunk still failing after the
-  // first pass gets one more attempt after a real cooldown (a saturated account's
-  // rate window needs closer to a full 60s than a quick few seconds to actually
-  // clear), run strictly one at a time, before it's finally recorded as failed.
+  // first pass gets ONE more attempt after a short cooldown, run strictly one at
+  // a time, before it's finally recorded as failed. A live test confirmed a
+  // genuinely exhausted account doesn't recover within any wait short of a full
+  // quota reset — so this cooldown is no longer sized to chase that (it can't),
+  // just long enough to catch a real transient blip without piling minutes of
+  // pure waiting onto a document that's going to fail either way.
   for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
     const stillFailing: typeof pendingChunks = []
     const batchSize = round === 0 ? BATCH_SIZE : 1
-    if (round > 0) await new Promise(r => setTimeout(r, 30000))
+    if (round > 0) await new Promise(r => setTimeout(r, 8000))
 
     for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
       const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
