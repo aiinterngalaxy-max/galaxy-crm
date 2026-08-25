@@ -3,14 +3,21 @@ import { collection, query, where, getDocs, addDoc, serverTimestamp } from 'fire
 import { db } from '../lib/firebase'
 import { useAuth } from '../contexts/AuthContext'
 import { toDate } from '../lib/utils'
-import type { Lead } from '../types'
+import type { Lead, UserRole } from '../types'
+
+// Must mirror firestore.rules' `match /leads/{leadId} { allow read: ... }` role
+// set exactly. This hook mounts globally (Layout.tsx) for every logged-in user
+// regardless of role, so without this check a marketing/hr/accounts/etc. user
+// hits a real permission-denied on `leads` on every single page load — the read
+// was never actually reachable for them, so there's no reason to even attempt it.
+const CAN_READ_LEADS: UserRole[] = ['super_admin', 'management', 'dept_head', 'bd_exec', 'project_manager']
 
 export function useFollowUpReminders() {
   const { user } = useAuth()
   const ran = useRef(false)
 
   useEffect(() => {
-    if (!user || ran.current) return
+    if (!user || ran.current || !CAN_READ_LEADS.includes(user.role)) return
     ran.current = true
     const currentUser = user
 
