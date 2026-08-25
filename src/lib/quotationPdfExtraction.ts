@@ -78,6 +78,7 @@ function cleanJsonReply(raw: string): string {
   // JSON strings must escape control chars (0x00-0x1F); a raw newline/tab left inside
   // a string value by the model breaks JSON.parse even though the rest of the reply
   // is otherwise well-formed. Strip them to a space rather than fail the whole chunk.
+  // eslint-disable-next-line no-control-regex -- matching control chars is the point here, not a mistake
   s = s.replace(new RegExp('[\\x00-\\x1F]', 'g'), ' ')
   return s
 }
@@ -295,6 +296,14 @@ Field rules:
 - category: one of exactly "Elysia", "Vitrum", "Curtain", "WiFi/Camera", "Other". Elysia = smart switch/socket/dimmer panels — this includes items named things like "Zero fire N key switch(es)", "Single/Double Socket (USB)", "Wired Charger", "Intelligent Dimming Switch", "Fan Controller", touch/LCD switch panels, "LCD"/"LCD Panel", or anything read as a wall switch/socket/panel product even without the word "Elysia" printed. Curtain = motor/track/remote/curtain items, including a summary line like "Curtain Setup" or "Curtains". WiFi/Camera = camera/sensor/hub/router/networking/fiber items, including summary lines like "WiFi Setup", "Fiber Optics", "Networking". Vitrum = glass-panel switch items explicitly labeled Vitrum. Everything else (e.g. "Automation Setup", "Locks") → Other.
 - label: copy VERBATIM — item code/model AND product/panel name/description if both are present. Never paraphrase, reword, abbreviate, or correct spelling.
 - description: any extra descriptive text for the row beyond the label (spec notes, remarks), verbatim; "" if none.
+- CRITICAL — a row's own description often wraps across several consecutive lines of source text before the row's Qty/Rate/Amount numbers finally appear. That wrapped text is still the SAME row — do not split it into two items, and do not invent numbers for the extra lines. A real example that was extracted WRONG before this rule existed:
+    SOURCE:
+      5 MP Wifi Camera with 2 way
+      1    Audio, with Motion Detector,     1    5400   -   5,400   -
+      Night Detector
+    WRONG (two items, second one's numbers invented): {"label":"5 MP Wifi Camera with 2 way Audio, with Moon Detector","quantity":3,"amount":4600} AND {"label":"Night Detector","quantity":null,"amount":null}
+    CORRECT (one item — "Night Detector" is the tail end of the same wrapped description, and the numeric row in the middle belongs to the whole thing): {"label":"5 MP Wifi Camera with 2 way Audio, with Motion Detector, Night Detector","quantity":1,"amount":5400}
+  Before treating consecutive lines as two different products, check whether the row's Sr. number and its Qty/Rate/Amount numbers only appear ONCE — if so, every line of text around them belongs to that one row, however many lines it's wrapped across.
 - quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated for that row (never 0 as a stand-in for missing). Some quotations are category-level summaries (one row per category/setup, no per-unit quantity at all) — that's a legitimate null, not a defect.
 - width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
 - unitPrice vs amount — do not confuse these: unitPrice is a PER-UNIT rate, only ever set when the row also has (or implies) a quantity greater than 1 that it's a rate FOR — i.e. you can point to what one unit costs. amount is the row's bottom-line total/price as printed. If a row has only ONE price-like figure and no quantity (very common on category-summary rows like "Curtain Setup — 3,00,000"), that figure is the amount (a total), NEVER unitPrice — do not guess it's a per-unit rate just because it's the only number present. Only compute unitPrice = amount / quantity when quantity is explicitly stated and greater than 1 and no separate rate column exists.
