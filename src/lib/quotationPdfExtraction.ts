@@ -6,14 +6,18 @@
  * is unreliable both ways: too much input text risks losing rows the model
  * never really "read," and a single giant JSON response risks getting cut
  * off mid-array by the output token cap, which corrupts the entire result.
- * So this reads every page, groups pages into text-sized chunks (splitting
+ * So this reads every page, then — before any AI call — deterministically
+ * drops pages that are pure noise for line-item extraction (a lettered
+ * cover/index table, or a price-less room-allocation matrix that just
+ * restates panels already priced elsewhere; see isCoverIndexPage /
+ * isRoomAllocationPage), groups the rest into text-sized chunks (splitting
  * a single oversized page into several row-safe pieces first, so one dense
  * product table can't alone force an oversized AI call), and calls the AI
- * once per chunk —
- * carrying the "current room" forward from the end of one chunk into the
- * start of the next, since a room heading doesn't necessarily repeat on
- * every page. Chunks are processed sequentially (not in parallel) because
- * of that carry-forward dependency.
+ * once per chunk, strictly one at a time — carrying the "current room"
+ * forward from the end of one chunk into the start of the next, since a
+ * room heading doesn't necessarily repeat on every page, and because
+ * concurrent chunks were found to collide on Groq's shared rate limit and
+ * drop real pages far more often than sequential calls ever did.
  *
  * Every numeric/text field is null/'' rather than 0/guessed when the PDF
  * doesn't state it — callers must render that as "not found," never treat
@@ -164,8 +168,39 @@ function splitOversizedPage(p: PageText): PageText[] {
   return pieces
 }
 
+// A cover/index page (seen twice in this document's own format: a "Sr. /
+// Division / Amount" table listing "A. Automation Setup — 846,058", "B. LCD
+// Panel — 373,969", etc.) is detected here, deterministically, in code —
+// NOT left to the AI's judgment on a per-chunk basis. An LLM instruction to
+// "skip cover pages" is exactly the kind of nuanced call a model degraded
+// under load (the Groq fallback chain) can get wrong in either direction:
+// either it still extracts the junk index rows, or worse, it over-applies
+// the rule and starts skipping real detailed tables too — which is far more
+// costly than a few blank rows. The one reliable signal that distinguishes
+// this index table from every real product table in the document is that
+// its rows are lettered (A., B., C. …) instead of numbered (1, 2, 3 …) —
+// every real line-item table in this format uses a numeric Sr. column.
+function isCoverIndexPage(text: string): boolean {
+  const letteredRows = (text.match(/^[A-Z]\.[ \t]/gm) || []).length
+  return letteredRows >= 4
+}
+
+// A room-allocation matrix page (Sr./Panel/Module/Touch + one column per room,
+// a "1" scattered wherever that panel type is used in that room) restates the
+// exact same panels already listed, WITH their price, on the priced product
+// table elsewhere in the document — but this table itself states no price at
+// all. Extracting it too doesn't add any product information; it silently
+// creates a second, price-less order line for a panel already counted once on
+// the priced table, which is precisely the doubled/"improper quantity" failure
+// mode reported here. Detected the same deterministic way as the cover/index
+// page above: this table's own column headers ("Module", "Touch") never
+// appear alongside a price column ("Amount"/"Rate") on any real product page.
+function isRoomAllocationPage(text: string): boolean {
+  return /\bModule\b/.test(text) && /\bTouch\b/.test(text) && !/\bAmount\b/i.test(text) && !/\bRate\b/i.test(text)
+}
+
 function buildChunks(pages: PageText[]): PageText[][] {
-  const pieces = pages.flatMap(splitOversizedPage)
+  const pieces = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text)).flatMap(splitOversizedPage)
   const chunks: PageText[][] = []
   let current: PageText[] = []
   let currentChars = 0
@@ -368,18 +403,14 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // surfaced explicitly via a validation issue, never silently swallowed.
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Chunks were processed one at a time (a strict for-await loop), which made a
-  // many-chunk PDF slow — every chunk paid for the previous one's full round trip
-  // even though only the room-carry-forward value actually depends on chunk order.
-  // Running a small batch of chunks concurrently keeps that same room-carry
-  // sequencing between batches (every chunk in a batch starts from the room known
-  // BEFORE the batch; the carry is only advanced once the whole batch resolves,
-  // using the last chunk in the batch — in page order — that actually succeeded)
-  // while still cutting wall-clock time meaningfully. Kept small (2) rather than
-  // higher: several chunks hitting Groq's shared rate limit at the exact same
-  // moment was actively causing MORE chunk failures (i.e. more missing pages),
-  // which matters far more than shaving off a few more seconds.
-  const BATCH_SIZE = 2
+  // Chunks run one at a time. A concurrent batch was tried here to cut wall-clock
+  // time, but several chunks hitting Groq's shared rate limit at the exact same
+  // moment was actively causing MORE chunk failures — i.e. more of the document's
+  // real product rows going missing. A slower extraction that reliably reads every
+  // page beats a faster one that drops most of a 200+-product catalog, so this
+  // stays strictly sequential; the deterministic cover-page filter above and the
+  // per-chunk token-size scaling below are what actually cut AI-call overhead now.
+  const BATCH_SIZE = 1
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
   // Every page must actually make it into the result — a chunk failure here isn't
