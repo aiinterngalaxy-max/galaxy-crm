@@ -136,6 +136,14 @@ service cloud.firestore {
         allow update, delete: if isManagement();
       }
 
+      // Non-working inventory logged against a project (ProjectFaultyItems.tsx) —
+      // same read/write shape as orderItems/siteReports above; canManageProjects()
+      // (src/lib/utils.ts) is exactly this role set, matching the UI's canManage gate.
+      match /faultyItems/{itemId} {
+        allow read: if isAuth() && getRole() != 'marketing' && getRole() != 'pending';
+        allow create, delete: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      }
+
       match /issues/{issueId} {
         allow read: if isAuth() && getRole() != 'marketing' && getRole() != 'pending';
         allow create: if isAuth() && getRole() != 'marketing' && getRole() != 'pending';
@@ -196,6 +204,17 @@ service cloud.firestore {
       allow read: if isAuth() && isNotPending();
       allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
       allow delete: if isManagement();
+
+      // Per-item dispatch log written by CurtainDispatchModal.tsx right alongside
+      // the inventory doc's own issuedQty/closingStock update above — same role
+      // set as that update, since whoever can make the inventory change is
+      // exactly who's writing this log entry for it. Immutable once created,
+      // same as the top-level stockTransactions audit log below.
+      match /transactions/{txId} {
+        allow read: if isAuth() && isNotPending();
+        allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+        allow update, delete: if false;
+      }
     }
 
     match /stockTransactions/{txId} {
