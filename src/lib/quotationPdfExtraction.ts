@@ -138,14 +138,16 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
 
 // ─── Stage 2: chunk pages, extract each chunk with room carry-forward ──────────
 
-// A 4500-char chunk plus its ~900-char fixed instruction text plus a ~4000-token
-// output request adds up to enough total tokens that a single call routinely trips
-// Groq's per-request token budget on the FIRST attempt — meaning most chunks were
-// paying for a full 4s/8s retry cycle every time rather than succeeding immediately,
-// which is what was actually making the upload take minutes. Smaller chunks need
-// proportionally less output too, so this keeps each individual request comfortably
-// under that budget even though it means a few more calls overall.
-const CHUNK_CHAR_BUDGET = 2500
+// A 503 from api/ai/chat.ts (see its isRateLimited handling) only happens after
+// BOTH models in the fallback chain AND a full retry pass have all been
+// rate-limited — a wall of those, as seen live, means the Groq account's own
+// quota/rate limit is genuinely saturated, not merely a request being briefly
+// oversized. No client-side chunk-size tuning fixes an exhausted account quota;
+// the actual fix there is whoever holds the GROQ_API_KEY checking its usage on
+// console.groq.com. What IS in this code's control is not making a saturated
+// account worse: keep each individual request small (this budget) and keep
+// total request volume as low as this document allows.
+const CHUNK_CHAR_BUDGET = 3500
 
 // A single dense page (a 50+ row product table is common in these quotations)
 // can alone blow past CHUNK_CHAR_BUDGET. Forcing it into one oversized AI call
@@ -267,15 +269,15 @@ Field rules:
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
 - Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
 
-  // A transient "AI service is busy" error on one chunk must not cost the pages
-  // that already extracted successfully in earlier chunks — retry with backoff
-  // before this chunk is allowed to fail at all. Kept to 3 attempts with a
-  // moderate backoff (4s/8s) rather than piling on more: extractQuotationPdf's
-  // own final sequential retry pass (see below) is what actually recovers a
-  // chunk that's still failing here, so this loop no longer needs to burn a
-  // long time budget doing that itself — it can fail fast and let that outer
-  // pass, run after everything else, take over.
-  const MAX_ATTEMPTS = 3
+  // A 503 here already means the server (api/ai/chat.ts) exhausted BOTH models
+  // in its fallback chain plus its own retry pass before ever replying — real
+  // saturation, not a fluke. Hammering more attempts on top of that from the
+  // client barely helps and just adds more load onto an already-strained
+  // account, so this stays to 2 attempts with one real wait (8s) between them;
+  // extractQuotationPdf's own final sequential retry pass (see below), run
+  // after every other chunk has had a chance to clear, is what actually
+  // recovers a chunk still failing after that.
+  const MAX_ATTEMPTS = 2
   let lastErr: unknown
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -307,7 +309,7 @@ Field rules:
       }
     } catch (err) {
       lastErr = err
-      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 4000 * attempt))
+      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 8000 * attempt))
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF.`)
@@ -413,30 +415,27 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // surfaced explicitly via a validation issue, never silently swallowed.
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Concurrency previously caused more chunk failures because each request was
-  // large enough (big chunk + a big maxTokens ask) to trip Groq's per-request
-  // token budget on its own — several of those landing at once made it worse.
-  // Junk pages are now filtered out before any AI call (isCoverIndexPage /
-  // isRoomAllocationPage), and CHUNK_CHAR_BUDGET above was cut specifically so
-  // each individual request is small enough to clear that budget on the first
-  // try instead of needing a retry cycle — which is what was actually costing
-  // the multi-minute upload times, far more than call count itself. With
-  // requests this light, a slightly larger concurrent batch is safe; the
-  // sequential final-retry pass below still catches anything that does fail.
-  const BATCH_SIZE = 3
+  // A wall of 503s in production showed the Groq account's own rate/quota limit
+  // genuinely saturated, not just individual requests running oversized. Piling
+  // concurrent requests onto an already-saturated account only makes it worse —
+  // this stays strictly sequential (one in flight at a time) so this extraction
+  // never itself contributes to tripping the limit further; junk pages filtered
+  // out before any AI call (isCoverIndexPage / isRoomAllocationPage) and the
+  // smaller CHUNK_CHAR_BUDGET above are what keep total request volume down now.
+  const BATCH_SIZE = 1
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
   // Every page must actually make it into the result — a chunk failure here isn't
   // an acceptable outcome to just report and move on from, since it silently drops
   // real line items (this bit the per-unit product table specifically). So on top
   // of extractChunk's own internal retries, any chunk still failing after the
-  // concurrent pass gets one more attempt, run strictly one at a time (no
-  // concurrent pile-up) after everything else has had a chance to clear the rate
-  // limit, before it's finally recorded as failed.
+  // first pass gets one more attempt after a real cooldown (a saturated account's
+  // rate window needs closer to a full 60s than a quick few seconds to actually
+  // clear), run strictly one at a time, before it's finally recorded as failed.
   for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
     const stillFailing: typeof pendingChunks = []
     const batchSize = round === 0 ? BATCH_SIZE : 1
-    if (round > 0) await new Promise(r => setTimeout(r, 10000))
+    if (round > 0) await new Promise(r => setTimeout(r, 30000))
 
     for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
       const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
