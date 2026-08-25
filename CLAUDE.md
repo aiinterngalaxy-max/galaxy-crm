@@ -1,5 +1,28 @@
 # Galaxy CRM — contributor & review guide
 
+## Session ritual (both ends — this is the self-improving loop)
+
+**At session start:** read [LESSONS.md](LESSONS.md). It holds diagnoses that cost
+real time to find and are invisible in a diff — the code that breaks looks exactly
+like the code that works.
+
+**Before any release:** run the invariant checks. Every one was written after a real
+incident in this project.
+
+```bash
+py -3 ../galaxy-os-product/tools/selfcheck.py
+```
+
+**At session end:** if anything non-obvious was solved — a fix that worked only after
+the first plausible fix failed, a tool that behaved differently than documented, an
+assumption that turned out false — fire `/capture-lesson` to append it to LESSONS.md.
+
+**When something new breaks:** write the lesson, then ask whether it can become check
+N+1 in `selfcheck.py`. A lesson is passive and only helps if someone reads it; a check
+fails the build. The harness gets stronger every time something goes wrong, which is
+the only honest definition of self-improving.
+
+
 React + Vite + TypeScript SPA on **Firebase** (Firestore, Auth, Storage), deployed on **Vercel**. Role-based CRM for Galaxy Home Automation.
 
 ## Commands
