@@ -366,12 +366,27 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       const curtainDetected = detectCurtainRow(label)
       if (curtainDetected) {
         const feet = dimensionToFeet(item.length)
-        return {
-          csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
-          module: 'CURTAIN', material: '', color: '', auto: true,
-          ...curtainDetected,
-          ...(curtainDetected.curtainFeet !== undefined && feet != null && feet > 0 ? { curtainFeet: feet } : {}),
-        } as MappingRow
+        // A motor row needs a feet value to compute its hardware breakdown
+        // (motor/track/bracket/kaan counts) — confirmMapping blocks the whole
+        // import until one is entered manually. That's right for a real
+        // customer order (a wrong/missing length would silently mis-dispatch
+        // hardware), but a general product-catalog listing (no site/room
+        // context at all, e.g. a price-list PDF) never states an order-specific
+        // length in the first place — there's nothing to enter. Rather than
+        // block Import waiting on data that will never appear, a motor row
+        // with no extractable length falls through to the generic/dictionary
+        // resolution below and imports as a plain named item (no hardware
+        // breakdown computed, since there's genuinely nothing to compute it
+        // from) instead of stalling the whole import for every row like it.
+        const needsFeetButNoneStated = curtainDetected.curtainType && !curtainDetected.curtainInventoryCode && !(feet != null && feet > 0)
+        if (!needsFeetButNoneStated) {
+          return {
+            csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+            module: 'CURTAIN', material: '', color: '', auto: true,
+            ...curtainDetected,
+            ...(curtainDetected.curtainFeet !== undefined && feet != null && feet > 0 ? { curtainFeet: feet } : {}),
+          } as MappingRow
+        }
       }
 
       // Quotation-style: resolve Panel name via the Elysia dictionary.
