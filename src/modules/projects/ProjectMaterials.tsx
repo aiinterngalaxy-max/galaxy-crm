@@ -4,10 +4,10 @@ import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import {
   db, collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy,
-  serverTimestamp, runTransaction, getDocs, writeBatch,
+  serverTimestamp, runTransaction, getDocs, writeBatch, type Timestamp,
 } from '../../lib/firebase'
 import type { InventoryItem, StockStatus } from '../../types'
-import { formatCurrency } from '../../lib/utils'
+import { formatCurrency, toDate } from '../../lib/utils'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
 import { closingOf } from '../../lib/stock'
@@ -24,6 +24,13 @@ interface OrderItem {
   unitPrice: number
   orderedQty: number
   deliveredQty: number
+  // Position among the rows a PDF import produced (0-based) — lets the table
+  // preserve the source document's own row order instead of Firestore's
+  // alphabetical-by-itemName default. Absent on items added via "+ Add Item"
+  // (pre-dating this field, or never part of an import), which sort after
+  // every sequenced row, by createdAt among themselves.
+  sequence?: number
+  createdAt?: Timestamp
 }
 
 type CurtainMotorType = 'standard' | 'tabular'
@@ -31,7 +38,12 @@ type CurtainRemote    = '1ch' | '2ch' | 'tab' | 'none'
 type CurtainKaan      = 'big' | 'small'
 
 interface MappingRow {
-  csvLabel: string          // raw text from the CSV (panel name or code)
+  csvLabel: string          // raw text from the CSV (panel name or code) — always
+                             // shown verbatim in the resulting orderItems doc's
+                             // itemName, regardless of which inventory code/module
+                             // it resolves to internally for stock tracking.
+  sequence: number          // 0-based position in the source PDF/CSV — preserves
+                             // document order in the Materials & Delivery table.
   orderedQty: number
   unitPrice: number
   // Elysia fields
@@ -244,8 +256,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const unsubInv = onSnapshot(query(collection(db, 'inventory'), orderBy('itemCode')), snap => {
       setInventory(snap.docs.map(d => ({ id: d.id, ...d.data() }) as InventoryItem))
     })
-    const unsubOrders = onSnapshot(query(collection(db, 'projects', projectId, 'orderItems'), orderBy('itemName')), snap => {
-      setOrderItems(snap.docs.map(d => ({ id: d.id, ...d.data() }) as OrderItem))
+    // No orderBy here: Firestore excludes any doc missing the sort field entirely,
+    // which would silently hide every order item created before `sequence` existed.
+    // Sorted client-side instead — by sequence (the row's position in its source
+    // PDF/CSV) so imports display in document order; anything without a sequence
+    // (e.g. "+ Add Item") sorts after every sequenced row, by createdAt among itself.
+    const unsubOrders = onSnapshot(collection(db, 'projects', projectId, 'orderItems'), snap => {
+      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }) as OrderItem)
+      docs.sort((a, b) => {
+        const as = a.sequence ?? Number.POSITIVE_INFINITY
+        const bs = b.sequence ?? Number.POSITIVE_INFINITY
+        if (as !== bs) return as - bs
+        return (toDate(a.createdAt)?.getTime() ?? 0) - (toDate(b.createdAt)?.getTime() ?? 0)
+      })
+      setOrderItems(docs)
     })
     return () => { unsubInv(); unsubOrders() }
   }, [projectId])
@@ -311,7 +335,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       }
     }
 
-    return items.map(item => {
+    return items.map((item, sequence) => {
       const label = item.label
       const orderedQty = item.quantity ?? 0
       // A quantity-1 row's price is deliberately stated in `amount`, not `unitPrice`
@@ -338,7 +362,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         if ((exact.productLine ?? 'elysia') === 'elysia') {
           const module = moduleOfItem(exact)
           return {
-            csvLabel: label,
+            csvLabel: label, sequence,
             orderedQty, unitPrice: unitPrice || bestPriceByModule.get(module) || 0, deliveredStatus, ...dims,
             module,
             material: exact.material || 'Aluminium',
@@ -348,7 +372,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           }
         }
         return {
-          csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+          csvLabel: label, sequence, orderedQty, unitPrice, deliveredStatus, ...dims,
           module: '', material: '', color: '', auto: true, isCurtain: false,
           isGeneric: true, genericItemCode: exact.itemCode, genericItemName: exact.itemName,
         } as MappingRow
@@ -359,7 +383,17 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       // for manual entry; only feet values genuinely can't be converted are left blank.
       const curtainDetected = detectCurtainRow(label)
       if (curtainDetected) {
-        const feet = dimensionToFeet(item.length)
+        // This vendor's own motor rows often state the length inline in the row's
+        // sales copy itself ("Wifi Curtain Motor- GS/CM/001 (Upto 10ft accessories)")
+        // rather than as a value the AI can isolate into its own structured `length`
+        // field — parsed here directly, deterministically, from the row's own label/
+        // description text, so hardware-breakdown math doesn't depend on the AI
+        // correctly recognizing sales copy as "the" track length dimension.
+        const feetFromText = (() => {
+          const m = `${label} ${item.description || ''}`.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|')\b/i)
+          return m ? Number(m[1]) : null
+        })()
+        const feet = dimensionToFeet(item.length) ?? feetFromText
         // A motor row needs a feet value to compute its hardware breakdown
         // (motor/track/bracket/kaan counts) — confirmMapping blocks the whole
         // import until one is entered manually. That's right for a real
@@ -375,7 +409,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         const needsFeetButNoneStated = curtainDetected.curtainType && !curtainDetected.curtainInventoryCode && !(feet != null && feet > 0)
         if (!needsFeetButNoneStated) {
           return {
-            csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+            csvLabel: label, sequence, orderedQty, unitPrice, deliveredStatus, ...dims,
             module: 'CURTAIN', material: '', color: '', auto: true,
             ...curtainDetected,
             ...(curtainDetected.curtainFeet !== undefined && feet != null && feet > 0 ? { curtainFeet: feet } : {}),
@@ -387,7 +421,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       const dictModule = PANEL_DICTIONARY[normalizePanelName(label)]
       if (dictModule) {
         return {
-          csvLabel: label,
+          csvLabel: label, sequence,
           orderedQty, unitPrice: unitPrice || bestPriceByModule.get(dictModule) || 0, deliveredStatus, ...dims,
           module: dictModule,
           material: 'Aluminium',
@@ -401,7 +435,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       // item instead of stalling on a manual Module pick. Nothing gets dropped; the
       // item name/qty/price are still editable in the review step below.
       return {
-        csvLabel: label, orderedQty, unitPrice, deliveredStatus, ...dims,
+        csvLabel: label, sequence, orderedQty, unitPrice, deliveredStatus, ...dims,
         module: '', material: '', color: '', auto: true, isCurtain: false,
         isGeneric: true, genericItemCode: label.trim().toUpperCase(), genericItemName: label.trim(),
       } as MappingRow
@@ -508,13 +542,19 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       // ── Elysia rows ──────────────────────────────────────────────────────────
       for (const m of elysiaValid) {
         const itemCode = buildElysiaItemCode(m.module, m.color, m.material)
-        const itemName = buildElysiaItemName(m.module, m.color)
+        // catalogName is the shared inventory item's own name (module + colour) —
+        // real stock is still tracked/matched against it. displayName is what shows
+        // in THIS project's Materials & Delivery row: the PDF's own wording, verbatim,
+        // per [[curtain-motor-visibility]] — a resolved code/module name is an internal
+        // bookkeeping detail, not what the customer's quotation actually called it.
+        const catalogName = buildElysiaItemName(m.module, m.color)
+        const displayName = m.csvLabel || catalogName
         const existing = inventory.find(i => i.itemCode === itemCode && (i.productLine ?? 'elysia') === 'elysia')
         let itemId = existing?.id
         if (!existing) {
           const category = isSocketModule(m.module) ? 'SOCKET' : m.module
           const newRef = await addDoc(collection(db, 'inventory'), {
-            itemCode, category, itemName, location: '',
+            itemCode, category, itemName: catalogName, location: '',
             material: m.material, color: m.color, productLine: 'elysia',
             openingStock: 0, importedQty: 0, issuedQty: 0, closingStock: 0, reorderLevel: 0,
             stockStatus: computeStatus(0, 0),
@@ -525,12 +565,12 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         }
         const delivered = m.deliveredStatus === 'delivered'
         await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
-          itemId, itemCode, itemName,
+          itemId, itemCode, itemName: displayName,
           unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
-          createdAt: serverTimestamp(),
+          createdAt: serverTimestamp(), sequence: m.sequence,
           ...traceFields(m),
         })
-        if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
+        if (delivered) await applyDeliveredStock(itemId!, itemCode, catalogName, m.orderedQty)
       }
 
       // ── Generic rows — plain named items, no Module/Material/Colour ──────────
@@ -554,7 +594,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
           itemId, itemCode, itemName,
           unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
-          createdAt: serverTimestamp(),
+          createdAt: serverTimestamp(), sequence: m.sequence,
           ...traceFields(m),
         })
         if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
@@ -572,12 +612,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         curtainSnap.docs.forEach(d => curtainMap.set(d.data().itemCode, { id: d.id, ...d.data() } as InventoryItem & { id: string }))
 
         const toDispatch = new Map<string, number>() // itemCode → total qty
+        // A direct-dispatch row (a remote/controller resolved straight to one real
+        // SKU by detectCurtainRow) maps 1:1 — unlike a motor row exploded into many
+        // differently-named/quantified hardware parts below, there's exactly one
+        // source row behind each such code, so its own order-item line can safely
+        // show that row's verbatim PDF name/price instead of the generic resolved
+        // item's name, with no traceability lost.
+        const directRowByCode = new Map<string, MappingRow>()
 
         for (const m of curtainValid) {
           const lines = calcCurtainLines(m)
           for (const line of lines) {
             toDispatch.set(line.itemCode, (toDispatch.get(line.itemCode) ?? 0) + line.qty)
           }
+          if (m.curtainInventoryCode) directRowByCode.set(m.curtainInventoryCode, m)
         }
 
         for (const [itemCode, qty] of toDispatch) {
@@ -589,12 +637,52 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           await updateDoc(doc(db, 'inventory', item.id), {
             issuedQty: newIssued, closingStock: newClosing, stockStatus: newStatus, updatedAt: serverTimestamp(),
           })
-          // Add to project order items so it shows in dispatch log
+          // Add to project order items so it shows in dispatch log. A direct-dispatch
+          // code (remote/controller) shows its own PDF product name/price via
+          // directRowByCode; a hardware-part code (Motor/Runners/Carriers/Bracket/
+          // Kaan/Belt — never a key in directRowByCode) keeps its real part name,
+          // since those are genuinely distinct SKUs the PDF never names individually.
+          const sourceRow = directRowByCode.get(itemCode)
           await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
-            itemId: item.id, itemCode, itemName: item.itemName,
-            unitPrice: 0, orderedQty: qty, deliveredQty: qty,
+            itemId: item.id, itemCode, itemName: sourceRow?.csvLabel || item.itemName,
+            unitPrice: sourceRow?.unitPrice ?? 0, orderedQty: qty, deliveredQty: qty,
             createdAt: serverTimestamp(),
+            ...(sourceRow ? { sequence: sourceRow.sequence } : {}),
           })
+        }
+
+        // A motor row (curtainType set, no curtainInventoryCode) never gets a line of
+        // its own above — only its exploded hardware parts do. Add one more line here,
+        // purely for visibility, using the PDF's own product name/qty/price, so e.g.
+        // "Wifi Curtain Motor-GS/CM/001" still shows up in Materials & Delivery instead
+        // of only ever appearing as Motor/Runners/Carriers/Bracket/Kaan/Belt — see
+        // [[curtain-motor-visibility]]. This doesn't touch real curtain-parts stock;
+        // it's tracked as its own generic reference item, same pattern as genericValid.
+        const motorRows = curtainValid.filter(m => m.curtainType && !m.curtainInventoryCode)
+        for (const m of motorRows) {
+          const itemCode = m.csvLabel.trim().toUpperCase()
+          const itemName = m.csvLabel.trim()
+          const existing = inventory.find(i => i.itemCode.trim().toUpperCase() === itemCode)
+          let itemId = existing?.id
+          if (!existing) {
+            const newRef = await addDoc(collection(db, 'inventory'), {
+              itemCode, itemName, category: itemCode, location: '',
+              material: '', color: '', productLine: 'other',
+              openingStock: 0, importedQty: 0, issuedQty: 0, closingStock: 0, reorderLevel: 0,
+              stockStatus: 'out_of_stock',
+              createdBy: userId, createdByName: userName,
+              createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+            })
+            itemId = newRef.id
+          }
+          const delivered = m.deliveredStatus === 'delivered'
+          await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
+            itemId, itemCode, itemName,
+            unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
+            createdAt: serverTimestamp(), sequence: m.sequence,
+            ...traceFields(m),
+          })
+          if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
         }
       }
 
@@ -793,7 +881,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                       }}
                     />
                   </th>
-                  {['Code', 'Item', 'Ordered', 'Delivered', 'Pending', 'In Stock', ''].map(h => (
+                  {['Code', 'Item', 'Rate', 'Amount', 'Ordered', 'Delivered', 'Pending', 'In Stock', ''].map(h => (
                     <th key={h} className="px-4 py-2.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -819,6 +907,8 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                       </td>
                       <td className="px-4 py-2.5 text-xs font-mono text-gray-300 whitespace-nowrap">{o.itemCode}</td>
                       <td className="px-4 py-2.5 text-xs text-gray-200">{o.itemName}</td>
+                      <td className="px-4 py-2.5 text-xs text-gray-400 text-right whitespace-nowrap">{o.unitPrice ? formatCurrency(o.unitPrice) : '—'}</td>
+                      <td className="px-4 py-2.5 text-xs text-gray-400 text-right whitespace-nowrap">{o.unitPrice ? formatCurrency(o.unitPrice * o.orderedQty) : '—'}</td>
                       <td className="px-4 py-2.5 text-xs text-gray-400 text-right">{o.orderedQty}</td>
                       <td className="px-4 py-2.5 text-xs text-green-400 text-right">{o.deliveredQty}</td>
                       <td className="px-4 py-2.5 text-right">
