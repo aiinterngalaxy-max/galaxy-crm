@@ -1,5 +1,10 @@
 {
   "rewrites": [
     { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
-  ]
+  ],
+  "functions": {
+    "api/ai/chat.ts": {
+      "maxDuration": 60
+    }
+  }
 }
