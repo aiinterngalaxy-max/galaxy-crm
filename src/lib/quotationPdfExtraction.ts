@@ -103,7 +103,7 @@ interface SingleItemFallback {
   amount: number | null
   status: 'delivered' | 'pending' | ''
 }
-interface PageText { page: number; text: string; fallback?: SingleItemFallback | null }
+interface PageText { page: number; text: string; fallbackItems?: SingleItemFallback[] }
 
 async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
   const pdfjsLib = await import('pdfjs-dist')
@@ -258,26 +258,8 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       const finalTexts: string[] = []
       let orphans: string[] = []
       let sawAnchor = false
-      let anchorCount = 0
-      // A page that reduces to exactly ONE anchor row, with wrapped text on
-      // both sides of it, is a real recurring extraction miss (this exact
-      // vendor's lone-item LCD-panel page: the code/description wraps fully
-      // across several lines BEFORE the Sr number even appears) — a shape
-      // the model has repeatedly failed to recognize even after the merge
-      // and worked-example fixes above. Rather than keep tuning the prompt
-      // indefinitely against one AI's judgment, this row is ALSO parsed here,
-      // deterministically, as a SAFETY NET candidate — built right where the
-      // anchor is found (not by re-scanning the merged text afterward, since
-      // once orphans are prepended the merged line's own first token is no
-      // longer the Sr number) and used later in extractQuotationPdf ONLY if
-      // the AI's own returned items end up with nothing at all for this
-      // page; it never overrides or duplicates a real AI result. Discarded
-      // below if the page turns out to have more than one anchor.
-      let fallbackCandidate: SingleItemFallback | null = null
-      for (let mi = 0; mi < mergedTexts.length; mi++) {
-        const t = mergedTexts[mi]
+      for (const t of mergedTexts) {
         if (isAnchorRow(t)) {
-          anchorCount++
           // orphans is only ever non-empty here pre-first-anchor (the else
           // branch below flushes it on every line once sawAnchor flips true).
           // When there IS a preceding orphan run, this row's own leading Sr
@@ -297,37 +279,6 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
             const cols = t.split(' \t ')
             cols[0] = `Sr.${cols[0].trim()}`
             finalTexts.push([...orphans, cols.join(' \t ')].join(' '))
-
-            // Build the fallback candidate from exactly this shape (wrapped
-            // description before Sr) — cols[1:] mixes description-wrap
-            // fragments with real data columns; separate them by shape.
-            const labelParts: string[] = [...orphans]
-            let quantity: number | null = null
-            let amount: number | null = null
-            let status: 'delivered' | 'pending' | '' = ''
-            for (const raw of cols.slice(1)) {
-              const tok = raw.trim()
-              if (!tok) continue
-              if (/deliver/i.test(tok)) { status = 'delivered'; continue }
-              if (/pending/i.test(tok)) { status = 'pending'; continue }
-              if (/^\d{1,3}%$/.test(tok)) continue // discount — not needed for this fallback
-              if (isBareInt(tok)) { if (quantity == null) quantity = Number(tok); continue }
-              if (PRICE_LIKE.test(tok)) {
-                const num = Number(tok.replace(/[^\d.]/g, ''))
-                if (isFinite(num)) amount = num // last price-like token wins — the row's final Amount column
-                continue
-              }
-              labelParts.push(tok) // still part of the wrapped label/description
-            }
-            // Lines right after the anchor, up to the first administrative-
-            // looking one (Subtotal/Quote Value/Terms/a numbered clause), are
-            // this same row's wrapped description tail (e.g. "Alexa) Group
-            // dimming system." right after the LCD panel's anchor line).
-            for (let mj = mi + 1; mj < mergedTexts.length && !looksAdministrative(mergedTexts[mj]); mj++) {
-              labelParts.push(mergedTexts[mj])
-            }
-            const label = labelParts.filter(p => !isHeaderRemnant(p)).join(' ').replace(/\s+/g, ' ').trim()
-            fallbackCandidate = label && quantity != null ? { label, quantity, amount, status } : null
           }
           orphans = []
           sawAnchor = true
@@ -340,9 +291,61 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       }
       finalTexts.push(...orphans)
       const pageText = finalTexts.join('\n')
-      const fallback = anchorCount === 1 ? fallbackCandidate : null
 
-      pages.push({ page: n, text: pageText, fallback })
+      // Deterministic per-page fallback: reconstructs EVERY anchor row on this
+      // page directly from its own text — label, qty, amount, status —
+      // bounded between its own neighboring anchors (or the page's header/
+      // first administrative line at the ends) so a multi-item page's rows
+      // never bleed into each other. Used in extractQuotationPdf ONLY when a
+      // page's AI-extracted items come back completely empty (a genuine AI-
+      // service outage, or the model missing every row on that page) — it
+      // never overrides a page the AI DID return something for, since the
+      // AI's own reading of a genuinely wrapped multi-line description is
+      // still more reliable than this row-splitting heuristic. Reads
+      // mergedTexts (pre-Sr-labeling) rather than finalTexts, since once
+      // orphans are prepended above a merged line's own first token is no
+      // longer the bare Sr digit this needs to skip.
+      const anchorIndices = mergedTexts.map((line, i) => (isAnchorRow(line) ? i : -1)).filter(i => i >= 0)
+      const fallbackItems: SingleItemFallback[] = []
+      for (let ai = 0; ai < anchorIndices.length; ai++) {
+        const idx = anchorIndices[ai]
+        const prevIdx = ai > 0 ? anchorIndices[ai - 1] : -1
+        const nextIdx = ai < anchorIndices.length - 1 ? anchorIndices[ai + 1] : mergedTexts.length
+        const cols = mergedTexts[idx].split(' \t ')
+        const labelParts: string[] = []
+        for (let j = prevIdx + 1; j < idx; j++) {
+          if (!isHeaderLine(mergedTexts[j]) && !PRICE_LIKE.test(mergedTexts[j])) labelParts.push(mergedTexts[j])
+        }
+        let quantity: number | null = null
+        let amount: number | null = null
+        let status: 'delivered' | 'pending' | '' = ''
+        // cols[0] is this row's own leading Sr number — metadata, never label/data.
+        for (const raw of cols.slice(1)) {
+          const tok = raw.trim()
+          if (!tok) continue
+          if (/deliver/i.test(tok)) { status = 'delivered'; continue }
+          if (/pending/i.test(tok)) { status = 'pending'; continue }
+          if (/^\d{1,3}%$/.test(tok)) continue // discount — not needed for this fallback
+          if (isBareInt(tok)) { if (quantity == null) quantity = Number(tok); continue }
+          if (PRICE_LIKE.test(tok)) {
+            const num = Number(tok.replace(/[^\d.]/g, ''))
+            if (isFinite(num)) amount = num // last price-like token wins — the row's final Amount column
+            continue
+          }
+          labelParts.push(tok) // still part of the wrapped label/description
+        }
+        // Trailing lines belong to THIS row only up to the next anchor or the
+        // first administrative-looking line, whichever comes first — never
+        // run past either, or one product's trailing description bleeds
+        // into the next product's label.
+        for (let j = idx + 1; j < nextIdx && !looksAdministrative(mergedTexts[j]); j++) {
+          labelParts.push(mergedTexts[j])
+        }
+        const label = labelParts.filter(p => !isHeaderRemnant(p)).join(' ').replace(/\s+/g, ' ').trim()
+        if (label && quantity != null) fallbackItems.push({ label, quantity, amount, status })
+      }
+
+      pages.push({ page: n, text: pageText, fallbackItems })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
       // simply excluded from pagesProcessed, which the validation pass below
@@ -786,23 +789,28 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // never silently discarded just because one field wasn't found.
   const validItems = items.filter(it => it.label && !isNonProductLabel(it.label) && !isBareNumberLabel(it.label))
 
-  // Deterministic single-item safety net (see readAllPages above): only fires
-  // for a page that (a) reduced to exactly one anchor row and thus got a
-  // fallback candidate parsed, AND (b) has no item at all among everything
-  // the AI actually returned — never touches a page the AI got right, and
-  // never overrides or duplicates a real AI result.
+  // Deterministic per-page safety net (see readAllPages above): fires for a
+  // page that has no item at all among everything the AI actually returned —
+  // whether that's a genuine AI-service outage, a chunk failure, or the model
+  // simply missing every row on that page — reconstructing ALL of that
+  // page's products from its own text. Never touches a page the AI got
+  // right (even partially), and never overrides or duplicates a real AI
+  // result, since a page with at least one real AI-returned item is assumed
+  // to have been read, not skipped.
   for (const p of pages) {
-    if (!p.fallback) continue
+    if (!p.fallbackItems?.length) continue
     if (validItems.some(it => it.sourcePage === p.page)) continue
-    validItems.push({
-      id: uid(),
-      label: p.fallback.label, description: '',
-      quantity: p.fallback.quantity,
-      width: null, height: null, length: null,
-      unitPrice: null, amount: p.fallback.amount,
-      status: p.fallback.status,
-      sourcePage: p.page,
-    })
+    for (const fb of p.fallbackItems) {
+      validItems.push({
+        id: uid(),
+        label: fb.label, description: '',
+        quantity: fb.quantity,
+        width: null, height: null, length: null,
+        unitPrice: null, amount: fb.amount,
+        status: fb.status,
+        sourcePage: p.page,
+      })
+    }
   }
 
   const pagesProcessed = pages.map(p => p.page)
