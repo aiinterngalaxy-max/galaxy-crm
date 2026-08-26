@@ -589,10 +589,33 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     })
   }
 
+  // The prompt above already tells the AI to skip administrative/summary rows
+  // ("Subtotal", "Quote Value", "Installation Instruction & Setup Charges") and
+  // a bare section title with no total of its own — but live testing showed a
+  // model degraded onto the Qwen fallback does NOT reliably follow that, and it
+  // imports them as fake products (seen live: "Quote Value" imported four times
+  // over a 6-page document — once per section — plus "Curtain Setup"/"LCD
+  // Panels"/"WiFi Setup" section titles each imported as their own item). Every
+  // one of these is a small, fixed, recurring set of exact phrases in this
+  // vendor's quotation format, so — same reasoning as isCoverIndexPage /
+  // isRoomAllocationPage above — filtered here deterministically instead of
+  // trusting any model's compliance with the skip instruction.
+  const NON_PRODUCT_LABELS = new Set([
+    'subtotal', 'quote value', 'grand total', 'total quote',
+    'installation & setup', 'installation and setup',
+    'installation & setup charges', 'installation and setup charges',
+    'installation instruction & setup charges', 'installation instruction and setup charges',
+    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup',
+    'galaxy elysia automation setup', 'terms & conditions', 'terms and conditions',
+  ])
+  function isNonProductLabel(label: string): boolean {
+    return NON_PRODUCT_LABELS.has(label.trim().toLowerCase())
+  }
+
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
-  const validItems = items.filter(it => it.label)
+  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label))
   const pagesProcessed = pages.map(p => p.page)
   const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed, chunkFailures)
 
