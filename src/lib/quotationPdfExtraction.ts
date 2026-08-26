@@ -543,7 +543,7 @@ Field rules:
       Sr.4 Gateway & control + Super Zigbee device compatibility + 1 33,950 45% - 18,673- - 18,673- 1 Pending
       Alexa) Group dimming system.
     CORRECT (one item — every line here is the same row; "Sr.4" is an explicit label for the row's serial number, deliberately marked so it is never confused with the very next number, which is Qty): {"label":"T1E-TPP01-Z (Built-in Gateway & Alexa) T1E is a Smart Central Control Panel integrated with Smart home gateway. Built-in Alexa voice control + Super Zigbee device compatibility + Group dimming system.","quantity":1,"unitPrice":33950,"amount":18673}
-  Whenever a token reads "Sr.<number>" (a period directly between "Sr" and the digits, no space), that number is ALWAYS the row's serial number, never its quantity — the quantity is a different, separate number elsewhere on the same row.
+  Whenever a token reads "Sr.<number>" (a period directly between "Sr" and the digits, no space), that number is ALWAYS the row's serial number, never its quantity — the quantity is a different, separate number elsewhere on the same row. This "Sr.<number>" token itself is never part of the label either — a real live miss put it straight into the label text ("GF-12M 12M 11GANG + 1FAN + 2 Sr.32 -11S +1FAN"). Drop it from the label entirely; it exists only to mark which number is the serial number.
 - quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated for that row (never 0 as a stand-in for missing). Some quotations are category-level summaries (one row per category/setup, no per-unit quantity at all) — that's a legitimate null, not a defect.
 - width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
 - unitPrice vs amount — do not confuse these: unitPrice is a PER-UNIT rate, only ever set when the row also has (or implies) a quantity greater than 1 that it's a rate FOR — i.e. you can point to what one unit costs. amount is the row's bottom-line total/price as printed. If a row has only ONE price-like figure and no quantity (very common on category-summary rows like "Curtain Setup — 3,00,000"), that figure is the amount (a total), NEVER unitPrice — do not guess it's a per-unit rate just because it's the only number present. Only compute unitPrice = amount / quantity when quantity is explicitly stated and greater than 1 and no separate rate column exists.
@@ -692,6 +692,16 @@ function validateItems(
   return issues
 }
 
+// "Sr.<number>" is a synthetic marker this code itself inserts (see the
+// Sr-labeling fix in readAllPages above) purely to stop the AI confusing a
+// row's serial number with its quantity — it never legitimately appears in
+// real product text, so stripping it here is a safe backstop for when the
+// prompt instruction not to copy it into the label doesn't get followed
+// (seen live: "GF-12M 12M 11GANG + 1FAN + 2 Sr.32 -11S +1FAN").
+function stripSrMarker(label: string): string {
+  return label.replace(/\bSr\.\d+\b/gi, '').replace(/\s+/g, ' ').trim()
+}
+
 // ─── Entry point ────────────────────────────────────────────────────────────────
 
 export async function extractQuotationPdf(file: File): Promise<QuotationExtractionResult> {
@@ -754,7 +764,7 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         for (const raw of s.result.items) {
           items.push({
             id: uid(),
-            label: (raw.label || '').trim(),
+            label: stripSrMarker((raw.label || '').trim()),
             description: (raw.description || '').trim(),
             quantity: numOrNull(raw.quantity),
             width: dimOrNull(raw.width),
@@ -789,19 +799,37 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // vendor's quotation format, so — same reasoning as isCoverIndexPage /
   // isRoomAllocationPage above — filtered here deterministically instead of
   // trusting any model's compliance with the skip instruction.
+  // Normalizing to letters/digits only (no spaces/punctuation) before matching
+  // means "Sub Total" and "Subtotal" hit the same set entry without needing
+  // both spellings listed separately — this vendor's own templates print the
+  // same phrase with inconsistent spacing/punctuation across documents (seen
+  // live: "Subtotal" on one page, "Sub Total" on another), and exact-string
+  // matching on the raw text was silently missing the second form entirely.
+  const normalizeForMatch = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
   const NON_PRODUCT_LABELS = new Set([
     'subtotal', 'quote value', 'grand total', 'total quote',
     'installation & setup', 'installation and setup',
     'installation & setup charges', 'installation and setup charges',
     'installation instruction & setup charges', 'installation instruction and setup charges',
-    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup',
+    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup', 'lightings',
     'galaxy elysia automation setup', 'terms & conditions', 'terms and conditions',
     'no discount applicable on wifi & camera material & accessories',
     'no discount applicable on wifi and camera material and accessories',
     'sd card charges extra',
-  ])
+    'material will not taken back once fitted',
+    'material will not be taken back once fitted',
+  ].map(normalizeForMatch))
+  // Recurring disclaimer STYLES rather than one fixed sentence — this vendor
+  // reuses the same "No Discount applicable on <category> ..." template
+  // across different product categories (WiFi/Camera, Lights, and whatever
+  // the next document's category turns out to be), so matched by its
+  // starting phrase instead of adding every category's exact wording here
+  // one at a time as each new document surfaces it.
+  const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i]
   function isNonProductLabel(label: string): boolean {
-    return NON_PRODUCT_LABELS.has(label.trim().toLowerCase())
+    const t = label.trim()
+    if (NON_PRODUCT_LABELS.has(normalizeForMatch(t))) return true
+    return NON_PRODUCT_PATTERNS.some(re => re.test(t))
   }
   // A label that's nothing but digits (seen live: a row's own Sr or Qty
   // number landing in the label field instead of its real name — "HUB for
@@ -816,14 +844,15 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // never silently discarded just because one field wasn't found.
   const validItems = items.filter(it => it.label && !isNonProductLabel(it.label) && !isBareNumberLabel(it.label))
 
-  // Deterministic per-page safety net (see readAllPages above): fires for a
-  // page that has no item at all among everything the AI actually returned —
-  // whether that's a genuine AI-service outage, a chunk failure, or the model
-  // simply missing every row on that page — reconstructing ALL of that
-  // page's products from its own text. Never touches a page the AI got
-  // right (even partially), and never overrides or duplicates a real AI
-  // result, since a page with at least one real AI-returned item is assumed
-  // to have been read, not skipped.
+  // Deterministic single-item safety net (see readAllPages above): fires only
+  // for a page that reduced to exactly one anchor row (fallbackItems has at
+  // most one entry, by construction) AND has no item at all among everything
+  // the AI actually returned — whether that's a genuine AI-service outage, a
+  // chunk failure, or the model missing the row. Deliberately NOT generalized
+  // to pages with several products: a real document showed the gap between
+  // two anchors can belong to either neighbor depending on the row, which
+  // this heuristic can't tell apart — never overrides or duplicates a real
+  // AI result either way.
   for (const p of pages) {
     if (!p.fallbackItems?.length) continue
     if (validItems.some(it => it.sourcePage === p.page)) continue
