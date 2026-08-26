@@ -139,10 +139,38 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         else rows.push([it])
       }
       rows.sort((a, b) => b[0].y - a[0].y)
+      const PRICE_LIKE = /\b\d{1,3}(?:,\d{3})+\b/
+
+      // Company letterhead/contact/address block — repeats at the top of
+      // EVERY page of this vendor's own document templates, worded slightly
+      // differently page to page (the address wraps differently, and the
+      // quote number/date change per document) — so matched by pattern here
+      // rather than an exact string like NON_PRODUCT_LABELS uses for one-line
+      // administrative phrases below. Gated on "never contains a price-like
+      // number" so this can never, even in theory, discard a real row.
+      const LETTERHEAD_PATTERNS = [
+        /galaxy home automation llp/i,
+        /experience center\s*:/i,
+        /regd\.?\s*off\.?\s*:/i,
+        /galaxy\.homeauto\.llp@gmail\.com/i,
+        /www\.galaxyhomeautomation\.com/i,
+        /^to\b/i,
+        /^qt\.?\s*no\.?/i,
+        /^quot\.?\s*no\.?/i,
+        /^date\s*:/i,
+        /^site\b/i,
+        /^prepare(d)?\s+by\s*:?/i,
+      ]
+      const isLetterheadLine = (text: string): boolean => {
+        const t = text.trim()
+        if (!t || PRICE_LIKE.test(t)) return false
+        return LETTERHEAD_PATTERNS.some(re => re.test(t))
+      }
+
       const rowTexts = rows.map(row => {
         row.sort((a, b) => a.x - b.x)
         return row.map(it => it.str).join(' \t ')
-      })
+      }).filter(t => !isLetterheadLine(t))
 
       // A short line with both a "+" and a digit, no price-like number, and no
       // leading standalone Sr number is virtually always the tail of a part
@@ -156,7 +184,6 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // wrapped row" instruction already exists in extractChunk's prompt, but
       // a model degraded onto the Qwen fallback under load was observed NOT
       // reliably following it — this doesn't depend on any model's judgment.
-      const PRICE_LIKE = /\b\d{1,3}(?:,\d{3})+\b/
       function looksLikeCodeFragment(text: string): boolean {
         const t = text.trim()
         if (!t || t.length > 40) return false
