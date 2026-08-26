@@ -675,14 +675,18 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             })
             itemId = newRef.id
           }
-          const delivered = m.deliveredStatus === 'delivered'
+          // Always imported as pending (checkable/dispatchable), never auto-delivered
+          // from the PDF's own Status column — unlike an Elysia/generic row, this line
+          // doesn't correspond to a real stocked SKU (its hardware parts, tracked
+          // separately above, are what the warehouse actually pulls), so there's no
+          // real "already delivered" stock movement to record against it; it's a
+          // reference line the person dispatching the motor should tick off manually.
           await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
             itemId, itemCode, itemName,
-            unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: delivered ? m.orderedQty : 0,
+            unitPrice: m.unitPrice, orderedQty: m.orderedQty, deliveredQty: 0,
             createdAt: serverTimestamp(), sequence: m.sequence,
             ...traceFields(m),
           })
-          if (delivered) await applyDeliveredStock(itemId!, itemCode, itemName, m.orderedQty)
         }
       }
 

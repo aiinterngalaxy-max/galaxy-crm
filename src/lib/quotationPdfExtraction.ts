@@ -167,7 +167,67 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
           mergedTexts.push(t)
         }
       }
-      const pageText = mergedTexts.join('\n')
+
+      // A row with neither a leading Sr number nor a price-like figure is
+      // meaningless on its own — when one or more such lines sit directly
+      // before the FIRST anchor row (Sr number + price on the same line) a
+      // page ever has, they're virtually always the earlier part of that
+      // one product's own Part Code/Description column, split across several
+      // physical lines by column layout (seen live, a lone LCD-panel item:
+      // "T1E-TPP01-Z T1E is a Smart Central Control Panel integrated" /
+      // "(Built-in with Smart home gateway. Built-in Alexa voice" / "4
+      // Gateway & control + Super Zigbee device compatibility + 1 33,950 45%
+      // - 18,673- - 18,673- 1 Pending" / "Alexa) Group dimming system." —
+      // four physical lines, one product, with the Sr number and every
+      // numeric column landing on just the third — imported as no item at
+      // all before this fix, since nothing in the first two lines gave the
+      // AI any hint they belonged to the row two lines below). Folded here,
+      // forward into that first anchor, for the same reason the backward
+      // code-fragment merge above exists: the prompt's "don't split a
+      // wrapped row" instruction already covers this, but isn't followed
+      // reliably once more than one orphan line is involved.
+      //
+      // Deliberately scoped to ONLY the page's first anchor, not every one:
+      // once a page has multiple products, a stray orphan line between two
+      // anchors is at least as likely to be the PRECEDING anchor's own
+      // trailing description (e.g. curtain page: "...Remote Control." right
+      // after one motor row, right before the next row's own Sr+price) as it
+      // is a lead-in to the row that follows — folding it forward there would
+      // prepend one product's leftover description onto a completely
+      // different product's label. That multi-item shape already extracts
+      // correctly via the AI's own wrapped-description handling (confirmed
+      // live), so it's left untouched; only the unambiguous "nothing but
+      // header/code/description exists before this page's very first price"
+      // case is resolved deterministically. Bounded to at most 6 accumulated
+      // orphans so a page with no anchor at all doesn't get absorbed whole.
+      const HEADER_WORDS = ['qty', 'rate', 'g.s.p', 'discount', 'description', 'part code', 'item description', 'status', 'sr.']
+      const isHeaderLine = (text: string): boolean => {
+        const t = text.toLowerCase()
+        return HEADER_WORDS.filter(w => t.includes(w)).length >= 2
+      }
+      const isAnchorRow = (text: string): boolean => {
+        const firstToken = text.trim().split(/\s+/)[0]
+        return /^\d{1,3}$/.test(firstToken) && PRICE_LIKE.test(text)
+      }
+      const finalTexts: string[] = []
+      let orphans: string[] = []
+      let sawAnchor = false
+      for (const t of mergedTexts) {
+        if (isAnchorRow(t)) {
+          // orphans is only ever non-empty here pre-first-anchor (the else
+          // branch below flushes it on every line once sawAnchor flips true).
+          finalTexts.push([...orphans, t].join(' '))
+          orphans = []
+          sawAnchor = true
+        } else if (!sawAnchor && !PRICE_LIKE.test(t) && !isHeaderLine(t) && orphans.length < 6) {
+          orphans.push(t)
+        } else {
+          finalTexts.push(...orphans, t)
+          orphans = []
+        }
+      }
+      finalTexts.push(...orphans)
+      const pageText = finalTexts.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
