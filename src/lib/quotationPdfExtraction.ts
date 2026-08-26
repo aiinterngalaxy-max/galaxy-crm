@@ -798,11 +798,18 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   function isNonProductLabel(label: string): boolean {
     return NON_PRODUCT_LABELS.has(label.trim().toLowerCase())
   }
+  // A label that's nothing but digits (seen live: a row's own Sr or Qty
+  // number landing in the label field instead of its real name — "HUB for
+  // controlling All devices" imported as a bare "3") is never a real product
+  // name in this domain, regardless of which document it came from.
+  function isBareNumberLabel(label: string): boolean {
+    return /^\d+$/.test(label.trim())
+  }
 
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
-  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label))
+  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label) && !isBareNumberLabel(it.label))
 
   // Deterministic single-item safety net (see readAllPages above): only fires
   // for a page that (a) reduced to exactly one anchor row and thus got a
