@@ -71,19 +71,15 @@ interface MappingRow {
   // exactly like a manual dispatch; undefined/'pending' leaves it pending,
   // same as before. Editable per-row in the review step in case the AI misreads it.
   deliveredStatus?: 'delivered' | 'pending'
-  // Room + dimensions + everything else the quotation stated for this row,
-  // carried through for traceability on the resulting orderItems docs —
-  // display/record-keeping only, does not change which productLine/dispatch
-  // path a row takes. Zero data loss means none of this gets dropped just
-  // because the existing Elysia/Curtain/Generic dispatch logic doesn't need
-  // it to decide what to create.
-  room?: string
+  // Dimensions + description the quotation stated for this row, carried
+  // through for traceability on the resulting orderItems docs — display/
+  // record-keeping only, does not change which productLine/dispatch path a
+  // row takes. width/height/length also feed the curtain track-length
+  // auto-detection above.
   width?: Dimension | null
   height?: Dimension | null
   length?: Dimension | null
   description?: string
-  discount?: number | null
-  tax?: number | null
   statedAmount?: number | null      // the PDF's own printed line total, kept verbatim even if it disagrees with qty×rate
 }
 
@@ -348,10 +344,9 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       // none of this is needed to decide productLine/dispatch, but it's still real
       // information the PDF stated and must not be dropped on the way to Firestore.
       const dims = {
-        room: item.room || undefined,
         width: item.width, height: item.height, length: item.length,
         description: item.description || undefined,
-        discount: item.discount, tax: item.tax, statedAmount: item.amount,
+        statedAmount: item.amount,
       }
 
       // Exact code/name match against a real inventory item. Elysia items reverse-derive
@@ -527,13 +522,10 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     // because the Elysia/Curtain/Generic dispatch logic didn't need it to decide
     // what to create).
     const traceFields = (m: MappingRow) => ({
-      ...(m.room ? { room: m.room } : {}),
       ...(m.width ? { width: m.width } : {}),
       ...(m.height ? { height: m.height } : {}),
       ...(m.length ? { length: m.length } : {}),
       ...(m.description ? { description: m.description } : {}),
-      ...(m.discount != null ? { discount: m.discount } : {}),
-      ...(m.tax != null ? { tax: m.tax } : {}),
       ...(m.statedAmount != null ? { statedAmount: m.statedAmount } : {}),
     })
 

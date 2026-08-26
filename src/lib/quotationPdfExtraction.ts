@@ -13,11 +13,15 @@
  * isRoomAllocationPage), groups the rest into text-sized chunks (splitting
  * a single oversized page into several row-safe pieces first, so one dense
  * product table can't alone force an oversized AI call), and calls the AI
- * once per chunk, strictly one at a time — carrying the "current room"
- * forward from the end of one chunk into the start of the next, since a
- * room heading doesn't necessarily repeat on every page, and because
- * concurrent chunks were found to collide on Groq's shared rate limit and
- * drop real pages far more often than sequential calls ever did.
+ * once per chunk, strictly one at a time.
+ *
+ * Only what the caller actually uses is extracted: Name/Qty/Rate/Amount,
+ * plus width/height/length + description (needed to auto-detect a curtain
+ * motor's track length) and Status (needed to auto-mark an item delivered
+ * when the PDF states it). Room and Category were dropped — display never
+ * showed them and no resolution/dispatch logic reads them — on the
+ * reasoning that asking the AI for fields nothing downstream uses is pure
+ * extra surface area for it to get wrong, with no offsetting benefit.
  *
  * Every numeric/text field is null/'' rather than 0/guessed when the PDF
  * doesn't state it — callers must render that as "not found," never treat
@@ -29,12 +33,8 @@ import { callClaude } from './ai'
 
 export interface Dimension { value: number; unit: string }
 
-export type QuotationCategory = 'Elysia' | 'Vitrum' | 'Curtain' | 'WiFi/Camera' | 'Other'
-
 export interface QuotationItem {
   id: string
-  room: string                      // '' if no room/area was ever stated
-  category: QuotationCategory
   label: string                     // verbatim item code/model + name/description
   description: string               // verbatim extra notes, '' if none
   quantity: number | null
@@ -43,8 +43,6 @@ export interface QuotationItem {
   length: Dimension | null
   unitPrice: number | null
   amount: number | null
-  discount: number | null
-  tax: number | null
   status: 'delivered' | 'pending' | ''
   sourcePage: number | null
 }
@@ -474,34 +472,30 @@ function buildChunks(pages: PageText[]): PageText[][] {
 
 interface RawDim { value?: number; unit?: string }
 interface RawItem {
-  page?: number; room?: string; category?: string; label?: string; description?: string
+  page?: number; label?: string; description?: string
   quantity?: number; width?: RawDim | null; height?: RawDim | null; length?: RawDim | null
-  unitPrice?: number; amount?: number; discount?: number; tax?: number; status?: string
+  unitPrice?: number; amount?: number; status?: string
 }
 interface ChunkReply {
   items: RawItem[]
-  roomAtEnd?: string
   statedGrandTotal?: number | null
 }
 
 async function extractChunk(
-  chunkText: string, roomAtStart: string, pageNumbers: number[], totalPages: number, chunkIndex: number, totalChunks: number,
-): Promise<{ items: RawItem[]; roomAtEnd: string; statedGrandTotal: number | null }> {
+  chunkText: string, pageNumbers: number[], totalPages: number, chunkIndex: number, totalChunks: number,
+): Promise<{ items: RawItem[]; statedGrandTotal: number | null }> {
   const prompt = `You are extracting line items from a customer quotation PDF. This is chunk ${chunkIndex} of ${totalChunks}, covering pages ${pageNumbers.join(', ')} of a ${totalPages}-page document.
 
-The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "${roomAtStart || 'unknown'}"
-Every line item in this chunk belongs to that room UNTIL a new room/area heading appears in the text below (e.g. "Master Bedroom", "Living Room", standalone heading lines) — then switch to the new room for items after that heading.
+Only extract: product name, quantity, rate/unit price, and amount (plus a dimension when a curtain/track motor row states its track length, and a delivery status when the row explicitly states one). Nothing else — no room/area, no category, no discount, no tax.
 
 SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
 ${chunkText}
 
 Return this exact JSON and nothing else:
-{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
+{"items":[{"page":0,"label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"status":""}],"statedGrandTotal":null}
 
 Field rules:
 - page: the page number (from the "=== PAGE n ===" marker) this row's text appeared under.
-- room: copy the room/area name VERBATIM from its heading in the text (or carried forward per the rule above). "" only if truly no room/area is ever stated anywhere in the document.
-- category: one of exactly "Elysia", "Vitrum", "Curtain", "WiFi/Camera", "Other". Elysia = smart switch/socket/dimmer panels — this includes items named things like "Zero fire N key switch(es)", "Single/Double Socket (USB)", "Wired Charger", "Intelligent Dimming Switch", "Fan Controller", touch/LCD switch panels, "LCD"/"LCD Panel", or anything read as a wall switch/socket/panel product even without the word "Elysia" printed. Curtain = motor/track/remote/curtain items, including a summary line like "Curtain Setup" or "Curtains". WiFi/Camera = camera/sensor/hub/router/networking/fiber items, including summary lines like "WiFi Setup", "Fiber Optics", "Networking". Vitrum = glass-panel switch items explicitly labeled Vitrum. Everything else (e.g. "Automation Setup", "Locks") → Other.
 - label: copy VERBATIM — item code/model AND product/panel name/description if both are present. Never paraphrase, reword, abbreviate, or correct spelling.
 - description: any extra descriptive text for the row beyond the label (spec notes, remarks), verbatim; "" if none.
 - CRITICAL — a row's own description often wraps across several consecutive lines of source text before the row's Qty/Rate/Amount numbers finally appear. That wrapped text is still the SAME row — do not split it into two items, and do not invent numbers for the extra lines. A real example that was extracted WRONG before this rule existed:
@@ -524,12 +518,10 @@ Field rules:
 - width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
 - unitPrice vs amount — do not confuse these: unitPrice is a PER-UNIT rate, only ever set when the row also has (or implies) a quantity greater than 1 that it's a rate FOR — i.e. you can point to what one unit costs. amount is the row's bottom-line total/price as printed. If a row has only ONE price-like figure and no quantity (very common on category-summary rows like "Curtain Setup — 3,00,000"), that figure is the amount (a total), NEVER unitPrice — do not guess it's a per-unit rate just because it's the only number present. Only compute unitPrice = amount / quantity when quantity is explicitly stated and greater than 1 and no separate rate column exists.
 - amount: the line's stated total/price, exactly as printed. null if not stated.
-- discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
 - Skip rows that are not real line items — do not turn any of these into an item even though they appear in the source text: column/table headers ("Sr", "Description", "Qty", "Rate", "Amount", "Discount", "G.S.P.", etc.); a "Terms & Conditions" heading and every numbered clause under it; company letterhead/address/contact/date/quote-number lines; "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", and standard-rate disclaimer lines; a bare section/category title with no total of its own. Do not skip a real line item just because it resembles one you already added, and do not skip a real item just because it has no stated price (see the quantity/amount null rules above) — every distinct product/service row must still produce an item.
-- roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
-- Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
+- Before answering, re-scan this chunk's text once more: confirm every row produced an item and no numeric field was defaulted to 0 when it was actually missing.`
 
   // A 503 here already means the server (api/ai/chat.ts) exhausted BOTH models
   // in its fallback chain plus its own retry pass before ever replying — real
@@ -570,7 +562,7 @@ Field rules:
         : Math.min(4000, Math.max(800, Math.round(chunkText.length * 1.5)))
       const raw = await callClaude(
         prompt,
-        'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
+        'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows or numeric columns, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
         maxTokens,
       )
 
@@ -586,7 +578,6 @@ Field rules:
       const p = parsed as ChunkReply
       return {
         items: p.items,
-        roomAtEnd: typeof p.roomAtEnd === 'string' ? p.roomAtEnd.trim() : '',
         statedGrandTotal: typeof p.statedGrandTotal === 'number' && isFinite(p.statedGrandTotal) ? p.statedGrandTotal : null,
       }
     } catch (err) {
@@ -606,15 +597,6 @@ function dimOrNull(v: unknown): Dimension | null {
   const d = v as RawDim
   if (typeof d.value !== 'number' || !isFinite(d.value)) return null
   return { value: d.value, unit: typeof d.unit === 'string' ? d.unit.trim() : '' }
-}
-
-function normalizeCategory(raw?: string): QuotationCategory {
-  const v = (raw || '').trim().toLowerCase()
-  if (v === 'elysia') return 'Elysia'
-  if (v === 'vitrum') return 'Vitrum'
-  if (v === 'curtain') return 'Curtain'
-  if (v === 'wifi/camera' || v === 'wifi' || v === 'camera') return 'WiFi/Camera'
-  return 'Other'
 }
 
 // ─── Stage 3: deterministic validation (no AI — exact arithmetic) ─────────────
@@ -688,7 +670,6 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
 
   const chunks = buildChunks(pages)
   const items: QuotationItem[] = []
-  let roomCarry = ''
   let statedGrandTotal: number | null = null
   // extractChunk already retries transient failures internally — if a chunk still
   // fails after that, the pages it already tried to read must not take the rest of
@@ -724,12 +705,11 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
 
     for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
       const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
-      const roomAtBatchStart = roomCarry
 
       const settled = await Promise.all(batch.map(({ chunk, index }) => {
         const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
         const pageNumbers = chunk.map(p => p.page)
-        return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+        return extractChunk(chunkText, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
           .then(result => ({ ok: true as const, result, pageNumbers, chunk, index }))
           .catch(err => ({ ok: false as const, err, pageNumbers, chunk, index }))
       }))
@@ -739,14 +719,11 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
           stillFailing.push({ chunk: s.chunk, index: s.index })
           continue
         }
-        roomCarry = s.result.roomAtEnd || roomCarry
         if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
 
         for (const raw of s.result.items) {
           items.push({
             id: uid(),
-            room: (raw.room || roomCarry || '').trim(),
-            category: normalizeCategory(raw.category),
             label: (raw.label || '').trim(),
             description: (raw.description || '').trim(),
             quantity: numOrNull(raw.quantity),
@@ -755,8 +732,6 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
             length: dimOrNull(raw.length),
             unitPrice: numOrNull(raw.unitPrice),
             amount: numOrNull(raw.amount),
-            discount: numOrNull(raw.discount),
-            tax: numOrNull(raw.tax),
             status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
             sourcePage: typeof raw.page === 'number' ? raw.page : null,
           })
@@ -821,12 +796,10 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     if (validItems.some(it => it.sourcePage === p.page)) continue
     validItems.push({
       id: uid(),
-      room: '', category: 'Other',
       label: p.fallback.label, description: '',
       quantity: p.fallback.quantity,
       width: null, height: null, length: null,
       unitPrice: null, amount: p.fallback.amount,
-      discount: null, tax: null,
       status: p.fallback.status,
       sourcePage: p.page,
     })
