@@ -267,7 +267,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     setParsingFile(true)
     try {
       const result = await extractQuotationPdf(file)
-      if (!result.items.length) { toast.error('No line items with a quantity found in that PDF'); return }
+      if (!result.items.length) {
+        // Zero items can mean the PDF genuinely has none, OR that every chunk
+        // failed to reach the AI (Groq rate-limited and the local Qwen fallback
+        // unreachable) — the latter is a service outage, not an empty document,
+        // and telling the user "no line items found" sends them chasing the
+        // wrong problem (re-checking/re-exporting a PDF that was never the issue).
+        const allChunksFailed = result.issues.length > 0 && result.issues.every(i => i.kind === 'chunk_failed')
+        toast.error(
+          allChunksFailed
+            ? 'The AI service is unavailable right now, so this PDF could not be read — please try again in a few minutes.'
+            : 'No line items with a quantity found in that PDF',
+        )
+        return
+      }
       setQuotationExtraction(result)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not read PDF')
