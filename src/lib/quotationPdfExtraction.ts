@@ -216,7 +216,23 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         if (isAnchorRow(t)) {
           // orphans is only ever non-empty here pre-first-anchor (the else
           // branch below flushes it on every line once sawAnchor flips true).
-          finalTexts.push([...orphans, t].join(' '))
+          // When there IS a preceding orphan run, this row's own leading Sr
+          // number now has a wall of merged header/label text in front of it
+          // instead of sitting cleanly at the very start of the line — and on
+          // this table's layout the Sr number lands AFTER the description,
+          // immediately followed by Qty, unlike every other table in this
+          // document where Sr comes BEFORE the label and Qty is the only bare
+          // number after it. Left as a plain digit, that shape reads exactly
+          // like "label, then one number = Qty" — a real live miss (a Qty-5
+          // row extracted as Qty-2, the Sr digit read as Qty instead). Labeled
+          // explicitly here so there's no digit left for the AI to guess the
+          // role of.
+          const anchorText = orphans.length === 0 ? t : (() => {
+            const cols = t.split(' \t ')
+            cols[0] = `Sr.${cols[0].trim()}`
+            return cols.join(' \t ')
+          })()
+          finalTexts.push([...orphans, anchorText].join(' '))
           orphans = []
           sawAnchor = true
         } else if (!sawAnchor && !PRICE_LIKE.test(t) && !isHeaderLine(t) && orphans.length < 6) {
