@@ -306,15 +306,35 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // orphans are prepended above a merged line's own first token is no
       // longer the bare Sr digit this needs to skip.
       const anchorIndices = mergedTexts.map((line, i) => (isAnchorRow(line) ? i : -1)).filter(i => i >= 0)
+      // The company letterhead/address/contact block wraps across several
+      // physical lines (company name, address split over 2-3 lines, email,
+      // website, "To <name> Date: ...", "M. <phone> Conf. <date>", "Site
+      // Address ...", "Prepare by: ..."), and only the FIRST line of each
+      // wrapped fragment carries a recognizable keyword — isLetterheadLine
+      // above already strips those, but a bare continuation line like
+      // "Mumbai 400 063." or "M. 98336 90660 Conf. 11/02/2026" has no
+      // keyword of its own and slips through untouched. Rather than keep
+      // enumerating fragment shapes, nothing before this page's own real
+      // table header line (the first line naming 2+ column headers) is EVER
+      // eligible as label content below — there is no legitimate product
+      // information above a table's own header row.
+      const headerLineIdx = mergedTexts.findIndex(line => isHeaderLine(line))
       const fallbackItems: SingleItemFallback[] = []
       for (let ai = 0; ai < anchorIndices.length; ai++) {
         const idx = anchorIndices[ai]
-        const prevIdx = ai > 0 ? anchorIndices[ai - 1] : -1
         const nextIdx = ai < anchorIndices.length - 1 ? anchorIndices[ai + 1] : mergedTexts.length
         const cols = mergedTexts[idx].split(' \t ')
         const labelParts: string[] = []
-        for (let j = prevIdx + 1; j < idx; j++) {
-          if (!isHeaderLine(mergedTexts[j]) && !PRICE_LIKE.test(mergedTexts[j])) labelParts.push(mergedTexts[j])
+        // The gap between two anchors belongs to exactly ONE of them, never
+        // both — assigned below as the trailing continuation of the anchor
+        // BEFORE it (see the trailing loop), so only the page's very first
+        // anchor collects any leading text of its own (from the header line
+        // down to itself); every later anchor starts its label from its own
+        // row, or the gap text would be duplicated onto both neighbors.
+        if (ai === 0) {
+          for (let j = headerLineIdx + 1; j < idx; j++) {
+            if (!isHeaderLine(mergedTexts[j]) && !PRICE_LIKE.test(mergedTexts[j])) labelParts.push(mergedTexts[j])
+          }
         }
         let quantity: number | null = null
         let amount: number | null = null
@@ -344,8 +364,15 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         const label = labelParts.filter(p => !isHeaderRemnant(p)).join(' ').replace(/\s+/g, ' ').trim()
         if (label && quantity != null) fallbackItems.push({ label, quantity, amount, status })
       }
-
-      pages.push({ page: n, text: pageText, fallbackItems })
+      // Reverted to single-item-only: a real document was found where a
+      // gap between two anchors is the FOLLOWING row's own leading wrap
+      // (its code/description, exactly the T1E-style shape) rather than the
+      // PRECEDING row's trailing continuation — the two shapes are
+      // indistinguishable by position alone, so a page with more than one
+      // anchor risks corrupting a real label. The single-anchor case has no
+      // such ambiguity (there's only ever one direction to resolve) and
+      // stays deterministically reliable.
+      pages.push({ page: n, text: pageText, fallbackItems: anchorIndices.length === 1 ? fallbackItems : [] })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
       // simply excluded from pagesProcessed, which the validation pass below
