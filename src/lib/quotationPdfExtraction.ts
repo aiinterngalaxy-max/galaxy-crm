@@ -13,15 +13,11 @@
  * isRoomAllocationPage), groups the rest into text-sized chunks (splitting
  * a single oversized page into several row-safe pieces first, so one dense
  * product table can't alone force an oversized AI call), and calls the AI
- * once per chunk, strictly one at a time.
- *
- * Only what the caller actually uses is extracted: Name/Qty/Rate/Amount,
- * plus width/height/length + description (needed to auto-detect a curtain
- * motor's track length) and Status (needed to auto-mark an item delivered
- * when the PDF states it). Room and Category were dropped — display never
- * showed them and no resolution/dispatch logic reads them — on the
- * reasoning that asking the AI for fields nothing downstream uses is pure
- * extra surface area for it to get wrong, with no offsetting benefit.
+ * once per chunk, strictly one at a time — carrying the "current room"
+ * forward from the end of one chunk into the start of the next, since a
+ * room heading doesn't necessarily repeat on every page, and because
+ * concurrent chunks were found to collide on Groq's shared rate limit and
+ * drop real pages far more often than sequential calls ever did.
  *
  * Every numeric/text field is null/'' rather than 0/guessed when the PDF
  * doesn't state it — callers must render that as "not found," never treat
@@ -33,8 +29,12 @@ import { callClaude } from './ai'
 
 export interface Dimension { value: number; unit: string }
 
+export type QuotationCategory = 'Elysia' | 'Vitrum' | 'Curtain' | 'WiFi/Camera' | 'Other'
+
 export interface QuotationItem {
   id: string
+  room: string                      // '' if no room/area was ever stated
+  category: QuotationCategory
   label: string                     // verbatim item code/model + name/description
   description: string               // verbatim extra notes, '' if none
   quantity: number | null
@@ -43,6 +43,8 @@ export interface QuotationItem {
   length: Dimension | null
   unitPrice: number | null
   amount: number | null
+  discount: number | null
+  tax: number | null
   status: 'delivered' | 'pending' | ''
   sourcePage: number | null
 }
@@ -97,13 +99,7 @@ export function dimensionToFeet(d: Dimension | null): number | null {
 
 // ─── Stage 1: read every page, row-clustered ────────────────────────────────────
 
-interface SingleItemFallback {
-  label: string
-  quantity: number | null
-  amount: number | null
-  status: 'delivered' | 'pending' | ''
-}
-interface PageText { page: number; text: string; fallbackItems?: SingleItemFallback[] }
+interface PageText { page: number; text: string }
 
 async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
   const pdfjsLib = await import('pdfjs-dist')
@@ -137,38 +133,10 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         else rows.push([it])
       }
       rows.sort((a, b) => b[0].y - a[0].y)
-      const PRICE_LIKE = /\b\d{1,3}(?:,\d{3})+\b/
-
-      // Company letterhead/contact/address block — repeats at the top of
-      // EVERY page of this vendor's own document templates, worded slightly
-      // differently page to page (the address wraps differently, and the
-      // quote number/date change per document) — so matched by pattern here
-      // rather than an exact string like NON_PRODUCT_LABELS uses for one-line
-      // administrative phrases below. Gated on "never contains a price-like
-      // number" so this can never, even in theory, discard a real row.
-      const LETTERHEAD_PATTERNS = [
-        /galaxy home automation llp/i,
-        /experience center\s*:/i,
-        /regd\.?\s*off\.?\s*:/i,
-        /galaxy\.homeauto\.llp@gmail\.com/i,
-        /www\.galaxyhomeautomation\.com/i,
-        /^to\b/i,
-        /^qt\.?\s*no\.?/i,
-        /^quot\.?\s*no\.?/i,
-        /^date\s*:/i,
-        /^site\b/i,
-        /^prepare(d)?\s+by\s*:?/i,
-      ]
-      const isLetterheadLine = (text: string): boolean => {
-        const t = text.trim()
-        if (!t || PRICE_LIKE.test(t)) return false
-        return LETTERHEAD_PATTERNS.some(re => re.test(t))
-      }
-
       const rowTexts = rows.map(row => {
         row.sort((a, b) => a.x - b.x)
         return row.map(it => it.str).join(' \t ')
-      }).filter(t => !isLetterheadLine(t))
+      })
 
       // A short line with both a "+" and a digit, no price-like number, and no
       // leading standalone Sr number is virtually always the tail of a part
@@ -182,6 +150,7 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // wrapped row" instruction already exists in extractChunk's prompt, but
       // a model degraded onto the Qwen fallback under load was observed NOT
       // reliably following it — this doesn't depend on any model's judgment.
+      const PRICE_LIKE = /\b\d{1,3}(?:,\d{3})+\b/
       function looksLikeCodeFragment(text: string): boolean {
         const t = text.trim()
         if (!t || t.length > 40) return false
@@ -198,181 +167,8 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
           mergedTexts.push(t)
         }
       }
-
-      // A row with neither a leading Sr number nor a price-like figure is
-      // meaningless on its own — when one or more such lines sit directly
-      // before the FIRST anchor row (Sr number + price on the same line) a
-      // page ever has, they're virtually always the earlier part of that
-      // one product's own Part Code/Description column, split across several
-      // physical lines by column layout (seen live, a lone LCD-panel item:
-      // "T1E-TPP01-Z T1E is a Smart Central Control Panel integrated" /
-      // "(Built-in with Smart home gateway. Built-in Alexa voice" / "4
-      // Gateway & control + Super Zigbee device compatibility + 1 33,950 45%
-      // - 18,673- - 18,673- 1 Pending" / "Alexa) Group dimming system." —
-      // four physical lines, one product, with the Sr number and every
-      // numeric column landing on just the third — imported as no item at
-      // all before this fix, since nothing in the first two lines gave the
-      // AI any hint they belonged to the row two lines below). Folded here,
-      // forward into that first anchor, for the same reason the backward
-      // code-fragment merge above exists: the prompt's "don't split a
-      // wrapped row" instruction already covers this, but isn't followed
-      // reliably once more than one orphan line is involved.
-      //
-      // Deliberately scoped to ONLY the page's first anchor, not every one:
-      // once a page has multiple products, a stray orphan line between two
-      // anchors is at least as likely to be the PRECEDING anchor's own
-      // trailing description (e.g. curtain page: "...Remote Control." right
-      // after one motor row, right before the next row's own Sr+price) as it
-      // is a lead-in to the row that follows — folding it forward there would
-      // prepend one product's leftover description onto a completely
-      // different product's label. That multi-item shape already extracts
-      // correctly via the AI's own wrapped-description handling (confirmed
-      // live), so it's left untouched; only the unambiguous "nothing but
-      // header/code/description exists before this page's very first price"
-      // case is resolved deterministically. Bounded to at most 6 accumulated
-      // orphans so a page with no anchor at all doesn't get absorbed whole.
-      const HEADER_WORDS = ['qty', 'rate', 'g.s.p', 'discount', 'description', 'part code', 'item description', 'status', 'sr.']
-      const isHeaderLine = (text: string): boolean => {
-        const t = text.toLowerCase()
-        return HEADER_WORDS.filter(w => t.includes(w)).length >= 2
-      }
-      // Matches both a bare Sr digit (scanning the pre-merge lines) and the
-      // already-labeled "Sr.N" form the merge below produces — the fallback
-      // pass further down re-scans the POST-merge lines with this same
-      // check, so it must still recognize an anchor it already relabeled.
-      const isAnchorRow = (text: string): boolean => {
-        const firstToken = text.trim().split(/\s+/)[0]
-        return /^\d{1,3}$/.test(firstToken) && PRICE_LIKE.test(text)
-      }
-      const isBareInt = (s: string): boolean => /^\d{1,4}$/.test(s.trim())
-      const looksAdministrative = (s: string): boolean => /subtotal|quote value|installation|terms\s*&?\s*conditions|^\d+\s|^for\s/i.test(s.trim())
-      // A line whose every word is a table-header remnant (e.g. "Offer
-      // (INR)", "Discount" on their own line, wrapped there purely by column
-      // width) carries no product information — dropped from the fallback
-      // label below so it doesn't read as noise prefixed to the real name.
-      const HEADER_REMNANT_WORDS = new Set(['offer', 'discount', 'rate', 'amount', 'disc', 'entry', 'images', 'inr', 'gsp'])
-      const isHeaderRemnant = (s: string): boolean => {
-        const words = s.toLowerCase().replace(/[().]/g, '').trim().split(/\s+/).filter(Boolean)
-        return words.length > 0 && words.every(w => HEADER_REMNANT_WORDS.has(w))
-      }
-      const finalTexts: string[] = []
-      let orphans: string[] = []
-      let sawAnchor = false
-      for (const t of mergedTexts) {
-        if (isAnchorRow(t)) {
-          // orphans is only ever non-empty here pre-first-anchor (the else
-          // branch below flushes it on every line once sawAnchor flips true).
-          // When there IS a preceding orphan run, this row's own leading Sr
-          // number now has a wall of merged header/label text in front of it
-          // instead of sitting cleanly at the very start of the line — and on
-          // this table's layout the Sr number lands AFTER the description,
-          // immediately followed by Qty, unlike every other table in this
-          // document where Sr comes BEFORE the label and Qty is the only bare
-          // number after it. Left as a plain digit, that shape reads exactly
-          // like "label, then one number = Qty" — a real live miss (a Qty-5
-          // row extracted as Qty-2, the Sr digit read as Qty instead). Labeled
-          // explicitly here so there's no digit left for the AI to guess the
-          // role of.
-          if (orphans.length === 0) {
-            finalTexts.push(t)
-          } else {
-            const cols = t.split(' \t ')
-            cols[0] = `Sr.${cols[0].trim()}`
-            finalTexts.push([...orphans, cols.join(' \t ')].join(' '))
-          }
-          orphans = []
-          sawAnchor = true
-        } else if (!sawAnchor && !PRICE_LIKE.test(t) && !isHeaderLine(t) && orphans.length < 6) {
-          orphans.push(t)
-        } else {
-          finalTexts.push(...orphans, t)
-          orphans = []
-        }
-      }
-      finalTexts.push(...orphans)
-      const pageText = finalTexts.join('\n')
-
-      // Deterministic per-page fallback: reconstructs EVERY anchor row on this
-      // page directly from its own text — label, qty, amount, status —
-      // bounded between its own neighboring anchors (or the page's header/
-      // first administrative line at the ends) so a multi-item page's rows
-      // never bleed into each other. Used in extractQuotationPdf ONLY when a
-      // page's AI-extracted items come back completely empty (a genuine AI-
-      // service outage, or the model missing every row on that page) — it
-      // never overrides a page the AI DID return something for, since the
-      // AI's own reading of a genuinely wrapped multi-line description is
-      // still more reliable than this row-splitting heuristic. Reads
-      // mergedTexts (pre-Sr-labeling) rather than finalTexts, since once
-      // orphans are prepended above a merged line's own first token is no
-      // longer the bare Sr digit this needs to skip.
-      const anchorIndices = mergedTexts.map((line, i) => (isAnchorRow(line) ? i : -1)).filter(i => i >= 0)
-      // The company letterhead/address/contact block wraps across several
-      // physical lines (company name, address split over 2-3 lines, email,
-      // website, "To <name> Date: ...", "M. <phone> Conf. <date>", "Site
-      // Address ...", "Prepare by: ..."), and only the FIRST line of each
-      // wrapped fragment carries a recognizable keyword — isLetterheadLine
-      // above already strips those, but a bare continuation line like
-      // "Mumbai 400 063." or "M. 98336 90660 Conf. 11/02/2026" has no
-      // keyword of its own and slips through untouched. Rather than keep
-      // enumerating fragment shapes, nothing before this page's own real
-      // table header line (the first line naming 2+ column headers) is EVER
-      // eligible as label content below — there is no legitimate product
-      // information above a table's own header row.
-      const headerLineIdx = mergedTexts.findIndex(line => isHeaderLine(line))
-      const fallbackItems: SingleItemFallback[] = []
-      for (let ai = 0; ai < anchorIndices.length; ai++) {
-        const idx = anchorIndices[ai]
-        const nextIdx = ai < anchorIndices.length - 1 ? anchorIndices[ai + 1] : mergedTexts.length
-        const cols = mergedTexts[idx].split(' \t ')
-        const labelParts: string[] = []
-        // The gap between two anchors belongs to exactly ONE of them, never
-        // both — assigned below as the trailing continuation of the anchor
-        // BEFORE it (see the trailing loop), so only the page's very first
-        // anchor collects any leading text of its own (from the header line
-        // down to itself); every later anchor starts its label from its own
-        // row, or the gap text would be duplicated onto both neighbors.
-        if (ai === 0) {
-          for (let j = headerLineIdx + 1; j < idx; j++) {
-            if (!isHeaderLine(mergedTexts[j]) && !PRICE_LIKE.test(mergedTexts[j])) labelParts.push(mergedTexts[j])
-          }
-        }
-        let quantity: number | null = null
-        let amount: number | null = null
-        let status: 'delivered' | 'pending' | '' = ''
-        // cols[0] is this row's own leading Sr number — metadata, never label/data.
-        for (const raw of cols.slice(1)) {
-          const tok = raw.trim()
-          if (!tok) continue
-          if (/deliver/i.test(tok)) { status = 'delivered'; continue }
-          if (/pending/i.test(tok)) { status = 'pending'; continue }
-          if (/^\d{1,3}%$/.test(tok)) continue // discount — not needed for this fallback
-          if (isBareInt(tok)) { if (quantity == null) quantity = Number(tok); continue }
-          if (PRICE_LIKE.test(tok)) {
-            const num = Number(tok.replace(/[^\d.]/g, ''))
-            if (isFinite(num)) amount = num // last price-like token wins — the row's final Amount column
-            continue
-          }
-          labelParts.push(tok) // still part of the wrapped label/description
-        }
-        // Trailing lines belong to THIS row only up to the next anchor or the
-        // first administrative-looking line, whichever comes first — never
-        // run past either, or one product's trailing description bleeds
-        // into the next product's label.
-        for (let j = idx + 1; j < nextIdx && !looksAdministrative(mergedTexts[j]); j++) {
-          labelParts.push(mergedTexts[j])
-        }
-        const label = labelParts.filter(p => !isHeaderRemnant(p)).join(' ').replace(/\s+/g, ' ').trim()
-        if (label && quantity != null) fallbackItems.push({ label, quantity, amount, status })
-      }
-      // Reverted to single-item-only: a real document was found where a
-      // gap between two anchors is the FOLLOWING row's own leading wrap
-      // (its code/description, exactly the T1E-style shape) rather than the
-      // PRECEDING row's trailing continuation — the two shapes are
-      // indistinguishable by position alone, so a page with more than one
-      // anchor risks corrupting a real label. The single-anchor case has no
-      // such ambiguity (there's only ever one direction to resolve) and
-      // stays deterministically reliable.
-      pages.push({ page: n, text: pageText, fallbackItems: anchorIndices.length === 1 ? fallbackItems : [] })
+      const pageText = mergedTexts.join('\n')
+      pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
       // simply excluded from pagesProcessed, which the validation pass below
@@ -502,30 +298,34 @@ function buildChunks(pages: PageText[]): PageText[][] {
 
 interface RawDim { value?: number; unit?: string }
 interface RawItem {
-  page?: number; label?: string; description?: string
+  page?: number; room?: string; category?: string; label?: string; description?: string
   quantity?: number; width?: RawDim | null; height?: RawDim | null; length?: RawDim | null
-  unitPrice?: number; amount?: number; status?: string
+  unitPrice?: number; amount?: number; discount?: number; tax?: number; status?: string
 }
 interface ChunkReply {
   items: RawItem[]
+  roomAtEnd?: string
   statedGrandTotal?: number | null
 }
 
 async function extractChunk(
-  chunkText: string, pageNumbers: number[], totalPages: number, chunkIndex: number, totalChunks: number,
-): Promise<{ items: RawItem[]; statedGrandTotal: number | null }> {
+  chunkText: string, roomAtStart: string, pageNumbers: number[], totalPages: number, chunkIndex: number, totalChunks: number,
+): Promise<{ items: RawItem[]; roomAtEnd: string; statedGrandTotal: number | null }> {
   const prompt = `You are extracting line items from a customer quotation PDF. This is chunk ${chunkIndex} of ${totalChunks}, covering pages ${pageNumbers.join(', ')} of a ${totalPages}-page document.
 
-Only extract: product name, quantity, rate/unit price, and amount (plus a dimension when a curtain/track motor row states its track length, and a delivery status when the row explicitly states one). Nothing else — no room/area, no category, no discount, no tax.
+The room/area active when this chunk begins (carried forward from the end of the previous chunk, or "unknown" if this is the first chunk) is: "${roomAtStart || 'unknown'}"
+Every line item in this chunk belongs to that room UNTIL a new room/area heading appears in the text below (e.g. "Master Bedroom", "Living Room", standalone heading lines) — then switch to the new room for items after that heading.
 
 SOURCE TEXT (each page marked "=== PAGE n ===", rows below it are columns separated by tabs, top to bottom):
 ${chunkText}
 
 Return this exact JSON and nothing else:
-{"items":[{"page":0,"label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"status":""}],"statedGrandTotal":null}
+{"items":[{"page":0,"room":"","category":"Elysia","label":"","description":"","quantity":null,"width":null,"height":null,"length":null,"unitPrice":null,"amount":null,"discount":null,"tax":null,"status":""}],"roomAtEnd":"","statedGrandTotal":null}
 
 Field rules:
 - page: the page number (from the "=== PAGE n ===" marker) this row's text appeared under.
+- room: copy the room/area name VERBATIM from its heading in the text (or carried forward per the rule above). "" only if truly no room/area is ever stated anywhere in the document.
+- category: one of exactly "Elysia", "Vitrum", "Curtain", "WiFi/Camera", "Other". Elysia = smart switch/socket/dimmer panels — this includes items named things like "Zero fire N key switch(es)", "Single/Double Socket (USB)", "Wired Charger", "Intelligent Dimming Switch", "Fan Controller", touch/LCD switch panels, "LCD"/"LCD Panel", or anything read as a wall switch/socket/panel product even without the word "Elysia" printed. Curtain = motor/track/remote/curtain items, including a summary line like "Curtain Setup" or "Curtains". WiFi/Camera = camera/sensor/hub/router/networking/fiber items, including summary lines like "WiFi Setup", "Fiber Optics", "Networking". Vitrum = glass-panel switch items explicitly labeled Vitrum. Everything else (e.g. "Automation Setup", "Locks") → Other.
 - label: copy VERBATIM — item code/model AND product/panel name/description if both are present. Never paraphrase, reword, abbreviate, or correct spelling.
 - description: any extra descriptive text for the row beyond the label (spec notes, remarks), verbatim; "" if none.
 - CRITICAL — a row's own description often wraps across several consecutive lines of source text before the row's Qty/Rate/Amount numbers finally appear. That wrapped text is still the SAME row — do not split it into two items, and do not invent numbers for the extra lines. A real example that was extracted WRONG before this rule existed:
@@ -536,22 +336,16 @@ Field rules:
     WRONG (two items, second one's numbers invented): {"label":"5 MP Wifi Camera with 2 way Audio, with Moon Detector","quantity":3,"amount":4600} AND {"label":"Night Detector","quantity":null,"amount":null}
     CORRECT (one item — "Night Detector" is the tail end of the same wrapped description, and the numeric row in the middle belongs to the whole thing): {"label":"5 MP Wifi Camera with 2 way Audio, with Motion Detector, Night Detector","quantity":1,"amount":5400}
   Before treating consecutive lines as two different products, check whether the row's Sr. number and its Qty/Rate/Amount numbers only appear ONCE — if so, every line of text around them belongs to that one row, however many lines it's wrapped across.
-  A row's code/description can ALSO wrap BEFORE its Sr number instead of after — on some tables the Sr number itself sits right next to Qty rather than right before the label. A real example that was extracted as no item at all before this rule existed:
-    SOURCE:
-      T1E-TPP01-Z T1E is a Smart Central Control Panel integrated
-      (Built-in with Smart home gateway. Built-in Alexa voice
-      Sr.4 Gateway & control + Super Zigbee device compatibility + 1 33,950 45% - 18,673- - 18,673- 1 Pending
-      Alexa) Group dimming system.
-    CORRECT (one item — every line here is the same row; "Sr.4" is an explicit label for the row's serial number, deliberately marked so it is never confused with the very next number, which is Qty): {"label":"T1E-TPP01-Z (Built-in Gateway & Alexa) T1E is a Smart Central Control Panel integrated with Smart home gateway. Built-in Alexa voice control + Super Zigbee device compatibility + Group dimming system.","quantity":1,"unitPrice":33950,"amount":18673}
-  Whenever a token reads "Sr.<number>" (a period directly between "Sr" and the digits, no space), that number is ALWAYS the row's serial number, never its quantity — the quantity is a different, separate number elsewhere on the same row. This "Sr.<number>" token itself is never part of the label either — a real live miss put it straight into the label text ("GF-12M 12M 11GANG + 1FAN + 2 Sr.32 -11S +1FAN"). Drop it from the label entirely; it exists only to mark which number is the serial number.
 - quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated for that row (never 0 as a stand-in for missing). Some quotations are category-level summaries (one row per category/setup, no per-unit quantity at all) — that's a legitimate null, not a defect.
 - width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
 - unitPrice vs amount — do not confuse these: unitPrice is a PER-UNIT rate, only ever set when the row also has (or implies) a quantity greater than 1 that it's a rate FOR — i.e. you can point to what one unit costs. amount is the row's bottom-line total/price as printed. If a row has only ONE price-like figure and no quantity (very common on category-summary rows like "Curtain Setup — 3,00,000"), that figure is the amount (a total), NEVER unitPrice — do not guess it's a per-unit rate just because it's the only number present. Only compute unitPrice = amount / quantity when quantity is explicitly stated and greater than 1 and no separate rate column exists.
 - amount: the line's stated total/price, exactly as printed. null if not stated.
+- discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
 - Skip rows that are not real line items — do not turn any of these into an item even though they appear in the source text: column/table headers ("Sr", "Description", "Qty", "Rate", "Amount", "Discount", "G.S.P.", etc.); a "Terms & Conditions" heading and every numbered clause under it; company letterhead/address/contact/date/quote-number lines; "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", and standard-rate disclaimer lines; a bare section/category title with no total of its own. Do not skip a real line item just because it resembles one you already added, and do not skip a real item just because it has no stated price (see the quantity/amount null rules above) — every distinct product/service row must still produce an item.
+- roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
-- Before answering, re-scan this chunk's text once more: confirm every row produced an item and no numeric field was defaulted to 0 when it was actually missing.`
+- Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
 
   // A 503 here already means the server (api/ai/chat.ts) exhausted BOTH models
   // in its fallback chain plus its own retry pass before ever replying — real
@@ -592,7 +386,7 @@ Field rules:
         : Math.min(4000, Math.max(800, Math.round(chunkText.length * 1.5)))
       const raw = await callClaude(
         prompt,
-        'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows or numeric columns, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
+        'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
         maxTokens,
       )
 
@@ -608,6 +402,7 @@ Field rules:
       const p = parsed as ChunkReply
       return {
         items: p.items,
+        roomAtEnd: typeof p.roomAtEnd === 'string' ? p.roomAtEnd.trim() : '',
         statedGrandTotal: typeof p.statedGrandTotal === 'number' && isFinite(p.statedGrandTotal) ? p.statedGrandTotal : null,
       }
     } catch (err) {
@@ -627,6 +422,15 @@ function dimOrNull(v: unknown): Dimension | null {
   const d = v as RawDim
   if (typeof d.value !== 'number' || !isFinite(d.value)) return null
   return { value: d.value, unit: typeof d.unit === 'string' ? d.unit.trim() : '' }
+}
+
+function normalizeCategory(raw?: string): QuotationCategory {
+  const v = (raw || '').trim().toLowerCase()
+  if (v === 'elysia') return 'Elysia'
+  if (v === 'vitrum') return 'Vitrum'
+  if (v === 'curtain') return 'Curtain'
+  if (v === 'wifi/camera' || v === 'wifi' || v === 'camera') return 'WiFi/Camera'
+  return 'Other'
 }
 
 // ─── Stage 3: deterministic validation (no AI — exact arithmetic) ─────────────
@@ -692,16 +496,6 @@ function validateItems(
   return issues
 }
 
-// "Sr.<number>" is a synthetic marker this code itself inserts (see the
-// Sr-labeling fix in readAllPages above) purely to stop the AI confusing a
-// row's serial number with its quantity — it never legitimately appears in
-// real product text, so stripping it here is a safe backstop for when the
-// prompt instruction not to copy it into the label doesn't get followed
-// (seen live: "GF-12M 12M 11GANG + 1FAN + 2 Sr.32 -11S +1FAN").
-function stripSrMarker(label: string): string {
-  return label.replace(/\bSr\.\d+\b/gi, '').replace(/\s+/g, ' ').trim()
-}
-
 // ─── Entry point ────────────────────────────────────────────────────────────────
 
 export async function extractQuotationPdf(file: File): Promise<QuotationExtractionResult> {
@@ -710,6 +504,7 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
 
   const chunks = buildChunks(pages)
   const items: QuotationItem[] = []
+  let roomCarry = ''
   let statedGrandTotal: number | null = null
   // extractChunk already retries transient failures internally — if a chunk still
   // fails after that, the pages it already tried to read must not take the rest of
@@ -745,11 +540,12 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
 
     for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
       const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
+      const roomAtBatchStart = roomCarry
 
       const settled = await Promise.all(batch.map(({ chunk, index }) => {
         const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
         const pageNumbers = chunk.map(p => p.page)
-        return extractChunk(chunkText, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+        return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
           .then(result => ({ ok: true as const, result, pageNumbers, chunk, index }))
           .catch(err => ({ ok: false as const, err, pageNumbers, chunk, index }))
       }))
@@ -759,12 +555,15 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
           stillFailing.push({ chunk: s.chunk, index: s.index })
           continue
         }
+        roomCarry = s.result.roomAtEnd || roomCarry
         if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
 
         for (const raw of s.result.items) {
           items.push({
             id: uid(),
-            label: stripSrMarker((raw.label || '').trim()),
+            room: (raw.room || roomCarry || '').trim(),
+            category: normalizeCategory(raw.category),
+            label: (raw.label || '').trim(),
             description: (raw.description || '').trim(),
             quantity: numOrNull(raw.quantity),
             width: dimOrNull(raw.width),
@@ -772,6 +571,8 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
             length: dimOrNull(raw.length),
             unitPrice: numOrNull(raw.unitPrice),
             amount: numOrNull(raw.amount),
+            discount: numOrNull(raw.discount),
+            tax: numOrNull(raw.tax),
             status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
             sourcePage: typeof raw.page === 'number' ? raw.page : null,
           })
@@ -799,76 +600,22 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // vendor's quotation format, so — same reasoning as isCoverIndexPage /
   // isRoomAllocationPage above — filtered here deterministically instead of
   // trusting any model's compliance with the skip instruction.
-  // Normalizing to letters/digits only (no spaces/punctuation) before matching
-  // means "Sub Total" and "Subtotal" hit the same set entry without needing
-  // both spellings listed separately — this vendor's own templates print the
-  // same phrase with inconsistent spacing/punctuation across documents (seen
-  // live: "Subtotal" on one page, "Sub Total" on another), and exact-string
-  // matching on the raw text was silently missing the second form entirely.
-  const normalizeForMatch = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
   const NON_PRODUCT_LABELS = new Set([
     'subtotal', 'quote value', 'grand total', 'total quote',
     'installation & setup', 'installation and setup',
     'installation & setup charges', 'installation and setup charges',
     'installation instruction & setup charges', 'installation instruction and setup charges',
-    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup', 'lightings',
+    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup',
     'galaxy elysia automation setup', 'terms & conditions', 'terms and conditions',
-    'no discount applicable on wifi & camera material & accessories',
-    'no discount applicable on wifi and camera material and accessories',
-    'sd card charges extra',
-    'material will not taken back once fitted',
-    'material will not be taken back once fitted',
-  ].map(normalizeForMatch))
-  // Recurring disclaimer STYLES rather than one fixed sentence — this vendor
-  // reuses the same "No Discount applicable on <category> ..." template
-  // across different product categories (WiFi/Camera, Lights, and whatever
-  // the next document's category turns out to be), so matched by its
-  // starting phrase instead of adding every category's exact wording here
-  // one at a time as each new document surfaces it.
-  const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i]
+  ])
   function isNonProductLabel(label: string): boolean {
-    const t = label.trim()
-    if (NON_PRODUCT_LABELS.has(normalizeForMatch(t))) return true
-    return NON_PRODUCT_PATTERNS.some(re => re.test(t))
-  }
-  // A label that's nothing but digits (seen live: a row's own Sr or Qty
-  // number landing in the label field instead of its real name — "HUB for
-  // controlling All devices" imported as a bare "3") is never a real product
-  // name in this domain, regardless of which document it came from.
-  function isBareNumberLabel(label: string): boolean {
-    return /^\d+$/.test(label.trim())
+    return NON_PRODUCT_LABELS.has(label.trim().toLowerCase())
   }
 
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
-  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label) && !isBareNumberLabel(it.label))
-
-  // Deterministic single-item safety net (see readAllPages above): fires only
-  // for a page that reduced to exactly one anchor row (fallbackItems has at
-  // most one entry, by construction) AND has no item at all among everything
-  // the AI actually returned — whether that's a genuine AI-service outage, a
-  // chunk failure, or the model missing the row. Deliberately NOT generalized
-  // to pages with several products: a real document showed the gap between
-  // two anchors can belong to either neighbor depending on the row, which
-  // this heuristic can't tell apart — never overrides or duplicates a real
-  // AI result either way.
-  for (const p of pages) {
-    if (!p.fallbackItems?.length) continue
-    if (validItems.some(it => it.sourcePage === p.page)) continue
-    for (const fb of p.fallbackItems) {
-      validItems.push({
-        id: uid(),
-        label: fb.label, description: '',
-        quantity: fb.quantity,
-        width: null, height: null, length: null,
-        unitPrice: null, amount: fb.amount,
-        status: fb.status,
-        sourcePage: p.page,
-      })
-    }
-  }
-
+  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label))
   const pagesProcessed = pages.map(p => p.page)
   const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed, chunkFailures)
 
