@@ -691,6 +691,9 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     'installation instruction & setup charges', 'installation instruction and setup charges',
     'curtain setup', 'lcd panels', 'wifi setup', 'automation setup',
     'galaxy elysia automation setup', 'terms & conditions', 'terms and conditions',
+    'no discount applicable on wifi & camera material & accessories',
+    'no discount applicable on wifi and camera material and accessories',
+    'sd card charges extra',
   ])
   function isNonProductLabel(label: string): boolean {
     return NON_PRODUCT_LABELS.has(label.trim().toLowerCase())
