@@ -133,9 +133,41 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         else rows.push([it])
       }
       rows.sort((a, b) => b[0].y - a[0].y)
-      const pageText = rows
-        .map(row => { row.sort((a, b) => a.x - b.x); return row.map(it => it.str).join(' \t ') })
-        .join('\n')
+      const rowTexts = rows.map(row => {
+        row.sort((a, b) => a.x - b.x)
+        return row.map(it => it.str).join(' \t ')
+      })
+
+      // A short line with both a "+" and a digit, no price-like number, and no
+      // leading standalone Sr number is virtually always the tail of a part
+      // code/spec that wrapped onto its own visual line within the same table
+      // cell (e.g. "GF-6M-6S1F1D" prints as "6M 6 GANG" then "+ 1 DIMM + 1
+      // FAN" on the next line) — treating it as a new row invents a phantom
+      // line item with no real name/price (seen live: "+ 1 FAN + 1 DIMM",
+      // "+ 2 SKT", "+ 2 SOCKET" each imported as their own bogus product).
+      // Merged here, deterministically, for the same reason isCoverIndexPage
+      // / isRoomAllocationPage below are: the equivalent "don't split a
+      // wrapped row" instruction already exists in extractChunk's prompt, but
+      // a model degraded onto the Qwen fallback under load was observed NOT
+      // reliably following it — this doesn't depend on any model's judgment.
+      const PRICE_LIKE = /\b\d{1,3}(?:,\d{3})+\b/
+      function looksLikeCodeFragment(text: string): boolean {
+        const t = text.trim()
+        if (!t || t.length > 40) return false
+        if (PRICE_LIKE.test(t)) return false
+        const firstToken = t.split(/\s+/)[0]
+        if (/^\d{1,3}$/.test(firstToken)) return false // a fresh Sr number, not a fragment
+        return t.includes('+') && /\d/.test(t)
+      }
+      const mergedTexts: string[] = []
+      for (const t of rowTexts) {
+        if (mergedTexts.length > 0 && looksLikeCodeFragment(t)) {
+          mergedTexts[mergedTexts.length - 1] += ' ' + t.trim()
+        } else {
+          mergedTexts.push(t)
+        }
+      }
+      const pageText = mergedTexts.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
