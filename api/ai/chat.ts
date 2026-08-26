@@ -155,9 +155,12 @@ async function callGroqWithFallback(
   if (isRateLimited(lastErr)) {
     try {
       return await callQwenFallback(messages, maxTokens, temperature)
-    } catch {
+    } catch (qwenErr) {
       // Qwen not configured/reachable — fall through to the original Groq error below,
       // which already has the right rate-limited handling (503 + Groq's own retry-after).
+      // Logged (not silently swallowed) so a real outage here is diagnosable instead of
+      // looking identical to "Groq rate-limited, no fallback configured."
+      console.error('Qwen fallback failed:', qwenErr instanceof Error ? qwenErr.message : qwenErr)
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('The AI service is busy right now — please try again in a moment.')
