@@ -99,7 +99,13 @@ export function dimensionToFeet(d: Dimension | null): number | null {
 
 // ─── Stage 1: read every page, row-clustered ────────────────────────────────────
 
-interface PageText { page: number; text: string }
+interface SingleItemFallback {
+  label: string
+  quantity: number | null
+  amount: number | null
+  status: 'delivered' | 'pending' | ''
+}
+interface PageText { page: number; text: string; fallback?: SingleItemFallback | null }
 
 async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
   const pdfjsLib = await import('pdfjs-dist')
@@ -205,15 +211,48 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         const t = text.toLowerCase()
         return HEADER_WORDS.filter(w => t.includes(w)).length >= 2
       }
+      // Matches both a bare Sr digit (scanning the pre-merge lines) and the
+      // already-labeled "Sr.N" form the merge below produces — the fallback
+      // pass further down re-scans the POST-merge lines with this same
+      // check, so it must still recognize an anchor it already relabeled.
       const isAnchorRow = (text: string): boolean => {
         const firstToken = text.trim().split(/\s+/)[0]
         return /^\d{1,3}$/.test(firstToken) && PRICE_LIKE.test(text)
       }
+      const isBareInt = (s: string): boolean => /^\d{1,4}$/.test(s.trim())
+      const looksAdministrative = (s: string): boolean => /subtotal|quote value|installation|terms\s*&?\s*conditions|^\d+\s|^for\s/i.test(s.trim())
+      // A line whose every word is a table-header remnant (e.g. "Offer
+      // (INR)", "Discount" on their own line, wrapped there purely by column
+      // width) carries no product information — dropped from the fallback
+      // label below so it doesn't read as noise prefixed to the real name.
+      const HEADER_REMNANT_WORDS = new Set(['offer', 'discount', 'rate', 'amount', 'disc', 'entry', 'images', 'inr', 'gsp'])
+      const isHeaderRemnant = (s: string): boolean => {
+        const words = s.toLowerCase().replace(/[().]/g, '').trim().split(/\s+/).filter(Boolean)
+        return words.length > 0 && words.every(w => HEADER_REMNANT_WORDS.has(w))
+      }
       const finalTexts: string[] = []
       let orphans: string[] = []
       let sawAnchor = false
-      for (const t of mergedTexts) {
+      let anchorCount = 0
+      // A page that reduces to exactly ONE anchor row, with wrapped text on
+      // both sides of it, is a real recurring extraction miss (this exact
+      // vendor's lone-item LCD-panel page: the code/description wraps fully
+      // across several lines BEFORE the Sr number even appears) — a shape
+      // the model has repeatedly failed to recognize even after the merge
+      // and worked-example fixes above. Rather than keep tuning the prompt
+      // indefinitely against one AI's judgment, this row is ALSO parsed here,
+      // deterministically, as a SAFETY NET candidate — built right where the
+      // anchor is found (not by re-scanning the merged text afterward, since
+      // once orphans are prepended the merged line's own first token is no
+      // longer the Sr number) and used later in extractQuotationPdf ONLY if
+      // the AI's own returned items end up with nothing at all for this
+      // page; it never overrides or duplicates a real AI result. Discarded
+      // below if the page turns out to have more than one anchor.
+      let fallbackCandidate: SingleItemFallback | null = null
+      for (let mi = 0; mi < mergedTexts.length; mi++) {
+        const t = mergedTexts[mi]
         if (isAnchorRow(t)) {
+          anchorCount++
           // orphans is only ever non-empty here pre-first-anchor (the else
           // branch below flushes it on every line once sawAnchor flips true).
           // When there IS a preceding orphan run, this row's own leading Sr
@@ -227,12 +266,44 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
           // row extracted as Qty-2, the Sr digit read as Qty instead). Labeled
           // explicitly here so there's no digit left for the AI to guess the
           // role of.
-          const anchorText = orphans.length === 0 ? t : (() => {
+          if (orphans.length === 0) {
+            finalTexts.push(t)
+          } else {
             const cols = t.split(' \t ')
             cols[0] = `Sr.${cols[0].trim()}`
-            return cols.join(' \t ')
-          })()
-          finalTexts.push([...orphans, anchorText].join(' '))
+            finalTexts.push([...orphans, cols.join(' \t ')].join(' '))
+
+            // Build the fallback candidate from exactly this shape (wrapped
+            // description before Sr) — cols[1:] mixes description-wrap
+            // fragments with real data columns; separate them by shape.
+            const labelParts: string[] = [...orphans]
+            let quantity: number | null = null
+            let amount: number | null = null
+            let status: 'delivered' | 'pending' | '' = ''
+            for (const raw of cols.slice(1)) {
+              const tok = raw.trim()
+              if (!tok) continue
+              if (/deliver/i.test(tok)) { status = 'delivered'; continue }
+              if (/pending/i.test(tok)) { status = 'pending'; continue }
+              if (/^\d{1,3}%$/.test(tok)) continue // discount — not needed for this fallback
+              if (isBareInt(tok)) { if (quantity == null) quantity = Number(tok); continue }
+              if (PRICE_LIKE.test(tok)) {
+                const num = Number(tok.replace(/[^\d.]/g, ''))
+                if (isFinite(num)) amount = num // last price-like token wins — the row's final Amount column
+                continue
+              }
+              labelParts.push(tok) // still part of the wrapped label/description
+            }
+            // Lines right after the anchor, up to the first administrative-
+            // looking one (Subtotal/Quote Value/Terms/a numbered clause), are
+            // this same row's wrapped description tail (e.g. "Alexa) Group
+            // dimming system." right after the LCD panel's anchor line).
+            for (let mj = mi + 1; mj < mergedTexts.length && !looksAdministrative(mergedTexts[mj]); mj++) {
+              labelParts.push(mergedTexts[mj])
+            }
+            const label = labelParts.filter(p => !isHeaderRemnant(p)).join(' ').replace(/\s+/g, ' ').trim()
+            fallbackCandidate = label && quantity != null ? { label, quantity, amount, status } : null
+          }
           orphans = []
           sawAnchor = true
         } else if (!sawAnchor && !PRICE_LIKE.test(t) && !isHeaderLine(t) && orphans.length < 6) {
@@ -244,7 +315,9 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       }
       finalTexts.push(...orphans)
       const pageText = finalTexts.join('\n')
-      pages.push({ page: n, text: pageText })
+      const fallback = anchorCount === 1 ? fallbackCandidate : null
+
+      pages.push({ page: n, text: pageText, fallback })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
       // simply excluded from pagesProcessed, which the validation pass below
@@ -703,6 +776,28 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
   const validItems = items.filter(it => it.label && !isNonProductLabel(it.label))
+
+  // Deterministic single-item safety net (see readAllPages above): only fires
+  // for a page that (a) reduced to exactly one anchor row and thus got a
+  // fallback candidate parsed, AND (b) has no item at all among everything
+  // the AI actually returned — never touches a page the AI got right, and
+  // never overrides or duplicates a real AI result.
+  for (const p of pages) {
+    if (!p.fallback) continue
+    if (validItems.some(it => it.sourcePage === p.page)) continue
+    validItems.push({
+      id: uid(),
+      room: '', category: 'Other',
+      label: p.fallback.label, description: '',
+      quantity: p.fallback.quantity,
+      width: null, height: null, length: null,
+      unitPrice: null, amount: p.fallback.amount,
+      discount: null, tax: null,
+      status: p.fallback.status,
+      sourcePage: p.page,
+    })
+  }
+
   const pagesProcessed = pages.map(p => p.page)
   const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed, chunkFailures)
 
