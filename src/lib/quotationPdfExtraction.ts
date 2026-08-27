@@ -853,6 +853,36 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     'sd card charges extra',
     'material will not taken back once fitted',
     'material will not be taken back once fitted',
+    // Standing Terms & Conditions text, printed near-verbatim on nearly every
+    // page of every one of this vendor's quotations. The clause NUMBER in
+    // front of each of these doesn't reliably attach to the sentence at the
+    // row-clustering stage (confirmed live: with only a "starts with a
+    // number" heuristic to catch these, "Taxes will be Extra" and this
+    // vendor's standard damage/responsibility disclaimer leaked through as
+    // fake products — the LATTER five times over, once per page). Matched
+    // here by the sentence's own fixed wording instead, which is far more
+    // reliable than depending on where a clause number happens to land.
+    'taxes will be extra',
+    'gst extra 18%',
+    'quote validity 30 days',
+    'payment 90% advance along with the the purchase order',
+    'payment 100% advance along with the the purchase order',
+    'wiring & cabling not in our scope it is to be done as per our specifications, by your team',
+    'any supporting civing and/or carpentory and/or any such supporting works to be done by client side',
+    'any supporting civil and/or carpentory and/or any such supporting works to be done by client side',
+    'warranty period starts once material delivered at site',
+    'warranty 3 years. warranty period starts once material delivered at site',
+    'delivery: 10 -15 days after receipt of po with advance payment',
+    'delivery: 15-20 days after receipt of po with advance payment',
+    'courier and freight charges will be extra for delivery out of mumbai',
+    'its client responsibility to take care of material, once its delivered. any physical damage or lost will be client responsibility',
+    'warranty not covered for cable, adaptors, remote, relays and/or accessories supply with main product',
+    'warranty deemed void for burnt goods, physical damage and damage due to voltage spickes',
+    'five scenes per room free setup, addl. / changes scenes will be charged',
+    'two scenes per room free setup, addtional / changes in scenes will be charged',
+    'cost of the accessories will be charged extra',
+    'cost of the accessories plug sockets, telephone point, tv point etc. will be charged extra',
+    'remote cost will be extra',
   ].map(normalizeForMatch))
   // Recurring disclaimer STYLES rather than one fixed sentence — this vendor
   // reuses the same "No Discount applicable on <category> ..." template
