@@ -407,6 +407,19 @@ Field rules:
       Remote Control
     WRONG (two items, "Remote Control" invented as its own product with no real qty/price): {"label":"Curtain Motor- GS/CM/001(Upto 10ft accessories) Manuall /","quantity":12,"amount":153972} AND {"label":"Remote Control","quantity":null,"amount":null}
     CORRECT (one item — "Manual / Remote Control" describes how this SAME motor is operated, not a second product): {"label":"Curtain Motor- GS/CM/001(Upto 10ft accessories) Manual / Remote Control","quantity":12,"amount":153972}
+  When TWO wrapped rows sit back to back, each with its own "Sr.<number>" marker, never let text drift from one row's wrap into the other's — every line belongs to whichever "Sr.<number>" it sits closest to, never a different one. A real example that was extracted WRONG before this rule existed (two adjacent wrapped rows, each 4 lines long):
+    SOURCE:
+      T1E-TPP01-Z T1E is a Smart Central Control Panel integrated
+      (Built-in with Smart home gateway. Built-in Alexa voice
+      Sr.4 Gateway & control + Super Zigbee device compatibility + 4 33,950 35% - 22,068- - 88,272-
+      Alexa) Group dimming system.
+      1- MAX is a Smart Central Control Panel, Zigbee &
+      GS-T2E-TPA10- Bluetooth support chips, integrate Zigbee and
+      Sr.9 1 98,700 35% - 64,155- - 64,155-
+      M2A Bluetooth gateway functions, support Bluetooth
+      BLE & BLE mesh Sub-devicee.
+    WRONG (borrowed "Gateway &" from Sr.4's own row into a phantom item, used Sr.9 itself as quantity, and split the tail into a second phantom item): {"label":"Gateway & Bluetooth support chips, integrate Zigbee and","quantity":9,"amount":577395} AND {"label":"BLE & BLE mesh Sub-devicee.","quantity":null,"amount":null}
+    CORRECT (two items — one per Sr.<number> marker, each with its OWN surrounding text only): {"label":"T1E-TPP01-Z (Built-in) T1E is a Smart Central Control Panel integrated with Smart home gateway. Built-in Alexa voice control + Super Zigbee device compatibility + Group dimming system.","quantity":4,"amount":88272} AND {"label":"GS-T2E-TPA10-M2A MAX is a Smart Central Control Panel, Zigbee & Bluetooth support chips, integrate Zigbee and Bluetooth gateway functions, support Bluetooth BLE & BLE mesh Sub-devicee.","quantity":1,"amount":64155}
 - quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated for that row (never 0 as a stand-in for missing). Some quotations are category-level summaries (one row per category/setup, no per-unit quantity at all) — that's a legitimate null, not a defect.
   A row's real Qty sits on the SAME line as its own Sr number and price. A room-by-room breakdown of that same total (e.g. "Living 15, Bed 1 8, Bed 2 8...") is a SEPARATE line further down the row, describing how the total splits across rooms — never mistake one of those per-room numbers for the row's own Qty, even when it's a plausible-looking small number. A real example that was extracted WRONG before this rule existed: a row's own line read "...47 - 850- - 39,950-" (Qty 47), and a later, unrelated line read "15  8  8  8  8" (a room breakdown that happens to sum to 47) — quantity was wrongly recorded as 15 (borrowed from the breakdown line) instead of 47 (the row's own stated value).
   A token written as "Watt:<number>" is a wattage rating, never a quantity — it will always appear before the row's real, unlabeled Qty number on the same line.
