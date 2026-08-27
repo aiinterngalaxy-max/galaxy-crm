@@ -771,15 +771,22 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         const pageNumbers = chunk.map(p => p.page)
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
           .then(async result => {
-            // Requested explicitly: accuracy is worth several extra AI calls
-            // and extra time per chunk — re-verify repeatedly rather than
-            // once, stopping as soon as a pass makes no further change (the
+            // Requested explicitly: accuracy is worth extra AI calls and
+            // extra time per chunk — re-verify repeatedly rather than once,
+            // stopping as soon as a pass makes no further change (the
             // extraction has converged) or after MAX_VERIFY_PASSES if it
-            // never fully settles. A verification failure at any point (a
-            // real outage, a malformed reply) must not throw away an
-            // otherwise-good extraction — whatever the last successful pass
-            // produced is kept rather than losing the chunk entirely.
-            const MAX_VERIFY_PASSES = 4
+            // never fully settles. Deliberately capped at 2, not higher —
+            // each pass is another call against Groq's shared, limited quota,
+            // and a live outage right after this loop first shipped at 4
+            // showed that more passes measurably raises the odds of the
+            // WHOLE upload failing outright (every chunk exhausting the
+            // quota) in exchange for marginal extra accuracy on the chunks
+            // that do succeed; a real outage should be retried, not chased
+            // by piling on more calls per chunk. A verification failure at
+            // any point (a real outage, a malformed reply) must not throw
+            // away an otherwise-good extraction — whatever the last
+            // successful pass produced is kept rather than losing the chunk.
+            const MAX_VERIFY_PASSES = 2
             let verifiedItems = result.items
             for (let pass = 0; pass < MAX_VERIFY_PASSES; pass++) {
               try {
