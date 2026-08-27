@@ -557,16 +557,18 @@ Field rules:
 }
 
 /**
- * A second AI pass over the SAME chunk, checking the first pass's own
- * output back against the source text for the specific mistake patterns
- * this file has repeatedly confirmed live: Sr/Watt/room-breakdown numbers
- * used as quantity, an undiscounted list price used as the rate, a wrapped
- * description split into phantom extra items, and label text bleeding
- * from one row into an adjacent one. Deliberately optional — run once
- * after extractChunk succeeds, requested explicitly (accuracy is worth the
- * extra call and the extra time), but if THIS call itself fails, the
- * original extraction is kept rather than losing an otherwise-good chunk
- * over a verification-step outage.
+ * One AI pass over the SAME chunk, checking the CURRENT extraction back
+ * against the source text for the specific mistake patterns this file has
+ * repeatedly confirmed live: Sr/Watt/room-breakdown numbers used as
+ * quantity, an undiscounted list price used as the rate, Rate and Amount
+ * swapped, a wrapped description split into phantom extra items, and label
+ * text bleeding from one row into an adjacent one. Called in a loop by its
+ * caller below (repeatedly re-verifying until a pass makes no further
+ * change, or a pass cap is hit) — requested explicitly, since accuracy is
+ * worth several extra calls and extra time per chunk. Each individual call
+ * here is otherwise a single, ordinary pass; if it fails, the caller's own
+ * loop keeps whatever the last successful pass produced rather than losing
+ * an otherwise-good chunk over one verification-step outage.
  */
 async function verifyChunk(chunkText: string, items: RawItem[]): Promise<RawItem[]> {
   if (!items.length) return items
@@ -579,6 +581,7 @@ async function verifyChunk(chunkText: string, items: RawItem[]): Promise<RawItem
 5. A row's wrapped multi-line description incorrectly split into two or more separate items — a short trailing or leading phrase with no real quantity/price of its own almost always belongs to the nearest real item, not a product of its own.
 6. Text that wrapped around ONE row's own Sr number bleeding into a DIFFERENT row's label, when two wrapped rows sit close together.
 7. A real, distinct, priced row from the source text missing entirely from the extracted list.
+8. Rate and Amount swapped with each other — Amount should always be the LARGER of the two whenever quantity is more than 1 (Amount = Qty × Rate), so if the item you're checking has a Rate bigger than its Amount despite quantity being more than 1, they are almost certainly swapped; put the smaller figure back in Rate and the larger one back in Amount. For every item where quantity, unitPrice, and amount are all non-null, confirm quantity × unitPrice actually equals amount — if it doesn't, re-check the source text for which figure is genuinely the per-unit rate and which is the row's total, rather than leaving a self-contradictory item.
 
 SOURCE TEXT (unchanged from before):
 ${chunkText}
@@ -768,17 +771,30 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         const pageNumbers = chunk.map(p => p.page)
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
           .then(async result => {
-            // Requested explicitly: accuracy is worth a second AI call and
-            // extra time per chunk. A verification failure here (a real
-            // outage, a malformed reply) must not throw away an otherwise-
-            // successful extraction — the unverified result is still kept.
-            try {
-              const verifiedItems = await verifyChunk(chunkText, result.items)
-              return { ...result, items: verifiedItems }
-            } catch (verifyErr) {
-              console.error('Chunk verification pass failed, keeping unverified extraction:', verifyErr instanceof Error ? verifyErr.message : verifyErr)
-              return result
+            // Requested explicitly: accuracy is worth several extra AI calls
+            // and extra time per chunk — re-verify repeatedly rather than
+            // once, stopping as soon as a pass makes no further change (the
+            // extraction has converged) or after MAX_VERIFY_PASSES if it
+            // never fully settles. A verification failure at any point (a
+            // real outage, a malformed reply) must not throw away an
+            // otherwise-good extraction — whatever the last successful pass
+            // produced is kept rather than losing the chunk entirely.
+            const MAX_VERIFY_PASSES = 4
+            let verifiedItems = result.items
+            for (let pass = 0; pass < MAX_VERIFY_PASSES; pass++) {
+              try {
+                const next = await verifyChunk(chunkText, verifiedItems)
+                if (JSON.stringify(next) === JSON.stringify(verifiedItems)) {
+                  verifiedItems = next
+                  break // converged — this and every prior pass agree, no need to keep asking
+                }
+                verifiedItems = next
+              } catch (verifyErr) {
+                console.error(`Chunk verification pass ${pass + 1} failed, keeping last good extraction:`, verifyErr instanceof Error ? verifyErr.message : verifyErr)
+                break
+              }
             }
+            return { ...result, items: verifiedItems }
           })
           .then(result => ({ ok: true as const, result, pageNumbers, chunk, index }))
           .catch(err => ({ ok: false as const, err, pageNumbers, chunk, index }))
