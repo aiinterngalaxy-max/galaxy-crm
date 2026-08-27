@@ -92,6 +92,7 @@ async function callGroq(
   messages: Array<{ role: string; content: string }>,
   maxTokens: number,
   temperature: number,
+  debug?: boolean,
 ): Promise<string> {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
@@ -100,6 +101,11 @@ async function callGroq(
   })
   if (!res.ok) throw new GroqError(res.status, `Groq ${res.status}: ${(await res.text()).slice(0, 500)}`)
   const data = await res.json()
+  // TEMPORARY diagnostic path — throws the raw Groq response back as an error
+  // so a caller passing debug:true can see finish_reason/usage/message shape
+  // directly, instead of only the extracted content string. Only fires when
+  // explicitly requested; normal callers are completely unaffected.
+  if (debug) throw new Error(`DEBUG ${JSON.stringify(data)}`)
   return String(data?.choices?.[0]?.message?.content ?? '')
 }
 
@@ -162,11 +168,12 @@ async function callGroqWithFallback(
   messages: Array<{ role: string; content: string }>,
   maxTokens: number,
   temperature: number,
+  debug?: boolean,
 ): Promise<string> {
   let lastErr: unknown
   for (const model of MODEL_CHAIN) {
     try {
-      return await callGroq(model, messages, maxTokens, temperature)
+      return await callGroq(model, messages, maxTokens, temperature, debug)
     } catch (err) {
       lastErr = err
       if (isRateLimited(err)) continue
@@ -204,6 +211,7 @@ export default async function handler(req: Req, res: Res) {
     messages?: Array<{ role: string; content: string }>
     maxTokens?: number
     temperature?: number
+    debug?: boolean
   }
 
   let messages: Array<{ role: string; content: string }>
@@ -221,7 +229,7 @@ export default async function handler(req: Req, res: Res) {
   try {
     const maxTokens = Math.min(Math.max(Number(body.maxTokens) || 2048, 1), 8000)
     const temperature = typeof body.temperature === 'number' ? body.temperature : 0.7
-    const content = await callGroqWithFallback(messages, maxTokens, temperature)
+    const content = await callGroqWithFallback(messages, maxTokens, temperature, body.debug === true)
     res.status(200).json({ content })
   } catch (err) {
     // A rate limit that survives the model fallback AND the retry pass is
