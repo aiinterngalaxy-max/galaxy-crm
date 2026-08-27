@@ -466,7 +466,7 @@ Field rules:
 - description: any extra descriptive text for the row beyond the label (spec notes, remarks), verbatim; "" if none.
 - A row's own description/label often wraps across several consecutive lines before or after its Qty/Rate/Amount numbers — that wrapped text is still the SAME row: merge it into one item, never split it into two, and never invent numbers for a wrapped fragment that has none of its own. This applies to a short trailing phrase just as much as a long paragraph (e.g. "Curtain Motor...Manuall /" + "Remote Control" on the next line is ONE item, "...Manual / Remote Control", not two). When two wrapped rows sit back to back, each with its own "Sr.<number>" marker, keep every line with whichever Sr.<number> it's physically closest to — never let text drift from one row's wrap into a neighboring row's. Rule of thumb: if a row's Sr number and its Qty/Rate/Amount numbers each appear only ONCE, every surrounding line of text belongs to that one row alone, however many lines it spans.
 - quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated (never 0 as a stand-in for missing; a category-summary row with no per-unit quantity is a legitimate null). A unit suffix stuck directly to the number with no space ("1PC", "1SET") still means quantity 1 — never null just because a letter is attached.
-  A row's real Qty is on the SAME line as its own Sr number and price. A per-room breakdown of that same total (e.g. "Living 15, Bed 1 8, Bed 2 8...", summing back to the row's real Qty) is NEVER the row's Qty and NEVER a new item — ignore it completely, whether it sits on a separate line below the row, directly after the row's own Amount on the same line, or mixed with a wrapped trailing label phrase on that same line. A token written as "Watt:<number>" is a wattage rating, never a quantity — it always precedes the row's real, unlabeled Qty on the same line.
+  A row's real Qty is on the SAME line as its own Sr number and price. A per-room breakdown of that same total (e.g. "Living 15, Bed 1 8, Bed 2 8...", summing back to the row's real Qty) is NEVER the row's Qty and NEVER a new item — ignore it completely, whether it sits on a separate line below the row, directly after the row's own Amount on the same line, or mixed with a wrapped trailing label phrase on that same line. A token written as "Watt:<number>" is a wattage rating, never a quantity — it always precedes the row's real, unlabeled Qty on the same line. A BODY SIZE column prints as two numbers joined by "*" (e.g. "60*82", "75*95" — width*height in mm) — this is a dimension, never a quantity, even though its first number alone can look like a small, plausible Qty; the real Qty is a separate, later number on the same line (a real miss: "60*82  67  -790- -52,930-" has Qty 67, not 60 from the size).
 - width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
 - unitPrice vs amount — do not confuse these: unitPrice is a PER-UNIT rate, only ever set when the row also has (or implies) a quantity greater than 1 that it's a rate FOR. amount is the row's bottom-line total/price as printed. A row with only ONE price-like figure and no quantity (a category-summary row) — that figure is the amount, NEVER unitPrice. Only compute unitPrice = amount / quantity when quantity is explicitly stated and greater than 1 and no separate rate column exists.
   A row often states its price TWICE — an undiscounted list price ("G.S.P.", "Rate", "MRP") and the real discounted price actually charged ("Rate After Discount", "Disc. Offer Rate", usually right after a Discount % column). unitPrice is ALWAYS the discounted figure, never the list price — the discounted one is always the SMALLER of the two, since a discount only ever reduces price. If what you're about to set as unitPrice is the larger of two price-like numbers on the same row, it's almost certainly wrong.
@@ -638,7 +638,22 @@ function numOrNull(v: unknown): number | null {
 function reconcileRateAmount(
   quantity: number | null, unitPrice: number | null, amount: number | null,
 ): { unitPrice: number | null; amount: number | null } {
-  if (unitPrice == null || quantity == null || quantity <= 0 || amount == null) return { unitPrice, amount }
+  if (quantity == null || quantity <= 0 || amount == null) return { unitPrice, amount }
+  // A rate the AI never found at all (unitPrice null, not just wrong) is the
+  // MOST common shape of this same problem — confirmed live across an entire
+  // document: "Zero fire 4 key switches", "Presence Sensor", "HUB", "Single
+  // Socket - USB", "Speaker" all showed Rate "not found" despite Qty and
+  // Amount both being present and their ratio landing on an exact whole
+  // rupee figure every time (94,640 ÷ 14 = 6,760; 7,704 ÷ 3 = 2,568; 20,152 ÷
+  // 4 = 5,038; 36,000 ÷ 2 = 18,000). The clean-whole-number backfill further
+  // below already exists for exactly this — it just never used to run when
+  // unitPrice was null, only when it was wrong, which silently skipped the
+  // single most common case entirely.
+  if (unitPrice == null) {
+    const expected = amount / quantity
+    const rounded = Math.round(expected * 100) / 100
+    return { unitPrice: Math.abs(rounded - Math.round(rounded)) > 0.01 ? null : rounded, amount }
+  }
   const tolerance = Math.max(1, Math.abs(amount) * 0.01)
   if (Math.abs(unitPrice * quantity - amount) <= tolerance) return { unitPrice, amount }
   if (Math.abs(amount * quantity - unitPrice) <= Math.max(1, Math.abs(unitPrice) * 0.01)) {
@@ -952,7 +967,17 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     'its client responsibility to take care of material, once its delivered. any physical damage or lost will be client responsibility',
     'warranty not covered for cable, adaptors, remote, relays and/or accessories supply with main product',
     'warranty deemed void for burnt goods, physical damage and damage due to voltage spickes',
+    // This vendor prints TWO different phrasings of the same "N Scenes" clause
+    // depending on which page it lands on — a short one on the cover/index
+    // page ("Five Scenes...Addl. / Changes scenes will be charged") and a
+    // longer one on the per-section terms ("Five Scenes...Addtional / Changes
+    // in scenes will be charged", or "Two Scenes..." on a lighting-only
+    // section). Only the short "Five" phrasing and the long "Two" phrasing
+    // were ever listed here — the long "Five" phrasing (confirmed live,
+    // leaking through as a phantom item with a fabricated Qty/Amount pulled
+    // from unrelated numbers on the same page) was missing entirely.
     'five scenes per room free setup, addl. / changes scenes will be charged',
+    'five scenes per room free setup, addtional / changes in scenes will be charged',
     'two scenes per room free setup, addtional / changes in scenes will be charged',
     'cost of the accessories will be charged extra',
     'cost of the accessories plug sockets, telephone point, tv point etc. will be charged extra',
