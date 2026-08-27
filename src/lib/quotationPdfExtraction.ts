@@ -621,9 +621,21 @@ function numOrNull(v: unknown): number | null {
 // quantity wins — never the model's own unitPrice.
 function reconcileUnitPrice(quantity: number | null, unitPrice: number | null, amount: number | null): number | null {
   if (unitPrice == null || quantity == null || quantity <= 0 || amount == null) return unitPrice
-  const expected = amount / quantity
   const tolerance = Math.max(1, Math.abs(amount) * 0.01)
-  return Math.abs(unitPrice * quantity - amount) > tolerance ? expected : unitPrice
+  if (Math.abs(unitPrice * quantity - amount) <= tolerance) return unitPrice
+  const expected = amount / quantity
+  const rounded = Math.round(expected * 100) / 100
+  // If amount ÷ quantity doesn't land on a clean, whole-rupee figure (this
+  // vendor never prices in fractions of a rupee), the mismatch is more
+  // likely a wrong QUANTITY than a wrong rate — confirmed live: a row whose
+  // real quantity (5) was misread as 14 produced amount ÷ 14 =
+  // 3366.0714285714284 when blindly "corrected" this way, replacing one
+  // wrong number with an even more obviously fabricated one. Rather than
+  // invent a price no real invoice would ever state, this leaves the
+  // original unitPrice (often null, which renders honestly as "not found"
+  // instead of a confidently wrong decimal) — the amount_mismatch warning
+  // below still surfaces the row for a human to check.
+  return Math.abs(rounded - Math.round(rounded)) > 0.01 ? unitPrice : rounded
 }
 
 function dimOrNull(v: unknown): Dimension | null {
