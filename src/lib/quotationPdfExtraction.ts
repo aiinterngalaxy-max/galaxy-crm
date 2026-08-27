@@ -183,12 +183,32 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         return /^\d{1,2}\s+/.test(t) && t.length > 25 && TERMS_KEYWORDS.test(t)
       }
 
-      const rowTexts = rows
-        .map(row => {
-          row.sort((a, b) => a.x - b.x)
-          return row.map(it => it.str).join(' \t ')
-        })
-        .filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t))
+      const rowTextsRaw = rows.map(row => {
+        row.sort((a, b) => a.x - b.x)
+        return row.map(it => it.str).join(' \t ')
+      })
+      // A sub-vendor's closing signature block ends with a line naming an
+      // actual person (confirmed live: "Ketan Shah", right after "Authorized
+      // Signatories") — that name is different on every quote from that
+      // reseller, so it can never be a fixed phrase in NON_PRODUCT_LABELS the
+      // way "Authorized Signatories" itself is. Rather than guess "does this
+      // look like a person's name" from the words alone (a real 2-3 word
+      // product name like "Fiber Optic Engine" would false-positive on that),
+      // this is gated on the page's own text already containing "Authorized
+      // Signator..." — only THEN is a short, all-letters, single-column line
+      // (no digits, no tab-separated columns — every real priced row always
+      // has both) treated as part of that same closing block. A real product
+      // row is never at risk here: it always carries at least one numeric
+      // column in the same joined string.
+      const hasClosingSignatureBlock = /authorized signator/i.test(rowTextsRaw.join('\n'))
+      const isClosingSignatureLine = (text: string): boolean => {
+        if (!hasClosingSignatureBlock) return false
+        const t = text.trim()
+        if (!t || t.length > 30 || /\d/.test(t) || t.includes('\t')) return false
+        return /^[A-Za-z.,\s]+$/.test(t)
+      }
+
+      const rowTexts = rowTextsRaw.filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t) && !isClosingSignatureLine(t))
 
       // A short line with both a "+" and a digit, no price-like number, and no
       // leading standalone Sr number is virtually always the tail of a part
@@ -497,13 +517,16 @@ Field rules:
       1  5.1 SPEAKER WITH AMPLIFIER  YAMAHA  1SET  YHT-184  47000  47000
       PROJECTOR SYSTEM
       1  FULL HD PROJECTOR  EPSON  1PC  EHTW75  89000  89000
+      2  106" HG FABRIC MOTORIZED  CUSTOMIZE  1PC  106"  25000  25000
+      3  CEILING MOUNT BRACKET  UNIVERSAL  1PC  1.5FT  4500  4500
+      4  4K OPTICAL HDMI CABLE  KONIG  1PC  15MTR  12000  12000
       INSTALLATION & CALIBIRATION CHARGES  5% OF TOTAL
       WORK ORDER
       1  CABLES & INTERCONNECTS AS PER ACTUALS:
       We Hope That Our Above Quotation Would Meet Your Kind Approval & Would Be Glad To Meet You Again,
       Thanks N Regards, Yours faithfully, For The Shop, Ketan Shah, Authorized Signatories
-    WRONG (the two real priced products skipped entirely, four administrative/closing lines turned into phantom items with every field "not found" instead): no item for "5.1 SPEAKER WITH AMPLIFIER" or "FULL HD PROJECTOR"; {"label":"INSTALLATION & CALIBIRATION CHARGES","quantity":null,"amount":null} AND {"label":"CABLES & INTERCONNECTS AS PER ACTUALS","quantity":null,"amount":null} AND {"label":"WORK ORDER",...} AND {"label":"We Hope That Our Above Quotation...",...}
-    CORRECT: {"label":"5.1 SPEAKER WITH AMPLIFIER YAMAHA YHT-184","quantity":1,"unitPrice":47000,"amount":47000} AND {"label":"FULL HD PROJECTOR EPSON EHTW75","quantity":1,"unitPrice":89000,"amount":89000} (and the same for every other numbered row in that table) — and NO item at all for the installation-charge note, the "Work Order" heading, or the closing thank-you/signature text, exactly as none of this vendor's own equivalents ever become items.
+    WRONG (three of the five real priced products skipped or lost their own numbers, four administrative/closing lines turned into phantom items with every field "not found" instead): items only for "5.1 SPEAKER WITH AMPLIFIER" and "FULL HD PROJECTOR" with real numbers, but {"label":"4K OPTICAL HDMI CABLE KONIG 15MTR","quantity":null,"unitPrice":null,"amount":null} (its own "1PC  12000  12000" on the SAME row was simply not read); AND {"label":"INSTALLATION & CALIBIRATION CHARGES","quantity":null,"amount":null} AND {"label":"CABLES & INTERCONNECTS AS PER ACTUALS","quantity":null,"amount":null} AND {"label":"WORK ORDER",...} AND {"label":"We Hope That Our Above Quotation...",...}
+    CORRECT — every one of the five numbered rows gets its OWN Qty/Rate/Amount from its OWN line, with no exceptions for whichever row happens to be last in the table: {"label":"5.1 SPEAKER WITH AMPLIFIER YAMAHA YHT-184","quantity":1,"unitPrice":47000,"amount":47000} AND {"label":"FULL HD PROJECTOR EPSON EHTW75","quantity":1,"unitPrice":89000,"amount":89000} AND {"label":"106 inch HG FABRIC MOTORIZED CUSTOMIZE","quantity":1,"unitPrice":25000,"amount":25000} AND {"label":"CEILING MOUNT BRACKET UNIVERSAL 1.5FT","quantity":1,"unitPrice":4500,"amount":4500} AND {"label":"4K OPTICAL HDMI CABLE KONIG 15MTR","quantity":1,"unitPrice":12000,"amount":12000} — and NO item at all for the installation-charge note, the "Work Order" heading, or the closing thank-you/signature text, exactly as none of this vendor's own equivalents ever become items.
 - CRITICAL — every word of every label/description you write must come from the SOURCE TEXT above, character for character. NEVER substitute a brand name, product category, or spec you recognize from general knowledge in place of text that's actually printed — even if the source text looks damaged, cut off, or oddly spaced (a broken font ligature can print a real word as garbled characters; that is still the word you must transcribe as best you can read it, not a cue to guess what a "similar" real-world product usually looks like). If you cannot make out what a row's own text says, copy the characters as printed rather than inventing a plausible-sounding replacement. A model that has done this before invented an entire fictional CCTV-camera section — brand names like "Dahua", "TVL" specs, "Twisted Cables Coaxial" — for a document whose actual text never once mentioned a camera, coaxial cable, or any such brand at all; that is a failure to catch, not a stylistic choice.
 - roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
