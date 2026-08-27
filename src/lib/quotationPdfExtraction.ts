@@ -504,6 +504,54 @@ Field rules:
   throw lastErr instanceof Error ? lastErr : new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF.`)
 }
 
+/**
+ * A second AI pass over the SAME chunk, checking the first pass's own
+ * output back against the source text for the specific mistake patterns
+ * this file has repeatedly confirmed live: Sr/Watt/room-breakdown numbers
+ * used as quantity, an undiscounted list price used as the rate, a wrapped
+ * description split into phantom extra items, and label text bleeding
+ * from one row into an adjacent one. Deliberately optional — run once
+ * after extractChunk succeeds, requested explicitly (accuracy is worth the
+ * extra call and the extra time), but if THIS call itself fails, the
+ * original extraction is kept rather than losing an otherwise-good chunk
+ * over a verification-step outage.
+ */
+async function verifyChunk(chunkText: string, items: RawItem[]): Promise<RawItem[]> {
+  if (!items.length) return items
+  const prompt = `You already extracted line items from this quotation PDF chunk. Now verify that extraction against the same source text, looking specifically for these mistake patterns that have been confirmed to happen:
+
+1. A row's own Sr/serial number used as its quantity instead of the row's real, separately-stated quantity.
+2. A Watt/wattage rating (or any other spec number printed before quantity, like a body size or model number) used as quantity instead of the real quantity.
+3. A per-room breakdown number (e.g. a later line like "Living 15, Bed 1 8, Bed 2 8...") used as quantity instead of the row's own stated total on its own line.
+4. An undiscounted G.S.P./list/MRP price used as the rate instead of the real, separately-stated discounted price the customer actually pays.
+5. A row's wrapped multi-line description incorrectly split into two or more separate items — a short trailing or leading phrase with no real quantity/price of its own almost always belongs to the nearest real item, not a product of its own.
+6. Text that wrapped around ONE row's own Sr number bleeding into a DIFFERENT row's label, when two wrapped rows sit close together.
+7. A real, distinct, priced row from the source text missing entirely from the extracted list.
+
+SOURCE TEXT (unchanged from before):
+${chunkText}
+
+EXTRACTED ITEMS TO VERIFY:
+${JSON.stringify(items)}
+
+Return the corrected list in the exact same JSON shape as the input array — keep an item unchanged if it was already correct, fix a wrong field in place, drop a phantom item that shouldn't exist, and add any real item that was missing. Do not invent a value that genuinely isn't stated in the source text just to fill a field.
+
+Return this exact JSON and nothing else:
+{"items":[]}`
+
+  const maxTokens = Math.min(4000, Math.max(1200, Math.round((chunkText.length + JSON.stringify(items).length) * 1.2)))
+  const raw = await callClaude(
+    prompt,
+    'You are meticulously double-checking a first-pass data extraction against its own source text, specifically hunting for the exact mistake patterns described, not re-reading from scratch. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
+    maxTokens,
+  )
+  const parsed: unknown = JSON.parse(cleanJsonReply(raw))
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as ChunkReply).items)) {
+    throw new Error('Verification pass returned an unexpected reply.')
+  }
+  return (parsed as ChunkReply).items
+}
+
 function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && isFinite(v) ? v : null
 }
@@ -655,6 +703,19 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
         const pageNumbers = chunk.map(p => p.page)
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+          .then(async result => {
+            // Requested explicitly: accuracy is worth a second AI call and
+            // extra time per chunk. A verification failure here (a real
+            // outage, a malformed reply) must not throw away an otherwise-
+            // successful extraction — the unverified result is still kept.
+            try {
+              const verifiedItems = await verifyChunk(chunkText, result.items)
+              return { ...result, items: verifiedItems }
+            } catch (verifyErr) {
+              console.error('Chunk verification pass failed, keeping unverified extraction:', verifyErr instanceof Error ? verifyErr.message : verifyErr)
+              return result
+            }
+          })
           .then(result => ({ ok: true as const, result, pageNumbers, chunk, index }))
           .catch(err => ({ ok: false as const, err, pageNumbers, chunk, index }))
       }))
