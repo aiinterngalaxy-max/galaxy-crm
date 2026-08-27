@@ -133,10 +133,62 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         else rows.push([it])
       }
       rows.sort((a, b) => b[0].y - a[0].y)
-      const rowTexts = rows.map(row => {
-        row.sort((a, b) => a.x - b.x)
-        return row.map(it => it.str).join(' \t ')
-      })
+
+      const PRICE_LIKE_FOR_LETTERHEAD = /\b\d{1,3}(?:,\d{3})+\b/
+      // Company letterhead/contact/address block — repeats at the top of
+      // EVERY page of this vendor's own document templates, worded slightly
+      // differently page to page (the address wraps differently, and the
+      // quote number/date change per document) — so matched by pattern here
+      // rather than requiring an exact string. Gated on "never contains a
+      // price-like number" so this can never, even in theory, discard a real
+      // priced row (confirmed live: without this, the company name, address,
+      // email, website, and every Terms & Conditions line each got imported
+      // as their own fake product with no real qty/rate/amount).
+      const LETTERHEAD_PATTERNS = [
+        /galaxy home automation llp/i,
+        /experience center\s*:/i,
+        /regd\.?\s*off\.?\s*:/i,
+        /galaxy\.homeauto\.llp@gmail\.com/i,
+        /galaxy\.homeauto@gmail\.com/i,
+        /www\.galaxyhomeautomation\.com/i,
+        /^to\b/i,
+        /^qt\.?\s*no\.?/i,
+        /^quot\.?\s*no\.?/i,
+        /^date\s*:/i,
+        /^site\b/i,
+        /^prepare(d)?\s+by\s*:?/i,
+        /^m\.\s*\d/i,
+        /^rev\.?\s*date\s*:?/i,
+        /^for galaxy home automation llp$/i,
+        /^terms\s*&?\s*conditions\s*:?$/i,
+      ]
+      const isLetterheadLine = (text: string): boolean => {
+        const t = text.trim()
+        if (!t || PRICE_LIKE_FOR_LETTERHEAD.test(t)) return false
+        return LETTERHEAD_PATTERNS.some(re => re.test(t))
+      }
+      // A numbered Terms & Conditions clause ("4  Wiring & Cabling not in our
+      // scope...") is standing policy text repeated on nearly every page of
+      // this vendor's templates, never a product — matched the same way as
+      // letterhead: gated on no price present. Also requires genuine T&C
+      // vocabulary, not just "starts with a small number" — a real product
+      // row on a room-allocation table ("8  Zero-fire 8-switch (4-scenario +
+      // 4-load)  2M  4+4  19  1  5  1  3  3  3  3") also starts with a small
+      // digit and has no price, and was wrongly caught before this check
+      // was added.
+      const TERMS_KEYWORDS = /\b(warranty|delivery|payment|advance|gst|tax(es)?|responsib|damage|scope|charge|extra|validity|freight|courier|accessor|specification|civil|carpentor|carpentry|voltage|deemed|void|cover(ed)?|receipt|purchase order)\b/i
+      const isTermsClauseLine = (text: string): boolean => {
+        const t = text.trim()
+        if (!t || PRICE_LIKE_FOR_LETTERHEAD.test(t)) return false
+        return /^\d{1,2}\s+/.test(t) && t.length > 25 && TERMS_KEYWORDS.test(t)
+      }
+
+      const rowTexts = rows
+        .map(row => {
+          row.sort((a, b) => a.x - b.x)
+          return row.map(it => it.str).join(' \t ')
+        })
+        .filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t))
 
       // A short line with both a "+" and a digit, no price-like number, and no
       // leading standalone Sr number is virtually always the tail of a part
@@ -772,22 +824,46 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // vendor's quotation format, so — same reasoning as isCoverIndexPage /
   // isRoomAllocationPage above — filtered here deterministically instead of
   // trusting any model's compliance with the skip instruction.
+  // Normalizing to letters/digits only (no spaces/punctuation) before matching
+  // means "Sub Total" and "Subtotal" hit the same set entry without needing
+  // both spellings listed separately — this vendor's own templates print the
+  // same phrase with inconsistent spacing/punctuation across documents.
+  const normalizeForMatch = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
   const NON_PRODUCT_LABELS = new Set([
     'subtotal', 'quote value', 'grand total', 'total quote',
     'installation & setup', 'installation and setup',
     'installation & setup charges', 'installation and setup charges',
     'installation instruction & setup charges', 'installation instruction and setup charges',
-    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup',
+    'curtain setup', 'lcd panels', 'wifi setup', 'automation setup', 'lightings',
     'galaxy elysia automation setup', 'terms & conditions', 'terms and conditions',
-  ])
+    'no discount applicable on wifi & camera material & accessories',
+    'no discount applicable on wifi and camera material and accessories',
+    'sd card charges extra',
+    'material will not taken back once fitted',
+    'material will not be taken back once fitted',
+  ].map(normalizeForMatch))
+  // Recurring disclaimer STYLES rather than one fixed sentence — this vendor
+  // reuses the same "No Discount applicable on <category> ..." template
+  // across different product categories, so matched by its starting phrase
+  // instead of adding every category's exact wording here one at a time.
+  const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i]
   function isNonProductLabel(label: string): boolean {
-    return NON_PRODUCT_LABELS.has(label.trim().toLowerCase())
+    const t = label.trim()
+    if (NON_PRODUCT_LABELS.has(normalizeForMatch(t))) return true
+    return NON_PRODUCT_PATTERNS.some(re => re.test(t))
+  }
+  // A label that's nothing but digits (seen live: a row's own Sr or Qty
+  // number landing in the label field instead of its real name — "HUB for
+  // controlling All devices" imported as a bare "3") is never a real product
+  // name in this domain, regardless of which document it came from.
+  function isBareNumberLabel(label: string): boolean {
+    return /^\d+$/.test(label.trim())
   }
 
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
-  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label))
+  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label) && !isBareNumberLabel(it.label))
   const pagesProcessed = pages.map(p => p.page)
   const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed, chunkFailures)
 
