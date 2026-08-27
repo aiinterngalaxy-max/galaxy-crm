@@ -65,6 +65,7 @@ export function LeadDetail() {
   const [showConvertModal, setShowConvertModal] = useState(false)
   const [converting, setConverting] = useState(false)
   const [updating, setUpdating] = useState(false)
+  const [updatingDemo, setUpdatingDemo] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [uploadingFloorPlan, setUploadingFloorPlan] = useState(false)
@@ -156,6 +157,35 @@ export function LeadDetail() {
       toast.error('Update failed')
     } finally {
       setUpdating(false)
+    }
+  }
+
+  const toggleDemoGiven = async (value: boolean) => {
+    if (!lead || !id || lead.demoGiven === value) return
+    setUpdatingDemo(true)
+    try {
+      await updateDoc(doc(db, 'leads', id), {
+        demoGiven: value,
+        updatedAt: serverTimestamp(),
+      })
+      await addDoc(collection(db, 'leads', id, 'activities'), {
+        leadId: id,
+        type: 'status_change',
+        description: value ? 'Demo marked as done' : 'Demo marked as not done',
+        performedBy: user?.id,
+        performedByName: user?.name,
+        createdAt: serverTimestamp(),
+      })
+      const newScore = await recalcLeadScore(id)
+      setLead(prev => prev
+        ? { ...prev, demoGiven: value, ...(newScore != null ? { aiScore: newScore } : {}) }
+        : null)
+      toast.success(value ? 'Demo marked as done' : 'Demo marked as not done')
+    } catch (err) {
+      toast.error('Failed to update demo status')
+      console.error(err)
+    } finally {
+      setUpdatingDemo(false)
     }
   }
 
@@ -600,9 +630,36 @@ export function LeadDetail() {
                 <span className="text-gray-500">Assigned To</span>
                 <span className="text-gray-200">{lead.assignedToName || '—'}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between items-center">
                 <span className="text-gray-500">Demo Given</span>
-                <span className={lead.demoGiven ? 'text-green-400' : 'text-gray-500'}>{lead.demoGiven ? 'Yes ✓' : 'No'}</span>
+                {canEdit ? (
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => toggleDemoGiven(true)}
+                      disabled={updatingDemo}
+                      className={`px-2 py-0.5 rounded text-xs font-medium border transition-colors disabled:opacity-40 ${
+                        lead.demoGiven
+                          ? 'bg-green-900/40 text-green-400 border-green-700'
+                          : 'text-gray-500 border-gray-700 hover:text-gray-300 hover:border-gray-500'
+                      }`}
+                    >
+                      Yes
+                    </button>
+                    <button
+                      onClick={() => toggleDemoGiven(false)}
+                      disabled={updatingDemo}
+                      className={`px-2 py-0.5 rounded text-xs font-medium border transition-colors disabled:opacity-40 ${
+                        !lead.demoGiven
+                          ? 'bg-gray-800 text-gray-300 border-gray-600'
+                          : 'text-gray-500 border-gray-700 hover:text-gray-300 hover:border-gray-500'
+                      }`}
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <span className={lead.demoGiven ? 'text-green-400' : 'text-gray-500'}>{lead.demoGiven ? 'Yes ✓' : 'No'}</span>
+                )}
               </div>
               {lead.nextFollowUp && (
                 <div className="flex justify-between">
