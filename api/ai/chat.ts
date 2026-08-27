@@ -66,6 +66,27 @@ function isRateLimited(err: unknown): boolean {
   return err.status === 413 && err.message.includes('rate_limit_exceeded')
 }
 
+/**
+ * Both models in MODEL_CHAIN (openai/gpt-oss-20b and -120b) are REASONING
+ * models — Groq's API spends part of `max_tokens` on an invisible internal
+ * "thinking" pass before the model ever writes the answer that ends up in
+ * `message.content`. Confirmed directly against the live endpoint: the
+ * identical trivial prompt ('Return this JSON: {"a":1}') returns a real
+ * answer at max_tokens 100 and comes back with `content: ""` at max_tokens
+ * 50 — every single time, not intermittently. A caller with a longer,
+ * more demanding prompt (exactly what quotation extraction sends — a big
+ * source text plus many rules asking the model to "think carefully" and
+ * "re-scan") pushes the model to reason MORE before answering, which can
+ * exhaust even a few-thousand-token budget on invisible reasoning alone,
+ * leaving nothing for the visible JSON — a "successful" 200 response that
+ * is nonetheless empty, silently.
+ * `reasoning_effort: 'low'` tells the model to spend as little of its
+ * budget as possible on that invisible pass — this task (extracting data
+ * against an already-explicit, deterministic rule set) doesn't benefit
+ * from deep chain-of-thought the way an open-ended reasoning problem would,
+ * so there's no real accuracy cost to turning it down, only wasted tokens
+ * saved.
+ */
 async function callGroq(
   model: string,
   messages: Array<{ role: string; content: string }>,
@@ -75,7 +96,7 @@ async function callGroq(
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${groqKey()}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature }),
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, reasoning_effort: 'low' }),
   })
   if (!res.ok) throw new GroqError(res.status, `Groq ${res.status}: ${(await res.text()).slice(0, 500)}`)
   const data = await res.json()
