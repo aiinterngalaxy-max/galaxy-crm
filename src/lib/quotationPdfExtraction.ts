@@ -51,7 +51,7 @@ export interface QuotationItem {
 
 export interface ValidationIssue {
   itemId: string                    // '' for document-level issues
-  kind: 'amount_mismatch' | 'missing_pages' | 'grand_total_mismatch' | 'missing_quantity' | 'chunk_failed'
+  kind: 'amount_mismatch' | 'missing_pages' | 'grand_total_mismatch' | 'missing_quantity' | 'chunk_failed' | 'possible_fabrication'
   message: string
 }
 
@@ -486,6 +486,7 @@ Field rules:
 - discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
 - Skip rows that are not real line items — do not turn any of these into an item even though they appear in the source text: column/table headers ("Sr", "Description", "Qty", "Rate", "Amount", "Discount", "G.S.P.", etc.); a "Terms & Conditions" heading and every numbered clause under it; company letterhead/address/contact/date/quote-number lines; "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", and standard-rate disclaimer lines; a bare section/category title with no total of its own. Do not skip a real line item just because it resembles one you already added, and do not skip a real item just because it has no stated price (see the quantity/amount null rules above) — every distinct product/service row must still produce an item.
+- CRITICAL — every word of every label/description you write must come from the SOURCE TEXT above, character for character. NEVER substitute a brand name, product category, or spec you recognize from general knowledge in place of text that's actually printed — even if the source text looks damaged, cut off, or oddly spaced (a broken font ligature can print a real word as garbled characters; that is still the word you must transcribe as best you can read it, not a cue to guess what a "similar" real-world product usually looks like). If you cannot make out what a row's own text says, copy the characters as printed rather than inventing a plausible-sounding replacement. A model that has done this before invented an entire fictional CCTV-camera section — brand names like "Dahua", "TVL" specs, "Twisted Cables Coaxial" — for a document whose actual text never once mentioned a camera, coaxial cable, or any such brand at all; that is a failure to catch, not a stylistic choice.
 - roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
 - Before answering, re-scan this chunk's text once more: confirm every row produced an item, no numeric field was defaulted to 0 when it was actually missing, and every room-heading change was caught.`
@@ -925,12 +926,63 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     return /^\d+$/.test(label.trim())
   }
 
+  // Confirmed live on a document that only ever discussed switches, track
+  // lights, and fiber optics: the extraction imported an entire fictional
+  // "camera" section — brand names like "Dahua 4MP/8MP/32MP", "Twisted
+  // Cables Coaxial", a "Zebeg Intelligent Doorbell" — none of which are
+  // printed anywhere in the source PDF, garbled or otherwise. This isn't a
+  // column-mislabeling mistake the prompt or verification pass can catch
+  // (verifyChunk only re-checks the SAME chunk text it's handed, and if the
+  // first pass already fabricated the row, a second pass re-reading the
+  // same source text can fabricate right past it again); it's the model
+  // inventing product identity outright, most likely under the local Qwen
+  // fallback on noisy, ligature-broken source text (see the "TT: undefined
+  // function" pdfjs warning this vendor's own PDFs can trigger).
+  //
+  // The one check no model choice affects: whether the label's own words
+  // actually occur anywhere in the text this document was read from. A
+  // genuinely garbled OCR misread of a real row still keeps most of its
+  // real vocabulary intact (e.g. "Magnetic", "Track" survive even when the
+  // rest of a label is mangled); a fabricated brand/product invents words
+  // with zero relationship to anything on the page. Requiring a MAJORITY of
+  // the label's significant words to appear literally in the source text
+  // catches the fabricated case while tolerating a partially-garbled real
+  // one — and a short 1-word label is never judged this way at all, since
+  // one word alone (e.g. "HUB") is too little to safely conclude anything
+  // from.
+  const FABRICATION_STOPWORDS = new Set(['and', 'with', 'the', 'for', 'per', 'all', 'any', 'not', 'are', 'was', 'were', 'from', 'into', 'onto', 'only', 'also'])
+  function significantWords(s: string): string[] {
+    return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !FABRICATION_STOPWORDS.has(w))
+  }
+  const fullSourceText = pages.map(p => p.text).join('\n').toLowerCase()
+  function isLikelyFabricated(label: string): boolean {
+    const words = significantWords(label)
+    if (words.length < 2) return false
+    const matched = words.filter(w => fullSourceText.includes(w)).length
+    return matched / words.length < 0.5
+  }
+
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
-  const validItems = items.filter(it => it.label && !isNonProductLabel(it.label) && !isBareNumberLabel(it.label))
+  const fabricatedItems: QuotationItem[] = []
+  const validItems = items.filter(it => {
+    if (!it.label || isNonProductLabel(it.label) || isBareNumberLabel(it.label)) return false
+    if (isLikelyFabricated(it.label)) {
+      fabricatedItems.push(it)
+      return false
+    }
+    return true
+  })
   const pagesProcessed = pages.map(p => p.page)
   const issues = validateItems(validItems, statedGrandTotal, totalPagesInPdf, pagesProcessed, chunkFailures)
+  for (const it of fabricatedItems) {
+    issues.push({
+      itemId: it.id,
+      kind: 'possible_fabrication',
+      message: `"${it.label.slice(0, 60)}" doesn't match text anywhere in the source PDF and was excluded — likely invented, not misread. Check the PDF manually for this row.`,
+    })
+  }
 
   return { items: validItems, totalPagesInPdf, pagesProcessed, issues, statedGrandTotal }
 }
