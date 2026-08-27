@@ -168,43 +168,69 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         }
       }
 
-      // On a lighting table specifically, a row states Watt BEFORE Qty (e.g.
-      // "COB LIGHT ... 12 60*82 47 -850- -39,950-" is Watt=12, Qty=47) — two
-      // bare small numbers with nothing to tell them apart by shape alone,
-      // and confirmed live TWICE independently: "Zigbee Driver 12 W 47 ..."
-      // extracted with quantity 12 (the Watt value) instead of 47. This is
-      // the exact same ambiguity the Sr-vs-Qty fix addresses elsewhere in
-      // this file, just for a different pair of columns, so it gets the
-      // same deterministic treatment: only on a page whose header names both
-      // "Watt" and "Qty" as columns, the FIRST bare small number on any
-      // priced row is labeled "Watt:N" so the model has nothing left to
-      // confuse with the row's real, unlabeled Qty. A row's own leading Sr
-      // number (if present) is skipped first so it's never mistaken for Watt.
+      // Two independent, confirmed-live confusions, both fixed the same way:
+      // labeling a column so there's nothing left for the model to mistake it
+      // for. (1) Sr vs Qty — a row's own leading serial number, even sitting
+      // perfectly normally as the very first thing on the line, still gets
+      // used as the quantity sometimes (confirmed on an ordinary security-
+      // device table with no Watt column at all: "MAIN DOOR LOCK... Sr 2,
+      // Qty 1" extracted with quantity 2). (2) Watt vs Qty — on a lighting
+      // table, Watt sits before Qty with nothing to tell the two bare numbers
+      // apart by shape ("COB LIGHT ... 12 60*82 47 -850- -39,950-" is Watt
+      // 12, Qty 47; confirmed live with quantity recorded as 12).
+      //
+      // Matched per whole TAB-SPLIT COLUMN, never a substring of the raw line
+      // — a model code like "EGL 901" contains a bare-looking number too, and
+      // a whole-line match mistook it for Watt before this was column-scoped.
+      // A column only counts as a numeric candidate if its ENTIRE trimmed
+      // text is 1-4 digits (optionally with a trailing unit letter, since
+      // Watt prints inconsistently even within one document — bare "12" on
+      // one row, "12 W" on the next).
+      //
+      // Watt is only ever labeled on a page whose header actually names both
+      // "Watt" and "Qty" as columns. Without that check, a plain two-column
+      // (Qty, Rate) table with no Watt at all can still surface 2+ "numeric-
+      // looking" candidates whenever its Rate happens to be a bare number
+      // with no comma or dash (confirmed live: "Wardrobe sensor ... 3 1900 -
+      // 5,700-" — Rate 1900 has neither) — genuinely nothing to do with Watt,
+      // but indistinguishable from it by shape alone. Sr has no such
+      // ambiguity: it's always the row's own leading column, so it's labeled
+      // page-independently whenever the row has a second numeric candidate to
+      // actually be confused with (never when it's the row's ONLY number —
+      // confirmed live, a second "MAIN DOOR LOCK" row with no serial number
+      // of its own, just Qty 1, was wrongly labeled "Sr.1" by an earlier,
+      // unconditional version of this same fix).
+      const isPriceish = (c: string): boolean => c.includes('-') || PRICE_LIKE.test(c)
+      const isNumericColumn = (c: string): boolean => /^\d{1,4}\s*w?$/i.test(c.trim())
       const pageTextSoFar = mergedTexts.join('\n')
       const hasWattColumn = /\bwatt\b/i.test(pageTextSoFar) && /\bqty\.?\b/i.test(pageTextSoFar)
-      const finalPageLines = hasWattColumn
-        ? mergedTexts.map(line => {
-            if (!PRICE_LIKE.test(line)) return line
-            // Matched per whole tab-column, not as a substring of the raw
-            // line — a model code like "EGL 901" contains a bare-looking
-            // number too, and matching anywhere in the line mistook it for
-            // Watt before this fix. Only a column whose ENTIRE trimmed text
-            // is 1-4 digits is a real numeric column value.
-            const cols = line.split(' \t ')
-            let startIdx = 0
-            if (/^\d{1,3}$/.test(cols[0]?.trim())) startIdx = 1 // skip the row's own Sr column
-            // Watt prints inconsistently even within the same document — a bare
-            // "12" on one row, "12 W" (unit attached) on the next — so a strict
-            // pure-digit match alone skips straight past the unit-suffixed form
-            // to the next real numeric column (Qty), mislabeling THAT as Watt
-            // instead. Accepting an optional trailing "W" keeps this matching
-            // whichever numeric column is genuinely first, in either format.
-            const wattIdx = cols.findIndex((c, i) => i >= startIdx && /^\d{1,4}\s*w?$/i.test(c.trim()))
-            if (wattIdx === -1) return line
-            cols[wattIdx] = `Watt:${cols[wattIdx].trim()}`
-            return cols.join(' \t ')
-          })
-        : mergedTexts
+      const finalPageLines = mergedTexts.map(line => {
+        if (!PRICE_LIKE.test(line)) return line
+        const cols = line.split(' \t ')
+        let priceIdx = cols.findIndex(c => isPriceish(c))
+        if (priceIdx === -1) priceIdx = cols.length
+        const candidateIdxs: number[] = []
+        for (let i = 0; i < priceIdx; i++) {
+          if (isNumericColumn(cols[i])) candidateIdxs.push(i)
+        }
+        if (candidateIdxs.length < 2) return line
+        if (hasWattColumn) {
+          // Label every candidate except the LAST (which, by this table's own
+          // column order, is always the real Qty) — a leading one at position
+          // 0 is Sr, any others are Watt.
+          for (let k = 0; k < candidateIdxs.length - 1; k++) {
+            const idx = candidateIdxs[k]
+            cols[idx] = idx === 0 ? `Sr.${cols[idx].trim()}` : `Watt:${cols[idx].trim()}`
+          }
+        } else if (candidateIdxs[0] === 0) {
+          // No genuine Watt column on this page — only ever disambiguate a
+          // leading Sr number, never touch anything after it (those extra
+          // "candidates" are almost certainly Rate/Amount values that merely
+          // look small and bare, not a real second ambiguous quantity).
+          cols[0] = `Sr.${cols[0].trim()}`
+        }
+        return cols.join(' \t ')
+      })
       const pageText = finalPageLines.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
@@ -469,6 +495,24 @@ function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && isFinite(v) ? v : null
 }
 
+// A prompt rule alone wasn't enough to stop the model reading a row's
+// undiscounted G.S.P./list price as its unitPrice instead of the real
+// discounted rate (confirmed live, repeatedly, across several documents:
+// "Presence Sensor" unitPrice recorded as 3,950 instead of 2,568; "HUB"
+// as 7,750 instead of 5,038) — the same lesson as the Sr-vs-Qty fix above:
+// a rule the model can still choose to ignore isn't as reliable as a
+// number it never gets asked to interpret in the first place. amount is
+// consistently the more reliable of the two figures across every case
+// seen so far (it's the document's own bottom-line total), so whenever a
+// stated unitPrice doesn't reconcile with amount ÷ quantity, amount ÷
+// quantity wins — never the model's own unitPrice.
+function reconcileUnitPrice(quantity: number | null, unitPrice: number | null, amount: number | null): number | null {
+  if (unitPrice == null || quantity == null || quantity <= 0 || amount == null) return unitPrice
+  const expected = amount / quantity
+  const tolerance = Math.max(1, Math.abs(amount) * 0.01)
+  return Math.abs(unitPrice * quantity - amount) > tolerance ? expected : unitPrice
+}
+
 function dimOrNull(v: unknown): Dimension | null {
   if (!v || typeof v !== 'object') return null
   const d = v as RawDim
@@ -611,18 +655,20 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
 
         for (const raw of s.result.items) {
+          const quantity = numOrNull(raw.quantity)
+          const amount = numOrNull(raw.amount)
           items.push({
             id: uid(),
             room: (raw.room || roomCarry || '').trim(),
             category: normalizeCategory(raw.category),
             label: (raw.label || '').trim(),
             description: (raw.description || '').trim(),
-            quantity: numOrNull(raw.quantity),
+            quantity,
             width: dimOrNull(raw.width),
             height: dimOrNull(raw.height),
             length: dimOrNull(raw.length),
-            unitPrice: numOrNull(raw.unitPrice),
-            amount: numOrNull(raw.amount),
+            unitPrice: reconcileUnitPrice(quantity, numOrNull(raw.unitPrice), amount),
+            amount,
             discount: numOrNull(raw.discount),
             tax: numOrNull(raw.tax),
             status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
