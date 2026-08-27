@@ -788,7 +788,25 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
         const pageNumbers = chunk.map(p => p.page)
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
-          .then(async result => {
+          .then(async firstResult => {
+            // A chunk with real, substantial text (this vendor's tables always run
+            // well past a trivial line count) coming back with ZERO items isn't a
+            // thrown error extractChunk's own retry logic would catch — it's a
+            // "successful," valid-JSON reply that just happens to be wrong. A real
+            // quotation this size genuinely having no line items at all is
+            // essentially never the case, so one extra attempt is worth it before
+            // accepting an empty result as final and telling the user their PDF has
+            // nothing in it.
+            let result = firstResult
+            if (result.items.length === 0 && chunkText.length > 300) {
+              console.error(`Chunk ${index + 1} returned zero items for ${chunkText.length} chars of source text — retrying once before accepting that as final.`)
+              try {
+                result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+              } catch {
+                // keep the original (empty) result — the retry attempt failing outright
+                // isn't worse than the empty reply already in hand
+              }
+            }
             // Requested explicitly: accuracy is worth extra AI calls and
             // extra time per chunk — re-verify repeatedly rather than once,
             // stopping as soon as a pass makes no further change (the
@@ -809,6 +827,21 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
             for (let pass = 0; pass < MAX_VERIFY_PASSES; pass++) {
               try {
                 const next = await verifyChunk(chunkText, verifiedItems)
+                // A verification pass wiping out an otherwise-good extraction down to
+                // NOTHING (or to a small fraction of what was there) is never a real
+                // finding — a real quotation with priced rows doesn't have every one of
+                // them turn out to be phantom on a second look. This is the exact
+                // mechanism behind a real failure: extraction found real items, a
+                // verification pass returned an empty (or near-empty) array instead, and
+                // the code below just replaced the good result with it — no error thrown
+                // anywhere, no chunk_failed issue recorded, just a silently emptied
+                // result. A drop of more than half the items is treated the same as a
+                // verification error: keep the last good extraction and stop iterating,
+                // rather than trust a pass that just erased most of a real chunk.
+                if (verifiedItems.length >= 3 && next.length < verifiedItems.length / 2) {
+                  console.error(`Verification pass ${pass + 1} dropped ${verifiedItems.length} items to ${next.length} — discarding this pass, keeping the prior extraction.`)
+                  break
+                }
                 if (JSON.stringify(next) === JSON.stringify(verifiedItems)) {
                   verifiedItems = next
                   break // converged — this and every prior pass agree, no need to keep asking
