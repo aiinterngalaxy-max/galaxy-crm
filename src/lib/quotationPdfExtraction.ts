@@ -167,7 +167,45 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
           mergedTexts.push(t)
         }
       }
-      const pageText = mergedTexts.join('\n')
+
+      // On a lighting table specifically, a row states Watt BEFORE Qty (e.g.
+      // "COB LIGHT ... 12 60*82 47 -850- -39,950-" is Watt=12, Qty=47) — two
+      // bare small numbers with nothing to tell them apart by shape alone,
+      // and confirmed live TWICE independently: "Zigbee Driver 12 W 47 ..."
+      // extracted with quantity 12 (the Watt value) instead of 47. This is
+      // the exact same ambiguity the Sr-vs-Qty fix addresses elsewhere in
+      // this file, just for a different pair of columns, so it gets the
+      // same deterministic treatment: only on a page whose header names both
+      // "Watt" and "Qty" as columns, the FIRST bare small number on any
+      // priced row is labeled "Watt:N" so the model has nothing left to
+      // confuse with the row's real, unlabeled Qty. A row's own leading Sr
+      // number (if present) is skipped first so it's never mistaken for Watt.
+      const pageTextSoFar = mergedTexts.join('\n')
+      const hasWattColumn = /\bwatt\b/i.test(pageTextSoFar) && /\bqty\.?\b/i.test(pageTextSoFar)
+      const finalPageLines = hasWattColumn
+        ? mergedTexts.map(line => {
+            if (!PRICE_LIKE.test(line)) return line
+            // Matched per whole tab-column, not as a substring of the raw
+            // line — a model code like "EGL 901" contains a bare-looking
+            // number too, and matching anywhere in the line mistook it for
+            // Watt before this fix. Only a column whose ENTIRE trimmed text
+            // is 1-4 digits is a real numeric column value.
+            const cols = line.split(' \t ')
+            let startIdx = 0
+            if (/^\d{1,3}$/.test(cols[0]?.trim())) startIdx = 1 // skip the row's own Sr column
+            // Watt prints inconsistently even within the same document — a bare
+            // "12" on one row, "12 W" (unit attached) on the next — so a strict
+            // pure-digit match alone skips straight past the unit-suffixed form
+            // to the next real numeric column (Qty), mislabeling THAT as Watt
+            // instead. Accepting an optional trailing "W" keeps this matching
+            // whichever numeric column is genuinely first, in either format.
+            const wattIdx = cols.findIndex((c, i) => i >= startIdx && /^\d{1,4}\s*w?$/i.test(c.trim()))
+            if (wattIdx === -1) return line
+            cols[wattIdx] = `Watt:${cols[wattIdx].trim()}`
+            return cols.join(' \t ')
+          })
+        : mergedTexts
+      const pageText = finalPageLines.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
@@ -336,7 +374,16 @@ Field rules:
     WRONG (two items, second one's numbers invented): {"label":"5 MP Wifi Camera with 2 way Audio, with Moon Detector","quantity":3,"amount":4600} AND {"label":"Night Detector","quantity":null,"amount":null}
     CORRECT (one item — "Night Detector" is the tail end of the same wrapped description, and the numeric row in the middle belongs to the whole thing): {"label":"5 MP Wifi Camera with 2 way Audio, with Motion Detector, Night Detector","quantity":1,"amount":5400}
   Before treating consecutive lines as two different products, check whether the row's Sr. number and its Qty/Rate/Amount numbers only appear ONCE — if so, every line of text around them belongs to that one row, however many lines it's wrapped across.
+  This applies just as much to a short trailing phrase as to a long paragraph. A real example that was extracted WRONG before this rule existed:
+    SOURCE:
+      Curtain Motor- GS/CM/001(Upto
+      10ft accessories) Manuall /        12 -19,740- 35% - 12,831- - 153,972-
+      Remote Control
+    WRONG (two items, "Remote Control" invented as its own product with no real qty/price): {"label":"Curtain Motor- GS/CM/001(Upto 10ft accessories) Manuall /","quantity":12,"amount":153972} AND {"label":"Remote Control","quantity":null,"amount":null}
+    CORRECT (one item — "Manual / Remote Control" describes how this SAME motor is operated, not a second product): {"label":"Curtain Motor- GS/CM/001(Upto 10ft accessories) Manual / Remote Control","quantity":12,"amount":153972}
 - quantity: plain number, copied exactly as printed — never rounded/estimated. null if genuinely not stated for that row (never 0 as a stand-in for missing). Some quotations are category-level summaries (one row per category/setup, no per-unit quantity at all) — that's a legitimate null, not a defect.
+  A row's real Qty sits on the SAME line as its own Sr number and price. A room-by-room breakdown of that same total (e.g. "Living 15, Bed 1 8, Bed 2 8...") is a SEPARATE line further down the row, describing how the total splits across rooms — never mistake one of those per-room numbers for the row's own Qty, even when it's a plausible-looking small number. A real example that was extracted WRONG before this rule existed: a row's own line read "...47 - 850- - 39,950-" (Qty 47), and a later, unrelated line read "15  8  8  8  8" (a room breakdown that happens to sum to 47) — quantity was wrongly recorded as 15 (borrowed from the breakdown line) instead of 47 (the row's own stated value).
+  A token written as "Watt:<number>" is a wattage rating, never a quantity — it will always appear before the row's real, unlabeled Qty number on the same line.
 - width/height/length: ONLY when the row states that specific dimension — {"value": <number>, "unit": "<unit exactly as printed, e.g. mm, ft, in, cm, m>"}, or null if not stated. length is the one to fill for a curtain/track motor row's track length.
 - unitPrice vs amount — do not confuse these: unitPrice is a PER-UNIT rate, only ever set when the row also has (or implies) a quantity greater than 1 that it's a rate FOR — i.e. you can point to what one unit costs. amount is the row's bottom-line total/price as printed. If a row has only ONE price-like figure and no quantity (very common on category-summary rows like "Curtain Setup — 3,00,000"), that figure is the amount (a total), NEVER unitPrice — do not guess it's a per-unit rate just because it's the only number present. Only compute unitPrice = amount / quantity when quantity is explicitly stated and greater than 1 and no separate rate column exists.
   CRITICAL — a row often states its price TWICE: once as an undiscounted list price (labeled "G.S.P.", "Rate", or "MRP") and again as the real discounted price the customer actually pays (labeled "Rate After Discount", "Disc. Offer Rate", or similar, usually right after a Discount % column). unitPrice must ALWAYS be the discounted figure, NEVER the undiscounted list price — the list price is reference-only context, not what anyone is charged. A real example that was extracted WRONG before this rule existed:
