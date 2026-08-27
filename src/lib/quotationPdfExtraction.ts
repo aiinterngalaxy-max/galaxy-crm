@@ -489,6 +489,21 @@ Field rules:
 - discount / tax: only if this specific row states one, as a plain number; null otherwise.
 - status: "delivered" or "pending" only if the row explicitly states a delivery/fulfillment status (e.g. a Status/Delivery/Remarks column); "" otherwise — never guess or assume delivered.
 - Skip rows that are not real line items — do not turn any of these into an item even though they appear in the source text: column/table headers ("Sr", "Description", "Qty", "Rate", "Amount", "Discount", "G.S.P.", etc.); a "Terms & Conditions" heading and every numbered clause under it; company letterhead/address/contact/date/quote-number lines; "Subtotal", "Installation Instruction & Setup Charges", "Quote Value", and standard-rate disclaimer lines; a bare section/category title with no total of its own. Do not skip a real line item just because it resembles one you already added, and do not skip a real item just because it has no stated price (see the quantity/amount null rules above) — every distinct product/service row must still produce an item.
+  A document can embed a completely different sub-vendor's own quote (different letterhead, different column layout, prices printed with no comma grouping, a quantity with a unit stuck directly to it like "1SET"/"1PC") — that table's real rows are exactly as real as anywhere else in the document, and its own closing/admin lines (installation-charge notes, a "Work Order" heading, thank-you and signature-block text) are exactly as much to be skipped as this vendor's own. Never let an unfamiliar table shape be a reason to skip the real rows AND never let it be a reason to keep the admin ones — both mistakes were made together on the same page before this rule existed:
+    SOURCE:
+      Sr. Description Brand Qty Model Rate Amount
+      No
+      HOME THEATRE SYSTEM
+      1  5.1 SPEAKER WITH AMPLIFIER  YAMAHA  1SET  YHT-184  47000  47000
+      PROJECTOR SYSTEM
+      1  FULL HD PROJECTOR  EPSON  1PC  EHTW75  89000  89000
+      INSTALLATION & CALIBIRATION CHARGES  5% OF TOTAL
+      WORK ORDER
+      1  CABLES & INTERCONNECTS AS PER ACTUALS:
+      We Hope That Our Above Quotation Would Meet Your Kind Approval & Would Be Glad To Meet You Again,
+      Thanks N Regards, Yours faithfully, For The Shop, Ketan Shah, Authorized Signatories
+    WRONG (the two real priced products skipped entirely, four administrative/closing lines turned into phantom items with every field "not found" instead): no item for "5.1 SPEAKER WITH AMPLIFIER" or "FULL HD PROJECTOR"; {"label":"INSTALLATION & CALIBIRATION CHARGES","quantity":null,"amount":null} AND {"label":"CABLES & INTERCONNECTS AS PER ACTUALS","quantity":null,"amount":null} AND {"label":"WORK ORDER",...} AND {"label":"We Hope That Our Above Quotation...",...}
+    CORRECT: {"label":"5.1 SPEAKER WITH AMPLIFIER YAMAHA YHT-184","quantity":1,"unitPrice":47000,"amount":47000} AND {"label":"FULL HD PROJECTOR EPSON EHTW75","quantity":1,"unitPrice":89000,"amount":89000} (and the same for every other numbered row in that table) — and NO item at all for the installation-charge note, the "Work Order" heading, or the closing thank-you/signature text, exactly as none of this vendor's own equivalents ever become items.
 - CRITICAL — every word of every label/description you write must come from the SOURCE TEXT above, character for character. NEVER substitute a brand name, product category, or spec you recognize from general knowledge in place of text that's actually printed — even if the source text looks damaged, cut off, or oddly spaced (a broken font ligature can print a real word as garbled characters; that is still the word you must transcribe as best you can read it, not a cue to guess what a "similar" real-world product usually looks like). If you cannot make out what a row's own text says, copy the characters as printed rather than inventing a plausible-sounding replacement. A model that has done this before invented an entire fictional CCTV-camera section — brand names like "Dahua", "TVL" specs, "Twisted Cables Coaxial" — for a document whose actual text never once mentioned a camera, coaxial cable, or any such brand at all; that is a failure to catch, not a stylistic choice.
 - roomAtEnd: whichever room is active at the very end of this chunk's text (same as the starting room if it never changed).
 - statedGrandTotal: only if THIS chunk's text contains an explicit grand/quotation total figure, else null.
@@ -929,12 +944,33 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     'cost of the accessories will be charged extra',
     'cost of the accessories plug sockets, telephone point, tv point etc. will be charged extra',
     'remote cost will be extra',
+    // A different, THIRD-PARTY sub-vendor's own quote can be embedded inside
+    // this vendor's document (confirmed live: a Projector/Home Theatre quote
+    // from a reseller, "For The Shop" — different letterhead, different
+    // column layout entirely) with its own closing/admin boilerplate that
+    // none of the patterns above (all tuned to this vendor's own standard
+    // wording) ever match. Confirmed live: "INSTALLATION & CALIBIRATION
+    // CHARGES" (this sub-vendor's own typo, kept verbatim — matching depends
+    // on the exact printed spelling, not the correct one), "CABLES &
+    // INTERCONNECTS AS PER ACTUALS", "WORK ORDER", and the closing
+    // thank-you/signature block all got imported as phantom items with
+    // every field "not found", since none of them are or ever were real
+    // priced rows.
+    'installation & calibiration charges',
+    'installation & calibration charges',
+    'cables & interconnects as per actuals',
+    'work order',
+    'taxes : included & freight charges as per actual',
+    'thanks n regards',
+    'yours faithfully',
+    'for the shop',
+    'authorized signatories',
   ].map(normalizeForMatch))
   // Recurring disclaimer STYLES rather than one fixed sentence — this vendor
   // reuses the same "No Discount applicable on <category> ..." template
   // across different product categories, so matched by its starting phrase
   // instead of adding every category's exact wording here one at a time.
-  const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i]
+  const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i, /^we hope that our above quotation/i]
   function isNonProductLabel(label: string): boolean {
     const t = label.trim()
     if (NON_PRODUCT_LABELS.has(normalizeForMatch(t))) return true
