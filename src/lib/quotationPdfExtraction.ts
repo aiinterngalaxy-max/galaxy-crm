@@ -626,10 +626,29 @@ function numOrNull(v: unknown): number | null {
 // seen so far (it's the document's own bottom-line total), so whenever a
 // stated unitPrice doesn't reconcile with amount ÷ quantity, amount ÷
 // quantity wins — never the model's own unitPrice.
-function reconcileUnitPrice(quantity: number | null, unitPrice: number | null, amount: number | null): number | null {
-  if (unitPrice == null || quantity == null || quantity <= 0 || amount == null) return unitPrice
+//
+// A SEPARATE, more direct mistake — Rate and Amount landing in each
+// other's fields outright (confirmed live: "Dual light" extracted as
+// unitPrice 10,360 / amount 2,590, when the real values are unitPrice
+// 2,590 / amount 10,360 — 4 × 2,590 = 10,360 exactly) — was previously
+// left entirely to verifyChunk's own AI re-check to catch, which is not
+// reliable enough on its own: it's just another AI call, no more
+// guaranteed to apply its own instruction correctly every time than the
+// first pass was, especially under the Qwen fallback. The one check that
+// doesn't depend on any model's judgment at all: try the SWAPPED
+// assignment's own arithmetic — if quantity × (what was read as amount)
+// lands on (what was read as unitPrice) instead, within the same
+// tolerance, the two were swapped and are corrected here unconditionally,
+// before any AI verification pass ever runs.
+function reconcileRateAmount(
+  quantity: number | null, unitPrice: number | null, amount: number | null,
+): { unitPrice: number | null; amount: number | null } {
+  if (unitPrice == null || quantity == null || quantity <= 0 || amount == null) return { unitPrice, amount }
   const tolerance = Math.max(1, Math.abs(amount) * 0.01)
-  if (Math.abs(unitPrice * quantity - amount) <= tolerance) return unitPrice
+  if (Math.abs(unitPrice * quantity - amount) <= tolerance) return { unitPrice, amount }
+  if (Math.abs(amount * quantity - unitPrice) <= Math.max(1, Math.abs(unitPrice) * 0.01)) {
+    return { unitPrice: amount, amount: unitPrice }
+  }
   const expected = amount / quantity
   const rounded = Math.round(expected * 100) / 100
   // If amount ÷ quantity doesn't land on a clean, whole-rupee figure (this
@@ -642,7 +661,7 @@ function reconcileUnitPrice(quantity: number | null, unitPrice: number | null, a
   // original unitPrice (often null, which renders honestly as "not found"
   // instead of a confidently wrong decimal) — the amount_mismatch warning
   // below still surfaces the row for a human to check.
-  return Math.abs(rounded - Math.round(rounded)) > 0.01 ? unitPrice : rounded
+  return { unitPrice: Math.abs(rounded - Math.round(rounded)) > 0.01 ? unitPrice : rounded, amount }
 }
 
 function dimOrNull(v: unknown): Dimension | null {
@@ -821,7 +840,7 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
 
         for (const raw of s.result.items) {
           const quantity = numOrNull(raw.quantity)
-          const amount = numOrNull(raw.amount)
+          const reconciled = reconcileRateAmount(quantity, numOrNull(raw.unitPrice), numOrNull(raw.amount))
           items.push({
             id: uid(),
             room: (raw.room || roomCarry || '').trim(),
@@ -832,8 +851,8 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
             width: dimOrNull(raw.width),
             height: dimOrNull(raw.height),
             length: dimOrNull(raw.length),
-            unitPrice: reconcileUnitPrice(quantity, numOrNull(raw.unitPrice), amount),
-            amount,
+            unitPrice: reconciled.unitPrice,
+            amount: reconciled.amount,
             discount: numOrNull(raw.discount),
             tax: numOrNull(raw.tax),
             status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
