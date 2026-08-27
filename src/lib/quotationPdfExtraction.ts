@@ -517,10 +517,18 @@ Field rules:
       const maxTokens = totalChunks === 1
         ? Math.min(4000, Math.max(1200, Math.round(chunkText.length * 1.5)))
         : Math.min(4000, Math.max(800, Math.round(chunkText.length * 1.5)))
+      // temperature 0: this is literal transcription, not a conversational task —
+      // the server's default (0.7) is a general-purpose creative-writing setting,
+      // and sampling variance at that temperature is a real, confirmed contributor
+      // to several failures this file exists to prevent (inventing plausible-
+      // sounding text that isn't in the source, or occasionally collapsing to a
+      // degenerate empty reply on a harder/longer prompt) — none of which are
+      // prompt-wording problems a better example can fully solve on their own.
       const raw = await callClaude(
         prompt,
         'You are an expert at reading business documents and extracting structured line-item data exactly as printed, meticulous about not missing rows, numeric columns, dimensions, or room headings, and never paraphrasing text. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
         maxTokens,
+        0,
       )
 
       let parsed: unknown
@@ -589,6 +597,7 @@ Return this exact JSON and nothing else:
     prompt,
     'You are meticulously double-checking a first-pass data extraction against its own source text, specifically hunting for the exact mistake patterns described, not re-reading from scratch. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
     maxTokens,
+    0,
   )
   const parsed: unknown = JSON.parse(cleanJsonReply(raw))
   if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as ChunkReply).items)) {

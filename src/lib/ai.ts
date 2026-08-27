@@ -13,12 +13,13 @@
 export async function callClaude(
   userPrompt: string,
   systemPrompt?: string,
-  maxTokens = 2048
+  maxTokens = 2048,
+  temperature?: number
 ): Promise<string> {
   const res = await fetch('/api/ai/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: userPrompt, systemPrompt, maxTokens }),
+    body: JSON.stringify({ prompt: userPrompt, systemPrompt, maxTokens, temperature }),
   })
 
   const data = await res.json().catch(() => ({}))
