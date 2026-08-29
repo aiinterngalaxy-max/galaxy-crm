@@ -315,6 +315,7 @@ export function LeadDetail() {
       assignedToName: lead?.assignedToName,
       notes: lead?.notes,
       createdAt: lead?.createdAt,
+      demoGiven: lead?.demoGiven,
     })
     setShowEditModal(true)
   }
@@ -339,6 +340,7 @@ export function LeadDetail() {
         assignedToName:  assignedUser?.name ?? lead.assignedToName,
         notes:           editData.notes ?? null,
         createdAt:       editData.createdAt ?? lead.createdAt,
+        demoGiven:       editData.demoGiven ?? lead.demoGiven ?? false,
         updatedAt:       serverTimestamp(),
       }
       await updateDoc(doc(db, 'leads', id), update)
@@ -851,6 +853,25 @@ export function LeadDetail() {
             value={editData.createdAt ? (() => { const d = (editData.createdAt as any)?.toDate?.() ?? new Date(editData.createdAt as any); return d.toISOString().split('T')[0] })() : ''}
             onChange={e => setEditData(d => ({ ...d, createdAt: e.target.value ? Timestamp.fromDate(new Date(e.target.value)) : d.createdAt }))}
           />
+          <div>
+            <p className="form-label mb-2">Demo Done</p>
+            <div className="flex gap-3">
+              {([true, false] as const).map(val => (
+                <button
+                  key={String(val)}
+                  type="button"
+                  onClick={() => setEditData(d => ({ ...d, demoGiven: val }))}
+                  className={`flex-1 py-2.5 px-4 rounded-lg border cursor-pointer transition-all text-sm font-medium ${
+                    (editData.demoGiven ?? false) === val
+                      ? 'border-gold-500 bg-gold-500/10 text-gold-400'
+                      : 'border-gray-700 text-gray-400 hover:border-gray-500'
+                  }`}
+                >
+                  {val ? 'Yes' : 'No'}
+                </button>
+              ))}
+            </div>
+          </div>
           <Textarea label="Notes" placeholder="Key observations, requirements, anything important…" rows={3}
             value={editData.notes ?? ''} onChange={e => setEditData(d => ({ ...d, notes: e.target.value }))} />
         </div>
