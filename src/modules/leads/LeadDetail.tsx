@@ -365,7 +365,12 @@ export function LeadDetail() {
         notes:           editData.notes ?? null,
         createdAt:       editData.createdAt ?? lead.createdAt,
         demoGiven:       editData.demoGiven ?? lead.demoGiven ?? false,
-        demoRating:      (editData.demoGiven ?? lead.demoGiven) ? (editData.demoRating ?? lead.demoRating ?? null) : null,
+        // editData.demoRating is always seeded from lead.demoRating when the modal
+        // opens (openEditModal), so it already reflects "current lead value, or
+        // whatever the user changed it to" — no need to fall back to lead.demoRating
+        // again here, and doing so would undo a deliberate "Clear rating" (0 is the
+        // explicit cleared value; || turns that into null exactly like an unset one).
+        demoRating:      (editData.demoGiven ?? lead.demoGiven) ? (editData.demoRating || null) : null,
         demoFeedback:    (editData.demoGiven ?? lead.demoGiven) ? (editData.demoFeedback ?? lead.demoFeedback ?? null) : null,
         updatedAt:       serverTimestamp(),
       }
@@ -955,13 +960,31 @@ export function LeadDetail() {
           {editData.demoGiven && (
             <div className="rounded-lg border border-gray-700 p-4 space-y-3">
               <div>
-                <p className="form-label mb-2">Demo Rating</p>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="form-label mb-0">Demo Rating</p>
+                  {!!editData.demoRating && (
+                    <button
+                      type="button"
+                      onClick={() => setEditData(d => ({ ...d, demoRating: 0 }))}
+                      className="text-xs text-gray-500 hover:text-red-400 cursor-pointer"
+                    >
+                      Clear rating
+                    </button>
+                  )}
+                </div>
                 <div className="flex gap-1">
                   {[1, 2, 3, 4, 5].map(n => (
                     <button
                       key={n}
                       type="button"
-                      onClick={() => setEditData(d => ({ ...d, demoRating: n }))}
+                      // Clicking the star that's already the current rating clears it —
+                      // a common star-picker convention, plus the explicit "Clear
+                      // rating" link above for discoverability. 0 (not undefined) is
+                      // the deliberate "no rating" value here: openEditModal always
+                      // seeds editData.demoRating from the lead first, so relying on
+                      // undefined to mean "cleared" would just silently fall back to
+                      // whatever the lead already had (see saveEdit below).
+                      onClick={() => setEditData(d => ({ ...d, demoRating: d.demoRating === n ? 0 : n }))}
                       className="p-0.5 cursor-pointer"
                     >
                       <Star
