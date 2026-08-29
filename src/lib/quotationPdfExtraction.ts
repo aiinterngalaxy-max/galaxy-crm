@@ -1218,8 +1218,26 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i, /^we hope that our above quotation/i]
   function isNonProductLabel(label: string): boolean {
     const t = label.trim()
-    if (NON_PRODUCT_LABELS.has(normalizeForMatch(t))) return true
-    return NON_PRODUCT_PATTERNS.some(re => re.test(t))
+    const normalized = normalizeForMatch(t)
+    if (NON_PRODUCT_LABELS.has(normalized)) return true
+    if (NON_PRODUCT_PATTERNS.some(re => re.test(t))) return true
+    // A terms clause that wraps across a page/row boundary can get read as
+    // only its FIRST half, or lose its number-prefix header entirely — both
+    // confirmed live (Altaf's quotation): "Remote cost will be extra." split
+    // so the extracted label was just "Remote cost will be" (missing
+    // "extra."), and a wrapped clause's own number landed on its SECOND
+    // line, invented as a fake Qty instead of being recognized as the same
+    // clause. An exact match against the full known sentence above can't
+    // catch a truncated fragment of it — this instead checks whether the
+    // fragment is a genuine (not tiny/coincidental) PREFIX of a known
+    // disclaimer, in either direction, gated on at least 15 normalized
+    // characters so a short real product name can't accidentally qualify.
+    if (normalized.length >= 15) {
+      for (const known of NON_PRODUCT_LABELS) {
+        if (known.length >= 15 && (known.startsWith(normalized) || normalized.startsWith(known))) return true
+      }
+    }
+    return false
   }
   // A label that's nothing but digits (seen live: a row's own Sr or Qty
   // number landing in the label field instead of its real name — "HUB for
