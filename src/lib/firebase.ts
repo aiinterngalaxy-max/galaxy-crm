@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app'
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
 } from 'firebase/auth'
 import {
@@ -55,16 +55,25 @@ export const storage = getStorage(app, `gs://${import.meta.env.VITE_FIREBASE_STO
 const googleProvider = new GoogleAuthProvider()
 googleProvider.setCustomParameters({ hd: '' }) // allow all domains; restrict to company domain in production
 
-// Popup, not redirect: redirect mode makes the Auth SDK check for a pending
-// redirect result on EVERY app load (not just when someone clicks sign in) —
-// confirmed 2026-08-29, when that pending-redirect check hit a broken Auth
-// endpoint it hung the whole app on a blank "Loading…" screen for every
-// visitor, not just the person trying to sign in. That's strictly worse than
-// popup mode's own known issue (a browser-blocked popup fails silently with
-// no visible error) — a broken sign-in button is recoverable, an app that
-// never loads for anyone is not. See AuthContext's loading-watchdog timeout
-// for the fix to popup's silent-failure case instead of switching modes again.
-export const signInWithGoogle = () => signInWithPopup(auth, googleProvider)
+// Redirect, not popup — this has flipped twice now (2026-08-29), so the full
+// history matters: it started as popup, got switched to redirect when popup
+// silently failed with zero error/indicator, got reverted back to popup when
+// redirect's own pending-result check hung the WHOLE app (every visitor, not
+// just the person signing in) against what looked like a broken Auth
+// endpoint, and is now back to redirect because popup's silent failure was
+// confirmed universal — reproduced on the affected PC, in Incognito on that
+// same PC (rules out an extension), AND on a phone over mobile data (rules
+// out that PC/network entirely) — while navigating directly to the exact
+// signInWithPopup-generated Google auth URL, by hand, loaded a completely
+// normal working Google sign-in page. That combination means the Firebase/
+// Google config itself is fine and popup was never going to work reliably
+// here regardless of environment; redirect is the correct tool for that,
+// not a downgrade. The prior redirect regression is now bounded rather than
+// unbounded: AuthContext's 8s loading-watchdog (added for exactly that
+// incident) forces the app off a stuck loading screen either way, so a
+// repeat of that same hang costs every visitor a few seconds, not a
+// permanently broken app.
+export const signInWithGoogle = () => signInWithRedirect(auth, googleProvider)
 export const signOut = () => firebaseSignOut(auth)
 
 // ─── Firestore Helpers ─────────────────────────────────────────────────────────
