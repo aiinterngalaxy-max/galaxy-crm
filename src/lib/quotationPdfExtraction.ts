@@ -400,6 +400,30 @@ function isRoomAllocationPage(text: string): boolean {
   return /\bModule\b/.test(text) && /\bTouch\b/.test(text) && !/\bAmount\b/i.test(text) && !/\bRate\b/i.test(text)
 }
 
+// Lighting sections (a "TRACK LIGHTS" table of GAMT20-prefixed magnetic
+// track/spotlight SKUs, and a separate generic per-fixture lighting table —
+// wattage-named rows like "7W Self Design", "18W Curve Angle", "12W Wide
+// Angle", plus Zigbee driver/LED strip/profile rows) are deliberately
+// excluded from extraction for now: this vendor's lighting line isn't
+// trained/accurate yet, and importing wrong lighting rows is worse than
+// importing none — confirmed against a live document (Altaf/Mira Road
+// quotation) where every other section (Elysia, LCD, Curtain, Locks,
+// WiFi/Camera) has its own distinct, non-overlapping vocabulary. Matched by
+// this vocabulary rather than a heading alone, since the generic lighting
+// table's own section heading isn't reliably captured as a standalone line
+// the way "TRACK LIGHTS" is. Requiring 2+ signals (rather than 1) keeps this
+// from firing on an unrelated page that happens to mention "LED" or
+// "Trimless" once in passing.
+function isLightingPage(text: string): boolean {
+  if (/\btrack lights\b/i.test(text)) return true
+  const signals = [
+    /\bself design\b/i, /\bdeep down dot\b/i, /\bwide angle\b/i, /\bcurve angle\b/i,
+    /\bzigbee driver\b/i, /\bled strip\b/i, /\bled profile\b/i, /\bcct controller\b/i,
+    /\bmagnetic (track|grille|linear|hanging)\b/i, /\btrimless\b/i,
+  ]
+  return signals.filter(re => re.test(text)).length >= 2
+}
+
 // A real live case showed the actual failure signature: a small document only
 // needing 3 sequential chunks still had its FIRST TWO calls fail and only the
 // LAST (smallest) one succeed — that's a short-term request-count/burst limit,
@@ -411,7 +435,7 @@ function isRoomAllocationPage(text: string): boolean {
 const SINGLE_CALL_TOTAL_BUDGET = 9000
 
 function buildChunks(pages: PageText[]): PageText[][] {
-  const filtered = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text))
+  const filtered = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text) && !isLightingPage(p.text))
   const totalChars = filtered.reduce((s, p) => s + p.text.length, 0)
   if (filtered.length && totalChars <= SINGLE_CALL_TOTAL_BUDGET) return [filtered]
 
@@ -1003,6 +1027,13 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     'cost of the accessories will be charged extra',
     'cost of the accessories plug sockets, telephone point, tv point etc. will be charged extra',
     'remote cost will be extra',
+    // Confirmed live (Altaf/Mira Road quotation): "SD Card Charges" (no
+    // "Extra" suffix, unlike the WiFi/Camera disclaimer already listed above)
+    // and the Smart Locks sections' own standard-rate disclaimer, both with
+    // no price of their own — same phantom-item risk as every other
+    // disclaimer line in this list.
+    'sd card charges',
+    'this is standard rates, actuall rate will be as per model',
     // A different, THIRD-PARTY sub-vendor's own quote can be embedded inside
     // this vendor's document (confirmed live: a Projector/Home Theatre quote
     // from a reseller, "For The Shop" — different letterhead, different
