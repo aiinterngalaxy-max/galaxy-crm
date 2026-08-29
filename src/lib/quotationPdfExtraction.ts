@@ -432,7 +432,29 @@ function isLightingPage(text: string): boolean {
 // document's entire real content comfortably fits in one request, it's sent as
 // exactly one AI call instead of several — every extra call is another
 // independent chance to land on a saturated window.
-const SINGLE_CALL_TOTAL_BUDGET = 9000
+//
+// This budget used to be 9000 — well above CHUNK_CHAR_BUDGET — on the theory
+// that fewer calls is strictly better when the content fits. Confirmed live
+// against the Altaf/Mira Road quotation (6 real content pages, 5830 chars,
+// spanning Elysia/LCD/Curtain/Locks/WiFi — five structurally different
+// tables) that this is NOT true once a single combined call also has to
+// TRANSCRIBE that much structurally diverse content: sent as one call, three
+// separate attempts came back either a plain empty `{"items":[]}` or JSON
+// truncated mid-object (a malformed-JSON parse failure) — every time, not
+// intermittently. The same content split into two ~3000-char chunks (one
+// call per page-group instead of one call for everything) extracted
+// correctly every time. Both call shapes hit the identical maxTokens=4000
+// ceiling — the difference is how much a reasoning model (see callGroq's own
+// `reasoning_effort: 'low'` comment) has to hold in mind and re-derive per
+// call: one call juggling five unrelated table shapes clearly burns enough
+// of that budget on invisible reasoning to starve or truncate the visible
+// JSON, where two smaller, more homogeneous calls don't. Set equal to
+// CHUNK_CHAR_BUDGET so there is no longer a gap where a document is "small
+// enough for one call" by character count alone but still large/diverse
+// enough to overload one call's reasoning budget — anything past a single
+// chunk's own size now always goes through the (already extensively
+// hardened) multi-chunk retry/verify path instead.
+const SINGLE_CALL_TOTAL_BUDGET = CHUNK_CHAR_BUDGET
 
 function buildChunks(pages: PageText[]): PageText[][] {
   const filtered = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text) && !isLightingPage(p.text))
