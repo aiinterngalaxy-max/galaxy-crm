@@ -261,6 +261,30 @@ service cloud.firestore {
       allow create, update, delete: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
     }
 
+    // Demo feedback links — a client-facing, single-use link shared over WhatsApp
+    // so the client rates/reviews their own demo without a Galaxy account. The
+    // doc id IS the secret (a long random token) — get requires already knowing
+    // the exact id, and list is staff-only, so a valid link can never be found by
+    // guessing or browsing the collection. create/delete stay staff-only; update
+    // is narrowly scoped so a client visiting the link can only ever flip it from
+    // unused -> used exactly once, filling in rating/feedback and nothing else —
+    // never leadId/leadName/createdAt, and never a second time once used.
+    match /demoFeedbackLinks/{token} {
+      allow get: if true;
+      allow list: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'bd_exec', 'project_manager'];
+      allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'bd_exec']
+        && request.resource.data.used == false;
+      allow update: if resource.data.used == false
+        && request.resource.data.used == true
+        && request.resource.data.leadId == resource.data.leadId
+        && request.resource.data.leadName == resource.data.leadName
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'rating', 'feedback', 'submittedAt']);
+      allow delete: if isAuth() && isManagement();
+    }
+
     // Recycle bin — soft-deleted items from across the app. Anyone who can
     // delete something records a trash entry; only management can view, restore,
     // or permanently remove them.

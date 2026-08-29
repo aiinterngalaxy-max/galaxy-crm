@@ -119,6 +119,9 @@ export interface Lead {
   demoGiven?: boolean
   demoRating?: number
   demoFeedback?: string
+  /** Token of the most recently shared client feedback link (demoFeedbackLinks/{token}) —
+   *  lets the edit modal re-attach its "waiting for client" listener after a reload. */
+  pendingFeedbackToken?: string
   /** Count of 'call' activities, denormalised so list views can score without
    *  reading the activities subcollection. Maintained by logLeadCall(). */
   callCount?: number

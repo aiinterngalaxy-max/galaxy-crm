@@ -4,7 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Phone, Mail, MapPin, Edit2, Calendar, FileText,
   CheckCircle2, XCircle, Upload, Plus, Clock, UserCheck, ExternalLink,
-  FileText as QuoteIcon, FolderOpen, Trash2, MessageSquare, Star
+  FileText as QuoteIcon, FolderOpen, Trash2, MessageSquare, Star, MessageCircle
 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -19,7 +19,7 @@ import { QuoteDocuments } from '../../components/QuoteDocuments'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   db, doc, getDoc, updateDoc, addDoc, collection, getDocs, query, where,
-  serverTimestamp, Timestamp, uploadFile, deleteDoc, orderBy
+  serverTimestamp, Timestamp, uploadFile, deleteDoc, orderBy, setDoc, onSnapshot,
 } from '../../lib/firebase'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
@@ -71,6 +71,8 @@ export function LeadDetail() {
   const [showEditModal, setShowEditModal] = useState(false)
   const [editData, setEditData] = useState<Partial<Lead>>({})
   const [editSaving, setEditSaving] = useState(false)
+  const [feedbackLink, setFeedbackLink] = useState<{ token: string; used: boolean; rating?: number; feedback?: string } | null>(null)
+  const [sharingFeedback, setSharingFeedback] = useState(false)
 
   // Activity form state
   const [actType, setActType] = useState<ActivityType>('call')
@@ -126,6 +128,26 @@ export function LeadDetail() {
       setBdUsers(users)
     }).catch(console.error)
   }, [])
+
+  // Live-watch the currently-shared feedback link (if any) while the edit modal
+  // is open, so the moment the client submits via WhatsApp their star rating and
+  // feedback flow straight into the same fields the staff can also fill in
+  // manually — no page refresh, no separate "apply" step. Only reachable via
+  // the client's own single-use link (demoFeedbackLinks security rules), so
+  // this can only ever go from unset -> the client's real submission, once.
+  useEffect(() => {
+    if (!showEditModal || !lead?.pendingFeedbackToken) { setFeedbackLink(null); return }
+    const token = lead.pendingFeedbackToken
+    const unsub = onSnapshot(doc(db, 'demoFeedbackLinks', token), snap => {
+      if (!snap.exists()) { setFeedbackLink(null); return }
+      const d = snap.data() as { used?: boolean; rating?: number; feedback?: string }
+      setFeedbackLink({ token, used: !!d.used, rating: d.rating, feedback: d.feedback })
+      if (d.used) {
+        setEditData(prev => ({ ...prev, demoRating: d.rating ?? prev.demoRating, demoFeedback: d.feedback ?? prev.demoFeedback }))
+      }
+    })
+    return unsub
+  }, [showEditModal, lead?.pendingFeedbackToken])
 
   const updateStatus = async (newStatus: LeadStatus) => {
     if (!lead || !id) return
@@ -360,6 +382,44 @@ export function LeadDetail() {
       console.error(err)
     } finally {
       setEditSaving(false)
+    }
+  }
+
+  // Creates a fresh single-use feedback link (demoFeedbackLinks/{token}) and
+  // opens WhatsApp with it pre-filled so the client can rate/review their own
+  // demo — no Galaxy account needed. firestore.rules locks the doc to flip
+  // from unused -> used exactly once, so once the client submits, revisiting
+  // the same link (or anyone else finding it) can never overwrite or reuse it.
+  const shareFeedbackViaWhatsApp = async () => {
+    if (!id || !lead) return
+    const phone = lead.whatsapp || lead.phone
+    if (!phone) { toast.error('This lead has no phone/WhatsApp number'); return }
+    setSharingFeedback(true)
+    try {
+      const token = crypto.randomUUID()
+      await setDoc(doc(db, 'demoFeedbackLinks', token), {
+        leadId: id,
+        leadName: lead.name,
+        used: false,
+        rating: null,
+        feedback: null,
+        createdAt: serverTimestamp(),
+        submittedAt: null,
+        createdBy: user?.id ?? '',
+      })
+      await updateDoc(doc(db, 'leads', id), { pendingFeedbackToken: token })
+      setLead(prev => prev ? { ...prev, pendingFeedbackToken: token } : prev)
+
+      const link = `${window.location.origin}/feedback/${token}`
+      const message = `Hi ${lead.name}, thanks for taking the time for a demo with Galaxy Home Automation! We'd love to hear your feedback — please rate your experience here: ${link}`
+      const digits = phone.replace(/\D/g, '').replace(/^0/, '91').replace(/^(?!91)/, '91')
+      window.open(`https://wa.me/${digits}?text=${encodeURIComponent(message)}`, '_blank')
+      toast.success('Feedback link ready — opening WhatsApp')
+    } catch (err) {
+      toast.error('Failed to create feedback link')
+      console.error(err)
+    } finally {
+      setSharingFeedback(false)
     }
   }
 
@@ -920,6 +980,28 @@ export function LeadDetail() {
                 value={editData.demoFeedback ?? ''}
                 onChange={e => setEditData(d => ({ ...d, demoFeedback: e.target.value }))}
               />
+
+              <div className="pt-1 border-t border-gray-800/70">
+                <p className="text-xs text-gray-500 mt-3 mb-2">Or let the client rate it themselves over WhatsApp:</p>
+                <Button
+                  type="button" variant="secondary" size="sm"
+                  icon={<MessageCircle className="w-3.5 h-3.5 text-green-400" />}
+                  loading={sharingFeedback}
+                  onClick={shareFeedbackViaWhatsApp}
+                >
+                  {feedbackLink && !feedbackLink.used ? 'Send Another Link' : 'Share via WhatsApp'}
+                </Button>
+                {feedbackLink && !feedbackLink.used && (
+                  <p className="text-xs text-amber-400 mt-2 flex items-center gap-1.5">
+                    <Clock className="w-3 h-3" /> Waiting for the client to respond — this link works once.
+                  </p>
+                )}
+                {feedbackLink?.used && (
+                  <p className="text-xs text-green-400 mt-2 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3 h-3" /> Client submitted their own rating/feedback — applied above.
+                  </p>
+                )}
+              </div>
             </div>
           )}
           <Textarea label="Notes" placeholder="Key observations, requirements, anything important…" rows={3}

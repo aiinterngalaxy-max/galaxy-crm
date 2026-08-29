@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { ThemeProvider, useTheme } from './contexts/ThemeContext'
 import { Layout } from './components/layout/Layout'
 import { LoginPage } from './modules/auth/LoginPage'
+import { DemoFeedbackPage } from './modules/leads/DemoFeedbackPage'
 import { PendingApprovalPage } from './modules/auth/PendingApprovalPage'
 import { ChooseAppPage } from './modules/auth/ChooseAppPage'
 import { PageLoader } from './components/ui/LoadingSpinner'
@@ -115,6 +116,20 @@ function RequireRole({
 
 function AppRoutes() {
   const { firebaseUser, role, loading } = useAuth()
+
+  // Never gated on Firebase Auth's own loading state: a client opening a
+  // WhatsApp-shared feedback link has no Galaxy account and nothing to wait
+  // on, so this route is checked before the auth-loading fallback below
+  // rather than sitting behind it like every authenticated route does.
+  if (window.location.pathname.startsWith('/feedback/')) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/feedback/:token" element={<DemoFeedbackPage />} />
+        </Routes>
+      </Suspense>
+    )
+  }
 
   if (loading) return <PageLoader />
 
