@@ -306,7 +306,7 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
             const idx = candidateIdxs[k]
             cols[idx] = idx === 0 ? `Sr.${cols[idx].trim()}` : `Watt:${cols[idx].trim()}`
           }
-        } else if (candidateIdxs[0] === 0) {
+        } else if (candidateIdxs[0] === 0 && candidateIdxs.length === 2) {
           // No genuine Watt column on this page. Originally this only ever
           // labeled the leading Sr number, leaving the real Qty bare on the
           // (untested) assumption the model would reliably tell it apart from
@@ -317,14 +317,25 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
           // "16,400" → quantity 16) — a systematic misreading, not random
           // noise, so re-running the extraction more times doesn't fix it;
           // only removing the ambiguity does. Labeling BOTH ends — Sr at the
-          // front, the real Qty at the back — leaves nothing for the model to
-          // guess between, the same principle as the Watt-column branch above
-          // (whose own last candidate was always labeled Qty implicitly by
-          // being left alone; here it's labeled explicitly since without a
-          // Watt column there's no third value to contrast it against).
-          const qtyIdx = candidateIdxs[candidateIdxs.length - 1]
+          // front, the real Qty right after it — leaves nothing for the model
+          // to guess between.
+          //
+          // Deliberately restricted to EXACTLY 2 candidates. A real regression
+          // (also confirmed live, same document, a different table): a row
+          // with THREE candidates — Sr, the real Qty, AND a bare-number Rate
+          // with no comma grouping ("1 3 5400 - 16,200 -": Sr=1, Qty=3,
+          // Rate=5400) — had this same "last candidate is Qty" logic grab the
+          // RATE instead, mislabeling it "Qty.5400" and corrupting the row
+          // outright. With 3+ candidates there's no reliable way to tell
+          // which is the real Qty from shape alone (this is exactly the
+          // "Wardrobe sensor" ambiguity the Watt-column check above already
+          // has to guard against) — safer to label only the unambiguous Sr
+          // and leave the rest bare, same as before this fix, than to guess
+          // wrong with false confidence.
           cols[0] = `Sr.${cols[0].trim()}`
-          if (qtyIdx !== 0) cols[qtyIdx] = `Qty.${cols[qtyIdx].trim()}`
+          cols[candidateIdxs[1]] = `Qty.${cols[candidateIdxs[1]].trim()}`
+        } else if (candidateIdxs[0] === 0) {
+          cols[0] = `Sr.${cols[0].trim()}`
         }
         return cols.join(' \t ')
       })
