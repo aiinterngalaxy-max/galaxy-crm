@@ -42,7 +42,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return
     }
 
+    // Watchdog: onAuthStateChanged's first callback can be delayed indefinitely
+    // by a hung network call inside the Auth SDK itself (confirmed live 2026-08-29
+    // — a broken Auth endpoint left the whole app stuck on a blank loading screen
+    // for every visitor, with no error anywhere, because the SDK never got the
+    // chance to fire its callback at all). Nothing inside that callback can
+    // protect against never being called, so force loading off from outside it
+    // after a timeout — worst case the user briefly sees the login page and can
+    // retry, instead of the app being permanently stuck for everyone.
+    const watchdog = setTimeout(() => {
+      console.error('Auth state check did not resolve within 8s — showing login page instead of hanging forever.')
+      setLoading(false)
+    }, 8000)
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      clearTimeout(watchdog)
       setFirebaseUser(fbUser)
 
       if (!fbUser) {
@@ -97,7 +111,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     })
 
-    return unsub
+    return () => {
+      clearTimeout(watchdog)
+      unsub()
+    }
   }, [])
 
   const role = user?.role ?? null

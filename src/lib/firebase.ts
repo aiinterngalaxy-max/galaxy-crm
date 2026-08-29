@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app'
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithRedirect,
+  signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth'
 import {
@@ -55,13 +55,16 @@ export const storage = getStorage(app, `gs://${import.meta.env.VITE_FIREBASE_STO
 const googleProvider = new GoogleAuthProvider()
 googleProvider.setCustomParameters({ hd: '' }) // allow all domains; restrict to company domain in production
 
-// Redirect, not popup: a popup silently blocked by the browser (no visible
-// icon, no error) leaves "Sign in with Google" looking like a dead button
-// with nothing to debug — confirmed 2026-08-29, window.open() was firing
-// with a valid Firebase auth URL and no error, but no window ever appeared.
-// Redirect navigates the whole tab instead, so there's no popup to block;
-// onAuthStateChanged (see AuthContext) picks up the signed-in user on return.
-export const signInWithGoogle = () => signInWithRedirect(auth, googleProvider)
+// Popup, not redirect: redirect mode makes the Auth SDK check for a pending
+// redirect result on EVERY app load (not just when someone clicks sign in) —
+// confirmed 2026-08-29, when that pending-redirect check hit a broken Auth
+// endpoint it hung the whole app on a blank "Loading…" screen for every
+// visitor, not just the person trying to sign in. That's strictly worse than
+// popup mode's own known issue (a browser-blocked popup fails silently with
+// no visible error) — a broken sign-in button is recoverable, an app that
+// never loads for anyone is not. See AuthContext's loading-watchdog timeout
+// for the fix to popup's silent-failure case instead of switching modes again.
+export const signInWithGoogle = () => signInWithPopup(auth, googleProvider)
 export const signOut = () => firebaseSignOut(auth)
 
 // ─── Firestore Helpers ─────────────────────────────────────────────────────────
