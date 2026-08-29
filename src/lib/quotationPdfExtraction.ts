@@ -809,17 +809,38 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
             // thrown error extractChunk's own retry logic would catch — it's a
             // "successful," valid-JSON reply that just happens to be wrong. A real
             // quotation this size genuinely having no line items at all is
-            // essentially never the case, so one extra attempt is worth it before
+            // essentially never the case, so extra attempts are worth it before
             // accepting an empty result as final and telling the user their PDF has
-            // nothing in it.
+            // nothing in it. Confirmed live (Sanjay Jain's quotation, a single
+            // 8.5k-char chunk with ~18 real priced rows across 5 pages): the SAME
+            // request against the SAME endpoint returned a well-formed, non-empty
+            // extraction on some calls and a perfectly valid but completely empty
+            // `{"items":[]}` on others — roughly 1 in 4, at temperature 0 — pure
+            // model unreliability under load, nothing wrong with the PDF or the
+            // prompt. A single retry isn't enough headroom against that failure
+            // rate: two bad rolls in a row (the original attempt plus its one
+            // retry) is not the rare event it needs to be, and this file's own
+            // "no line items found" message (ProjectMaterials.tsx) then wrongly
+            // sends the user chasing a problem with their PDF that never existed.
             let result = firstResult
             if (result.items.length === 0 && chunkText.length > 300) {
-              console.error(`Chunk ${index + 1} returned zero items for ${chunkText.length} chars of source text — retrying once before accepting that as final.`)
-              try {
-                result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
-              } catch {
-                // keep the original (empty) result — the retry attempt failing outright
-                // isn't worse than the empty reply already in hand
+              console.error(`Chunk ${index + 1} returned zero items for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
+              for (let retry = 0; retry < 2 && result.items.length === 0; retry++) {
+                try {
+                  result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+                } catch {
+                  // keep the last result in hand — a thrown retry isn't worse than
+                  // the empty reply already there
+                }
+              }
+              // Still empty after every attempt: this is functionally the same
+              // failure as extractChunk itself throwing, so route it through the
+              // exact same machinery — the outer round-2/cooldown retry pass below,
+              // and ultimately the chunk_failed issue that makes handleFile show
+              // "the AI service is unavailable, try again" instead of blaming the
+              // PDF for having no line items.
+              if (result.items.length === 0) {
+                throw new Error(`returned no line items across multiple attempts for ${chunkText.length} chars of real source text — likely a transient AI misread, not an empty document`)
               }
             }
             // Requested explicitly: accuracy is worth extra AI calls and
