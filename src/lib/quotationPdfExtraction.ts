@@ -851,40 +851,42 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
           .then(async firstResult => {
             // A chunk with real, substantial text (this vendor's tables always run
-            // well past a trivial line count) coming back with ZERO items isn't a
-            // thrown error extractChunk's own retry logic would catch — it's a
-            // "successful," valid-JSON reply that just happens to be wrong. A real
-            // quotation this size genuinely having no line items at all is
-            // essentially never the case, so extra attempts are worth it before
-            // accepting an empty result as final and telling the user their PDF has
-            // nothing in it. Confirmed live (Sanjay Jain's quotation, a single
-            // 8.5k-char chunk with ~18 real priced rows across 5 pages): the SAME
-            // request against the SAME endpoint returned a well-formed, non-empty
-            // extraction on some calls and a perfectly valid but completely empty
-            // `{"items":[]}` on others — roughly 1 in 4, at temperature 0 — pure
-            // model unreliability under load, nothing wrong with the PDF or the
-            // prompt. A single retry isn't enough headroom against that failure
-            // rate: two bad rolls in a row (the original attempt plus its one
-            // retry) is not the rare event it needs to be, and this file's own
-            // "no line items found" message (ProjectMaterials.tsx) then wrongly
-            // sends the user chasing a problem with their PDF that never existed.
+            // well past a trivial line count) coming back with ZERO items — or, for
+            // a genuinely dense multi-row chunk, just ONE — isn't a thrown error
+            // extractChunk's own retry logic would catch: it's a "successful,"
+            // valid-JSON reply that just happens to be wrong. Confirmed live on TWO
+            // separate real documents now: Sanjay Jain's quotation (a single
+            // 8.5k-char chunk, ~18 real rows) intermittently came back with a
+            // perfectly valid but completely empty `{"items":[]}`; Altaf's
+            // quotation (a 3.2k-char chunk covering a wrapped, multi-line curtain-
+            // motor row plus a smart-lock row — genuinely harder for the model to
+            // parse than a typical single-line row) intermittently came back with
+            // just ONE blank/near-blank item instead of the 3 real rows actually
+            // there. Same root cause both times — model unreliability under load,
+            // not a real empty/near-empty document — so both shapes get the same
+            // retry treatment before being accepted as final.
             let result = firstResult
-            if (result.items.length === 0 && chunkText.length > 300) {
-              console.error(`Chunk ${index + 1} returned zero items for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
-              for (let retry = 0; retry < 2 && result.items.length === 0; retry++) {
+            const looksIncomplete = (r: { items: RawItem[] }) =>
+              r.items.length === 0 || (r.items.length === 1 && chunkText.length > 1500)
+            if (looksIncomplete(result) && chunkText.length > 300) {
+              console.error(`Chunk ${index + 1} returned only ${result.items.length} item(s) for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
+              for (let retry = 0; retry < 3 && looksIncomplete(result); retry++) {
                 try {
                   result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
                 } catch {
                   // keep the last result in hand — a thrown retry isn't worse than
-                  // the empty reply already there
+                  // the empty/near-empty reply already there
                 }
               }
-              // Still empty after every attempt: this is functionally the same
-              // failure as extractChunk itself throwing, so route it through the
-              // exact same machinery — the outer round-2/cooldown retry pass below,
-              // and ultimately the chunk_failed issue that makes handleFile show
-              // "the AI service is unavailable, try again" instead of blaming the
-              // PDF for having no line items.
+              // Still literally zero after every attempt: this is functionally the
+              // same failure as extractChunk itself throwing, so route it through
+              // the exact same machinery — the outer round-2/cooldown retry pass
+              // below, and ultimately the chunk_failed issue that makes handleFile
+              // show "the AI service is unavailable, try again" instead of blaming
+              // the PDF for having no line items. A persistent single item for a
+              // long chunk is accepted as-is rather than treated as a hard failure —
+              // unlike true zero, a real chunk legitimately having just one row is
+              // possible, so there's nothing to gain by discarding it.
               if (result.items.length === 0) {
                 throw new Error(`returned no line items across multiple attempts for ${chunkText.length} chars of real source text — likely a transient AI misread, not an empty document`)
               }
