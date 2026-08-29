@@ -231,10 +231,36 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         if (/^\d{1,3}$/.test(firstToken)) return false // a fresh Sr number, not a fragment
         return t.includes('+') && /\d/.test(t)
       }
+      // A row's description can wrap onto its OWN line entirely separate from
+      // its numeric columns, leaving the numeric line with no label token
+      // anywhere on it at all — confirmed live (Altaf's WiFi/Camera page,
+      // even across all 3 independent extraction passes converging on the
+      // same failure): "5 MP Wifi Camera with 2 way Audio," on one line,
+      // "1  3  5400  -  16,200  -" bare on the next, "with Motion Detector,
+      // Night Detector" wrapping below that. Unlike the code-fragment case
+      // above (a short trailing spec fragment), here the model has literally
+      // no label text on the numeric row's own line to attach to a name with
+      // — no prompt instruction fixes that, there's nothing there to read.
+      // Merged deterministically: a line whose EVERY column is a bare number
+      // or a "-" placeholder (no real words at all) is pulled onto the
+      // immediately preceding line, tab-separated so it still parses as a
+      // normal multi-column row afterward. Only when that preceding line
+      // doesn't already have a price of its own — a per-room breakdown row
+      // (the OTHER shape that can look "all numeric") always rides on the
+      // SAME line as its row's own already-complete price, never a lone line
+      // after one, so gating on "previous line has no price yet" doesn't
+      // catch those by mistake.
+      function isPureNumericRow(t: string): boolean {
+        const cols = t.split(' \t ').map(c => c.trim()).filter(Boolean)
+        if (cols.length < 2) return false
+        return cols.every(c => /^[-\d.,%]+$/.test(c))
+      }
       const mergedTexts: string[] = []
       for (const t of rowTexts) {
         if (mergedTexts.length > 0 && looksLikeCodeFragment(t)) {
           mergedTexts[mergedTexts.length - 1] += ' ' + t.trim()
+        } else if (mergedTexts.length > 0 && isPureNumericRow(t) && !PRICE_LIKE.test(mergedTexts[mergedTexts.length - 1])) {
+          mergedTexts[mergedTexts.length - 1] += ' \t ' + t.trim()
         } else {
           mergedTexts.push(t)
         }
