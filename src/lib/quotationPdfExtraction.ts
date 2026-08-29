@@ -208,7 +208,35 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         return /^[A-Za-z.,\s]+$/.test(t)
       }
 
-      const rowTexts = rowTextsRaw.filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t) && !isClosingSignatureLine(t))
+      // This vendor's Elysia table has a "Colors" column ("Black / White /
+      // Grey / Gold") that's the SAME fixed list on nearly every row and
+      // wraps onto its own line(s) — landing, by plain visual position,
+      // physically BETWEEN a product label's own wrapped fragments (label
+      // starts before the row's numbers, a color line, more label after).
+      // Confirmed live across THREE separate documents (Deepak Chunda's,
+      // Narayan's, a milder case in Altaf's and Jimir Shah's): with that
+      // color-line "wall" sitting in the middle, the model loses track of
+      // which numbered row a label fragment belongs to and attaches it to
+      // the WRONG one — "Composite Switch" (the real tail of "Galaxy
+      // Intelligent Dimming Switch With 2 Way") ending up glued onto a
+      // completely different row's Sr number instead. The prompt already
+      // has an explicit instruction against exactly this ("never let text
+      // drift from one row's wrap into a neighboring row's"), but a rule the
+      // model can still get wrong under real-world noise isn't as reliable
+      // as removing the noise itself — color isn't even a field this
+      // pipeline captures downstream (Elysia color defaults to Grey and is
+      // picked by staff in the review step regardless), so there's nothing
+      // lost by dropping these lines entirely rather than trying to merge
+      // them in usefully.
+      const COLOR_WORDS = /^(black|white|grey|gray|gold|silver|brown|blue|red|orange)$/i
+      const isColorListLine = (text: string): boolean => {
+        const t = text.trim()
+        if (!t || t.length > 40 || /\d/.test(t) || t.includes('\t')) return false
+        const tokens = t.split(/[\s/,&]+/).filter(Boolean)
+        return tokens.length > 0 && tokens.every(tok => COLOR_WORDS.test(tok))
+      }
+
+      const rowTexts = rowTextsRaw.filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t) && !isClosingSignatureLine(t) && !isColorListLine(t))
 
       // A short line with both a "+" and a digit, no price-like number, and no
       // leading standalone Sr number is virtually always the tail of a part
@@ -365,7 +393,49 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         }
         return cols.join(' \t ')
       })
-      const pageText = finalPageLines.join('\n')
+
+      // A short standalone text line sitting immediately BEFORE a row whose
+      // Sr number was just labeled is almost always that row's own wrapped
+      // label PREFIX, not an unrelated line — confirmed live (Deepak
+      // Chunda's and Narayan's quotations): "Galaxy Intelligent Dimming" on
+      // its own line, directly above "Sr.2  Switch With 2 Way  Qty.1  ...",
+      // is the front half of that row's real name ("...Dimming Switch With
+      // 2 Way..."). Folded deterministically into the row's own label column
+      // (right after Sr) instead of leaving it to the model to notice a
+      // one-line lookback on its own — same reasoning as every other
+      // "confirmed live, prompt instructions alone aren't reliable enough"
+      // fix in this file. Only a forward merge (a line's fate decided by
+      // what follows it, not what preceded it) needed a second pass here,
+      // since Sr labeling above had to run first to know which lines are
+      // real row starts.
+      //
+      // Gated on the line NOT already sitting right after another completed
+      // row — a real regression caught before shipping: the SAME row's own
+      // trailing fragment ("Composite Switch", the back half of "...Switch
+      // With 2 Way Composite Switch") sits between Sr.2's row and Sr.6's
+      // row, and without this guard got grabbed as Sr.6's PREFIX instead —
+      // deterministically wrong every time, worse than leaving it ambiguous
+      // for the model (which got it right roughly half the time on its
+      // own). A trailing fragment like that is left unmerged here rather
+      // than guessed at: attaching it to the wrong row with false confidence
+      // is worse than an occasional real miss.
+      const withPrefixMerged: string[] = []
+      for (let i = 0; i < finalPageLines.length; i++) {
+        const line = finalPageLines[i]
+        const prev = finalPageLines[i - 1]
+        const next = finalPageLines[i + 1]
+        const isTextOnlyShort = !line.includes('\t') && line.trim().length > 0 && line.trim().length < 60 && !PRICE_LIKE.test(line)
+        const prevIsCompletedRow = prev != null && /^Sr\.\d+\s*\t/.test(prev)
+        if (isTextOnlyShort && next && /^Sr\.\d+\s*\t/.test(next) && !prevIsCompletedRow) {
+          const cols = next.split(' \t ')
+          cols[1] = `${line.trim()} ${(cols[1] ?? '').trim()}`.trim()
+          finalPageLines[i + 1] = cols.join(' \t ')
+          continue
+        }
+        withPrefixMerged.push(line)
+      }
+
+      const pageText = withPrefixMerged.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
