@@ -272,7 +272,19 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // confirmed live, a second "MAIN DOOR LOCK" row with no serial number
       // of its own, just Qty 1, was wrongly labeled "Sr.1" by an earlier,
       // unconditional version of this same fix).
-      const isPriceish = (c: string): boolean => c.includes('-') || PRICE_LIKE.test(c)
+      // Exact match on a lone "-" (this vendor's placeholder for an empty
+      // currency-symbol cell), never a substring check — confirmed live on
+      // Altaf's quotation: "c.includes('-')" flagged "(4-way scenario + 4-way"
+      // as the start of the price section purely because "4-way" contains a
+      // hyphen, landing priceIdx three columns too early. That cut off the
+      // candidate-number search before it ever reached the row's real Qty
+      // column, so the Sr-disambiguation label below never applied — the
+      // exact row whose bare "8" (its own Sr number) then got read as Qty
+      // instead of the real, later "3". Any hyphenated word in a label/
+      // description ("Zero-fire", "Wi-Fi", "Multi-way"...) triggered the same
+      // false positive, silently disabling this safeguard for very common
+      // product names.
+      const isPriceish = (c: string): boolean => c.trim() === '-' || PRICE_LIKE.test(c)
       const isNumericColumn = (c: string): boolean => /^\d{1,4}\s*w?$/i.test(c.trim())
       const pageTextSoFar = mergedTexts.join('\n')
       const hasWattColumn = /\bwatt\b/i.test(pageTextSoFar) && /\bqty\.?\b/i.test(pageTextSoFar)
