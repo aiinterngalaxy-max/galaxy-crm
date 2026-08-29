@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app'
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
 } from 'firebase/auth'
 import {
@@ -55,7 +55,13 @@ export const storage = getStorage(app, `gs://${import.meta.env.VITE_FIREBASE_STO
 const googleProvider = new GoogleAuthProvider()
 googleProvider.setCustomParameters({ hd: '' }) // allow all domains; restrict to company domain in production
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleProvider)
+// Redirect, not popup: a popup silently blocked by the browser (no visible
+// icon, no error) leaves "Sign in with Google" looking like a dead button
+// with nothing to debug — confirmed 2026-08-29, window.open() was firing
+// with a valid Firebase auth URL and no error, but no window ever appeared.
+// Redirect navigates the whole tab instead, so there's no popup to block;
+// onAuthStateChanged (see AuthContext) picks up the signed-in user on return.
+export const signInWithGoogle = () => signInWithRedirect(auth, googleProvider)
 export const signOut = () => firebaseSignOut(auth)
 
 // ─── Firestore Helpers ─────────────────────────────────────────────────────────
