@@ -660,6 +660,20 @@ function labelSimilarity(a: string, b: string): number {
   return common / Math.max(wa.size, wb.size)
 }
 
+// A label that's just the "Sr."/"Qty." column annotation itself (see the
+// deterministic labeling in readAllPages above), a bare number, or empty —
+// confirmed live on a genuinely hard row (Altaf's WiFi/Camera page, a row
+// whose description sits on a separate line from its own numeric columns):
+// when a pass can't work out the real product name, it sometimes falls back
+// to echoing that annotation token as if it WERE the name, instead of
+// leaving label empty. Never a real product name in this domain, and never
+// worth treating as a distinct row from whatever real name another pass did
+// find for the same position.
+function isBadLabel(label: string): boolean {
+  const t = (label || '').trim()
+  return !t || /^(sr|qty)\.\s*\d+$/i.test(t) || /^\d+$/.test(t)
+}
+
 // Per-field majority vote across every pass matched to the same physical row.
 // A 2-of-3 (or 2-of-2) agreement wins outright; a 3-way tie falls back to
 // whichever pass's value was inserted first — the reference pass this row's
@@ -681,9 +695,20 @@ function majorityMergeItem(matches: RawItem[]): RawItem {
     }
     return best!.value
   }
+  // label/description are special-cased ahead of the ordinary majority vote:
+  // a real product name from even ONE pass beats a "Sr.<number>" placeholder
+  // from the other two. Two (or three) passes failing to read a hard row's
+  // name isn't evidence the real name found by the third is wrong — it's
+  // evidence the row was hard to read — so whichever pass actually got a
+  // usable name wins regardless of vote count, same reasoning as everywhere
+  // else in this file that a "successful but empty" reply isn't trusted just
+  // because it's syntactically valid.
+  const goodLabelMatch = matches.find(m => !isBadLabel(m.label || ''))
   return {
     page: pickField('page'), room: pickField('room'), category: pickField('category'),
-    label: pickField('label'), description: pickField('description'), quantity: pickField('quantity'),
+    label: goodLabelMatch ? goodLabelMatch.label : pickField('label'),
+    description: goodLabelMatch ? goodLabelMatch.description : pickField('description'),
+    quantity: pickField('quantity'),
     width: pickField('width'), height: pickField('height'), length: pickField('length'),
     unitPrice: pickField('unitPrice'), amount: pickField('amount'),
     discount: pickField('discount'), tax: pickField('tax'), status: pickField('status'),
@@ -702,25 +727,47 @@ function majorityMergeItem(matches: RawItem[]): RawItem {
  * verifyChunk approach this replaces) — different context, different chance
  * to get it right.
  *
- * The pass with the MOST rows becomes the reference ordering to match every
- * other pass's rows against (by label word-overlap, see labelSimilarity) —
- * not always "pass 1" — so a pass that happened to catch a row the others
- * missed still gives every real row somewhere to be matched into. A row an
- * "other" pass found with no match in the reference is still real data (the
- * reference pass's own miss, not a hallucination — see the near-empty/zero
- * item retry above for how often a single pass under-reads a real chunk) and
- * is kept rather than discarded for lack of a second vote.
+ * The pass with the FEWEST bad/placeholder labels (see isBadLabel) becomes
+ * the reference ordering to match every other pass's rows against by label
+ * word-overlap — ties broken by most rows. Not always "pass 1", and
+ * deliberately not just "most rows": anchoring on a pass that already read
+ * real product names gives every match something real to compare against,
+ * where a pass chosen by row count alone could anchor on one where a hard
+ * row left every label a "Sr.<number>" placeholder — confirmed live doing
+ * exactly that (Altaf's WiFi/Camera page), which then can't word-match
+ * against a DIFFERENT pass's real name for the same row (near-zero overlap
+ * between "Sr.1" and "5 MP Wifi Camera...") and previously left both a real
+ * row and a placeholder duplicate sitting side by side in the final list.
+ *
+ * When the reference row's own label is itself bad, there's nothing for
+ * word-overlap matching to work with, so this falls back to matching by
+ * position instead — the passes read the SAME chunk top-to-bottom, so a
+ * placeholder at position i is almost always the same physical row as
+ * whatever position i holds in another pass, real name or not.
+ *
+ * A row an "other" pass found with no match in the reference is still real
+ * data (the reference pass's own miss, not a hallucination — see the
+ * near-empty/zero item retry above for how often a single pass under-reads a
+ * real chunk) and is kept — UNLESS its own label is also bad, in which case
+ * it's far more likely a duplicate/failed read of a row already captured
+ * elsewhere than a genuinely new product with no name at all.
  */
 function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
   if (passesForChunk.length <= 1) return passesForChunk[0] ?? []
 
-  const refIdx = passesForChunk.reduce((best, p, i) => (p.length > passesForChunk[best].length ? i : best), 0)
+  const badLabelCount = (p: RawItem[]) => p.filter(it => isBadLabel(it.label || '')).length
+  const refIdx = passesForChunk.reduce((best, p, i) => {
+    const b = passesForChunk[best]
+    const diff = badLabelCount(p) - badLabelCount(b)
+    if (diff !== 0) return diff < 0 ? i : best
+    return p.length > b.length ? i : best
+  }, 0)
   const reference = passesForChunk[refIdx]
   const others = passesForChunk.filter((_, i) => i !== refIdx)
   const usedInOthers = others.map(() => new Set<number>())
 
   const result: RawItem[] = []
-  for (const refItem of reference) {
+  reference.forEach((refItem, refPos) => {
     const matches = [refItem]
     others.forEach((otherPass, oi) => {
       let bestJ = -1, bestScore = 0
@@ -729,16 +776,19 @@ function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
         const score = labelSimilarity(refItem.label || '', cand.label || '')
         if (score > bestScore) { bestScore = score; bestJ = j }
       })
+      if (bestJ === -1 && isBadLabel(refItem.label || '')) {
+        if (otherPass[refPos] && !usedInOthers[oi].has(refPos)) { bestJ = refPos; bestScore = 1 }
+      }
       if (bestJ !== -1 && bestScore >= 0.4) {
         usedInOthers[oi].add(bestJ)
         matches.push(otherPass[bestJ])
       }
     })
     result.push(majorityMergeItem(matches))
-  }
+  })
   others.forEach((otherPass, oi) => {
     otherPass.forEach((item, j) => {
-      if (!usedInOthers[oi].has(j) && item.label && item.label.trim()) result.push(item)
+      if (!usedInOthers[oi].has(j) && !isBadLabel(item.label || '')) result.push(item)
     })
   })
   return result
