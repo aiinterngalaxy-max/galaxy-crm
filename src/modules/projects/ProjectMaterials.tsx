@@ -237,6 +237,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [bulkDispatchOpen, setBulkDispatchOpen] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
   const [parsingFile, setParsingFile] = useState(false)
+  const [parsingProgress, setParsingProgress] = useState('')
   const [quotationExtraction, setQuotationExtraction] = useState<QuotationExtractionResult | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -265,8 +266,14 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   //  - Generic: anything else passes through as a plain named item.
   const handleFile = async (file: File) => {
     setParsingFile(true)
+    setParsingProgress('Starting…')
     try {
-      const result = await extractQuotationPdf(file)
+      // Reading the whole document 3 full times (see quotationPdfExtraction.ts)
+      // genuinely takes a few minutes on a longer PDF — a live progress line
+      // (which page, which of the 3 passes) so the button doesn't just look
+      // frozen the whole time, requested after that duration surprised someone
+      // uploading a 10-page quotation.
+      const result = await extractQuotationPdf(file, setParsingProgress)
       if (!result.items.length) {
         // Zero items can mean the PDF genuinely has none, OR that every chunk
         // failed to reach the AI (Groq rate-limited and the local Qwen fallback
@@ -287,6 +294,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       console.error(err)
     } finally {
       setParsingFile(false)
+      setParsingProgress('')
     }
   }
 
@@ -719,9 +727,17 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   return (
     <Card padding="none">
       <div className="p-4 border-b border-gray-800 flex items-center justify-between flex-wrap gap-2">
-        <h3 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
-          <Package className="w-4 h-4 text-indigo-400" /> Materials &amp; Delivery
-        </h3>
+        <div>
+          <h3 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
+            <Package className="w-4 h-4 text-indigo-400" /> Materials &amp; Delivery
+          </h3>
+          {parsingFile && parsingProgress && (
+            <p className="text-xs text-gray-500 mt-1 flex items-center gap-1.5">
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
+              {parsingProgress}
+            </p>
+          )}
+        </div>
         <div className="flex items-center gap-2 flex-wrap">
           {canManage && selectedIds.size > 0 && (
             <Button size="sm" variant="primary" icon={<Truck className="w-3.5 h-3.5" />} onClick={() => setBulkDispatchOpen(true)}>

@@ -828,7 +828,7 @@ function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
 // than a flat list, since reconcileChunkPasses needs each pass's rows kept
 // separate by chunk to match them against each other correctly.
 async function runOnePass(
-  chunks: PageText[][], totalPagesInPdf: number, passLabel: string,
+  chunks: PageText[][], totalPagesInPdf: number, passLabel: string, onProgress?: (message: string) => void,
 ): Promise<{ perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null }> {
   let roomCarry = ''
   let statedGrandTotal: number | null = null
@@ -848,6 +848,7 @@ async function runOnePass(
       const settled = await Promise.all(batch.map(({ chunk, index }) => {
         const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
         const pageNumbers = chunk.map(p => p.page)
+        onProgress?.(`${passLabel} — reading page${pageNumbers.length > 1 ? 's' : ''} ${pageNumbers.join(', ')} of ${totalPagesInPdf}…`)
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
           .then(async firstResult => {
             let result = firstResult
@@ -1036,7 +1037,8 @@ function validateItems(
 
 // ─── Entry point ────────────────────────────────────────────────────────────────
 
-export async function extractQuotationPdf(file: File): Promise<QuotationExtractionResult> {
+export async function extractQuotationPdf(file: File, onProgress?: (message: string) => void): Promise<QuotationExtractionResult> {
+  onProgress?.('Reading PDF pages…')
   const { pages, totalPagesInPdf } = await readAllPages(file)
   if (!pages.length) throw new Error('No readable text found in that PDF')
 
@@ -1055,7 +1057,7 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   const PASSES = 3
   const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null }[] = []
   for (let pass = 1; pass <= PASSES; pass++) {
-    passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `pass ${pass}/${PASSES}`))
+    passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `Pass ${pass} of ${PASSES}`, onProgress))
   }
 
   let statedGrandTotal: number | null = null
