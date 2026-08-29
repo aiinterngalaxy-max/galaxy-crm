@@ -612,56 +612,179 @@ Field rules:
   throw lastErr instanceof Error ? lastErr : new Error(`Could not read pages ${pageNumbers.join(', ')} of the PDF.`)
 }
 
-/**
- * One AI pass over the SAME chunk, checking the CURRENT extraction back
- * against the source text for the specific mistake patterns this file has
- * repeatedly confirmed live: Sr/Watt/room-breakdown numbers used as
- * quantity, an undiscounted list price used as the rate, Rate and Amount
- * swapped, a wrapped description split into phantom extra items, and label
- * text bleeding from one row into an adjacent one. Called in a loop by its
- * caller below (repeatedly re-verifying until a pass makes no further
- * change, or a pass cap is hit) — requested explicitly, since accuracy is
- * worth several extra calls and extra time per chunk. Each individual call
- * here is otherwise a single, ordinary pass; if it fails, the caller's own
- * loop keeps whatever the last successful pass produced rather than losing
- * an otherwise-good chunk over one verification-step outage.
- */
-async function verifyChunk(chunkText: string, items: RawItem[]): Promise<RawItem[]> {
-  if (!items.length) return items
-  const prompt = `You already extracted line items from this quotation PDF chunk. Now verify that extraction against the same source text, looking specifically for these mistake patterns that have been confirmed to happen:
+// A genuinely garbled OCR misread of a real row still keeps most of its real
+// vocabulary intact; a fabricated brand/product invents words with zero
+// relationship to anything on the page. Shared by the fabrication filter
+// further below AND reconcileChunkPasses' row-matching (two labels are "the
+// same row" if most of their significant words overlap, however differently
+// each pass phrased the surrounding text).
+const FABRICATION_STOPWORDS = new Set(['and', 'with', 'the', 'for', 'per', 'all', 'any', 'not', 'are', 'was', 'were', 'from', 'into', 'onto', 'only', 'also'])
+function significantWords(s: string): string[] {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !FABRICATION_STOPWORDS.has(w))
+}
 
-1. A row's own Sr/serial number used as its quantity instead of the row's real, separately-stated quantity.
-2. A Watt/wattage rating (or any other spec number printed before quantity, like a body size or model number) used as quantity instead of the real quantity.
-3. A per-room breakdown number (e.g. a later line like "Living 15, Bed 1 8, Bed 2 8...") used as quantity instead of the row's own stated total on its own line.
-4. An undiscounted G.S.P./list/MRP price used as the rate instead of the real, separately-stated discounted price the customer actually pays.
-5. A row's wrapped multi-line description incorrectly split into two or more separate items — a short trailing or leading phrase with no real quantity/price of its own almost always belongs to the nearest real item, not a product of its own.
-6. Text that wrapped around ONE row's own Sr number bleeding into a DIFFERENT row's label, when two wrapped rows sit close together.
-7. A real, distinct, priced row from the source text missing entirely from the extracted list.
-8. For every item where quantity, unitPrice, and amount are all non-null, confirm quantity × unitPrice actually equals amount — if it doesn't, re-check the source text for which figure is genuinely the per-unit rate and which is the row's total.
+// How much two labels "sound like the same row" — word overlap, not exact
+// match, since independent passes routinely phrase a wrapped/garbled row's
+// label slightly differently from each other even when they agree on which
+// physical row it is.
+function labelSimilarity(a: string, b: string): number {
+  const wa = new Set(significantWords(a || ''))
+  const wb = new Set(significantWords(b || ''))
+  if (wa.size === 0 || wb.size === 0) return 0
+  let common = 0
+  for (const w of wa) if (wb.has(w)) common++
+  return common / Math.max(wa.size, wb.size)
+}
 
-SOURCE TEXT (unchanged from before):
-${chunkText}
-
-EXTRACTED ITEMS TO VERIFY:
-${JSON.stringify(items)}
-
-Return the corrected list in the exact same JSON shape as the input array — keep an item unchanged if it was already correct, fix a wrong field in place, drop a phantom item that shouldn't exist, and add any real item that was missing. Do not invent a value that genuinely isn't stated in the source text just to fill a field.
-
-Return this exact JSON and nothing else:
-{"items":[]}`
-
-  const maxTokens = Math.min(4000, Math.max(1200, Math.round((chunkText.length + JSON.stringify(items).length) * 1.2)))
-  const raw = await callClaude(
-    prompt,
-    'You are meticulously double-checking a first-pass data extraction against its own source text, specifically hunting for the exact mistake patterns described, not re-reading from scratch. Never invent values that are not present in the source text. Return ONLY a JSON object with no surrounding text or markdown.',
-    maxTokens,
-    0,
-  )
-  const parsed: unknown = JSON.parse(cleanJsonReply(raw))
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as ChunkReply).items)) {
-    throw new Error('Verification pass returned an unexpected reply.')
+// Per-field majority vote across every pass matched to the same physical row.
+// A 2-of-3 (or 2-of-2) agreement wins outright; a 3-way tie falls back to
+// whichever pass's value was inserted first — the reference pass this row's
+// match started from (see reconcileChunkPasses), which is a real, deliberate
+// bias, not an arbitrary one.
+function majorityMergeItem(matches: RawItem[]): RawItem {
+  if (matches.length === 1) return matches[0]
+  function pickField<K extends keyof RawItem>(key: K): RawItem[K] {
+    const counts = new Map<string, { value: RawItem[K]; count: number }>()
+    for (const m of matches) {
+      const k = JSON.stringify(m[key])
+      const entry = counts.get(k)
+      if (entry) entry.count++
+      else counts.set(k, { value: m[key], count: 1 })
+    }
+    let best: { value: RawItem[K]; count: number } | null = null
+    for (const entry of counts.values()) {
+      if (!best || entry.count > best.count) best = entry
+    }
+    return best!.value
   }
-  return (parsed as ChunkReply).items
+  return {
+    page: pickField('page'), room: pickField('room'), category: pickField('category'),
+    label: pickField('label'), description: pickField('description'), quantity: pickField('quantity'),
+    width: pickField('width'), height: pickField('height'), length: pickField('length'),
+    unitPrice: pickField('unitPrice'), amount: pickField('amount'),
+    discount: pickField('discount'), tax: pickField('tax'), status: pickField('status'),
+  }
+}
+
+/**
+ * Reconciles up to 3 independent full-document extraction passes' items for
+ * ONE chunk into a single list — requested explicitly: read the whole PDF
+ * three separate times (page 1 through the last page, then again from page
+ * 1, a third time) rather than trusting one pass, so a quantity/rate/amount/
+ * product-name misread in one pass gets outvoted by the other two instead of
+ * silently standing. An independent full re-extraction is less likely to
+ * repeat the exact same misread than asking the model to re-check its own
+ * prior answer against the same text it already committed to (the old
+ * verifyChunk approach this replaces) — different context, different chance
+ * to get it right.
+ *
+ * The pass with the MOST rows becomes the reference ordering to match every
+ * other pass's rows against (by label word-overlap, see labelSimilarity) —
+ * not always "pass 1" — so a pass that happened to catch a row the others
+ * missed still gives every real row somewhere to be matched into. A row an
+ * "other" pass found with no match in the reference is still real data (the
+ * reference pass's own miss, not a hallucination — see the near-empty/zero
+ * item retry above for how often a single pass under-reads a real chunk) and
+ * is kept rather than discarded for lack of a second vote.
+ */
+function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
+  if (passesForChunk.length <= 1) return passesForChunk[0] ?? []
+
+  const refIdx = passesForChunk.reduce((best, p, i) => (p.length > passesForChunk[best].length ? i : best), 0)
+  const reference = passesForChunk[refIdx]
+  const others = passesForChunk.filter((_, i) => i !== refIdx)
+  const usedInOthers = others.map(() => new Set<number>())
+
+  const result: RawItem[] = []
+  for (const refItem of reference) {
+    const matches = [refItem]
+    others.forEach((otherPass, oi) => {
+      let bestJ = -1, bestScore = 0
+      otherPass.forEach((cand, j) => {
+        if (usedInOthers[oi].has(j)) return
+        const score = labelSimilarity(refItem.label || '', cand.label || '')
+        if (score > bestScore) { bestScore = score; bestJ = j }
+      })
+      if (bestJ !== -1 && bestScore >= 0.4) {
+        usedInOthers[oi].add(bestJ)
+        matches.push(otherPass[bestJ])
+      }
+    })
+    result.push(majorityMergeItem(matches))
+  }
+  others.forEach((otherPass, oi) => {
+    otherPass.forEach((item, j) => {
+      if (!usedInOthers[oi].has(j) && item.label && item.label.trim()) result.push(item)
+    })
+  })
+  return result
+}
+
+// One full sweep over every chunk (page 1 through the last page) — everything
+// extractQuotationPdf's per-chunk loop used to do inline before the 3-pass
+// cross-check was added: extraction, the near-empty/zero-item retry, the
+// round-2/cooldown retry for a chunk that fails outright. Returns per-chunk
+// raw items (null for a chunk that failed every attempt this pass) rather
+// than a flat list, since reconcileChunkPasses needs each pass's rows kept
+// separate by chunk to match them against each other correctly.
+async function runOnePass(
+  chunks: PageText[][], totalPagesInPdf: number, passLabel: string,
+): Promise<{ perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null }> {
+  let roomCarry = ''
+  let statedGrandTotal: number | null = null
+  const perChunk: (RawItem[] | null)[] = new Array(chunks.length).fill(null)
+  const BATCH_SIZE = 1
+  let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
+
+  for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
+    const stillFailing: typeof pendingChunks = []
+    const batchSize = round === 0 ? BATCH_SIZE : 1
+    if (round > 0) await new Promise(r => setTimeout(r, 8000))
+
+    for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
+      const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
+      const roomAtBatchStart = roomCarry
+
+      const settled = await Promise.all(batch.map(({ chunk, index }) => {
+        const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
+        const pageNumbers = chunk.map(p => p.page)
+        return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+          .then(async firstResult => {
+            let result = firstResult
+            const looksIncomplete = (r: { items: RawItem[] }) =>
+              r.items.length === 0 || (r.items.length === 1 && chunkText.length > 1500)
+            if (looksIncomplete(result) && chunkText.length > 300) {
+              console.error(`[${passLabel}] Chunk ${index + 1} returned only ${result.items.length} item(s) for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
+              for (let retry = 0; retry < 3 && looksIncomplete(result); retry++) {
+                try {
+                  result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
+                } catch {
+                  // keep the last result in hand
+                }
+              }
+              if (result.items.length === 0) {
+                throw new Error(`returned no line items across multiple attempts for ${chunkText.length} chars of real source text — likely a transient AI misread, not an empty document`)
+              }
+            }
+            return result
+          })
+          .then(result => ({ ok: true as const, result, chunk, index }))
+          .catch(err => ({ ok: false as const, err, chunk, index }))
+      }))
+
+      for (const s of settled) {
+        if (!s.ok) { stillFailing.push({ chunk: s.chunk, index: s.index }); continue }
+        roomCarry = s.result.roomAtEnd || roomCarry
+        if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
+        // Room resolved here (not left to the caller) so majority-voting later
+        // compares each pass's already-final room string, not the bare raw field.
+        perChunk[s.index] = s.result.items.map(raw => ({ ...raw, room: (raw.room || roomCarry || '').trim() }))
+      }
+    }
+    pendingChunks = stillFailing
+  }
+
+  return { perChunk, statedGrandTotal }
 }
 
 function numOrNull(v: unknown): number | null {
@@ -819,181 +942,67 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
 
   const chunks = buildChunks(pages)
   const items: QuotationItem[] = []
-  let roomCarry = ''
-  let statedGrandTotal: number | null = null
-  // extractChunk already retries transient failures internally — if a chunk still
-  // fails after that, the pages it already tried to read must not take the rest of
-  // the document down with them. Their items are simply absent (impossible to
-  // recover without the AI call succeeding), but that absence is recorded and
-  // surfaced explicitly via a validation issue, never silently swallowed.
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // A wall of 503s in production showed the Groq account's own rate/quota limit
-  // genuinely saturated, not just individual requests running oversized. Piling
-  // concurrent requests onto an already-saturated account only makes it worse —
-  // this stays strictly sequential (one in flight at a time) so this extraction
-  // never itself contributes to tripping the limit further; junk pages filtered
-  // out before any AI call (isCoverIndexPage / isRoomAllocationPage) and the
-  // smaller CHUNK_CHAR_BUDGET above are what keep total request volume down now.
-  const BATCH_SIZE = 1
-  let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
+  // Read the whole document three full times — page 1 through the last page,
+  // then again from page 1, a third time — rather than trusting a single
+  // pass, requested explicitly so a quantity/rate/amount/product-name
+  // misread in one pass gets outvoted by the other two instead of silently
+  // standing (see reconcileChunkPasses). Passes run strictly one after
+  // another, same reasoning as runOnePass's own strictly-sequential chunk
+  // calls: piling concurrent requests onto Groq's shared, already-fragile
+  // rate limit only makes a saturated account worse.
+  const PASSES = 3
+  const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null }[] = []
+  for (let pass = 1; pass <= PASSES; pass++) {
+    passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `pass ${pass}/${PASSES}`))
+  }
 
-  // Every page must actually make it into the result — a chunk failure here isn't
-  // an acceptable outcome to just report and move on from, since it silently drops
-  // real line items (this bit the per-unit product table specifically). So on top
-  // of extractChunk's own internal retries, any chunk still failing after the
-  // first pass gets ONE more attempt after a short cooldown, run strictly one at
-  // a time, before it's finally recorded as failed. A live test confirmed a
-  // genuinely exhausted account doesn't recover within any wait short of a full
-  // quota reset — so this cooldown is no longer sized to chase that (it can't),
-  // just long enough to catch a real transient blip without piling minutes of
-  // pure waiting onto a document that's going to fail either way.
-  for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
-    const stillFailing: typeof pendingChunks = []
-    const batchSize = round === 0 ? BATCH_SIZE : 1
-    if (round > 0) await new Promise(r => setTimeout(r, 8000))
+  let statedGrandTotal: number | null = null
+  for (const p of passOutcomes) {
+    if (statedGrandTotal == null && p.statedGrandTotal != null) statedGrandTotal = p.statedGrandTotal
+  }
 
-    for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
-      const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
-      const roomAtBatchStart = roomCarry
+  chunks.forEach((chunk, chunkIndex) => {
+    const passesForChunk = passOutcomes
+      .map(p => p.perChunk[chunkIndex])
+      .filter((x): x is RawItem[] => x !== null)
 
-      const settled = await Promise.all(batch.map(({ chunk, index }) => {
-        const chunkText = chunk.map(p => `=== PAGE ${p.page} ===\n${p.text}`).join('\n\n')
-        const pageNumbers = chunk.map(p => p.page)
-        return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
-          .then(async firstResult => {
-            // A chunk with real, substantial text (this vendor's tables always run
-            // well past a trivial line count) coming back with ZERO items — or, for
-            // a genuinely dense multi-row chunk, just ONE — isn't a thrown error
-            // extractChunk's own retry logic would catch: it's a "successful,"
-            // valid-JSON reply that just happens to be wrong. Confirmed live on TWO
-            // separate real documents now: Sanjay Jain's quotation (a single
-            // 8.5k-char chunk, ~18 real rows) intermittently came back with a
-            // perfectly valid but completely empty `{"items":[]}`; Altaf's
-            // quotation (a 3.2k-char chunk covering a wrapped, multi-line curtain-
-            // motor row plus a smart-lock row — genuinely harder for the model to
-            // parse than a typical single-line row) intermittently came back with
-            // just ONE blank/near-blank item instead of the 3 real rows actually
-            // there. Same root cause both times — model unreliability under load,
-            // not a real empty/near-empty document — so both shapes get the same
-            // retry treatment before being accepted as final.
-            let result = firstResult
-            const looksIncomplete = (r: { items: RawItem[] }) =>
-              r.items.length === 0 || (r.items.length === 1 && chunkText.length > 1500)
-            if (looksIncomplete(result) && chunkText.length > 300) {
-              console.error(`Chunk ${index + 1} returned only ${result.items.length} item(s) for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
-              for (let retry = 0; retry < 3 && looksIncomplete(result); retry++) {
-                try {
-                  result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
-                } catch {
-                  // keep the last result in hand — a thrown retry isn't worse than
-                  // the empty/near-empty reply already there
-                }
-              }
-              // Still literally zero after every attempt: this is functionally the
-              // same failure as extractChunk itself throwing, so route it through
-              // the exact same machinery — the outer round-2/cooldown retry pass
-              // below, and ultimately the chunk_failed issue that makes handleFile
-              // show "the AI service is unavailable, try again" instead of blaming
-              // the PDF for having no line items. A persistent single item for a
-              // long chunk is accepted as-is rather than treated as a hard failure —
-              // unlike true zero, a real chunk legitimately having just one row is
-              // possible, so there's nothing to gain by discarding it.
-              if (result.items.length === 0) {
-                throw new Error(`returned no line items across multiple attempts for ${chunkText.length} chars of real source text — likely a transient AI misread, not an empty document`)
-              }
-            }
-            // Requested explicitly: accuracy is worth extra AI calls and
-            // extra time per chunk — re-verify repeatedly rather than once,
-            // stopping as soon as a pass makes no further change (the
-            // extraction has converged) or after MAX_VERIFY_PASSES if it
-            // never fully settles. Deliberately capped at 2, not higher —
-            // each pass is another call against Groq's shared, limited quota,
-            // and a live outage right after this loop first shipped at 4
-            // showed that more passes measurably raises the odds of the
-            // WHOLE upload failing outright (every chunk exhausting the
-            // quota) in exchange for marginal extra accuracy on the chunks
-            // that do succeed; a real outage should be retried, not chased
-            // by piling on more calls per chunk. A verification failure at
-            // any point (a real outage, a malformed reply) must not throw
-            // away an otherwise-good extraction — whatever the last
-            // successful pass produced is kept rather than losing the chunk.
-            const MAX_VERIFY_PASSES = 2
-            let verifiedItems = result.items
-            for (let pass = 0; pass < MAX_VERIFY_PASSES; pass++) {
-              try {
-                const next = await verifyChunk(chunkText, verifiedItems)
-                // A verification pass wiping out an otherwise-good extraction down to
-                // NOTHING (or to a small fraction of what was there) is never a real
-                // finding — a real quotation with priced rows doesn't have every one of
-                // them turn out to be phantom on a second look. This is the exact
-                // mechanism behind a real failure: extraction found real items, a
-                // verification pass returned an empty (or near-empty) array instead, and
-                // the code below just replaced the good result with it — no error thrown
-                // anywhere, no chunk_failed issue recorded, just a silently emptied
-                // result. A drop of more than half the items is treated the same as a
-                // verification error: keep the last good extraction and stop iterating,
-                // rather than trust a pass that just erased most of a real chunk.
-                if (verifiedItems.length >= 3 && next.length < verifiedItems.length / 2) {
-                  console.error(`Verification pass ${pass + 1} dropped ${verifiedItems.length} items to ${next.length} — discarding this pass, keeping the prior extraction.`)
-                  break
-                }
-                if (JSON.stringify(next) === JSON.stringify(verifiedItems)) {
-                  verifiedItems = next
-                  break // converged — this and every prior pass agree, no need to keep asking
-                }
-                verifiedItems = next
-              } catch (verifyErr) {
-                console.error(`Chunk verification pass ${pass + 1} failed, keeping last good extraction:`, verifyErr instanceof Error ? verifyErr.message : verifyErr)
-                break
-              }
-            }
-            return { ...result, items: verifiedItems }
-          })
-          .then(result => ({ ok: true as const, result, pageNumbers, chunk, index }))
-          .catch(err => ({ ok: false as const, err, pageNumbers, chunk, index }))
-      }))
-
-      for (const s of settled) {
-        if (!s.ok) {
-          stillFailing.push({ chunk: s.chunk, index: s.index })
-          continue
-        }
-        roomCarry = s.result.roomAtEnd || roomCarry
-        if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
-
-        for (const raw of s.result.items) {
-          const quantity = numOrNull(raw.quantity)
-          const reconciled = reconcileRateAmount(quantity, numOrNull(raw.unitPrice), numOrNull(raw.amount))
-          items.push({
-            id: uid(),
-            room: (raw.room || roomCarry || '').trim(),
-            category: normalizeCategory(raw.category),
-            label: (raw.label || '').trim(),
-            description: (raw.description || '').trim(),
-            quantity,
-            width: dimOrNull(raw.width),
-            height: dimOrNull(raw.height),
-            length: dimOrNull(raw.length),
-            unitPrice: reconciled.unitPrice,
-            amount: reconciled.amount,
-            discount: numOrNull(raw.discount),
-            tax: numOrNull(raw.tax),
-            status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
-            sourcePage: typeof raw.page === 'number' ? raw.page : null,
-          })
-        }
-      }
+    // A chunk that failed every attempt in EVERY one of the 3 passes is a
+    // real failure (routes through the same chunk_failed issue as before,
+    // surfacing "AI service unavailable, try again"); one that succeeded in
+    // even a single pass has real data — nothing to report as failed.
+    if (passesForChunk.length === 0) {
+      chunkFailures.push({
+        pages: chunk.map(p => p.page),
+        message: 'The AI service is busy right now — please try again in a moment.',
+      })
+      return
     }
-    pendingChunks = stillFailing
-  }
 
-  for (const { chunk } of pendingChunks) {
-    chunkFailures.push({
-      pages: chunk.map(p => p.page),
-      message: 'The AI service is busy right now — please try again in a moment.',
-    })
-  }
+    const reconciled = reconcileChunkPasses(passesForChunk)
+    for (const raw of reconciled) {
+      const quantity = numOrNull(raw.quantity)
+      const reconciledPrice = reconcileRateAmount(quantity, numOrNull(raw.unitPrice), numOrNull(raw.amount))
+      items.push({
+        id: uid(),
+        room: (raw.room || '').trim(),
+        category: normalizeCategory(raw.category),
+        label: (raw.label || '').trim(),
+        description: (raw.description || '').trim(),
+        quantity,
+        width: dimOrNull(raw.width),
+        height: dimOrNull(raw.height),
+        length: dimOrNull(raw.length),
+        unitPrice: reconciledPrice.unitPrice,
+        amount: reconciledPrice.amount,
+        discount: numOrNull(raw.discount),
+        tax: numOrNull(raw.tax),
+        status: raw.status === 'delivered' || raw.status === 'pending' ? raw.status : '',
+        sourcePage: typeof raw.page === 'number' ? raw.page : null,
+      })
+    }
+  })
 
   // The prompt above already tells the AI to skip administrative/summary rows
   // ("Subtotal", "Quote Value", "Installation Instruction & Setup Charges") and
@@ -1017,6 +1026,14 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
     'installation & setup charges', 'installation and setup charges',
     'installation instruction & setup charges', 'installation instruction and setup charges',
     'curtain setup', 'lcd panels', 'wifi setup', 'automation setup', 'lightings',
+    // Confirmed live (Altaf/Mira Road quotation): "Smart Locks" is this
+    // vendor's own section heading, printed above BOTH lock tables in the
+    // document (a modular track-socket lock, and a separate face-recognition
+    // main door lock) — a bare category title with no price of its own,
+    // same failure shape as "Curtain Setup"/"LCD Panels" above, just missing
+    // from this list until now. Leaked through as a phantom item with a
+    // blank Qty/Unit Price.
+    'smart locks',
     'galaxy elysia automation setup', 'terms & conditions', 'terms and conditions',
     'no discount applicable on wifi & camera material & accessories',
     'no discount applicable on wifi and camera material and accessories',
@@ -1115,10 +1132,10 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // "camera" section — brand names like "Dahua 4MP/8MP/32MP", "Twisted
   // Cables Coaxial", a "Zebeg Intelligent Doorbell" — none of which are
   // printed anywhere in the source PDF, garbled or otherwise. This isn't a
-  // column-mislabeling mistake the prompt or verification pass can catch
-  // (verifyChunk only re-checks the SAME chunk text it's handed, and if the
-  // first pass already fabricated the row, a second pass re-reading the
-  // same source text can fabricate right past it again); it's the model
+  // column-mislabeling mistake the prompt alone reliably prevents, and even
+  // the 3-pass majority vote above isn't a full guarantee against it — the
+  // same garbled source text that fabricated a row in one pass can just as
+  // easily fabricate a similar-looking one in another; it's the model
   // inventing product identity outright, most likely under the local Qwen
   // fallback on noisy, ligature-broken source text (see the "TT: undefined
   // function" pdfjs warning this vendor's own PDFs can trigger).
@@ -1134,10 +1151,8 @@ export async function extractQuotationPdf(file: File): Promise<QuotationExtracti
   // one — and a short 1-word label is never judged this way at all, since
   // one word alone (e.g. "HUB") is too little to safely conclude anything
   // from.
-  const FABRICATION_STOPWORDS = new Set(['and', 'with', 'the', 'for', 'per', 'all', 'any', 'not', 'are', 'was', 'were', 'from', 'into', 'onto', 'only', 'also'])
-  function significantWords(s: string): string[] {
-    return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !FABRICATION_STOPWORDS.has(w))
-  }
+  // significantWords/FABRICATION_STOPWORDS now module-level (shared with
+  // reconcileChunkPasses' label matching above) — no longer redeclared here.
   const fullSourceText = pages.map(p => p.text).join('\n').toLowerCase()
   function isLikelyFabricated(label: string): boolean {
     const words = significantWords(label)
