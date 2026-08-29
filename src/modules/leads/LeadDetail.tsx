@@ -4,7 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Phone, Mail, MapPin, Edit2, Calendar, FileText,
   CheckCircle2, XCircle, Upload, Plus, Clock, UserCheck, ExternalLink,
-  FileText as QuoteIcon, FolderOpen, Trash2, MessageSquare
+  FileText as QuoteIcon, FolderOpen, Trash2, MessageSquare, Star
 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -316,6 +316,8 @@ export function LeadDetail() {
       notes: lead?.notes,
       createdAt: lead?.createdAt,
       demoGiven: lead?.demoGiven,
+      demoRating: lead?.demoRating,
+      demoFeedback: lead?.demoFeedback,
     })
     setShowEditModal(true)
   }
@@ -341,6 +343,8 @@ export function LeadDetail() {
         notes:           editData.notes ?? null,
         createdAt:       editData.createdAt ?? lead.createdAt,
         demoGiven:       editData.demoGiven ?? lead.demoGiven ?? false,
+        demoRating:      (editData.demoGiven ?? lead.demoGiven) ? (editData.demoRating ?? lead.demoRating ?? null) : null,
+        demoFeedback:    (editData.demoGiven ?? lead.demoGiven) ? (editData.demoFeedback ?? lead.demoFeedback ?? null) : null,
         updatedAt:       serverTimestamp(),
       }
       await updateDoc(doc(db, 'leads', id), update)
@@ -606,6 +610,22 @@ export function LeadDetail() {
                 <span className="text-gray-500">Demo Given</span>
                 <span className={lead.demoGiven ? 'text-green-400' : 'text-gray-500'}>{lead.demoGiven ? 'Yes ✓' : 'No'}</span>
               </div>
+              {lead.demoGiven && lead.demoRating != null && (
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500">Demo Rating</span>
+                  <span className="flex gap-0.5">
+                    {[1, 2, 3, 4, 5].map(n => (
+                      <Star key={n} className={`w-3.5 h-3.5 ${n <= lead.demoRating! ? 'fill-gold-400 text-gold-400' : 'text-gray-700'}`} />
+                    ))}
+                  </span>
+                </div>
+              )}
+              {lead.demoGiven && lead.demoFeedback && (
+                <div className="pt-2 border-t border-gray-800">
+                  <p className="text-gray-500 text-xs mb-1">Demo Feedback</p>
+                  <p className="text-gray-300 whitespace-pre-wrap">{lead.demoFeedback}</p>
+                </div>
+              )}
               {lead.nextFollowUp && (
                 <div className="flex justify-between">
                   <span className="text-gray-500">Follow-up</span>
@@ -872,6 +892,36 @@ export function LeadDetail() {
               ))}
             </div>
           </div>
+          {editData.demoGiven && (
+            <div className="rounded-lg border border-gray-700 p-4 space-y-3">
+              <div>
+                <p className="form-label mb-2">Demo Rating</p>
+                <div className="flex gap-1">
+                  {[1, 2, 3, 4, 5].map(n => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setEditData(d => ({ ...d, demoRating: n }))}
+                      className="p-0.5 cursor-pointer"
+                    >
+                      <Star
+                        className={`w-6 h-6 transition-colors ${
+                          n <= (editData.demoRating ?? 0) ? 'fill-gold-400 text-gold-400' : 'text-gray-600'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Textarea
+                label="Demo Feedback"
+                placeholder="Did the customer understand the demo? How did they like it? What didn't they understand?"
+                rows={3}
+                value={editData.demoFeedback ?? ''}
+                onChange={e => setEditData(d => ({ ...d, demoFeedback: e.target.value }))}
+              />
+            </div>
+          )}
           <Textarea label="Notes" placeholder="Key observations, requirements, anything important…" rows={3}
             value={editData.notes ?? ''} onChange={e => setEditData(d => ({ ...d, notes: e.target.value }))} />
         </div>
