@@ -888,6 +888,25 @@ async function runOnePass(
   return { perChunk, statedGrandTotal }
 }
 
+// The prompt already tells the model to read "Sr.<n>"/"Qty.<n>"/"Watt:<n>"
+// tokens (readAllPages' own deterministic column labeling) as annotations
+// and drop them from label/description — confirmed live, twice now on two
+// different documents, that instruction alone isn't fully reliable: the
+// token sometimes leaks straight into the output text ("Sr.2 Switch With 2
+// Way" as a product name). A prompt rule the model can still choose to
+// ignore isn't as reliable as removing it deterministically afterward —
+// same lesson as every other "confirmed live not reliable" fix in this
+// file. General-purpose (not tied to any one document's wording), so it
+// applies to every future PDF this same leak could happen on, not just the
+// one it was first seen on.
+function stripAnnotationTokens(text: string): string {
+  return text
+    .replace(/\b(?:Sr|Qty)\.\s*\d+\b\.?/gi, '')
+    .replace(/\bWatt:\s*\d+\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,.-]+|[\s,.-]+$/g, '')
+}
+
 function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && isFinite(v) ? v : null
 }
@@ -1090,8 +1109,8 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
         id: uid(),
         room: (raw.room || '').trim(),
         category: normalizeCategory(raw.category),
-        label: (raw.label || '').trim(),
-        description: (raw.description || '').trim(),
+        label: stripAnnotationTokens(raw.label || ''),
+        description: stripAnnotationTokens(raw.description || ''),
         quantity,
         width: dimOrNull(raw.width),
         height: dimOrNull(raw.height),
