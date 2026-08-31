@@ -335,6 +335,24 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // a model degraded onto the Qwen fallback under load was observed NOT
       // reliably following it — this doesn't depend on any model's judgment.
       const PRICE_LIKE = /\b\d{1,3}(?:,\d{3})+\b/
+      // A candidate line for the prefix/suffix merges below must have NO
+      // tab at all — tried, once, loosening this to allow a tab as long as
+      // every segment was pure letters with no digit (meant to catch "MAIN
+      // DOOR LOCK \t with Face", two wrapped words of one phrase split by a
+      // spurious tab — see readAllPages' row-clustering, which can't tell a
+      // genuine second column from two words with a slightly bigger gap
+      // between them). Reverted before shipping: confirmed live across
+      // MULTIPLE documents, that same loosened rule just as happily
+      // absorbed genuine multi-column table HEADERS that happen to have no
+      // digits either ("Offer \t (INR)", "Description \t Model No \t Watt
+      // \t Body Size") into the very next row's label — a far more common
+      // and more damaging failure than the one row it was meant to fix.
+      // Nothing here distinguishes "two words of one continuing phrase"
+      // from "two unrelated header cells" without a header-vocabulary
+      // denylist this vendor's documents don't hold still for — safer to
+      // leave a rare, cosmetic "missing half its prefix" row (still
+      // correctly priced, just a shorter name) than corrupt many real
+      // product names with header noise.
       function looksLikeCodeFragment(text: string): boolean {
         const t = text.trim()
         if (!t || t.length > 40) return false
@@ -428,7 +446,26 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       const hasWattColumn = /\bwatt\b/i.test(pageTextSoFar) && /\bqty\.?\b/i.test(pageTextSoFar)
       const finalPageLines = mergedTexts.map(line => {
         if (!PRICE_LIKE.test(line)) return line
-        const cols = line.split(' \t ')
+        let cols = line.split(' \t ')
+        // A label that wrapped onto its OWN line with no numeric columns
+        // at all — the isPureNumericRow merge above pulls that bare
+        // numeric row up onto the SAME line as its label, which is
+        // exactly right for keeping the row intact, but puts the row's
+        // own Sr number at column 1 instead of column 0 (the label sits
+        // in front of it now) — confirmed live (Altaf's WiFi Camera row:
+        // "5 MP Wifi Camera with 2 way Audio, \t 1 \t 3 \t 5400 \t ...").
+        // Every check below, and everything downstream that keys off a
+        // "Sr.N \t label" prefix (the prefix/suffix merges, the Sr-vs-Qty
+        // disambiguation itself), assumes column 0 IS the Sr number —
+        // normalized back to that shape here, once, rather than teaching
+        // every one of those separate checks about a second column order.
+        // Safe specifically because a genuine Sr-first row always has a
+        // numeric column 0 by definition; this only ever fires when
+        // column 0 is text AND column 1 looks like the row's real Sr
+        // number, which no ordinary row shape produces.
+        if (cols.length > 1 && !isNumericColumn(cols[0]) && isNumericColumn(cols[1])) {
+          cols = [cols[1], cols[0], ...cols.slice(2)]
+        }
         let priceIdx = cols.findIndex(c => isPriceish(c))
         if (priceIdx === -1) priceIdx = cols.length
         const candidateIdxs: number[] = []
@@ -1114,7 +1151,46 @@ function majorityMergeItem(matches: RawItem[]): RawItem {
  * it's far more likely a duplicate/failed read of a row already captured
  * elsewhere than a genuinely new product with no name at all.
  */
+// A single pass's own list is trusted as-is everywhere below — cross-pass
+// matching only ever asks "does some OTHER pass corroborate this reference
+// row," never "does the reference pass agree with ITSELF." Confirmed live
+// (Altaf's Smart Locks page): "MAIN DOOR LOCK" is one single physical text
+// item on page 7 of the source PDF — grepped directly, it appears exactly
+// once — yet came out THREE times in the final review list, all sharing
+// the identical Qty/Rate/Amount. A pass that independently invents the same
+// row twice (most likely reading a wrapped label across its own numeric row
+// more than once) sails straight through: reconcileChunkPasses picks
+// whichever pass has the fewest bad labels — ties broken by MOST rows,
+// which a self-duplicating pass then wins outright — as its unquestioned
+// reference, and every one of that pass's own rows gets pushed to the
+// result regardless of whether any other pass ever saw it too.
+//
+// Collapsed here, once, before any cross-pass matching runs, using the same
+// word-overlap label match already trusted for cross-pass matching — two
+// rows within the SAME single pass sharing near-identical significant words
+// AND identical quantity/unitPrice/amount is something one read-through of
+// one chunk has no legitimate reason to produce twice (a customer ordering
+// two identical locks prints as ONE row with quantity 2 in this vendor's
+// format, never two singleton rows) — this is the safe case the label-only
+// fabrication check elsewhere in this file deliberately doesn't cover.
+function dedupeWithinPass(pass: RawItem[]): RawItem[] {
+  const dropped = new Set<number>()
+  for (let i = 0; i < pass.length; i++) {
+    if (dropped.has(i)) continue
+    for (let j = i + 1; j < pass.length; j++) {
+      if (dropped.has(j)) continue
+      if (pass[j].quantity !== pass[i].quantity) continue
+      if (pass[j].unitPrice !== pass[i].unitPrice) continue
+      if (pass[j].amount !== pass[i].amount) continue
+      if (labelSimilarity(pass[i].label || '', pass[j].label || '') < 0.6) continue
+      dropped.add(j)
+    }
+  }
+  return pass.filter((_, i) => !dropped.has(i))
+}
+
 function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
+  passesForChunk = passesForChunk.map(dedupeWithinPass)
   if (passesForChunk.length <= 1) return passesForChunk[0] ?? []
 
   const badLabelCount = (p: RawItem[]) => p.filter(it => isBadLabel(it.label || '')).length
