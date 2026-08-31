@@ -1115,22 +1115,20 @@ function majorityMergeItem(matches: RawItem[]): RawItem {
 }
 
 /**
- * Reconciles up to 3 independent full-document extraction passes' items for
- * ONE chunk into a single list — requested explicitly: read the whole PDF
- * three separate times (page 1 through the last page, then again from page
- * 1, a third time) rather than trusting one pass, so a quantity/rate/amount/
- * product-name misread in one pass gets outvoted by the other two instead of
- * silently standing. An independent full re-extraction is less likely to
- * repeat the exact same misread than asking the model to re-check its own
- * prior answer against the same text it already committed to (the old
- * verifyChunk approach this replaces) — different context, different chance
- * to get it right.
- *
- * (PASSES was briefly cut to 2, then 1, chasing what turned out to be
- * genuine account-level Groq capacity exhaustion rather than anything
- * proportional to AI-call volume — see extractQuotationPdf's own PASSES
- * comment. Back to 3; this function works correctly for whatever count
- * PASSES is set to regardless, via the length<=1 passthrough below.)
+ * Reconciles however many independent full-document extraction passes ran
+ * for ONE chunk into a single list — currently 2 (see extractQuotationPdf's
+ * own PASSES comment for the history: was 3, briefly cut to 1 chasing what
+ * turned out to be genuine account-level Groq capacity exhaustion rather
+ * than anything proportional to AI-call volume, settled on 2 as the working
+ * middle ground). Reading the whole PDF more than once rather than trusting
+ * a single pass means a quantity/rate/amount/product-name misread in one
+ * pass has a real independent read to catch it against instead of silently
+ * standing. An independent full re-extraction is less likely to repeat the
+ * exact same misread than asking the model to re-check its own prior answer
+ * against the same text it already committed to (the old verifyChunk
+ * approach this replaces) — different context, different chance to get it
+ * right. Everything below works correctly for whatever PASSES is set to,
+ * via the length<=1 passthrough below.
  *
  * The pass with the FEWEST bad/placeholder labels (see isBadLabel) becomes
  * the reference ordering to match every other pass's rows against by label
@@ -1519,24 +1517,24 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   const items: QuotationItem[] = []
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Read the whole document three full times — page 1 through the last page,
-  // then again from page 1, a third time — rather than trusting a single
-  // pass, so a quantity/rate/amount/product-name misread in one pass gets
-  // outvoted by the other two instead of silently standing (see
-  // reconcileChunkPasses).
+  // Read the whole document two full times — page 1 through the last page,
+  // then again from page 1 — rather than trusting a single pass, so a
+  // quantity/rate/amount/product-name misread in one pass has a real
+  // independent second read to catch it against instead of silently
+  // standing (see reconcileChunkPasses).
   //
-  // Was cut to 2, then 1, chasing a persistent "AI service is busy" failure
-  // on real uploads — but that turned out to be genuine account-level Groq
-  // capacity exhaustion (confirmed live: spacing out requests, see
-  // INTER_CHUNK_DELAY_MS in runOnePass above, didn't help either, ruling out
-  // a per-minute rate cap specifically), not something proportional to how
-  // many AI calls this file makes. Cutting passes bought nothing against
-  // that failure mode while giving up real accuracy for every document that
-  // DOES have working capacity — not a trade worth making once the actual
-  // cause was known. Back to 3; the account-capacity problem needs an
-  // account-level fix (waiting for quota reset, or a plan upgrade), not a
-  // smaller pass count.
-  const PASSES = 3
+  // Was 3, briefly cut to 1 chasing a persistent "AI service is busy"
+  // failure on real uploads — that turned out to be genuine account-level
+  // Groq capacity exhaustion (confirmed live: spacing out requests, see
+  // INTER_CHUNK_DELAY_MS in runOnePass above, didn't help either, ruling
+  // out a per-minute rate cap specifically), which cutting passes doesn't
+  // actually fix — reverted back to 3 once that was confirmed. Settled on
+  // 2 as the working middle ground: real cross-checking (one independent
+  // pass to catch the other's misreads) without the full AI-call volume of
+  // 3, while the account-capacity problem itself still needs an
+  // account-level fix (waiting for quota reset, or a plan upgrade) rather
+  // than anything tunable here.
+  const PASSES = 2
   const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null; lastError: (string | null)[] }[] = []
   for (let pass = 1; pass <= PASSES; pass++) {
     passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `Pass ${pass} of ${PASSES}`, onProgress))
