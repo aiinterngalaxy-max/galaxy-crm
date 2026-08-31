@@ -281,9 +281,18 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         // and telling the user "no line items found" sends them chasing the
         // wrong problem (re-checking/re-exporting a PDF that was never the issue).
         const allChunksFailed = result.issues.length > 0 && result.issues.every(i => i.kind === 'chunk_failed')
+        // Show the FIRST chunk's own real failure reason (now that
+        // quotationPdfExtraction.ts's chunkFailures carries the actual
+        // error text through — see runOnePass's lastError) rather than
+        // this one hardcoded sentence for every possible cause. Groq's
+        // rate-limit response states the exact wait when that's why every
+        // attempt failed; a bare "AI service unavailable" tells someone
+        // with no access to Groq's own dashboard nothing about whether
+        // retrying in a minute will help or whether it's a harder daily
+        // quota exhaustion that won't clear for hours.
         toast.error(
           allChunksFailed
-            ? 'The AI service is unavailable right now, so this PDF could not be read — please try again in a few minutes.'
+            ? result.issues[0].message
             : 'No line items with a quantity found in that PDF',
         )
         return

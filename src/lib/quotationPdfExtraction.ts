@@ -1241,10 +1241,22 @@ function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
 // separate by chunk to match them against each other correctly.
 async function runOnePass(
   chunks: PageText[][], totalPagesInPdf: number, passLabel: string, onProgress?: (message: string) => void,
-): Promise<{ perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null }> {
+): Promise<{ perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null; lastError: (string | null)[] }> {
   let roomCarry = ''
   let statedGrandTotal: number | null = null
   const perChunk: (RawItem[] | null)[] = new Array(chunks.length).fill(null)
+  // The real error a failed chunk hit — Groq's own rate-limit response
+  // states the exact wait ("...try again in 12.3s...", see api/ai/chat.ts's
+  // isRateLimited handling) when that's genuinely why it failed, which is
+  // real, actionable information a caller with no access to Groq's own
+  // dashboard has no other way to get. Previously discarded completely:
+  // the `.catch(err => ...)` below never carried `err` past this function
+  // at all, and extractQuotationPdf's chunkFailures replaced whatever
+  // WOULD have survived with one hardcoded generic sentence regardless of
+  // what actually happened — a per-minute limit that clears in seconds and
+  // a hard daily quota exhaustion that won't clear for hours looked
+  // identical to the end user either way.
+  const lastError: (string | null)[] = new Array(chunks.length).fill(null)
   const BATCH_SIZE = 1
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
@@ -1286,7 +1298,11 @@ async function runOnePass(
       }))
 
       for (const s of settled) {
-        if (!s.ok) { stillFailing.push({ chunk: s.chunk, index: s.index }); continue }
+        if (!s.ok) {
+          lastError[s.index] = s.err instanceof Error ? s.err.message : String(s.err)
+          stillFailing.push({ chunk: s.chunk, index: s.index })
+          continue
+        }
         roomCarry = s.result.roomAtEnd || roomCarry
         if (statedGrandTotal == null && s.result.statedGrandTotal != null) statedGrandTotal = s.result.statedGrandTotal
         // Room resolved here (not left to the caller) so majority-voting later
@@ -1297,7 +1313,7 @@ async function runOnePass(
     pendingChunks = stillFailing
   }
 
-  return { perChunk, statedGrandTotal }
+  return { perChunk, statedGrandTotal, lastError }
 }
 
 // The prompt already tells the model to read "Sr.<n>"/"Qty.<n>"/"Watt:<n>"
@@ -1486,7 +1502,7 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   // calls: piling concurrent requests onto Groq's shared, already-fragile
   // rate limit only makes a saturated account worse.
   const PASSES = 3
-  const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null }[] = []
+  const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null; lastError: (string | null)[] }[] = []
   for (let pass = 1; pass <= PASSES; pass++) {
     passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `Pass ${pass} of ${PASSES}`, onProgress))
   }
@@ -1506,9 +1522,18 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
     // surfacing "AI service unavailable, try again"); one that succeeded in
     // even a single pass has real data — nothing to report as failed.
     if (passesForChunk.length === 0) {
+      // The LAST pass's own error for this chunk (most recent attempt,
+      // so the freshest read on current service state) — Groq's rate-limit
+      // response states the exact wait when that's genuinely why every
+      // attempt failed ("...try again in 12.3s...", see api/ai/chat.ts),
+      // which is real information a caller with no Groq dashboard access
+      // has no other way to see. Falls back to the generic sentence only
+      // when nothing more specific was ever captured (e.g. every attempt
+      // hit something that never threw a real Error at all).
+      const realError = [...passOutcomes].reverse().map(p => p.lastError[chunkIndex]).find(m => m != null)
       chunkFailures.push({
         pages: chunk.map(p => p.page),
-        message: 'The AI service is busy right now — please try again in a moment.',
+        message: realError || 'The AI service is busy right now — please try again in a moment.',
       })
       return
     }
