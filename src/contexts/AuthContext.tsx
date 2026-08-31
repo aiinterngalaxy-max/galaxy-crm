@@ -26,6 +26,34 @@ const AuthContext = createContext<AuthContextValue>({
   rolePermissions: null,
 })
 
+/**
+ * Retries a transient failure (a flaky connection dropping the ONE Firestore
+ * read that decides whether a just-signed-in visitor sees the dashboard or
+ * the login page again) rather than giving up after a single attempt.
+ *
+ * Confirmed live 2026-08-29: Google sign-in itself succeeded (fbUser was
+ * set), but the getDoc() below threw on a flaky network, landed in the
+ * catch block below, and left `user` null — so the app showed the login
+ * page to someone who WAS actually signed in. Refreshing "fixed" it only
+ * because each refresh re-ran onAuthStateChanged from scratch and
+ * eventually landed on a moment the network cooperated; the underlying
+ * profile fetch was never retried on its own. Three attempts with a short
+ * backoff absorbs exactly that kind of blip without the user needing to
+ * manually refresh and wait.
+ */
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3, delayMs = 800): Promise<T> {
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastErr = err
+      if (i < attempts - 1) await new Promise(r => setTimeout(r, delayMs * (i + 1)))
+    }
+  }
+  throw lastErr
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null)
   const [user, setUser] = useState<User | null>(null)
@@ -67,7 +95,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       try {
         const userDocRef = doc(db, 'users', fbUser.uid)
-        const userSnap = await getDoc(userDocRef)
+        const userSnap = await withRetry(() => getDoc(userDocRef))
 
         if (userSnap.exists()) {
           const data = userSnap.data() as Omit<User, 'id'>
