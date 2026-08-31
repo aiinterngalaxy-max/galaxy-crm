@@ -1033,6 +1033,13 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
 }) {
   const set = (idx: number, patch: Partial<MappingRow>) =>
     onChange(mapping.map((m, i) => i === idx ? { ...m, ...patch } : m))
+  // Lets the user drop a row the AI extraction got wrong before import — most
+  // commonly a genuine duplicate (the same physical product listed once on a
+  // priced table and again on an unpriced room-allocation/summary table
+  // elsewhere in the PDF, both extracted as separate items) that no
+  // deterministic rule caught. Removing here only affects THIS review list,
+  // never the source PDF or anything already imported.
+  const removeRow = (idx: number) => onChange(mapping.filter((_, i) => i !== idx))
 
   const elysiaRows  = mapping.filter(m => !m.isCurtain && !m.isGeneric)
   const curtainRows = mapping.filter(m => m.isCurtain)
@@ -1068,6 +1075,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                         <p className="text-xs text-gray-500 mt-0.5">→ dispatch <span className="text-gold-400 font-medium">{m.orderedQty} × {m.curtainInventoryCode}</span> from curtain stock</p>
                       </div>
                       <span className="text-xs px-2 py-0.5 rounded-full bg-green-900/40 text-green-400 shrink-0">auto</span>
+                      <button type="button" onClick={() => removeRow(idx)} title="Remove this row — not a real item / duplicate" className="text-gray-600 hover:text-red-400 shrink-0">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 )
@@ -1093,9 +1103,14 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                         {m.curtainType === 'standard' ? '5 Wire / WiFi Motor' : 'Tabular Motor'}
                       </span>
                     </div>
-                    {needsFeet
-                      ? <span className="text-[11px] text-amber-400 flex items-center gap-1 shrink-0"><AlertTriangle className="w-3 h-3" /> enter feet</span>
-                      : <span className="text-[11px] text-green-400 shrink-0">✓ ready</span>}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {needsFeet
+                        ? <span className="text-[11px] text-amber-400 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> enter feet</span>
+                        : <span className="text-[11px] text-green-400">✓ ready</span>}
+                      <button type="button" onClick={() => removeRow(idx)} title="Remove this row — not a real item / duplicate" className="text-gray-600 hover:text-red-400">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Feet input */}
@@ -1192,6 +1207,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                       {m.module
                         ? (m.auto ? <span className="text-[11px] text-green-400">auto-resolved</span> : <span className="text-[11px] text-indigo-400">manual</span>)
                         : <span className="text-[11px] text-red-400 flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> needs Module</span>}
+                      <button type="button" onClick={() => removeRow(idx)} title="Remove this row — not a real item / duplicate" className="text-gray-600 hover:text-red-400">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -1251,6 +1269,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                     <div className="flex items-center gap-2 shrink-0">
                       <DeliveryToggle value={m.deliveredStatus} onChange={v => set(idx, { deliveredStatus: v })} />
                       <span className="text-[11px] text-green-400">auto-resolved</span>
+                      <button type="button" onClick={() => removeRow(idx)} title="Remove this row — not a real item / duplicate" className="text-gray-600 hover:text-red-400">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">

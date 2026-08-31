@@ -495,6 +495,21 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // own). A trailing fragment like that is left unmerged here rather
       // than guessed at: attaching it to the wrong row with false confidence
       // is worse than an occasional real miss.
+      //
+      // That guard is overridden when the row's OWN label reads as
+      // obviously incomplete — empty, starting lowercase, or starting with
+      // an unclosed "(" — confirmed live (Altaf's, Deepak Chunda's and
+      // Narayan's Elysia tables): "8  (4-way scenario + 4-way  3  -  16,400
+      // ...", whose real name is "Zero-fire 8-key switches (4-way scenario
+      // + 4-way load control)", sits directly after Sr.6's own already-
+      // complete row — the exact position the guard normally blocks — yet
+      // here the preceding text-only line genuinely IS this row's prefix,
+      // not a neighbor's stray trailing fragment. The distinguishing
+      // signal: the Composite Switch regression's row already read as a
+      // complete, capitalized product name on its own; a row that visibly
+      // can't stand on its own (nothing before a lowercase word or a "(")
+      // needs a prefix from somewhere, and the immediately preceding line
+      // is by far the likeliest source.
       const withPrefixMerged: string[] = []
       for (let i = 0; i < finalPageLines.length; i++) {
         const line = finalPageLines[i]
@@ -502,7 +517,13 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         const next = finalPageLines[i + 1]
         const isTextOnlyShort = !line.includes('\t') && line.trim().length > 0 && line.trim().length < 60 && !PRICE_LIKE.test(line)
         const prevIsCompletedRow = prev != null && /^Sr\.\d+\s*\t/.test(prev)
-        if (isTextOnlyShort && next && /^Sr\.\d+\s*\t/.test(next) && !prevIsCompletedRow) {
+        const nextLabelReadsIncomplete = (() => {
+          const m = next?.match(/^Sr\.\d+\s*\t\s*([^\t]*)/)
+          if (!m) return false
+          const label = m[1].trim()
+          return label.length === 0 || /^[a-z(]/.test(label)
+        })()
+        if (isTextOnlyShort && next && /^Sr\.\d+\s*\t/.test(next) && (!prevIsCompletedRow || nextLabelReadsIncomplete)) {
           const cols = next.split(' \t ')
           cols[1] = `${line.trim()} ${(cols[1] ?? '').trim()}`.trim()
           finalPageLines[i + 1] = cols.join(' \t ')
@@ -511,7 +532,42 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         withPrefixMerged.push(line)
       }
 
-      const pageText = withPrefixMerged.join('\n')
+      // A row's label can just as easily wrap FORWARD as backward — the same
+      // Elysia rows above open a parenthetical ("...(4-way scenario + 4-way")
+      // that isn't closed on their own line at all; the closing half ("load
+      // control)") sits on its own short line further down, past the row's
+      // own numeric columns and (on this vendor's Colors-column pages) past
+      // an intervening color-list line already filtered out earlier. Merged
+      // here the mirror-image way: gated on the row's label having a
+      // genuinely UNMATCHED "(" (more opens than closes) — the same
+      // "confirmed live, prompt instructions alone aren't reliable enough"
+      // reasoning as the prefix merge above, just pointed the other
+      // direction. A short text-only line that doesn't itself start a new
+      // row is folded onto the open row's label; anything else (a real new
+      // Sr row, a priced line) leaves the paren unmatched rather than
+      // guessing — same "leave it ambiguous rather than wrong" tradeoff as
+      // the prefix merge's own unmerged trailing-fragment case.
+      const withSuffixMerged: string[] = []
+      for (let i = 0; i < withPrefixMerged.length; i++) {
+        const line = withPrefixMerged[i]
+        if (/^Sr\.\d+\s*\t/.test(line)) {
+          const cols = line.split(' \t ')
+          const label = (cols[1] ?? '').trim()
+          const openParens = (label.match(/\(/g) || []).length
+          const closeParens = (label.match(/\)/g) || []).length
+          const next = withPrefixMerged[i + 1]
+          const nextIsTextOnlyShort = next != null && !next.includes('\t') && next.trim().length > 0 && next.trim().length < 60 && !PRICE_LIKE.test(next) && !/^Sr\.\d+\s*\t/.test(next)
+          if (openParens > closeParens && nextIsTextOnlyShort) {
+            cols[1] = `${label} ${next.trim()}`.trim()
+            withSuffixMerged.push(cols.join(' \t '))
+            i++ // consume the suffix line
+            continue
+          }
+        }
+        withSuffixMerged.push(line)
+      }
+
+      const pageText = withSuffixMerged.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
