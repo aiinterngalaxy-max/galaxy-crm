@@ -528,41 +528,94 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // straight off next's own column would see "Qty.2" and wrongly read
       // that as a complete, capitalized label needing no prefix — checked
       // for explicitly, same treatment as a genuinely empty label.
-      const withPrefixMerged: string[] = []
-      for (let i = 0; i < finalPageLines.length; i++) {
-        const line = finalPageLines[i]
-        const prev = finalPageLines[i - 1]
-        const next = finalPageLines[i + 1]
-        const isTextOnlyShort = !line.includes('\t') && line.trim().length > 0 && line.trim().length < 60 && !PRICE_LIKE.test(line)
-        const prevIsCompletedRow = prev != null && /^Sr\.\d+\s*\t/.test(prev)
-        const nextLabel = (() => {
-          const m = next?.match(/^Sr\.\d+\s*\t\s*([^\t]*)/)
-          return m ? m[1].trim() : null
-        })()
-        const nextHasNoRealLabel = nextLabel !== null && (nextLabel.length === 0 || /^Qty\.\d/.test(nextLabel))
-        const nextLabelReadsIncomplete = nextLabel !== null && (nextHasNoRealLabel || /^[a-z(]/.test(nextLabel))
-        // A candidate line that the row's own label ALREADY starts with is
-        // a caption restating the name, not a missing prefix — confirmed
-        // live (Altaf's "IR - RF" / Sr.11 / "IR - RF Controller"): the row
-        // already carries its own complete name, and this preceding line
-        // just happens to sit right before it (an image caption wrapping
-        // onto its own line, not part of the price table's column flow at
-        // all) — merging it in duplicated the name outright ("IR - RF IR -
-        // RF Controller"). Checked regardless of which branch below would
-        // otherwise allow the merge.
-        const wouldDuplicate = !nextHasNoRealLabel && nextLabel !== null && nextLabel.toLowerCase().startsWith(line.trim().toLowerCase())
-        if (isTextOnlyShort && next && /^Sr\.\d+\s*\t/.test(next) && (!prevIsCompletedRow || nextLabelReadsIncomplete) && !wouldDuplicate) {
-          const cols = next.split(' \t ')
-          if (nextHasNoRealLabel) {
-            cols.splice(1, 0, line.trim())
-          } else {
-            cols[1] = `${line.trim()} ${(cols[1] ?? '').trim()}`.trim()
-          }
-          finalPageLines[i + 1] = cols.join(' \t ')
-          continue
-        }
-        withPrefixMerged.push(line)
+      //
+      // A row's prefix can itself span MORE than one wrapped line —
+      // confirmed live (Abhay's Curtain Setup table): "Tabular Curtain
+      // Motor" and "GS/CM/003 (Upto 10ft" both sit above Sr.5's own numeric
+      // row, in that order, and both belong to its name. A single
+      // one-line lookback only ever caught the closer of the two — by the
+      // time it re-examined "Tabular Curtain Motor", "GS/CM/003 (Upto 10ft"
+      // had already been folded into Sr.5 and consumed, leaving "Tabular
+      // Curtain Motor" with no Sr-prefixed `next` to attach to and
+      // stranding it as its own phantom row. Walking backward from each Sr
+      // row instead — absorbing consecutive qualifying lines one at a time
+      // and re-evaluating the guards against the label as it grows — keeps
+      // catching a chain of any length, not just the last link.
+      // The FIRST hop is always attempted (same as the original single-line
+      // merge, which never needed a "does this still look incomplete"
+      // excuse). Every hop AFTER that is gated on the label still being
+      // genuinely unresolved — empty, or carrying an unmatched "(" — not on
+      // whatever the label happens to start with. Two real regressions
+      // caught before shipping made that distinction necessary:
+      // (1) a lone table-header fragment ("Discount", stray "Disc./Amount"
+      // column text wrapping onto its own line) sat directly above a
+      // multi-line Fiber Optics description and kept getting swept in
+      // alongside it under a looser "just keep going" rule; (2) worse, on
+      // Altaf's Curtain Setup page, a line that actually belongs to the
+      // ROW ABOVE as ITS suffix ("Manual / Remote Control.", the tail of
+      // "...Automation in built / Manual / Remote Control." describing the
+      // Wifi Curtain Motor two rows up) got wrongly walked into the NEXT
+      // row's prefix instead ("Motor Controller Double"), because after
+      // absorbing one line that row's label already started with "("
+      // (a balanced, already-closed "(WARRANTY 2 YEARS)" aside, not a
+      // genuine unclosed one) and the old rule kept that "starts with an
+      // open paren" as license to keep grabbing. Checking the ACTUAL
+      // open/close count — not just the first character — fixes both: a
+      // label that's simply complete after one hop stops there, and a
+      // truly still-open parenthetical (like Sr.5's "GS/CM/003 (Upto
+      // 10ft") keeps pulling in the line before it exactly as intended.
+      const hasUnmatchedOpenParen = (s: string): boolean => {
+        const opens = (s.match(/\(/g) || []).length
+        const closes = (s.match(/\)/g) || []).length
+        return opens > closes
       }
+      // The unmatched-paren continuation check above is necessary but not
+      // sufficient on its own — confirmed live, a DIFFERENT Curtain Setup
+      // row (Altaf's Sr.2, "Wifi Curtain Motor- GS/CM/001(Upto 10ft..."):
+      // its "(" genuinely never closes by walking backward at all — the
+      // closing half only ever arrives later, from the FORWARD suffix pass
+      // — so the unmatched-paren check alone kept licensing "just one more
+      // hop" past the two real prefix lines and swept in two actual
+      // column-header fragments behind them ("Discount", a stray "Disc./
+      // Amount" header wrap, then "Bedroom", a stray room-column header
+      // wrap). Every confirmed real prefix chain in this vendor's documents
+      // — including the multi-line Tabular Curtain Motor case this whole
+      // walk exists for — has needed at most 2 hops, so a hard cap at 2
+      // stops that runaway without touching any confirmed-needed case.
+      const MAX_PREFIX_HOPS = 2
+      const consumedByPrefix = new Set<number>()
+      for (let i = 0; i < finalPageLines.length; i++) {
+        if (!/^Sr\.\d+\s*\t/.test(finalPageLines[i])) continue
+        const cols = finalPageLines[i].split(' \t ')
+        if (/^Qty\.\d/.test((cols[1] ?? '').trim())) cols.splice(1, 0, '')
+        let j = i - 1
+        let hops = 0
+        while (j >= 0 && !consumedByPrefix.has(j)) {
+          if (hops >= MAX_PREFIX_HOPS) break
+          const currentLabel = (cols[1] ?? '').trim()
+          if (hops > 0 && currentLabel.length > 0 && !hasUnmatchedOpenParen(currentLabel)) break
+          const cand = finalPageLines[j]
+          const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
+          if (!isTextOnlyShort) break
+          const labelReadsIncomplete = currentLabel.length === 0 || /^[a-z(]/.test(currentLabel)
+          const jPrev = finalPageLines[j - 1]
+          const jPrevIsCompletedRow = jPrev != null && /^Sr\.\d+\s*\t/.test(jPrev) && !consumedByPrefix.has(j - 1)
+          // Same two guards as the original single-line merge, just
+          // re-checked at each step of the walk: don't cross into a
+          // neighboring completed row's own trailing fragment unless this
+          // row visibly still needs a prefix, and never absorb a caption
+          // that just restates text this label already starts with
+          // (confirmed live, Altaf's "IR - RF" / "IR - RF Controller").
+          if (jPrevIsCompletedRow && !labelReadsIncomplete) break
+          if (currentLabel.toLowerCase().startsWith(cand.trim().toLowerCase())) break
+          cols[1] = `${cand.trim()} ${currentLabel}`.trim()
+          consumedByPrefix.add(j)
+          j--
+          hops++
+        }
+        finalPageLines[i] = cols.join(' \t ')
+      }
+      const withPrefixMerged = finalPageLines.filter((_, idx) => !consumedByPrefix.has(idx))
 
       // A row's label can just as easily wrap FORWARD as backward — the same
       // Elysia rows above open a parenthetical ("...(4-way scenario + 4-way")
@@ -599,7 +652,49 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         withSuffixMerged.push(line)
       }
 
-      const pageText = withSuffixMerged.join('\n')
+      // A trailing wrap can carry on for several lines with no bracket to
+      // signal it at all — confirmed live, the SAME Curtain Setup row above:
+      // after the paren pass above closes "...(Upto 10ft accessories).",
+      // "Automation Compatible / Manual / Remote" and "Double Curtain" still
+      // sit below it with nothing marking them as this row's own suffix.
+      // Normally that's exactly the "leave it ambiguous rather than wrong"
+      // case the prefix merge's own unmerged trailing-fragment already
+      // accepts (Sr.19's "devices", still left unmerged below, since
+      // ANOTHER Sr row — Sr.21 — follows soon after it, and either row
+      // could plausibly own it). What's different here: walking forward from
+      // Sr.5 hits a table-ending marker (Subtotal) with NO other Sr row in
+      // between at all — there is no other candidate owner these lines
+      // could possibly belong to, so the ambiguity that blocks the merge
+      // elsewhere doesn't exist for this specific shape. Bailing out
+      // entirely the moment a real Sr row (not a marker) is hit before that
+      // — rather than absorbing everything up to it — keeps this from ever
+      // guessing between two genuinely competing rows.
+      const TABLE_END_MARKER = /^(subtotal|quote value|grand total|total\b|installation|terms\s*&?\s*conditions)/i
+      const consumedByTrailingRun = new Set<number>()
+      for (let i = 0; i < withSuffixMerged.length; i++) {
+        if (!/^Sr\.\d+\s*\t/.test(withSuffixMerged[i])) continue
+        const run: number[] = []
+        let j = i + 1
+        let boundedByMarker = false
+        while (j < withSuffixMerged.length) {
+          const cand = withSuffixMerged[j]
+          if (TABLE_END_MARKER.test(cand.trim())) { boundedByMarker = true; break }
+          if (/^Sr\.\d+\s*\t/.test(cand)) break
+          const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
+          if (!isTextOnlyShort) break
+          run.push(j)
+          j++
+        }
+        if (boundedByMarker && run.length > 0) {
+          const cols = withSuffixMerged[i].split(' \t ')
+          for (const idx of run) cols[1] = `${(cols[1] ?? '').trim()} ${withSuffixMerged[idx].trim()}`.trim()
+          withSuffixMerged[i] = cols.join(' \t ')
+          for (const idx of run) consumedByTrailingRun.add(idx)
+        }
+      }
+      const withTrailingRunMerged = withSuffixMerged.filter((_, idx) => !consumedByTrailingRun.has(idx))
+
+      const pageText = withTrailingRunMerged.join('\n')
       pages.push({ page: n, text: pageText })
     } catch (err) {
       // One unreadable page shouldn't take down the whole extraction — it's
