@@ -155,7 +155,15 @@ function flattenLigatureTabs(text: string): string {
   let i = 1
   while (i < parts.length) {
     const part = parts[i].trim()
-    const prevEndsInLetter = /[A-Za-z]$/.test(result)
+    // Same-document, same-product check as "Zerofire" above, just with a
+    // literal hyphen character rendered as its own glyph before the
+    // ligature ("Zero-" / "fi" / "re 8-key switches" — confirmed live,
+    // Deepak Chunda's and Narayan's quotations print this SAME product
+    // name hyphenated where Altaf's and others print it unhyphenated).
+    // Requiring the fragment before the ligature to end in a letter OR a
+    // hyphen (not just a letter) catches this too — a trailing hyphen is
+    // never anything but a compound word continuing.
+    const prevEndsInLetter = /[A-Za-z-]$/.test(result)
     if (LIGATURE_TOKENS.test(part) && prevEndsInLetter) {
       const nextRaw = parts[i + 1]
       const nextTrimmed = nextRaw?.trim()
@@ -510,6 +518,16 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
       // can't stand on its own (nothing before a lowercase word or a "(")
       // needs a prefix from somewhere, and the immediately preceding line
       // is by far the likeliest source.
+      // A row whose Sr number sits with NOTHING between it and its Qty
+      // marker (the Sr-vs-Qty disambiguation above labels the very next
+      // column "Qty." unconditionally once it finds two numeric candidates
+      // — it never checks whether a real label column exists in between)
+      // has no label text on its own line at all; its real name is
+      // entirely on the lines wrapped around it — confirmed live (Altaf's
+      // "HUB for controlling All" / Sr.19 / "devices"). Reading the label
+      // straight off next's own column would see "Qty.2" and wrongly read
+      // that as a complete, capitalized label needing no prefix — checked
+      // for explicitly, same treatment as a genuinely empty label.
       const withPrefixMerged: string[] = []
       for (let i = 0; i < finalPageLines.length; i++) {
         const line = finalPageLines[i]
@@ -517,15 +535,29 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         const next = finalPageLines[i + 1]
         const isTextOnlyShort = !line.includes('\t') && line.trim().length > 0 && line.trim().length < 60 && !PRICE_LIKE.test(line)
         const prevIsCompletedRow = prev != null && /^Sr\.\d+\s*\t/.test(prev)
-        const nextLabelReadsIncomplete = (() => {
+        const nextLabel = (() => {
           const m = next?.match(/^Sr\.\d+\s*\t\s*([^\t]*)/)
-          if (!m) return false
-          const label = m[1].trim()
-          return label.length === 0 || /^[a-z(]/.test(label)
+          return m ? m[1].trim() : null
         })()
-        if (isTextOnlyShort && next && /^Sr\.\d+\s*\t/.test(next) && (!prevIsCompletedRow || nextLabelReadsIncomplete)) {
+        const nextHasNoRealLabel = nextLabel !== null && (nextLabel.length === 0 || /^Qty\.\d/.test(nextLabel))
+        const nextLabelReadsIncomplete = nextLabel !== null && (nextHasNoRealLabel || /^[a-z(]/.test(nextLabel))
+        // A candidate line that the row's own label ALREADY starts with is
+        // a caption restating the name, not a missing prefix — confirmed
+        // live (Altaf's "IR - RF" / Sr.11 / "IR - RF Controller"): the row
+        // already carries its own complete name, and this preceding line
+        // just happens to sit right before it (an image caption wrapping
+        // onto its own line, not part of the price table's column flow at
+        // all) — merging it in duplicated the name outright ("IR - RF IR -
+        // RF Controller"). Checked regardless of which branch below would
+        // otherwise allow the merge.
+        const wouldDuplicate = !nextHasNoRealLabel && nextLabel !== null && nextLabel.toLowerCase().startsWith(line.trim().toLowerCase())
+        if (isTextOnlyShort && next && /^Sr\.\d+\s*\t/.test(next) && (!prevIsCompletedRow || nextLabelReadsIncomplete) && !wouldDuplicate) {
           const cols = next.split(' \t ')
-          cols[1] = `${line.trim()} ${(cols[1] ?? '').trim()}`.trim()
+          if (nextHasNoRealLabel) {
+            cols.splice(1, 0, line.trim())
+          } else {
+            cols[1] = `${line.trim()} ${(cols[1] ?? '').trim()}`.trim()
+          }
           finalPageLines[i + 1] = cols.join(' \t ')
           continue
         }
