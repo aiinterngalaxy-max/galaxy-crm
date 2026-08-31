@@ -1740,9 +1740,28 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   // Only a genuinely empty row (no label at all) is dropped — a row with a label
   // but a missing quantity/price is kept and flagged (see missing_quantity above),
   // never silently discarded just because one field wasn't found.
+  //
+  // isNonProductLabel's exact/prefix matching is gated on the row carrying NO
+  // real price data at all — confirmed live (Narayan's quotation): a "Curtain
+  // Motor- GS/CM/001..." row, ₹153,972 and a real quantity of 12, came out of
+  // the AI extraction step labeled just "Curtain Setup" — this page's own
+  // section heading (right above the real row, "Curtain Setup" / "Sr. ...
+  // Description" / "Curtain Motor- GS/CM/001(Upto..."), not the wrapped
+  // product name it should have read instead. NON_PRODUCT_LABELS lists
+  // "curtain setup" specifically because a BARE heading row with no numbers
+  // of its own is genuinely junk elsewhere in this same file (the cover/
+  // index page, already excluded upstream) — but exact text alone can't
+  // tell that apart from a real, fully-priced row that simply got mislabeled
+  // with the section title instead of its own name, and dropping THAT one
+  // loses real money outright, not just a cosmetic label. A genuine bare
+  // heading never carries a real amount of its own; requiring amount to be
+  // null before this match applies keeps the junk-heading case working
+  // exactly as before while never again discarding a row with a real price
+  // attached just because of what its label happened to say.
   const fabricatedItems: QuotationItem[] = []
   const validItems = items.filter(it => {
-    if (!it.label || isNonProductLabel(it.label) || isBareNumberLabel(it.label)) return false
+    if (!it.label || isBareNumberLabel(it.label)) return false
+    if (it.amount == null && isNonProductLabel(it.label)) return false
     if (isLikelyFabricated(it.label)) {
       fabricatedItems.push(it)
       return false
