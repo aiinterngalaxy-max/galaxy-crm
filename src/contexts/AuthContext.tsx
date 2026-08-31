@@ -78,10 +78,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // protect against never being called, so force loading off from outside it
     // after a timeout — worst case the user briefly sees the login page and can
     // retry, instead of the app being permanently stuck for everyone.
+    //
+    // This was originally 8s, which turned out to be far too eager on a
+    // genuinely slow/unstable connection: confirmed live 2026-08-29 that on
+    // an already-signed-in visitor's flaky network, restoring the persisted
+    // session (a real network round-trip inside the Auth SDK, not a local
+    // read) routinely took longer than 8s, so the watchdog fired and showed
+    // the login page to someone who WAS still validly signed in — then
+    // "fixed itself" a refresh or two later purely because that later
+    // attempt happened to land in a faster moment. onAuthStateChanged is
+    // NOT unsubscribed when the watchdog fires (only the timer itself is
+    // cleared, inside the real callback below) — a late callback still
+    // updates the UI correctly on its own, so raising this only reduces how
+    // often the false "logged out" flash happens; it does not change what
+    // eventually happens once the real answer arrives.
     const watchdog = setTimeout(() => {
-      console.error('Auth state check did not resolve within 8s — showing login page instead of hanging forever.')
+      console.error('Auth state check did not resolve within 20s — showing login page instead of hanging forever.')
       setLoading(false)
-    }, 8000)
+    }, 20000)
 
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       clearTimeout(watchdog)
