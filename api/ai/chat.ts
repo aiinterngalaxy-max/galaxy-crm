@@ -53,6 +53,45 @@ class GroqError extends Error {
 }
 
 /**
+ * Neither the Groq fetch nor the Qwen fetch below carried any timeout at
+ * all — a hung upstream connection (Groq's own infra having a bad moment,
+ * or the Qwen tunnel going stale) just sat there until Vercel's platform
+ * itself killed the function at its 60s maxDuration, which the caller sees
+ * as a bare 504 with no JSON body at all (isRateLimited/the 503 handling
+ * below never even runs — the function never got a chance to respond).
+ * Confirmed live: a document extraction that should complete in well under
+ * a minute instead showed a run of repeated 504s in the browser console,
+ * with most of the document's chunks never producing a single item.
+ *
+ * A per-request timeout well under maxDuration turns that silent full-60s
+ * hang into a fast, clean failure this file's own retry/fallback logic can
+ * actually act on — a request stuck past 20s is treated the same as a
+ * definite failure, leaving real time inside the 60s budget for the
+ * fallback model and/or Qwen to still get their own shot (see
+ * callGroqWithFallback below, which now treats a timeout as fallback-
+ * worthy the same way a 429 already is, since a hang on ONE model says
+ * nothing about whether a different model or the Qwen tunnel would also
+ * hang).
+ */
+const UPSTREAM_TIMEOUT_MS = 20000
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new TimeoutError(`Upstream request timed out after ${UPSTREAM_TIMEOUT_MS / 1000}s`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+class TimeoutError extends Error {}
+
+/**
  * Groq reports SOME TPM-limit rejections as 413 ("request too large"),
  * not 429, even though the underlying cause is the same per-minute quota
  * (its body still carries `"code":"rate_limit_exceeded"`) — a large system
@@ -93,7 +132,7 @@ async function callGroq(
   maxTokens: number,
   temperature: number,
 ): Promise<string> {
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${groqKey()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, reasoning_effort: 'low' }),
@@ -142,7 +181,7 @@ async function callQwenFallback(
     .map(m => (m.role === 'system' ? m.content : `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`))
     .join('\n\n')
 
-  const res = await fetch(tunnelUrl, {
+  const res = await fetchWithTimeout(tunnelUrl, {
     method: 'POST',
     headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -158,6 +197,18 @@ async function callQwenFallback(
   return String(data?.response ?? '')
 }
 
+// A timeout on ONE model says nothing about whether a different model, or
+// the separate Qwen tunnel, would also hang — treated the same as a 429 for
+// fallback purposes (try the next thing in the chain) rather than aborting
+// the whole request the instant one upstream call is slow. Previously a
+// timeout wasn't isRateLimited, so it threw immediately here without ever
+// giving the fallback model or Qwen a chance — exactly the gap that turned
+// a single slow Groq response into a total loss for that chunk instead of
+// a quiet recovery through the fallback chain.
+function isFallbackWorthy(err: unknown): boolean {
+  return isRateLimited(err) || err instanceof TimeoutError
+}
+
 async function callGroqWithFallback(
   messages: Array<{ role: string; content: string }>,
   maxTokens: number,
@@ -169,11 +220,11 @@ async function callGroqWithFallback(
       return await callGroq(model, messages, maxTokens, temperature)
     } catch (err) {
       lastErr = err
-      if (isRateLimited(err)) continue
+      if (isFallbackWorthy(err)) continue
       throw err
     }
   }
-  if (isRateLimited(lastErr)) {
+  if (isFallbackWorthy(lastErr)) {
     try {
       return await callQwenFallback(messages, maxTokens, temperature)
     } catch (qwenErr) {
@@ -242,6 +293,16 @@ export default async function handler(req: Req, res: Res) {
           ? `The AI service is rate-limited — Groq says try again in ${retryMatch[1]}.`
           : 'The AI service is busy right now — please try again in a moment.',
       })
+      return
+    }
+    // Reached only when EVERY model in the chain plus Qwen has now timed
+    // out (see isFallbackWorthy above) — still a clean, fast 503 the
+    // caller's own retry logic can act on, instead of either Vercel's own
+    // opaque platform-level 504 (which this per-request timeout exists to
+    // avoid ever reaching) or a raw TimeoutError message that reads like a
+    // bug report rather than "the AI service had a slow moment."
+    if (err instanceof TimeoutError) {
+      res.status(503).json({ error: 'The AI service is taking too long to respond — please try again in a moment.' })
       return
     }
     res.status(err instanceof GroqError ? 502 : 500).json({ error: err instanceof Error ? err.message : String(err) })
