@@ -704,14 +704,21 @@ function isRoomAllocationPage(text: string): boolean {
 // trained/accurate yet, and importing wrong lighting rows is worse than
 // importing none — confirmed against a live document (Altaf/Mira Road
 // quotation) where every other section (Elysia, LCD, Curtain, Locks,
-// WiFi/Camera) has its own distinct, non-overlapping vocabulary. Matched by
-// this vocabulary rather than a heading alone, since the generic lighting
-// table's own section heading isn't reliably captured as a standalone line
-// the way "TRACK LIGHTS" is. Requiring 2+ signals (rather than 1) keeps this
-// from firing on an unrelated page that happens to mention "LED" or
-// "Trimless" once in passing.
+// WiFi/Camera) has its own distinct, non-overlapping vocabulary.
+//
+// The generic lighting table DOES print its own standalone "Lightings"
+// section heading — confirmed live across all 8 of this vendor's real
+// quotations checked, every one of them: a dedicated page whose first
+// content line is exactly "Lightings", covering ordinary rows (COB Light,
+// Strip light, SMPS) that don't use any of the vocabulary signals below at
+// all, so without this heading check several of those pages needed 2 signals
+// they never had and leaked their rows into extraction uncaught. Matched as
+// its own anchored line, not a bare substring, since "lighting" alone is a
+// far more generic word than "track lights" that a real product page could
+// plausibly mention in passing.
 function isLightingPage(text: string): boolean {
   if (/\btrack lights\b/i.test(text)) return true
+  if (/^lightings?\s*$/im.test(text)) return true
   const signals = [
     /\bself design\b/i, /\bdeep down dot\b/i, /\bwide angle\b/i, /\bcurve angle\b/i,
     /\bzigbee driver\b/i, /\bled strip\b/i, /\bled profile\b/i, /\bcct controller\b/i,
