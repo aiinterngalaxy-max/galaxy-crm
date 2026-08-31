@@ -1267,12 +1267,26 @@ async function runOnePass(
   const BATCH_SIZE = 1
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
+  // Chunks within a round used to fire back-to-back with NO pause between
+  // them at all — fine against a per-minute TOKEN budget (which several
+  // small sequential requests don't necessarily exhaust), but confirmed
+  // live to still trip a strict per-minute REQUEST count on a constrained
+  // account even when total pass count was already cut to the minimum:
+  // the SAME chunk positions (2, 4, 5) failed on two entirely different
+  // documents in a row, which only makes sense if it's the rate of calls
+  // hitting a ceiling, not anything about those specific pages' content.
+  // A few seconds of spacing between each chunk keeps the request rate
+  // itself under whatever that ceiling is, independent of how many total
+  // calls the whole document ends up needing.
+  const INTER_CHUNK_DELAY_MS = 3000
+
   for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
     const stillFailing: typeof pendingChunks = []
     const batchSize = round === 0 ? BATCH_SIZE : 1
     if (round > 0) await new Promise(r => setTimeout(r, 8000))
 
     for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
+      if (batchStart > 0) await new Promise(r => setTimeout(r, INTER_CHUNK_DELAY_MS))
       const batch = pendingChunks.slice(batchStart, batchStart + batchSize)
       const roomAtBatchStart = roomCarry
 
@@ -1288,6 +1302,12 @@ async function runOnePass(
             if (looksIncomplete(result) && chunkText.length > 300) {
               console.error(`[${passLabel}] Chunk ${index + 1} returned only ${result.items.length} item(s) for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
               for (let retry = 0; retry < 3 && looksIncomplete(result); retry++) {
+                // Same spacing reasoning as the inter-chunk delay above —
+                // these 3 retries used to fire immediately back-to-back,
+                // adding to the same request-rate pressure on a
+                // constrained account instead of giving it any room to
+                // recover between attempts.
+                await new Promise(r => setTimeout(r, INTER_CHUNK_DELAY_MS))
                 try {
                   result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
                 } catch {
