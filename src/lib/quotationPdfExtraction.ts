@@ -1115,12 +1115,14 @@ function majorityMergeItem(matches: RawItem[]): RawItem {
 }
 
 /**
- * Reconciles up to 3 independent full-document extraction passes' items for
- * ONE chunk into a single list — requested explicitly: read the whole PDF
- * three separate times (page 1 through the last page, then again from page
- * 1, a third time) rather than trusting one pass, so a quantity/rate/amount/
- * product-name misread in one pass gets outvoted by the other two instead of
- * silently standing. An independent full re-extraction is less likely to
+ * Reconciles up to 2 independent full-document extraction passes' items for
+ * ONE chunk into a single list — read the whole PDF twice (page 1 through
+ * the last page, then again from page 1) rather than trusting one pass, so
+ * a quantity/rate/amount/product-name misread in one pass has a real
+ * independent second read to catch it against instead of silently
+ * standing (was 3 passes; see extractQuotationPdf's own PASSES comment for
+ * why that was cut to 2 — Galaxy's own Groq account's rate limit, not an
+ * accuracy concern). An independent full re-extraction is less likely to
  * repeat the exact same misread than asking the model to re-check its own
  * prior answer against the same text it already committed to (the old
  * verifyChunk approach this replaces) — different context, different chance
@@ -1493,15 +1495,30 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   const items: QuotationItem[] = []
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Read the whole document three full times — page 1 through the last page,
-  // then again from page 1, a third time — rather than trusting a single
-  // pass, requested explicitly so a quantity/rate/amount/product-name
-  // misread in one pass gets outvoted by the other two instead of silently
+  // Read the whole document two full times — page 1 through the last page,
+  // then again from page 1 — rather than trusting a single pass, so a
+  // quantity/rate/amount/product-name misread in one pass has a real
+  // independent second read to catch it against instead of silently
   // standing (see reconcileChunkPasses). Passes run strictly one after
   // another, same reasoning as runOnePass's own strictly-sequential chunk
   // calls: piling concurrent requests onto Groq's shared, already-fragile
   // rate limit only makes a saturated account worse.
-  const PASSES = 3
+  //
+  // Was 3 passes. Confirmed live (Galaxy's own Groq account, repeatedly,
+  // across several real uploads): with 3 full passes over even a modest
+  // 7-page/4-chunk document, the account's own rate limit was getting hit
+  // mid-extraction often enough that SOME page routinely came back
+  // "AI service is busy" — a real, recurring reliability cost, not a rare
+  // edge case. Cutting to 2 removes a full third of every document's AI
+  // calls, trading some of the 3-pass system's outlier-catching power
+  // (no true 2-of-3 majority anymore, just one pass checked against
+  // another) for a meaningfully better chance of actually finishing a
+  // larger upload without hitting the account's own capacity — reasonable
+  // given how much of the original accuracy problem this pass system
+  // existed for is now caught deterministically elsewhere in this file
+  // instead (Sr/Qty disambiguation, unitPrice-vs-amount reconciliation,
+  // the fabrication filter, the many wrapped-label merge fixes above).
+  const PASSES = 2
   const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null; lastError: (string | null)[] }[] = []
   for (let pass = 1; pass <= PASSES; pass++) {
     passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `Pass ${pass} of ${PASSES}`, onProgress))
@@ -1517,7 +1534,7 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
       .map(p => p.perChunk[chunkIndex])
       .filter((x): x is RawItem[] => x !== null)
 
-    // A chunk that failed every attempt in EVERY one of the 3 passes is a
+    // A chunk that failed every attempt in EVERY pass is a
     // real failure (routes through the same chunk_failed issue as before,
     // surfacing "AI service unavailable, try again"); one that succeeded in
     // even a single pass has real data — nothing to report as failed.
@@ -1709,7 +1726,7 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   // Cables Coaxial", a "Zebeg Intelligent Doorbell" — none of which are
   // printed anywhere in the source PDF, garbled or otherwise. This isn't a
   // column-mislabeling mistake the prompt alone reliably prevents, and even
-  // the 3-pass majority vote above isn't a full guarantee against it — the
+  // the multi-pass reconciliation above isn't a full guarantee against it — the
   // same garbled source text that fabricated a row in one pass can just as
   // easily fabricate a similar-looking one in another; it's the model
   // inventing product identity outright, most likely under the local Qwen
