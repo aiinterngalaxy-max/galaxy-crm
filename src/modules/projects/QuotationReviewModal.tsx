@@ -51,6 +51,12 @@ export function QuotationReviewModal({ result, onChange, onConfirm, onClose }: {
   const { items, issues, totalPagesInPdf, pagesProcessed } = result
   const set = (id: string, patch: Partial<QuotationItem>) =>
     onChange(items.map(it => (it.id === id ? { ...it, ...patch } : it)))
+  // Lets staff drop a row the AI extraction got wrong at THIS, the earliest
+  // review step — before it ever reaches inventory resolution — most
+  // commonly a genuine duplicate (the same physical product listed once on
+  // a priced table and again on an unpriced summary/allocation table
+  // elsewhere in the PDF) that no deterministic rule caught.
+  const removeItem = (id: string) => onChange(items.filter(it => it.id !== id))
 
   const rooms = Array.from(new Set(items.map(it => it.room || '(No room specified)')))
   const [collapsedRooms, setCollapsedRooms] = useState<Set<string>>(new Set())
@@ -150,6 +156,13 @@ export function QuotationReviewModal({ result, onChange, onConfirm, onClose }: {
                                   title="Discount, tax, dimensions, description"
                                 >
                                   <SlidersHorizontal className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button" onClick={() => removeItem(it.id)}
+                                  className="p-1 rounded hover:bg-gray-800 text-gray-600 hover:text-red-400"
+                                  title="Remove this row — not a real item / duplicate"
+                                >
+                                  <X className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             </div>
