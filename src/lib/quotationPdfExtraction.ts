@@ -101,6 +101,82 @@ export function dimensionToFeet(d: Dimension | null): number | null {
 
 interface PageText { page: number; text: string }
 
+// A typographic ligature glyph ("fi", "fl", "ff"...) can render as its OWN
+// separate pdfjs text item at the same x-position as its neighbors, splitting
+// an ordinary word like "Zero-fire" into three items ("Zero-", "fi", "re")
+// that readAllPages's column-join (` \t `, below) then stitches together as
+// "Zero- \t fi \t re" — a stray tab landing INSIDE a plain word, not between
+// real table columns. Confirmed live: that stray tab defeated the "is this a
+// plain-text line" checks further down (isColorListLine,
+// isClosingSignatureLine, the prefix-merge's isTextOnlyShort), every one of
+// which gates on "this line has no tab at all" specifically to avoid
+// mistaking a genuine multi-column priced row for plain text — a row whose
+// only "column break" is really a mid-word ligature split was silently
+// falling through those checks as if it were a real multi-column row.
+//
+// Fixed narrowly, once, right where rows are joined, so every check below
+// sees already-flattened text instead of each needing its own workaround.
+// Only a KNOWN ligature token — not any short segment, which would risk
+// swallowing a real short column value like a genuine "Sr" or "Qty" number —
+// glued onto the fragment right before it (a ligature glyph is, by how
+// typesetting substitution works, NEVER preceded by a space — it's always
+// mid-word or word-initial, so this direction is unconditionally safe).
+//
+// What comes right AFTER the ligature token is genuinely ambiguous by text
+// alone — confirmed live across two different real shapes: "speci" + "fi" +
+// "cations" (same word, no space: "specifications") and "Wi" + "fi" +
+// "Curtain Motor-" (ligature completes "Wifi", but "Curtain..." is a fresh
+// word). Per-document x-coordinate gaps were tried and found unreliable
+// here — these vendor PDFs are Google Sheets exports with embedded/subset
+// fonts whose reported glyph widths don't correlate consistently with real
+// rendered spacing (confirmed live: a should-be-zero gap measured LARGER
+// than a should-be-real-space gap on the same page). The one signal that
+// held up on every confirmed case instead: a ligature glyph is always
+// lowercase, so if the very next fragment also starts lowercase it's
+// continuing the SAME word (glue, no space); a fragment starting uppercase
+// is always a fresh word within the same text flow (glue away the artifact
+// tab regardless — it was never a real column break — but join with a
+// space, not a tab).
+//
+// A third case caught live on a lighting-table row ("Fume pro" / "ff" /
+// "12" / "9" / "-" / "950" / ...): the fragment right after the ligature
+// can also be a genuine NEW TABLE COLUMN (a bare number/price/placeholder,
+// not a word at all) — merging that in as if it were more label text would
+// swallow a real Watt/Qty/Rate value into the product name. Column-shaped
+// fragments are left exactly where they were, tab and all — only the
+// ligature token itself (never the column after it) gets pulled into the
+// label.
+const LIGATURE_TOKENS = /^(ffi|ffl|fi|fl|ff)$/i
+const LOOKS_LIKE_COLUMN_VALUE = /^[\d.,%-]+\s*[a-z]?$/i
+function flattenLigatureTabs(text: string): string {
+  const parts = text.split(' \t ')
+  if (parts.length < 2) return text
+  let result = parts[0]
+  let i = 1
+  while (i < parts.length) {
+    const part = parts[i].trim()
+    const prevEndsInLetter = /[A-Za-z]$/.test(result)
+    if (LIGATURE_TOKENS.test(part) && prevEndsInLetter) {
+      const nextRaw = parts[i + 1]
+      const nextTrimmed = nextRaw?.trim()
+      if (nextTrimmed !== undefined && /^[a-z]/.test(nextTrimmed)) {
+        result += part + nextRaw
+        i += 2
+      } else if (nextTrimmed !== undefined && LOOKS_LIKE_COLUMN_VALUE.test(nextTrimmed)) {
+        result += part
+        i += 1
+      } else {
+        result += part + (nextRaw !== undefined ? ' ' + nextRaw : '')
+        i += 2
+      }
+      continue
+    }
+    result += ' \t ' + parts[i]
+    i++
+  }
+  return result
+}
+
 async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
   const pdfjsLib = await import('pdfjs-dist')
   pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
@@ -185,7 +261,7 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
 
       const rowTextsRaw = rows.map(row => {
         row.sort((a, b) => a.x - b.x)
-        return row.map(it => it.str).join(' \t ')
+        return flattenLigatureTabs(row.map(it => it.str).join(' \t '))
       })
       // A sub-vendor's closing signature block ends with a line naming an
       // actual person (confirmed live: "Ketan Shah", right after "Authorized
