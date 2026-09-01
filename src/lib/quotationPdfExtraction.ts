@@ -849,13 +849,25 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
             // it can't possibly still need this fragment as ITS missing
             // prefix — so by elimination the fragment can only be Sr.7's own
             // trailing suffix. Only trusted when the NEXT row's own label
-            // already reads complete (non-empty, not starting lowercase/open
-            // paren) — the same "labelReadsIncomplete" signal the prefix
-            // merge above uses — so a genuinely incomplete next row (which
-            // DOES still need this text as its own prefix) is never wrongly
-            // claimed by the row before it instead.
+            // already reads complete AND substantial (non-empty, not
+            // starting lowercase/open paren, at least 2 words) — a real
+            // regression caught live (Narayan's Elysia table) shows a bare
+            // "non-empty, capitalized" check alone isn't enough: "SMART
+            // VIDEO DOOR PHONE" sits between Sr.13's own complete row
+            // ("Presence Sensor") and Sr.17's row, whose own label is just
+            // "VDP" — capitalized and non-empty, so the old check called it
+            // "complete," but "VDP" is really a bare abbreviation (Video Door
+            // Phone) that STILL needs "SMART VIDEO DOOR PHONE" glued onto it
+            // as its own suffix ("VDP SMART VIDEO DOOR PHONE", confirmed
+            // against the source PDF) — wrongly bounding Sr.13's run there
+            // instead stole it as Sr.13's suffix, leaving Sr.17 truncated to
+            // just "VDP". Requiring 2+ words is enough to tell "Motor
+            // Controller Single" (a genuinely complete name) from "VDP" (a
+            // stub that only look complete by capitalization alone) without
+            // needing a vendor-specific abbreviation list.
             const nextLabel = (cand.split(' \t ')[1] ?? '').trim()
-            if (nextLabel.length > 0 && !/^[a-z(]/.test(nextLabel)) boundedByMarker = true
+            const nextLooksSubstantial = nextLabel.length > 0 && !/^[a-z(]/.test(nextLabel) && nextLabel.split(/\s+/).filter(Boolean).length >= 2
+            if (nextLooksSubstantial) boundedByMarker = true
             break
           }
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)

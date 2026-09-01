@@ -119,4 +119,24 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
       expect(fullText).toMatch(/Switch With 2 Way\s*Composite Switch/i)
     }
   }, 30000)
+
+  // Regression coverage for the "nextLooksSubstantial" (2+ words) narrowing
+  // of the trailing-run merge's Sr-row boundary — a first attempt at the
+  // Motor Controller fix above (checking only "non-empty, not
+  // lowercase/paren-starting") was too loose and caused a real regression on
+  // Narayan's Elysia table: "SMART VIDEO DOOR PHONE" sits between Sr.13's
+  // own complete row ("Presence Sensor") and Sr.17's row, whose own label is
+  // just the bare abbreviation "VDP" — capitalized and non-empty, so the
+  // old check wrongly called it "complete" and let Sr.13 steal the fragment
+  // as its own suffix instead of leaving it for Sr.17 (its real owner,
+  // "VDP SMART VIDEO DOOR PHONE" per the source PDF, though the row-
+  // clustering alone still doesn't confidently attach it there either —
+  // "never guess wrong" leaves it unmerged rather than reattaching it
+  // automatically).
+  it.skipIf(!haveFixtures)('does not let a short Sr row steal a preceding row\'s trailing text just because it starts with a capital letter (narayan.pdf)', async () => {
+    if (!fixtures.includes('narayan.pdf')) return
+    const { pages } = await readAllPages(loadFixture('narayan.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).not.toMatch(/Presence Sensor\s*SMART VIDEO DOOR PHONE/i)
+  }, 30000)
 })
