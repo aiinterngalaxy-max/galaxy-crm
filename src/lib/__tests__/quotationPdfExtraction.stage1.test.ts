@@ -139,4 +139,20 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     const fullText = pages.map(p => p.text).join('\n')
     expect(fullText).not.toMatch(/Presence Sensor\s*SMART VIDEO DOOR PHONE/i)
   }, 30000)
+
+  // Regression coverage for the multi-line jPrevIsCompletedRow lookback fix
+  // — confirmed live (Sachin's Vitrum table): "+ SKT" is the real trailing
+  // suffix of Sr.32's own part code ("...+2 SOCKET + SKT"), sitting TWO
+  // lines after Sr.32's own numeric row ("SOCKET" in between). A
+  // single-line-only jPrev check couldn't see back far enough to recognize
+  // Sr.32 as the real owner, so Sr.41's own backward prefix-walk wrongly
+  // grabbed "+ SKT" as if it were ITS missing prefix ("+ SKT GF-32A")
+  // instead of leaving it alone.
+  it.skipIf(!haveFixtures)('does not let a row steal trailing text from a completed row two lines back (sachin.pdf)', async () => {
+    if (!fixtures.includes('sachin.pdf')) return
+    const { pages } = await readAllPages(loadFixture('sachin.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).not.toMatch(/\+\s*SKT\s*GF-32A/i)
+    expect(fullText).toMatch(/GF-32A\s*\t\s*32A RELAY/i)
+  }, 30000)
 })

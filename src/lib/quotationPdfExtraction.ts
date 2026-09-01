@@ -724,8 +724,35 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // glued on the front, however many unclosed parens remain buried
           // inside it.
           const labelReadsIncomplete = currentLabel.length === 0 || currentLabel.startsWith('(')
-          const jPrev = finalPageLines[j - 1]
-          const jPrevIsCompletedRow = jPrev != null && /^Sr\.\d+\s*\t/.test(jPrev) && !consumedByPrefix.has(j - 1)
+          // Was `jPrev != null && /^Sr\.\d+\s*\t/.test(jPrev) && ...` — only
+          // ever checking the SINGLE line right before the candidate. That
+          // misses a chain more than one line deep — confirmed live
+          // (Sachin's Vitrum table): "+ SKT" (the real trailing suffix of
+          // Sr.32's own part code, "...+2 SOCKET + SKT") sits TWO lines after
+          // Sr.32's own numeric row ("SOCKET" sits in between), so when
+          // Sr.41's backward walk reaches "+ SKT", the single-line jPrev
+          // check saw only "SOCKET" — plain text, not itself a completed
+          // row — and concluded there was no completed row to protect,
+          // wrongly merging "+ SKT" onto Sr.41 as "+ SKT GF-32A" instead of
+          // leaving it for Sr.32. Walking back through a short run of
+          // consecutive plain, tab-less lines (same shape the trailing-run
+          // merge already trusts) to find whatever completed row anchors
+          // them catches this without changing behavior for the common case
+          // where the candidate sits directly against the row it's
+          // protecting (found on the very first step either way). Capped at
+          // the same distance as MAX_PREFIX_HOPS so this can't itself turn
+          // into an unbounded lookback.
+          const jPrevIsCompletedRow = (() => {
+            let k = j - 1
+            for (let steps = 0; k >= 0 && steps < MAX_PREFIX_HOPS + 1; steps++) {
+              const line = finalPageLines[k]
+              if (/^Sr\.\d+\s*\t/.test(line)) return !consumedByPrefix.has(k)
+              const lineIsTextOnlyShort = !line.includes('\t') && line.trim().length > 0 && line.trim().length < 60 && !PRICE_LIKE.test(line)
+              if (!lineIsTextOnlyShort) return false
+              k--
+            }
+            return false
+          })()
           // Same two guards as the original single-line merge, just
           // re-checked at each step of the walk: don't cross into a
           // neighboring completed row's own trailing fragment unless this
