@@ -886,6 +886,36 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
         if (rest.length === 0 || !rest.every(c => /^\d{1,3}$/.test(c))) return null
         return label
       }
+      // A row's own trailing suffix line can sit right before a run of
+      // unrelated, unlabeled "junk" rows that never got their own Sr prefix
+      // in the first place — confirmed live (Sunil Patil's quotation): rows
+      // 2-5 are bare placeholder Sr rows with no label and no real price
+      // (blank or "0"), which the isPureNumericRow merge above (correctly,
+      // for its own purpose) glues into one combined line ("2  3  0  4  0
+      // 5  0" — column 0 never gets an "Sr." prefix since the whole line
+      // has no PRICE_LIKE comma-grouped amount to trigger that labeling
+      // pass at all). Sr.1's own trailing-run walk, looking for its real
+      // suffix "8 Channel Retrofit Wifi Modul" one line above this, hit
+      // that junk line next: it has tabs (so isTextOnlyShort is false) and
+      // its first column starts with a digit (so isLabelFragmentWithNumericEcho
+      // returns null, same as it would for a genuine new Sr row) — with
+      // neither check recognizing it, the walk fell through to the
+      // catch-all break and discarded the ENTIRE run, leaving "8 Channel
+      // Retrofit Wifi Modul" stranded as its own orphaned line instead of
+      // merged onto Sr.1 — the one real product in the whole document.
+      // Recognized narrowly: a line with 2+ tab-separated columns where
+      // EVERY column is a bare 1-3 digit number (no comma grouping, no
+      // real text anywhere) can't be a genuine label-bearing row of any
+      // kind — a real product row always has either label text or a
+      // priced amount somewhere on its own line. Treated the same as a
+      // TABLE_END_MARKER: it bounds the run (accepting whatever was
+      // already collected) rather than discarding it, but is left alone
+      // rather than consumed, since it isn't actually part of the run.
+      const isBareNumericJunkRow = (t: string): boolean => {
+        if (!t.includes(' \t ')) return false
+        const cols = t.split(' \t ').map(c => c.trim())
+        return cols.length >= 2 && cols.every(c => /^\d{1,3}$/.test(c))
+      }
       const consumedByTrailingRun = new Set<number>()
       for (let i = 0; i < withSuffixMerged.length; i++) {
         if (!/^Sr\.\d+\s*\t/.test(withSuffixMerged[i])) continue
@@ -895,6 +925,7 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
         while (j < withSuffixMerged.length) {
           const cand = withSuffixMerged[j]
           if (TABLE_END_MARKER.test(cand.trim())) { boundedByMarker = true; break }
+          if (isBareNumericJunkRow(cand)) { boundedByMarker = true; break }
           if (/^Sr\.\d+\s*\t/.test(cand)) {
             // A run can also be safely bounded by the START of the very NEXT
             // Sr row, not just a table-ending marker — confirmed live (Jimir
@@ -1558,10 +1589,19 @@ async function runOnePass(
   // calls the whole document ends up needing.
   const INTER_CHUNK_DELAY_MS = 3000
 
-  for (let round = 0; round < 2 && pendingChunks.length > 0; round++) {
+  // Was 2 rounds (one retry after an 8s cooldown). Confirmed live: a
+  // real upload had THREE chunks fail simultaneously in round 0 — not one —
+  // which is the signature of the whole account hitting a saturation moment,
+  // not an unlucky single request; an 8s cooldown isn't always enough for
+  // that to clear before the single retry runs out and the chunk is given
+  // up on as chunk_failed. A third round with a longer, 20s cooldown gives a
+  // genuine capacity spike more room to actually pass before this reports
+  // "AI service unavailable" and the caller has to manually re-upload.
+  const ROUND_COOLDOWNS_MS = [0, 8000, 20000]
+  for (let round = 0; round < ROUND_COOLDOWNS_MS.length && pendingChunks.length > 0; round++) {
     const stillFailing: typeof pendingChunks = []
     const batchSize = round === 0 ? BATCH_SIZE : 1
-    if (round > 0) await new Promise(r => setTimeout(r, 8000))
+    if (round > 0) await new Promise(r => setTimeout(r, ROUND_COOLDOWNS_MS[round]))
 
     for (let batchStart = 0; batchStart < pendingChunks.length; batchStart += batchSize) {
       if (batchStart > 0) await new Promise(r => setTimeout(r, INTER_CHUNK_DELAY_MS))
