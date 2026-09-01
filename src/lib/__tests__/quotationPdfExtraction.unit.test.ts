@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractCurtainLength, dimensionToFeet, dropUnpricedEchoes } from '../quotationPdfExtraction'
+import { extractCurtainLength, dimensionToFeet, dropUnpricedEchoes, reconcileRateAmount } from '../quotationPdfExtraction'
 import type { QuotationItem } from '../quotationPdfExtraction'
 
 function item(overrides: Partial<QuotationItem>): QuotationItem {
@@ -31,6 +31,25 @@ describe('extractCurtainLength', () => {
   it('feeds cleanly into dimensionToFeet', () => {
     const d = extractCurtainLength('(Upto 10ft accessories).')
     expect(dimensionToFeet(d)).toBe(10)
+  })
+})
+
+describe('reconcileRateAmount', () => {
+  it('swaps qty/rate back when the AI read them reversed (real reported case: "5 MP Wifi Camera")', () => {
+    // PDF states Qty 4, Rate 5,400, Amount 21,600 — AI returned quantity=5400, unitPrice=4
+    expect(reconcileRateAmount(5400, 4, 21600)).toEqual({ quantity: 4, unitPrice: 5400, amount: 21600 })
+  })
+
+  it('leaves an ordinary row alone (quantity already smaller than rate)', () => {
+    expect(reconcileRateAmount(4, 5400, 21600)).toEqual({ quantity: 4, unitPrice: 5400, amount: 21600 })
+  })
+
+  it('still backfills a missing rate from amount ÷ quantity after any swap check', () => {
+    expect(reconcileRateAmount(4, null, 21600)).toEqual({ quantity: 4, unitPrice: 5400, amount: 21600 })
+  })
+
+  it('does not touch a null quantity or unitPrice', () => {
+    expect(reconcileRateAmount(null, 5400, 21600)).toEqual({ quantity: null, unitPrice: 5400, amount: 21600 })
   })
 })
 

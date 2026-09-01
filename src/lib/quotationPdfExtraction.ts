@@ -1498,10 +1498,37 @@ function numOrNull(v: unknown): number | null {
 // lands on (what was read as unitPrice) instead, within the same
 // tolerance, the two were swapped and are corrected here unconditionally,
 // before any AI verification pass ever runs.
-function reconcileRateAmount(
-  quantity: number | null, unitPrice: number | null, amount: number | null,
-): { unitPrice: number | null; amount: number | null } {
-  if (quantity == null || quantity <= 0 || amount == null) return { unitPrice, amount }
+// A genuinely DIFFERENT mistake from everything else in this function: Qty
+// and Rate read as each other's values outright — confirmed live (a real
+// upload's WiFi Setup page): "5 MP Wifi Camera..." came back quantity 5400,
+// unitPrice 4, when the PDF actually states Qty 4, Rate 5,400 (4 × 5,400 =
+// 21,600, matching the stated amount either way multiplication is
+// commutative, so the amount ÷ quantity sanity check just below can NEVER
+// catch this shape: swapped or not, quantity × unitPrice lands on the exact
+// same amount). The one signal that doesn't depend on catching the AI's
+// own reasoning: across every real row in every one of this vendor's
+// quotations reviewed (Elysia switches, sensors, cameras, hubs, motors,
+// panels — dozens of confirmed rows), the per-unit RATE is always the
+// larger of the two numbers — nobody buys 5,400 units of a ₹4 item from
+// this catalog, but 4 units of a ₹5,400 item is an entirely ordinary row.
+// When quantity comes back larger than unitPrice, they're swapped back
+// before any of the amount-based reconciliation below ever runs (which
+// still applies correctly afterward, since swapping first doesn't change
+// whether quantity × unitPrice matches amount).
+function swapIfQuantityLargerThanRate(
+  quantity: number | null, unitPrice: number | null,
+): { quantity: number | null; unitPrice: number | null } {
+  if (quantity != null && quantity > 0 && unitPrice != null && unitPrice > 0 && quantity > unitPrice) {
+    return { quantity: unitPrice, unitPrice: quantity }
+  }
+  return { quantity, unitPrice }
+}
+
+export function reconcileRateAmount(
+  quantityIn: number | null, unitPriceIn: number | null, amount: number | null,
+): { quantity: number | null; unitPrice: number | null; amount: number | null } {
+  const { quantity, unitPrice } = swapIfQuantityLargerThanRate(quantityIn, unitPriceIn)
+  if (quantity == null || quantity <= 0 || amount == null) return { quantity, unitPrice, amount }
   // A rate the AI never found at all (unitPrice null, not just wrong) is the
   // MOST common shape of this same problem — confirmed live across an entire
   // document: "Zero fire 4 key switches", "Presence Sensor", "HUB", "Single
@@ -1515,12 +1542,12 @@ function reconcileRateAmount(
   if (unitPrice == null) {
     const expected = amount / quantity
     const rounded = Math.round(expected * 100) / 100
-    return { unitPrice: Math.abs(rounded - Math.round(rounded)) > 0.01 ? null : rounded, amount }
+    return { quantity, unitPrice: Math.abs(rounded - Math.round(rounded)) > 0.01 ? null : rounded, amount }
   }
   const tolerance = Math.max(1, Math.abs(amount) * 0.01)
-  if (Math.abs(unitPrice * quantity - amount) <= tolerance) return { unitPrice, amount }
+  if (Math.abs(unitPrice * quantity - amount) <= tolerance) return { quantity, unitPrice, amount }
   if (Math.abs(amount * quantity - unitPrice) <= Math.max(1, Math.abs(unitPrice) * 0.01)) {
-    return { unitPrice: amount, amount: unitPrice }
+    return { quantity, unitPrice: amount, amount: unitPrice }
   }
   const expected = amount / quantity
   const rounded = Math.round(expected * 100) / 100
@@ -1534,7 +1561,7 @@ function reconcileRateAmount(
   // original unitPrice (often null, which renders honestly as "not found"
   // instead of a confidently wrong decimal) — the amount_mismatch warning
   // below still surfaces the row for a human to check.
-  return { unitPrice: Math.abs(rounded - Math.round(rounded)) > 0.01 ? unitPrice : rounded, amount }
+  return { quantity, unitPrice: Math.abs(rounded - Math.round(rounded)) > 0.01 ? unitPrice : rounded, amount }
 }
 
 function dimOrNull(v: unknown): Dimension | null {
@@ -1705,15 +1732,14 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
 
     const reconciled = reconcileChunkPasses(passesForChunk)
     for (const raw of reconciled) {
-      const quantity = numOrNull(raw.quantity)
-      const reconciledPrice = reconcileRateAmount(quantity, numOrNull(raw.unitPrice), numOrNull(raw.amount))
+      const reconciledPrice = reconcileRateAmount(numOrNull(raw.quantity), numOrNull(raw.unitPrice), numOrNull(raw.amount))
       items.push({
         id: uid(),
         room: (raw.room || '').trim(),
         category: normalizeCategory(raw.category),
         label: stripAnnotationTokens(raw.label || ''),
         description: stripAnnotationTokens(raw.description || ''),
-        quantity,
+        quantity: reconciledPrice.quantity,
         width: dimOrNull(raw.width),
         height: dimOrNull(raw.height),
         length: dimOrNull(raw.length) ?? extractCurtainLength(`${raw.label || ''} ${raw.description || ''}`),
