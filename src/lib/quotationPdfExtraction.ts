@@ -1742,28 +1742,36 @@ async function runOnePass(
   const BATCH_SIZE = 1
   let pendingChunks = chunks.map((chunk, i) => ({ chunk, index: i }))
 
-  // Chunks within a round used to fire back-to-back with NO pause between
-  // them at all — fine against a per-minute TOKEN budget (which several
-  // small sequential requests don't necessarily exhaust), but confirmed
-  // live to still trip a strict per-minute REQUEST count on a constrained
-  // account even when total pass count was already cut to the minimum:
-  // the SAME chunk positions (2, 4, 5) failed on two entirely different
-  // documents in a row, which only makes sense if it's the rate of calls
-  // hitting a ceiling, not anything about those specific pages' content.
-  // A few seconds of spacing between each chunk keeps the request rate
-  // itself under whatever that ceiling is, independent of how many total
-  // calls the whole document ends up needing.
-  const INTER_CHUNK_DELAY_MS = 3000
+  // Chunks within a round used to fire back-to-back with NO pause, then
+  // (2026-08-31) 3s of spacing — enough to stay under Groq's free-tier 30
+  // requests/minute cap, but that was the wrong limit to defend against.
+  // Confirmed 2026-09-01: Groq's free tier also caps at 6,000 TOKENS per
+  // minute (a separate, much tighter budget than the request-count cap),
+  // on a rolling window, not a fixed per-minute bucket. Each chunk call
+  // here easily uses 3,000-5,000 tokens once its input (the page text plus
+  // this file's own several-thousand-character rule set) and output
+  // ceiling are both counted — meaning as few as TWO chunk calls close
+  // together can exceed the entire per-minute token budget even though
+  // neither one is anywhere near the 30-requests/minute or 14,400-
+  // requests/day caps, which is exactly the failure signature seen live
+  // (isolated single test calls always succeeded; a real multi-chunk
+  // extraction kept tripping "AI service busy" regardless). 3s of spacing
+  // does nothing for a token-based budget — only real time for the
+  // rolling window to clear does. Deliberately slow (a multi-page document
+  // can now take several minutes to fully extract) in exchange for
+  // actually staying under the limit that was causing this, instead of
+  // retrying around it after the fact.
+  const INTER_CHUNK_DELAY_MS = 60000
 
-  // Was 2 rounds (one retry after an 8s cooldown). Confirmed live: a
-  // real upload had THREE chunks fail simultaneously in round 0 — not one —
-  // which is the signature of the whole account hitting a saturation moment,
-  // not an unlucky single request; an 8s cooldown isn't always enough for
-  // that to clear before the single retry runs out and the chunk is given
-  // up on as chunk_failed. A third round with a longer, 20s cooldown gives a
-  // genuine capacity spike more room to actually pass before this reports
-  // "AI service unavailable" and the caller has to manually re-upload.
-  const ROUND_COOLDOWNS_MS = [0, 8000, 20000]
+  // Cooldowns of 8s/20s here were tuned against the wrong theory (a
+  // per-minute REQUEST-count ceiling) — since confirming 2026-09-01 the
+  // real limit is Groq's free-tier 6,000 TOKENS/minute on a rolling
+  // window (see INTER_CHUNK_DELAY_MS above), a cooldown under ~60s doesn't
+  // give that window any real chance to clear before the retry fires into
+  // the same still-exhausted budget. 60s per round, same reasoning as the
+  // inter-chunk spacing: slow, but actually respects the limit that's
+  // failing the chunk, instead of retrying into it again too soon.
+  const ROUND_COOLDOWNS_MS = [0, 60000, 60000]
   for (let round = 0; round < ROUND_COOLDOWNS_MS.length && pendingChunks.length > 0; round++) {
     const stillFailing: typeof pendingChunks = []
     const batchSize = round === 0 ? BATCH_SIZE : 1
