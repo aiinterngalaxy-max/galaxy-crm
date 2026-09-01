@@ -688,7 +688,42 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           const cand = finalPageLines[j]
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
           if (!isTextOnlyShort) break
-          const labelReadsIncomplete = currentLabel.length === 0 || /^[a-z(]/.test(currentLabel)
+          // Was `currentLabel.length === 0 || /^[a-z(]/.test(currentLabel)` —
+          // treating ANY lowercase-starting label as "obviously incomplete"
+          // was never independently confirmed on its own; the one real case
+          // this override exists for (Altaf's/Deepak Chunda's/Narayan's
+          // Elysia "(4-way scenario + 4-way..." row) happens to start with a
+          // literal "(" at the exact moment it borders a completed row, which
+          // checking the label's own leading character still catches.
+          // Confirmed live as a real, separate bug (Jimir Shah's WiFi Setup
+          // table): this vendor prints some product model names in lowercase
+          // as a matter of style — "eap 225 router" (a genuine, complete row
+          // on its own, Qty 2 / Rate 4,900 / Amount 9,800) — and the bare
+          // lowercase-start check alone was reading that as "obviously
+          // incomplete," which defeated the jPrevIsCompletedRow guard right
+          // below and let it steal "Night Detector" (the real trailing
+          // suffix of the PRECEDING already-complete "5 MP Wifi Camera..."
+          // row) as if it were this row's own missing prefix instead.
+          // Checking `hasUnmatchedOpenParen` (paren open anywhere, not just
+          // at the very start) instead of the leading character was tried
+          // and found WORSE, not better — confirmed live as a genuine
+          // regression it introduces on Narayan's own Elysia table: by hop 2
+          // of this same "(4-way scenario..." row, hop 1 has already glued
+          // on its real prefix ("Zero-fire 8-key switches"), so the label
+          // now READS "Zero-fire 8-key switches (4-way scenario + 4-way
+          // load" — genuinely complete at its START even though an unmatched
+          // "(" is still sitting further inside it (closed later by the
+          // forward suffix merge, not this backward walk) — and
+          // hasUnmatchedOpenParen alone doesn't distinguish that from a
+          // label that's STILL incomplete, wrongly overriding the guard and
+          // stealing "Composite Switch" (the real trailing suffix of the
+          // PRECEDING Sr.2 row) as if it were Sr.8's own prefix. Checking
+          // only the label's own LEADING character avoids both regressions:
+          // true right when a label hasn't found its real start yet ("(4-way
+          // scenario..."), false the moment a real word has already been
+          // glued on the front, however many unclosed parens remain buried
+          // inside it.
+          const labelReadsIncomplete = currentLabel.length === 0 || currentLabel.startsWith('(')
           const jPrev = finalPageLines[j - 1]
           const jPrevIsCompletedRow = jPrev != null && /^Sr\.\d+\s*\t/.test(jPrev) && !consumedByPrefix.has(j - 1)
           // Same two guards as the original single-line merge, just

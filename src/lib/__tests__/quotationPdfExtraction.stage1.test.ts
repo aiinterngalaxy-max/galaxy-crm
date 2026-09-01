@@ -90,4 +90,33 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
       expect(fullText).not.toMatch(/^Channel-GS\/CM\/005\s*$/m)
     }
   }, 30000)
+
+  // Regression coverage for the labelReadsIncomplete fix in the backward
+  // prefix-merge walk — the guard that decides whether a short standalone
+  // text line between two Sr rows belongs to the row AFTER it (as a missing
+  // prefix) or the row BEFORE it (as an already-attached suffix it should
+  // leave alone). Two real, opposite-direction fixtures pin both halves of
+  // this: Jimir Shah's "eap 225 router" (WiFi Setup) is a genuine, complete
+  // row in its own right and must NOT steal "Night Detector" — the real
+  // trailing suffix of the Wifi Camera row before it; Narayan's and Deepak
+  // Chunda's "Zero-fire 8-key switches (4-way scenario...)" (Elysia) rows
+  // must NOT steal "Composite Switch" — the real trailing suffix of the
+  // Intelligent Dimming Switch row before them — even though, mid-walk,
+  // their own accumulating label still carries an unmatched "(" that a
+  // naive "any unmatched paren anywhere" check would wrongly read as still
+  // incomplete.
+  it.skipIf(!haveFixtures)('does not let a Sr row steal the row before it\'s own trailing suffix text (jimir_shah.pdf, narayan.pdf, deepak_chunda.pdf)', async () => {
+    if (fixtures.includes('jimir_shah.pdf')) {
+      const { pages } = await readAllPages(loadFixture('jimir_shah.pdf'))
+      const fullText = pages.map(p => p.text).join('\n')
+      expect(fullText).not.toMatch(/Night Detector\s*eap/i)
+    }
+    for (const fixture of ['narayan.pdf', 'deepak_chunda.pdf']) {
+      if (!fixtures.includes(fixture)) continue
+      const { pages } = await readAllPages(loadFixture(fixture))
+      const fullText = pages.map(p => p.text).join('\n')
+      expect(fullText).not.toMatch(/Composite Switch\s*Zero-fire 8-key/i)
+      expect(fullText).toMatch(/Switch With 2 Way\s*Composite Switch/i)
+    }
+  }, 30000)
 })
