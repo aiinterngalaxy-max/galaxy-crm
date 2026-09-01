@@ -1037,7 +1037,27 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
           const echoLabel = isTextOnlyShort ? null : isLabelFragmentWithNumericEcho(cand)
           if (!isTextOnlyShort && echoLabel === null) break
-          run.push({ idx: j, text: echoLabel ?? cand.trim() })
+          // A standalone line that's NOTHING but a bare 1-3 digit number —
+          // confirmed live (Ruchir's Curtain Setup table): a lone "2" sits,
+          // on its own line with no tab and no label text at all, between
+          // Sr.2's own "Manual / Remote Control." suffix and the table's
+          // Subtotal marker — this vendor's own per-ROOM quantity echo
+          // (printed under the "Living" column header) landing on its own
+          // visual line rather than glued by Y_TOLERANCE onto a nearby row
+          // the way the ALREADY-handled echo shapes are (isPureNumericRow,
+          // isLabelFragmentWithNumericEcho). isTextOnlyShort's own checks
+          // (no tab, short, not price-like) don't rule this shape out at
+          // all, so it got glued onto the label verbatim as "...Remote
+          // Control. 2" — a real product description is never, in any of
+          // this file's confirmed cases, a single bare digit on its own
+          // line. Recognized narrowly (the WHOLE trimmed candidate, not a
+          // substring) and dropped from the label text entirely, same
+          // "known noise, not a genuine name fragment" treatment as the
+          // numeric echo columns isLabelFragmentWithNumericEcho already
+          // strips — the line is still consumed (keeps the run from
+          // breaking early) but contributes nothing to the merged text.
+          const isBareRoomNumber = isTextOnlyShort && /^\d{1,3}$/.test(cand.trim())
+          run.push({ idx: j, text: isBareRoomNumber ? '' : (echoLabel ?? cand.trim()) })
           j++
         }
         if (boundedByMarker && run.length > 0) {

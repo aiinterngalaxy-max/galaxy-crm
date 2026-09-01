@@ -203,4 +203,21 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).toMatch(/Sr\.5\s*\t\s*Tabular Curtain Motor GS\/CM\/003/i)
     expect(fullText).not.toMatch(/Remote Control\.\s*Tabular Curtain Motor/i)
   }, 30000)
+
+  // Regression coverage for the isBareRoomNumber trailing-run fix —
+  // confirmed live (Ruchir's Curtain Setup table): a lone "2" — this
+  // vendor's own per-room quantity echo, printed under the "Living" column
+  // header — sits on its own standalone line (no tab) between Sr.2's real
+  // suffix ("Manual / Remote Control.") and the table's Subtotal marker.
+  // Before this fix, the trailing-run walk's isTextOnlyShort check accepted
+  // it as ordinary label-continuation text with nothing to rule out a bare
+  // digit, producing "...Manual / Remote Control. 2" instead of stopping at
+  // the real suffix.
+  it.skipIf(!haveFixtures)('does not glue a standalone per-room quantity echo digit onto a row\'s own label (ruchir.pdf)', async () => {
+    if (!fixtures.includes('ruchir.pdf')) return
+    const { pages } = await readAllPages(loadFixture('ruchir.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Remote Control\.\s*\t\s*Qty\.2/i)
+    expect(fullText).not.toMatch(/Remote Control\.\s*2\s*\t/i)
+  }, 30000)
 })
