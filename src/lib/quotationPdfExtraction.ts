@@ -590,7 +590,26 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // and leave the rest bare, same as before this fix, than to guess
           // wrong with false confidence.
           cols[0] = `Sr.${cols[0].trim()}`
-          cols[candidateIdxs[1]] = `Qty.${cols[candidateIdxs[1]].trim()}`
+          // Confirmed live, a DIFFERENT shape from the 3-candidate case just
+          // above (Manoj Bokadia's WiFi Setup table): Sr.1's own row
+          // ("5 MP Wifi Camera...") has exactly 2 candidates too — Sr and
+          // what LOOKS like Qty by position — but the row's real Qty (4)
+          // isn't on this line at ALL; it sits on its own standalone line
+          // further down the page (this vendor's own layout quirk for this
+          // table), and what this code reads as "the real Qty" is actually
+          // the Rate ("5400"), immediately followed by "-" and the real
+          // Amount (21,600 = 4 x 5,400) with nothing else on the line to
+          // suggest otherwise. Labeling it "Qty.5400" doesn't just leave
+          // ambiguity — it actively corrupts the row with a quantity no
+          // real order would ever place (nobody orders 5,400 units of one
+          // line item; every genuine Qty confirmed across every fixture in
+          // this file's history stays under 50). A candidate this large is
+          // far more likely to be a misplaced Rate than a real Qty, so it's
+          // left bare instead of mislabeled — same "leave ambiguous rather
+          // than guess wrong" fallback as the 3-candidate case, just keyed
+          // off plausible magnitude instead of candidate count.
+          const looksLikeImplausibleQty = Number(cols[candidateIdxs[1]].trim().replace(/\D/g, '')) >= 1000
+          if (!looksLikeImplausibleQty) cols[candidateIdxs[1]] = `Qty.${cols[candidateIdxs[1]].trim()}`
         } else if (candidateIdxs[0] === 0) {
           cols[0] = `Sr.${cols[0].trim()}`
         }
@@ -1031,6 +1050,28 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
               // between the two rows, same "leave it rather than guess
               // wrong" tradeoff as jPrevIsCompletedRow's own.
               if (hasUnmatchedOpenParen(nextLabel) && run.length > 0) run.pop()
+              // A second, separate way the run's closest fragment can
+              // really belong to the BOUNDING row instead of this one —
+              // confirmed live (Manoj Bokadia's Elysia table, the same
+              // "IR - RF" shape this file's backward-walk already guards
+              // against at the single-line level, see its own comment
+              // above): "IR - RF" sits on its own standalone line, closer
+              // to Sr.11 ("IR - RF Controller Controller") than to Sr.8,
+              // and is an exact leading restatement of Sr.11's own label —
+              // this vendor's own Colors-column oddity for this row, not
+              // prose belonging to Sr.8's suffix at all. Without this
+              // check, Sr.8's run swept it up anyway ("...control) IR -
+              // RF"), corrupting Sr.8's name while Sr.11's real label
+              // stayed correct only by coincidence (it already has its own
+              // copy of "IR - RF" from the SAME-line merge). Symmetric with
+              // the backward walk's own restated-caption guard: a fragment
+              // that's an exact case-insensitive PREFIX of the row it would
+              // bound against is dropped from this run entirely (not
+              // reattached to either row — this vendor's Colors data isn't
+              // captured downstream anyway, same reasoning as the Colors-
+              // list filter above).
+              const lastFragment = run.length > 0 ? run[run.length - 1].text.trim() : ''
+              if (lastFragment && nextLabel.toLowerCase().startsWith(lastFragment.toLowerCase())) run.pop()
             }
             break
           }

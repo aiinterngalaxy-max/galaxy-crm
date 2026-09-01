@@ -220,4 +220,31 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).toMatch(/Remote Control\.\s*\t\s*Qty\.2/i)
     expect(fullText).not.toMatch(/Remote Control\.\s*2\s*\t/i)
   }, 30000)
+
+  // Regression coverage for two fixes confirmed live against Manoj
+  // Bokadia's quotation:
+  // (1) the trailing-run "restated caption" guard — "IR - RF" (this
+  //     vendor's own Colors-column value for Sr.11's row, "IR - RF
+  //     Controller Controller") sits on its own standalone line between
+  //     Sr.8's suffix ("...load control)") and Sr.11's row. Before this
+  //     fix, Sr.8's own trailing run swept it up as its own suffix
+  //     ("...control) IR - RF") even though it's an exact restatement of
+  //     Sr.11's own label start — the same shape already guarded against
+  //     in the backward prefix-walk (Altaf's own "IR - RF"/"IR - RF
+  //     Controller"), now applied symmetrically to the forward walk.
+  // (2) the implausible-Qty guard on the 2-candidate Sr/Qty labeling path —
+  //     Sr.1's own row ("5 MP Wifi Camera...") has no real Qty column on
+  //     its own line at all (this table's Qty column prints on a separate
+  //     line per row); the only other candidate before the price is really
+  //     the Rate (5,400), which used to get mislabeled "Qty.5400" outright
+  //     — an implausible quantity no real order in this file's history
+  //     ever approaches. Now left bare instead of mislabeled.
+  it.skipIf(!haveFixtures)('does not let a restated Colors-column caption get stolen as a neighboring row\'s suffix, and does not mislabel an implausibly large Rate as Qty (manoj_bokadia.pdf)', async () => {
+    if (!fixtures.includes('manoj_bokadia.pdf')) return
+    const { pages } = await readAllPages(loadFixture('manoj_bokadia.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).not.toMatch(/control\)\s*IR - RF/i)
+    expect(fullText).toMatch(/Sr\.11\s*\t\s*IR - RF Controller Controller/i)
+    expect(fullText).not.toMatch(/Qty\.5400/i)
+  }, 60000)
 })
