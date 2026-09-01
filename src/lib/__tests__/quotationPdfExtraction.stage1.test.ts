@@ -247,4 +247,24 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).toMatch(/Sr\.11\s*\t\s*IR - RF Controller Controller/i)
     expect(fullText).not.toMatch(/Qty\.5400/i)
   }, 60000)
+
+  // Regression coverage for the isColorListToken tab-joined-line fix —
+  // confirmed live (Nishit's quotation): Sr.1's own real label prefix
+  // ("Zero-fire 4 -key switch") happens to land at the exact same Y
+  // position as its row's own "Black / White /" Colors-column text,
+  // clustering them into ONE tab-joined 2-column line — unlike every other
+  // confirmed Colors-column case in this file, where the Colors text sits
+  // on its own separate line and isColorListLine's own no-tab gate is
+  // enough. A tab-joined line can never pass isTextOnlyShort either, so
+  // neither this line nor its matching suffix line below ("Grey / Gold /
+  // (4-way load control)") could ever be merged into Sr.1's row by
+  // anything downstream, leaving Sr.1 with a completely EMPTY label
+  // instead of just a truncated one.
+  it.skipIf(!haveFixtures)('strips a Colors-column value glued by Y-clustering onto a row\'s own label line instead of losing the whole label (nishit.pdf)', async () => {
+    if (!fixtures.includes('nishit.pdf')) return
+    const { pages } = await readAllPages(loadFixture('nishit.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.1\s*\t\s*Zero-fire 4 -key switch \(4-way load control\)\s*\t\s*Qty\.5/i)
+    expect(fullText).not.toMatch(/Black \/ White/i)
+  }, 60000)
 })

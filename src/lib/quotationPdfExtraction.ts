@@ -348,10 +348,39 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
       // keeps this from ever touching an actual priced data row.
       const isStrayHeaderLetterCol = (cols: string[]): boolean =>
         cols.length >= 2 && /^[a-z]$/.test(cols[cols.length - 1].trim()) && !PRICE_LIKE_FOR_LETTERHEAD.test(cols.join(' '))
+      // The isColorListLine filter above only ever catches a Colors-column
+      // value sitting ENTIRELY ALONE on its own line — it explicitly bails
+      // on anything with a tab in it. Confirmed live (Nishit's quotation):
+      // Sr.1's own real label prefix ("Zero-fire 4 -key switch") happens to
+      // land at the EXACT same Y position as its row's own "Black / White /"
+      // Colors-column text, clustering them into ONE tab-joined 2-column
+      // line ("Black / White / \t Zero-fire 4 -key switch") — unlike every
+      // other confirmed case in this file, where the Colors text sits on
+      // its own separate line. A tab-joined line can never pass
+      // isTextOnlyShort either (same "no tab at all" gate every prefix/
+      // suffix/trailing-run merge shares), so this line — and its matching
+      // suffix line below ("Grey / Gold \t (4-way load control)") — could
+      // never be merged into Sr.1's row by anything downstream, leaving Sr.1
+      // with a completely EMPTY label instead of just a truncated one.
+      // Recognized narrowly: when a tab-joined line's FIRST column passes
+      // the exact same Colors-vocabulary check isColorListLine already uses
+      // (just without its own no-tab gate), that column is dropped and the
+      // remaining column(s) rejoined — turning the line back into an
+      // ordinary tab-less text line the existing merges can pick up
+      // normally, the same "color isn't captured downstream anyway, nothing
+      // lost by dropping it" reasoning as the standalone-line filter above.
+      const isColorListToken = (text: string): boolean => {
+        const t = text.trim()
+        if (!t || t.length > 40 || /\d/.test(t)) return false
+        const tokens = t.split(/[\s/,&]+/).filter(Boolean)
+        return tokens.length > 0 && tokens.every(tok => COLOR_WORDS.test(tok))
+      }
       const rowTexts = rowTextsFiltered.map(t => {
         if (!t.includes(' \t ')) return t
         const cols = t.split(' \t ')
-        return isStrayHeaderLetterCol(cols) ? cols.slice(0, -1).join(' \t ') : t
+        if (isStrayHeaderLetterCol(cols)) return cols.slice(0, -1).join(' \t ')
+        if (cols.length >= 2 && isColorListToken(cols[0])) return cols.slice(1).join(' \t ')
+        return t
       })
 
       // A short line with both a "+" and a digit, no price-like number, and no
