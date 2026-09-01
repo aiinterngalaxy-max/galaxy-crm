@@ -1787,28 +1787,24 @@ async function runOnePass(
         const pageNumbers = chunk.map(p => p.page)
         onProgress?.(`${passLabel} — reading page${pageNumbers.length > 1 ? 's' : ''} ${pageNumbers.join(', ')} of ${totalPagesInPdf}…`)
         return extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
-          .then(async firstResult => {
-            let result = firstResult
-            const looksIncomplete = (r: { items: RawItem[] }) =>
-              r.items.length === 0 || (r.items.length === 1 && chunkText.length > 1500)
-            if (looksIncomplete(result) && chunkText.length > 300) {
-              console.error(`[${passLabel}] Chunk ${index + 1} returned only ${result.items.length} item(s) for ${chunkText.length} chars of source text — retrying before accepting that as final.`)
-              for (let retry = 0; retry < 3 && looksIncomplete(result); retry++) {
-                // Same spacing reasoning as the inter-chunk delay above —
-                // these 3 retries used to fire immediately back-to-back,
-                // adding to the same request-rate pressure on a
-                // constrained account instead of giving it any room to
-                // recover between attempts.
-                await new Promise(r => setTimeout(r, INTER_CHUNK_DELAY_MS))
-                try {
-                  result = await extractChunk(chunkText, roomAtBatchStart, pageNumbers, totalPagesInPdf, index + 1, chunks.length)
-                } catch {
-                  // keep the last result in hand
-                }
-              }
-              if (result.items.length === 0) {
-                throw new Error(`returned no line items across multiple attempts for ${chunkText.length} chars of real source text — likely a transient AI misread, not an empty document`)
-              }
+          .then(result => {
+            // "Looks incomplete" (empty, or suspiciously thin for how much
+            // source text it was given) used to retry itself HERE, inline,
+            // up to 3 more times at 60s apart — stacked on TOP of the outer
+            // round-based retry a few lines below, which ALSO retries
+            // failed chunks 60s apart across up to 3 rounds. Confirmed
+            // live 2026-09-01: one stubborn chunk (page 4 of a real
+            // 10-page document) rode both layers at once and was still
+            // retrying itself past the 20-minute mark, with the whole
+            // extraction never completing. Treating "looks incomplete" as
+            // a plain failure — same as a thrown error — routes it through
+            // the ONE outer retry mechanism instead of a second, nested
+            // one riding on top of it, bounding a stubborn chunk's total
+            // worst case to what the outer rounds already allow instead of
+            // multiplying the two together.
+            const looksIncomplete = result.items.length === 0 || (result.items.length === 1 && chunkText.length > 1500)
+            if (looksIncomplete && chunkText.length > 300) {
+              throw new Error(`returned only ${result.items.length} item(s) for ${chunkText.length} chars of real source text — likely a transient AI misread, not an empty document`)
             }
             return result
           })
