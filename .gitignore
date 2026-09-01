@@ -28,6 +28,9 @@ Thumbs.db
 
 # Logs
 logs/
+
+# Real client quotation PDFs used as local test fixtures — never commit client data
+src/lib/__tests__/fixtures/
 *.log
 npm-debug.log*
 

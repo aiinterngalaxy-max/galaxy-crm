@@ -99,7 +99,7 @@ export function dimensionToFeet(d: Dimension | null): number | null {
 
 // ─── Stage 1: read every page, row-clustered ────────────────────────────────────
 
-interface PageText { page: number; text: string }
+export interface PageText { page: number; text: string }
 
 // A typographic ligature glyph ("fi", "fl", "ff"...) can render as its OWN
 // separate pdfjs text item at the same x-position as its neighbors, splitting
@@ -185,7 +185,11 @@ function flattenLigatureTabs(text: string): string {
   return result
 }
 
-async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
+// Exported for the Stage-1 diagnostic/regression harness
+// (src/lib/__tests__/quotationPdfExtraction.stage1.test.ts) — lets it inspect
+// the deterministic row-clustered output directly, with no AI call involved,
+// against real sample PDFs. Not used anywhere in the app itself.
+export async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPagesInPdf: number }> {
   const pdfjsLib = await import('pdfjs-dist')
   pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
 
@@ -320,7 +324,35 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         return tokens.length > 0 && tokens.every(tok => COLOR_WORDS.test(tok))
       }
 
-      const rowTexts = rowTextsRaw.filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t) && !isClosingSignatureLine(t) && !isColorListLine(t))
+      const rowTextsFiltered = rowTextsRaw.filter(t => !isLetterheadLine(t) && !isTermsClauseLine(t) && !isClosingSignatureLine(t) && !isColorListLine(t))
+
+      // A table-header word can wrap so narrowly it splits into two separate
+      // pdfjs text items ("Discount" prints as "Discoun" then a lone trailing
+      // "t") — and that single leftover letter's y-position can fall within
+      // Y_TOLERANCE of a COMPLETELY UNRELATED row below the header, not the
+      // rest of "Discount" itself. Confirmed live (Jimir Shah's Curtain Setup
+      // table): the header's stray "t" landed on the very same row as "Wifi
+      // Curtain Motor- GS/CM/001" — a genuine label prefix line two rows
+      // below the header — producing a fake extra tab-separated column that
+      // then defeated the prefix-merge's own "is this a plain text line"
+      // gate further down (isTextOnlyShort, which requires NO tab at all,
+      // same reasoning as flattenLigatureTabs above), leaving the row's own
+      // real product name permanently orphaned above its Sr number instead
+      // of merged into it. Unlike flattenLigatureTabs (which reattaches a
+      // KNOWN ligature glyph to the word it split from), there is no word to
+      // reattach this to — it split from a header two physical rows away —
+      // so it's dropped outright. Safe specifically because a genuine
+      // one-letter table column never appears alone on a row that also has
+      // no price-like number anywhere on it (every real priced row's last
+      // column is a price/percentage, never a bare letter); gating on that
+      // keeps this from ever touching an actual priced data row.
+      const isStrayHeaderLetterCol = (cols: string[]): boolean =>
+        cols.length >= 2 && /^[a-z]$/.test(cols[cols.length - 1].trim()) && !PRICE_LIKE_FOR_LETTERHEAD.test(cols.join(' '))
+      const rowTexts = rowTextsFiltered.map(t => {
+        if (!t.includes(' \t ')) return t
+        const cols = t.split(' \t ')
+        return isStrayHeaderLetterCol(cols) ? cols.slice(0, -1).join(' \t ') : t
+      })
 
       // A short line with both a "+" and a digit, no price-like number, and no
       // leading standalone Sr number is virtually always the tail of a part
@@ -625,12 +657,34 @@ async function readAllPages(file: File): Promise<{ pages: PageText[]; totalPages
         if (!/^Sr\.\d+\s*\t/.test(finalPageLines[i])) continue
         const cols = finalPageLines[i].split(' \t ')
         if (/^Qty\.\d/.test((cols[1] ?? '').trim())) cols.splice(1, 0, '')
+        // A row whose label column started out completely EMPTY (nothing at
+        // all between its Sr number and its Qty/price columns — confirmed
+        // live, Jimir Shah's Curtain Setup table: "Sr.2" sits directly next
+        // to "Qty.5" with no label text of its own on that line) has the
+        // strongest possible "still needs a prefix" signal there is — unlike
+        // the ordinary hop>0 case below, there's no risk of over-absorbing a
+        // decorative aside onto an ALREADY-substantial name, because there
+        // was never any substantial name here to begin with.
+        const labelStartedEmpty = (cols[1] ?? '').trim().length === 0
         let j = i - 1
         let hops = 0
         while (j >= 0 && !consumedByPrefix.has(j)) {
           if (hops >= MAX_PREFIX_HOPS) break
           const currentLabel = (cols[1] ?? '').trim()
-          if (hops > 0 && currentLabel.length > 0 && !hasUnmatchedOpenParen(currentLabel)) break
+          // Hop 2 is normally gated on the label still having an UNMATCHED
+          // "(" (see hasUnmatchedOpenParen's own comment above) — but that
+          // signal misses a real shape: hop 1 can glue on a SELF-CONTAINED,
+          // already-balanced parenthetical fragment ("(Upto 10ft
+          // accessories)." — confirmed live, the same Jimir Shah row) that
+          // still isn't a real product name on its own; its actual name
+          // ("Wifi Curtain Motor- GS/CM/001") is a second line further back.
+          // Only trusted when the row started with NO label at all
+          // (labelStartedEmpty) — the same guard that keeps this from
+          // resurrecting the older "(WARRANTY 2 YEARS)" regression this
+          // file's own comments describe just below (there, the row already
+          // had a real, substantial name before hop 1 ever ran).
+          const stillLooksLikeBareFragment = labelStartedEmpty && hops === 1 && /^\(.*\)\.?$/.test(currentLabel)
+          if (hops > 0 && currentLabel.length > 0 && !hasUnmatchedOpenParen(currentLabel) && !stillLooksLikeBareFragment) break
           const cand = finalPageLines[j]
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
           if (!isTextOnlyShort) break
@@ -848,7 +902,7 @@ function isRoomAllocationPage(text: string): boolean {
 // its own anchored line, not a bare substring, since "lighting" alone is a
 // far more generic word than "track lights" that a real product page could
 // plausibly mention in passing.
-function isLightingPage(text: string): boolean {
+export function isLightingPage(text: string): boolean {
   if (/\btrack lights\b/i.test(text)) return true
   if (/^lightings?\s*$/im.test(text)) return true
   const signals = [
@@ -891,7 +945,23 @@ function isLightingPage(text: string): boolean {
 // hardened) multi-chunk retry/verify path instead.
 const SINGLE_CALL_TOTAL_BUDGET = CHUNK_CHAR_BUDGET
 
-function buildChunks(pages: PageText[]): PageText[][] {
+// Confirmed live 2026-08-31 (Altaf/Mira Road quotation, AFTER the
+// SINGLE_CALL_TOTAL_BUDGET fix above): grouping just THREE pages — Elysia
+// (page 2), LCD (page 4), Curtain (page 5), 3208 chars, comfortably under
+// CHUNK_CHAR_BUDGET — into one call returned zero items, every attempt,
+// across both extraction passes. Same root cause as the single-call fix,
+// smaller scale: this vendor's pages are each a structurally distinct table
+// (different columns, different vocabulary), and a reasoning model asked to
+// hold several of those shapes in mind at once for one transcription call
+// burns enough of its budget on that alone to starve or truncate the
+// visible JSON — a character-count budget alone doesn't capture that, since
+// 3208 chars of THREE different tables clearly isn't equivalent to 3208
+// chars of ONE. The reliable unit turned out to be the page itself: never
+// combine two DIFFERENT source pages into the same chunk, regardless of how
+// much combined budget they'd fit under. A single oversized page is still
+// split into several pieces (splitOversizedPage) and those pieces stay
+// together, since they're the same table, not different ones.
+export function buildChunks(pages: PageText[]): PageText[][] {
   const filtered = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text) && !isLightingPage(p.text))
   const totalChars = filtered.reduce((s, p) => s + p.text.length, 0)
   if (filtered.length && totalChars <= SINGLE_CALL_TOTAL_BUDGET) return [filtered]
@@ -899,15 +969,12 @@ function buildChunks(pages: PageText[]): PageText[][] {
   const pieces = filtered.flatMap(splitOversizedPage)
   const chunks: PageText[][] = []
   let current: PageText[] = []
-  let currentChars = 0
   for (const p of pieces) {
-    if (current.length > 0 && currentChars + p.text.length > CHUNK_CHAR_BUDGET) {
+    if (current.length > 0 && current[0].page !== p.page) {
       chunks.push(current)
       current = []
-      currentChars = 0
     }
     current.push(p)
-    currentChars += p.text.length
   }
   if (current.length) chunks.push(current)
   return chunks
@@ -1434,6 +1501,28 @@ function dimOrNull(v: unknown): Dimension | null {
   return { value: d.value, unit: typeof d.unit === 'string' ? d.unit.trim() : '' }
 }
 
+// A curtain/track motor row's own printed length ("Upto 10ft", "10 ft",
+// "3 mtr"...) is currently only ever captured if the AI itself notices it
+// buried inside the label/description text — there's no deterministic
+// backstop for it the way there is for Sr/Qty/rate-vs-amount elsewhere in
+// this file. Confirmed live across every curtain-motor row in this vendor's
+// sample documents (Altaf's, Abhay's, Deepak Chunda's, Deepak Chaudhary's,
+// Narayan's, Jimir Shah's): the length is always printed as "Upto <N><unit>"
+// directly inside the row's own label, immediately after the part code —
+// e.g. "Wifi Curtain Motor- GS/CM/001(Upto 10ft accessories)." Reading it
+// straight out of the row's own already-verbatim label text (never
+// invented, same source-of-truth principle as the rest of this file) gives
+// every curtain-motor row a reliable length even on the read where the AI's
+// own `length` field came back null.
+const CURTAIN_LENGTH_RE = /\bupto\s+(\d+(?:\.\d+)?)\s*(ft|feet|'|in|inch|inches|"|mm|cm|m|mtr|meter|meters)\b/i
+export function extractCurtainLength(text: string): Dimension | null {
+  const m = CURTAIN_LENGTH_RE.exec(text)
+  if (!m) return null
+  const value = Number(m[1])
+  if (!isFinite(value)) return null
+  return { value, unit: m[2] }
+}
+
 function normalizeCategory(raw?: string): QuotationCategory {
   const v = (raw || '').trim().toLowerCase()
   if (v === 'elysia') return 'Elysia'
@@ -1584,7 +1673,7 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
         quantity,
         width: dimOrNull(raw.width),
         height: dimOrNull(raw.height),
-        length: dimOrNull(raw.length),
+        length: dimOrNull(raw.length) ?? extractCurtainLength(`${raw.label || ''} ${raw.description || ''}`),
         unitPrice: reconciledPrice.unitPrice,
         amount: reconciledPrice.amount,
         discount: numOrNull(raw.discount),

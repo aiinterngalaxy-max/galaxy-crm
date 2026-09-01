@@ -1,0 +1,74 @@
+/**
+ * Offline Stage-1 diagnostic/regression harness for quotationPdfExtraction.ts.
+ *
+ * Runs ONLY the deterministic row-clustering stage (readAllPages) plus page
+ * filtering (buildChunks) against real sample quotation PDFs — no AI call,
+ * no cost, no network. Most "wrong qty/missing product" reports are already
+ * decidable at this stage: if the row-clustered text handed to the AI is
+ * already wrong, no prompt fix downstream can recover it.
+ *
+ * Fixture PDFs live in ./fixtures (gitignored — real client quotations,
+ * never committed). This test is skipped entirely if that folder is empty
+ * so it never fails a fresh checkout that doesn't have the fixtures.
+ */
+import { describe, it, expect, vi } from 'vitest'
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import path from 'node:path'
+
+// pdfjs-dist's main (browser) build touches DOMMatrix at import time and
+// resolves its worker script via a `new URL(..., import.meta.url)` that only
+// Vite's browser bundling step can rewrite to something loadable — neither
+// exists in this Node test environment, and readAllPages (production code,
+// correct for the browser) isn't changed just to accommodate this harness.
+// Redirecting the dynamic `import('pdfjs-dist')` inside readAllPages to the
+// package's own Node-targeted legacy build, with the worker disabled (main-
+// thread parsing — fine for a one-off test read), keeps production code
+// untouched while still exercising its exact row-clustering logic here.
+vi.mock('pdfjs-dist', async () => {
+  const legacy = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  return {
+    ...legacy,
+    GlobalWorkerOptions: { workerSrc: '' },
+    getDocument: (params: Record<string, unknown>) =>
+      (legacy.getDocument as (p: Record<string, unknown>) => ReturnType<typeof legacy.getDocument>)({ ...params, disableWorker: true }),
+  }
+})
+
+const { readAllPages, buildChunks, isLightingPage } = await import('../quotationPdfExtraction')
+
+const FIXTURES_DIR = path.join(__dirname, 'fixtures')
+
+function loadFixture(name: string): File {
+  const buf = readFileSync(path.join(FIXTURES_DIR, name))
+  return new File([buf], name, { type: 'application/pdf' })
+}
+
+const haveFixtures = existsSync(FIXTURES_DIR) && readdirSync(FIXTURES_DIR).some(f => f.endsWith('.pdf'))
+
+describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)', () => {
+  const fixtures = haveFixtures ? readdirSync(FIXTURES_DIR).filter(f => f.endsWith('.pdf')) : []
+
+  for (const fixture of fixtures) {
+    it(`reads ${fixture} without throwing, and reports per-page row output`, async () => {
+      const file = loadFixture(fixture)
+      const { pages, totalPagesInPdf } = await readAllPages(file)
+      expect(pages.length).toBeGreaterThan(0)
+
+      const chunks = buildChunks(pages)
+      const keptPages = chunks.flat().map(p => p.page)
+      const droppedPages = pages.map(p => p.page).filter(p => !keptPages.includes(p))
+
+      console.log(`\n=== ${fixture} — ${pages.length}/${totalPagesInPdf} pages read, ${droppedPages.length} dropped (cover/room/lighting): [${droppedPages.join(', ')}] ===`)
+
+      for (const p of pages) {
+        const lighting = isLightingPage(p.text)
+        const hasCurtainMotor = /curtain\s*motor/i.test(p.text)
+        const hasSrRows = /\bSr\.\d+\b/.test(p.text)
+        if (lighting || hasCurtainMotor || hasSrRows) {
+          console.log(`--- page ${p.page} (lighting=${lighting}, curtainMotor=${hasCurtainMotor}) ---`)
+          console.log(p.text)
+        }
+      }
+    }, 30000)
+  }
+})
