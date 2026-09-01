@@ -761,26 +761,79 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
       // — rather than absorbing everything up to it — keeps this from ever
       // guessing between two genuinely competing rows.
       const TABLE_END_MARKER = /^(subtotal|quote value|grand total|total\b|installation|terms\s*&?\s*conditions)/i
+      // A trailing wrap can ALSO arrive with a spurious per-room "echo" of the
+      // table's own room-breakdown columns glued onto the same visual row by
+      // Y_TOLERANCE clustering — confirmed live (Altaf's Curtain Setup table):
+      // Sr.7's own row ("Motor Controller Double", Qty 3, already correctly
+      // priced) has the rest of its own product code — "Channel-GS/CM/005" —
+      // sitting on the very next line, but that line ALSO carries a bare
+      // "3  3  3" tacked on: the table's per-room COLUMN TOTAL footer
+      // (Living/M Bedroom/CH Bedroom), not a real numeric column belonging to
+      // this row at all (grepped directly against the source PDF: pdftotext
+      // shows "Channel-GS/CM/005" and that "3  3  3" as two visually distinct
+      // lines that Y_TOLERANCE nonetheless clustered onto one). That line has
+      // real tabs in it, so it fails the plain "isTextOnlyShort" check below
+      // and the walk stopped immediately before this fix — leaving
+      // "Channel-GS/CM/005  3  3  3" as its own orphaned line, exactly the
+      // shape that risks the AI reading it as a fresh phantom row with a
+      // fabricated quantity of 3, while Sr.7's own real name stayed
+      // truncated to just "Motor Controller Double".
+      // Recognized narrowly: a line whose FIRST column is real label text (no
+      // leading digit, no price-like number anywhere on the line) and every
+      // OTHER column is a bare 1-3 digit number (never comma-grouped, never a
+      // real price) is this same shape — only the label fragment is folded
+      // into the row's own label same as any other trailing wrap; the bare
+      // numeric echo columns are dropped outright rather than carried
+      // forward as text the AI could mistake for a new row's own numbers.
+      const isLabelFragmentWithNumericEcho = (t: string): string | null => {
+        if (!t.includes(' \t ') || PRICE_LIKE.test(t)) return null
+        const cols = t.split(' \t ').map(c => c.trim())
+        const label = cols[0]
+        if (!label || /^\d/.test(label) || label.length >= 60) return null
+        const rest = cols.slice(1)
+        if (rest.length === 0 || !rest.every(c => /^\d{1,3}$/.test(c))) return null
+        return label
+      }
       const consumedByTrailingRun = new Set<number>()
       for (let i = 0; i < withSuffixMerged.length; i++) {
         if (!/^Sr\.\d+\s*\t/.test(withSuffixMerged[i])) continue
-        const run: number[] = []
+        const run: { idx: number; text: string }[] = []
         let j = i + 1
         let boundedByMarker = false
         while (j < withSuffixMerged.length) {
           const cand = withSuffixMerged[j]
           if (TABLE_END_MARKER.test(cand.trim())) { boundedByMarker = true; break }
-          if (/^Sr\.\d+\s*\t/.test(cand)) break
+          if (/^Sr\.\d+\s*\t/.test(cand)) {
+            // A run can also be safely bounded by the START of the very NEXT
+            // Sr row, not just a table-ending marker — confirmed live (Jimir
+            // Shah's Curtain Setup table): "Channel-GS/CM/005" sits, alone on
+            // its own line, directly between Sr.7's own row ("Motor
+            // Controller Double") and Sr.8's own row ("Motor Controller
+            // Single"), both already fully priced. Sr.8's own label is
+            // already a real, substantial product name in its own right —
+            // it can't possibly still need this fragment as ITS missing
+            // prefix — so by elimination the fragment can only be Sr.7's own
+            // trailing suffix. Only trusted when the NEXT row's own label
+            // already reads complete (non-empty, not starting lowercase/open
+            // paren) — the same "labelReadsIncomplete" signal the prefix
+            // merge above uses — so a genuinely incomplete next row (which
+            // DOES still need this text as its own prefix) is never wrongly
+            // claimed by the row before it instead.
+            const nextLabel = (cand.split(' \t ')[1] ?? '').trim()
+            if (nextLabel.length > 0 && !/^[a-z(]/.test(nextLabel)) boundedByMarker = true
+            break
+          }
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
-          if (!isTextOnlyShort) break
-          run.push(j)
+          const echoLabel = isTextOnlyShort ? null : isLabelFragmentWithNumericEcho(cand)
+          if (!isTextOnlyShort && echoLabel === null) break
+          run.push({ idx: j, text: echoLabel ?? cand.trim() })
           j++
         }
         if (boundedByMarker && run.length > 0) {
           const cols = withSuffixMerged[i].split(' \t ')
-          for (const idx of run) cols[1] = `${(cols[1] ?? '').trim()} ${withSuffixMerged[idx].trim()}`.trim()
+          for (const r of run) cols[1] = `${(cols[1] ?? '').trim()} ${r.text}`.trim()
           withSuffixMerged[i] = cols.join(' \t ')
-          for (const idx of run) consumedByTrailingRun.add(idx)
+          for (const r of run) consumedByTrailingRun.add(r.idx)
         }
       }
       const withTrailingRunMerged = withSuffixMerged.filter((_, idx) => !consumedByTrailingRun.has(idx))

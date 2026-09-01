@@ -71,4 +71,23 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
       }
     }, 30000)
   }
+
+  // Regression coverage for the "Motor Controller Double"/"Channel-GS/CM/005"
+  // trailing-run fix (see readAllPages' isLabelFragmentWithNumericEcho and
+  // the Sr-row-boundary comment on the trailing-run merge) — confirmed live
+  // against BOTH altaf.pdf (a numeric per-room-total echo glued onto the
+  // fragment line by Y_TOLERANCE) and jimir_shah.pdf (the fragment sits
+  // between two real, already-complete Sr rows with no table-end marker
+  // between them at all). Both previously left "Channel-GS/CM/005" — this
+  // product's own model-code suffix — orphaned on its own line, never
+  // merged into Sr.7's real product name.
+  it.skipIf(!haveFixtures)('merges the Curtain Setup motor-controller model-code suffix into its own row, not an orphan line (altaf.pdf, jimir_shah.pdf)', async () => {
+    for (const fixture of ['altaf.pdf', 'jimir_shah.pdf']) {
+      if (!fixtures.includes(fixture)) continue
+      const { pages } = await readAllPages(loadFixture(fixture))
+      const fullText = pages.map(p => p.text).join('\n')
+      expect(fullText).toMatch(/Motor Controller Double\s*Channel-GS\/CM\/005/)
+      expect(fullText).not.toMatch(/^Channel-GS\/CM\/005\s*$/m)
+    }
+  }, 30000)
 })
