@@ -156,21 +156,23 @@ async function callGroq(
  * paying for a repeat that's proven not to help.
  */
 /**
- * A locally-hosted Qwen3:8b, reachable only through a Cloudflare tunnel +
+ * Last-resort fallback when every Groq model in the chain is rate-limited:
+ * a locally-hosted Qwen3:8b, reachable only through a Cloudflare tunnel +
  * shared-secret proxy sitting in front of it (Ollama itself has no auth).
+ * Deliberately tried AFTER Groq, never instead of it — Groq is the stronger
+ * model when it has headroom, this is only here for the times it doesn't.
  *
- * Tried FIRST, ahead of Groq — explicitly requested (2026-09-01) over
- * Groq's own shared-account rate limit repeatedly surfacing as "AI service
- * busy" on real uploads. Trade-off, stated plainly and accepted: Qwen3:8b
- * is a materially weaker model than Groq's gpt-oss-20b/120b, and this
- * file's own extraction prompt comments document it producing worse
- * results when it's used (invented rows, garbled labels) — this swap
- * accepts more of that risk in exchange for not depending on Groq's
- * capacity at all for the common case. It also makes this whole feature
- * depend on the Qwen tunnel's PC being on and reachable; Groq remains the
- * fallback for exactly the times that isn't true. Both env vars are
- * required; if either is unset (or the proxy/tunnel/PC is simply offline),
- * this throws and the caller falls through to Groq.
+ * Briefly tried FIRST instead (2026-09-01), to avoid depending on Groq's
+ * rate limit — reverted the same day once confirmed live that the Qwen
+ * tunnel/PC was actually offline at the time: every single AI call was
+ * paying this function's own ~20s timeout before ever reaching Groq (which
+ * was still the one actually answering every request), turning ordinary
+ * extraction into a multi-minute wait for no benefit. Groq-first avoids
+ * that tax whenever Qwen isn't reachable, which is the common case unless
+ * that specific PC is confirmed on. Both env vars are required; if either
+ * is unset (or the proxy/tunnel/PC is simply offline), this throws and the
+ * caller falls back to surfacing the original Groq rate-limit error instead
+ * of a confusing new one.
  */
 async function callQwenFallback(
   messages: Array<{ role: string; content: string }>,
@@ -221,16 +223,6 @@ async function callGroqWithFallback(
   maxTokens: number,
   temperature: number,
 ): Promise<string> {
-  // Ollama/Qwen tried first (see callQwenFallback's own comment for why) —
-  // any failure here (not configured, tunnel/PC offline, a bad response)
-  // falls through to the Groq chain below rather than surfacing a Qwen-
-  // specific error, since Groq remains a fully working path on its own.
-  try {
-    return await callQwenFallback(messages, maxTokens, temperature)
-  } catch (qwenErr) {
-    console.error('Ollama (primary) failed, falling back to Groq:', qwenErr instanceof Error ? qwenErr.message : qwenErr)
-  }
-
   let lastErr: unknown
   for (const model of MODEL_CHAIN) {
     try {
@@ -239,6 +231,17 @@ async function callGroqWithFallback(
       lastErr = err
       if (isFallbackWorthy(err)) continue
       throw err
+    }
+  }
+  if (isFallbackWorthy(lastErr)) {
+    try {
+      return await callQwenFallback(messages, maxTokens, temperature)
+    } catch (qwenErr) {
+      // Qwen not configured/reachable — fall through to the original Groq error below,
+      // which already has the right rate-limited handling (503 + Groq's own retry-after).
+      // Logged (not silently swallowed) so a real outage here is diagnosable instead of
+      // looking identical to "Groq rate-limited, no fallback configured."
+      console.error('Qwen fallback failed:', qwenErr instanceof Error ? qwenErr.message : qwenErr)
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('The AI service is busy right now — please try again in a moment.')
