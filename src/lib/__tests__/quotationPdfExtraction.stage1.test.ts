@@ -155,4 +155,24 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).not.toMatch(/\+\s*SKT\s*GF-32A/i)
     expect(fullText).toMatch(/GF-32A\s*\t\s*32A RELAY/i)
   }, 30000)
+
+  // Regression coverage for the isBareNumericJunkRow trailing-run boundary
+  // fix — confirmed live (Sunil Patil's quotation): the document's ONE real
+  // product row (Sr.1, "8 Channel Retrofit Wifi Modul", Qty 1, Rate 10500)
+  // has its own label text sitting entirely on the line BELOW its numeric
+  // columns, with no label of its own on the priced line at all. Rows 2-5
+  // are bare, unpriced placeholder Sr rows (blank or "0") that an earlier
+  // merge pass glues into one combined junk line ("2 3 0 4 0 5 0" — never
+  // Sr-prefixed, since it never carries a real comma-grouped price). Before
+  // this fix, Sr.1's trailing-run walk hit that junk line immediately after
+  // "8 Channel Retrofit Wifi Modul" and discarded the ENTIRE run rather than
+  // accepting what it had already collected — leaving the real product's
+  // own name stranded as an orphaned line and Sr.1 itself unlabeled.
+  it.skipIf(!haveFixtures)('merges a trailing label line into its row even when followed by an unlabeled numeric-junk row (sunil_patil.pdf)', async () => {
+    if (!fixtures.includes('sunil_patil.pdf')) return
+    const { pages } = await readAllPages(loadFixture('sunil_patil.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.1\s*\t\s*8 Channel Retrofit Wifi Modul\s*\t\s*Qty\.1/i)
+    expect(fullText).not.toMatch(/^8 Channel Retrofit Wifi Modul\s*$/m)
+  }, 30000)
 })
