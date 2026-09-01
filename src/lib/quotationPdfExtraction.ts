@@ -417,11 +417,41 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
         if (cols.length < 2) return false
         return cols.every(c => /^[-\d.,%]+$/.test(c))
       }
+      // The isPureNumericRow merge above is gated on "previous line has no
+      // price of its own yet" — meant to distinguish a real wrapped LABEL
+      // (which never has a price) from a per-room breakdown row that already
+      // rides on its own priced line. But the table's own COLUMN HEADER row
+      // also, by definition, never has a price — confirmed live (Sunil
+      // Patil's quotation): the header row ("Sr. Products Item Description
+      // Qty Rate Amount (INR)") sits directly above the document's one real
+      // product row, whose own numeric columns happened to land on their OWN
+      // separate visual line ("1  1  10500  10,500", no label text of its
+      // own — same "Sr swapped to column 1" shape as the Altaf camera case
+      // above). Nothing before this fix distinguished that from a genuine
+      // wrapped-label case, so the merge glued the real product's entire
+      // priced row onto the header text instead — producing one combined
+      // line that reads as pure column-header vocabulary, which is exactly
+      // what extractChunk's own prompt is told to skip ("Skip rows that are
+      // not real line items: column/table headers") — silently discarding
+      // the one real row in the whole document.
+      // Recognized narrowly: a candidate previous line whose columns are
+      // ALL (or all but one, allowing for a stray split fragment) individual
+      // header vocabulary words/phrases for this vendor's tables. A genuine
+      // product-name label line is always real prose, never a sequence of
+      // bare column captions, so this can't mistake one for the other.
+      const HEADER_COLUMN_WORDS = /^(sr\.?|products?|item\s*description|description|part\s*code|model\s*no\.?|images?|product\s*image|colors?|qty\.?|rate|rate\s*after|after|discount|disc\.?(\s*offer)?|offer|g\.?s\.?p\.?|amount(\s*\(inr\))?|watt|body\s*size|panels?|module|touch|rooms?|division|quotation)$/i
+      function isHeaderRowLine(t: string): boolean {
+        if (!t.includes(' \t ')) return false
+        const cols = t.split(' \t ').map(c => c.trim()).filter(Boolean)
+        if (cols.length < 2) return false
+        const headerLike = cols.filter(c => HEADER_COLUMN_WORDS.test(c)).length
+        return headerLike >= cols.length - 1
+      }
       const mergedTexts: string[] = []
       for (const t of rowTexts) {
         if (mergedTexts.length > 0 && looksLikeCodeFragment(t)) {
           mergedTexts[mergedTexts.length - 1] += ' ' + t.trim()
-        } else if (mergedTexts.length > 0 && isPureNumericRow(t) && !PRICE_LIKE.test(mergedTexts[mergedTexts.length - 1])) {
+        } else if (mergedTexts.length > 0 && isPureNumericRow(t) && !PRICE_LIKE.test(mergedTexts[mergedTexts.length - 1]) && !isHeaderRowLine(mergedTexts[mergedTexts.length - 1])) {
           mergedTexts[mergedTexts.length - 1] += ' \t ' + t.trim()
         } else {
           mergedTexts.push(t)
@@ -1036,6 +1066,20 @@ export function isLightingPage(text: string): boolean {
     /\bself design\b/i, /\bdeep down dot\b/i, /\bwide angle\b/i, /\bcurve angle\b/i,
     /\bzigbee driver\b/i, /\bled strip\b/i, /\bled profile\b/i, /\bcct controller\b/i,
     /\bmagnetic (track|grille|linear|hanging)\b/i, /\btrimless\b/i,
+    // Confirmed live (Manoj Bokadia's quotation, page 10): a THIRD lighting
+    // table shape this vendor's documents use — an appended internal
+    // fixture cost sheet (VLC-121, EGL-923, HL-DOUBLE HONEYCOMB SKUs, no
+    // letterhead, no "Sr."/"Lightings" heading of its own at all, so neither
+    // of the two checks above catches it) that only ever names its own
+    // "Body Color"/"Led Color" spec fields on a lighting-fixture line —
+    // never on any Elysia/Curtain/Lock/WiFi table in any of the 16 real
+    // documents checked (grepped directly: zero matches outside this one
+    // page). Without this, "Trimless" alone (the only pre-existing signal
+    // this page happens to also contain) falls one short of the 2-signal
+    // threshold and the whole page's driver/wattage rows leak into
+    // extraction — exactly the "wrong lighting rows are worse than none"
+    // failure this function exists to prevent.
+    /\bbody color\b/i, /\bled color\b/i,
   ]
   return signals.filter(re => re.test(text)).length >= 2
 }
@@ -1992,10 +2036,26 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   // across different product categories, so matched by its starting phrase
   // instead of adding every category's exact wording here one at a time.
   const NON_PRODUCT_PATTERNS = [/^no discount applicable/i, /^material will not/i, /^we hope that our above quotation/i]
-  function isNonProductLabel(label: string): boolean {
+  // An EXACT match against NON_PRODUCT_LABELS (the vendor's own fixed
+  // phrases — "Subtotal", "Quote Value", "Installation Instruction & Setup
+  // Charges", etc.) is unconditionally safe to drop regardless of whether
+  // this specific row happens to carry a real amount — confirmed live
+  // (Shivam's quotation): a Smart Locks table that prints amounts for its
+  // OWN Subtotal/Installation/Quote Value rows (₹1,000 / ₹1,500 / ₹11,500)
+  // had all three imported as phantom products once the amount==null gate
+  // (added below for the exact-label check too, at the time) started
+  // exempting anything priced. A row named EXACTLY "Quote Value" is never a
+  // real product no matter what number sits next to it — that gate belongs
+  // only on the FUZZY matching further down (prefix/pattern), which risks
+  // colliding with a real mislabeled row's own wording (see
+  // isNonProductLabelUnpriced's own comment) in a way an exact phrase match
+  // against this vendor's own fixed administrative vocabulary cannot.
+  function isNonProductLabelExact(label: string): boolean {
+    return NON_PRODUCT_LABELS.has(normalizeForMatch(label.trim()))
+  }
+  function isNonProductLabelUnpriced(label: string): boolean {
     const t = label.trim()
     const normalized = normalizeForMatch(t)
-    if (NON_PRODUCT_LABELS.has(normalized)) return true
     if (NON_PRODUCT_PATTERNS.some(re => re.test(t))) return true
     // A terms clause that wraps across a page/row boundary can get read as
     // only its FIRST half, or lose its number-prefix header entirely — both
@@ -2081,7 +2141,8 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   const fabricatedItems: QuotationItem[] = []
   const validItems = dedupedItems.filter(it => {
     if (!it.label || isBareNumberLabel(it.label)) return false
-    if (it.amount == null && isNonProductLabel(it.label)) return false
+    if (isNonProductLabelExact(it.label)) return false
+    if (it.amount == null && isNonProductLabelUnpriced(it.label)) return false
     if (isLikelyFabricated(it.label)) {
       fabricatedItems.push(it)
       return false
