@@ -175,4 +175,32 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).toMatch(/Sr\.1\s*\t\s*8 Channel Retrofit Wifi Modul\s*\t\s*Qty\.1/i)
     expect(fullText).not.toMatch(/^8 Channel Retrofit Wifi Modul\s*$/m)
   }, 30000)
+
+  // Regression coverage for three fixes confirmed live against Lalaram's
+  // Curtain Setup table, all on the same page:
+  // (1) isPriceish-gated Sr/Qty labeling — Sr.10's row ("extra Curtain
+  //     Track (Ft.) Straight tabular", Qty 2, Rate 480, Amount 960) has
+  //     every number under 1,000 (no comma-grouped amount anywhere), so the
+  //     PRICE_LIKE-only gate never triggered Sr/Qty labeling on it at all —
+  //     invisible to every downstream prefix/suffix/trailing-run merge.
+  // (2) nextLooksSubstantial's startsWith('(') narrowing — Sr.9's own
+  //     trailing suffix ("Straight") was discarded outright (not merged)
+  //     because Sr.10's label ("extra Curtain Track (Ft.)") starts with a
+  //     lowercase word and the old check wrongly read that as "not yet
+  //     substantial enough to bound the run."
+  // (3) the startsWithBareModelCode addition to labelReadsIncomplete —
+  //     Sr.5's own prefix ("Tabular Curtain Motor") was left unclaimed by
+  //     Sr.5's own backward walk (blocked by jPrevIsCompletedRow, since
+  //     Sr.5's raw label already read as the bare model code "GS/CM/003
+  //     (Upto 10ft" with no leading paren) and instead got stolen by Sr.2's
+  //     own trailing-run walk as if it were Sr.2's own suffix.
+  it.skipIf(!haveFixtures)('correctly labels a sub-1000 row, keeps a lowercase-starting row from losing its own suffix, and stops a bare model-code row from losing its prefix to its neighbor (lalaram_curtain.pdf)', async () => {
+    if (!fixtures.includes('lalaram_curtain.pdf')) return
+    const { pages } = await readAllPages(loadFixture('lalaram_curtain.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.10\s*\t\s*extra Curtain Track \(Ft\.\) Straight tabular\s*\t\s*Qty\.2/i)
+    expect(fullText).toMatch(/Sr\.9\s*\t\s*extra Curtain Track \(Ft\.\) Straight\s*\t\s*Qty\.36/i)
+    expect(fullText).toMatch(/Sr\.5\s*\t\s*Tabular Curtain Motor GS\/CM\/003/i)
+    expect(fullText).not.toMatch(/Remote Control\.\s*Tabular Curtain Motor/i)
+  }, 30000)
 })

@@ -506,8 +506,28 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
       const isNumericColumn = (c: string): boolean => /^\d{1,4}\s*w?$/i.test(c.trim())
       const pageTextSoFar = mergedTexts.join('\n')
       const hasWattColumn = /\bwatt\b/i.test(pageTextSoFar) && /\bqty\.?\b/i.test(pageTextSoFar)
+      // The PRICE_LIKE-only gate below used to be the sole trigger for this
+      // whole Sr/Qty labeling pass — confirmed live (Lalaram's Curtain Setup
+      // table): Sr.10's own row ("extra Curtain Track (Ft.)", Qty 2, Rate
+      // 480, Amount 960) has EVERY number under 1,000 — no comma-grouped
+      // amount anywhere on its line at all — so PRICE_LIKE never matched it,
+      // and the row was returned completely untouched: no "Sr." prefix, no
+      // Qty labeling, invisible to every downstream prefix/suffix/trailing-
+      // run merge that keys off that "Sr.N \t" shape. Its own prefix line
+      // ("extra Curtain Track (Ft.)") and suffix line ("Straight tabular")
+      // were left dangling, and its bare leading "10" got swallowed into
+      // Sr.9's own trailing-run walk instead (Sr.9 has the identical prefix
+      // text one row up, so nothing there told the two apart).
+      // This vendor's own price cells always carry a lone "-" placeholder
+      // column even when the actual number has no comma (confirmed on the
+      // very same row: "- \t 800 \t - \t 40% \t - \t 480 \t - -"), so
+      // checking every column with the SAME isPriceish helper already used
+      // just below (which already treats a lone "-" as price-like) catches
+      // this shape without loosening the gate to match on bare numbers
+      // alone — a genuinely unrelated line (room-allocation echoes, table
+      // captions) never carries this vendor's own currency placeholder.
       const finalPageLines = mergedTexts.map(line => {
-        if (!PRICE_LIKE.test(line)) return line
+        if (!PRICE_LIKE.test(line) && !line.split(' \t ').some(c => isPriceish(c))) return line
         let cols = line.split(' \t ')
         // A label that wrapped onto its OWN line with no numeric columns
         // at all — the isPureNumericRow merge above pulls that bare
@@ -753,7 +773,28 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // scenario..."), false the moment a real word has already been
           // glued on the front, however many unclosed parens remain buried
           // inside it.
-          const labelReadsIncomplete = currentLabel.length === 0 || currentLabel.startsWith('(')
+          // Confirmed live, a THIRD case this same check has to account for
+          // (Lalaram's Curtain Setup table): Sr.5's raw clustered line
+          // starts with "GS/CM/003 (Upto 10ft" — this vendor's own bare
+          // model-code shape, not the "(4-way..." style at all (no leading
+          // paren, so the check above misses it) — glued onto its price
+          // columns by Y_TOLERANCE clustering exactly like Altaf's Sr.5
+          // case this file already handles for the labelStartedEmpty path,
+          // except here labelStartedEmpty is FALSE (the code already reads
+          // as SOME text on the row's own line), so hop 0 gets blocked by
+          // jPrevIsCompletedRow before it can ever claim "Tabular Curtain
+          // Motor" — its own real, still-missing name prefix — stranding
+          // Sr.5 as just "GS/CM/003 (Upto 10ft" while Sr.2's own trailing
+          // run (a separate mechanism, wrongly finding this fragment
+          // unclaimed) steals it instead. A label that STARTS with this
+          // vendor's own "XX/XX/NNN" model-code pattern is never a real,
+          // freestanding product name on its own — every confirmed case in
+          // this file's own history (Altaf's, Jimir Shah's, Lalaram's) has
+          // it as a trailing code glued after a real name, never leading
+          // one — so it's just as reliable a leading-character signal as an
+          // unclosed "(".
+          const startsWithBareModelCode = /^[A-Z]{1,4}\/[A-Z]{1,4}\/\d+\b/.test(currentLabel)
+          const labelReadsIncomplete = currentLabel.length === 0 || currentLabel.startsWith('(') || startsWithBareModelCode
           // Was `jPrev != null && /^Sr\.\d+\s*\t/.test(jPrev) && ...` — only
           // ever checking the SINGLE line right before the candidate. That
           // misses a chain more than one line deep — confirmed live
@@ -954,8 +995,43 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
             // stub that only look complete by capitalization alone) without
             // needing a vendor-specific abbreviation list.
             const nextLabel = (cand.split(' \t ')[1] ?? '').trim()
-            const nextLooksSubstantial = nextLabel.length > 0 && !/^[a-z(]/.test(nextLabel) && nextLabel.split(/\s+/).filter(Boolean).length >= 2
-            if (nextLooksSubstantial) boundedByMarker = true
+            // Was `!/^[a-z(]/.test(nextLabel)` — excluding any lowercase-
+            // starting label as "not substantial yet" is the exact same
+            // overreach the backward prefix-walk's own labelReadsIncomplete
+            // check already had to fix (see hop-2's own comment above):
+            // confirmed live, a SECOND real case this time (Lalaram's
+            // Curtain Setup table), "extra Curtain Track (Ft.)" is a
+            // genuine, complete row name in this vendor's own style — it
+            // just happens to start with a lowercase word. The lowercase
+            // check wrongly called it "not yet substantial," so Sr.9's own
+            // trailing suffix ("Straight") never got bounded by Sr.10 and
+            // was discarded outright instead of merged. Narrowed the same
+            // way as labelReadsIncomplete: only an actual unclosed "("
+            // start still signals "hasn't found its real name yet"; the
+            // 2-word-minimum check alone still keeps "VDP" (1 word) out.
+            const nextLooksSubstantial = nextLabel.length > 0 && !nextLabel.startsWith('(') && nextLabel.split(/\s+/).filter(Boolean).length >= 2
+            if (nextLooksSubstantial) {
+              boundedByMarker = true
+              // Confirmed live (Lalaram's Curtain Setup table, a SEPARATE
+              // failure from the lowercase one above): even once Sr.5 is
+              // correctly recognized as substantial enough to bound Sr.2's
+              // run, its own label ("GS/CM/003 (Upto 10ft") still has a
+              // genuinely UNMATCHED open paren at this point — its own
+              // backward prefix-walk already tried to claim the fragment
+              // closest to it ("Tabular Curtain Motor") and deliberately
+              // declined (blocked by jPrevIsCompletedRow, since Sr.2 looked
+              // like a nearby completed row) rather than guess. Without
+              // this check, Sr.2's forward run swept that same fragment up
+              // anyway — producing "...Manual / Remote Control. Tabular
+              // Curtain Motor" on Sr.2 (wrong: stolen from Sr.5) while Sr.5
+              // itself stayed truncated to just "GS/CM/003 (Upto 10ft".
+              // The run's OWN closest-to-the-boundary fragment is exactly
+              // what the next row's still-open paren says it's still
+              // hungry for, so it's released back as unmerged — ambiguous
+              // between the two rows, same "leave it rather than guess
+              // wrong" tradeoff as jPrevIsCompletedRow's own.
+              if (hasUnmatchedOpenParen(nextLabel) && run.length > 0) run.pop()
+            }
             break
           }
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
