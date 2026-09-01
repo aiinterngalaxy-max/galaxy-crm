@@ -1260,6 +1260,49 @@ function dedupeWithinPass(pass: RawItem[]): RawItem[] {
   return pass.filter((_, i) => !dropped.has(i))
 }
 
+// dedupeWithinPass (above) only ever catches an exact repeat inside ONE
+// pass's own chunk output. A different, DOCUMENT-WIDE duplicate shape slips
+// straight past it: the same physical product printed once on its real,
+// priced product table, and again — same name, but with NO price of its
+// own — on an unrelated summary/room-allocation table elsewhere in the
+// document (a per-room breakdown row, a lettered index line, a bare recap).
+// isRoomAllocationPage already drops a WHOLE page that's purely that shape,
+// but a page mixing real priced rows with a few such bare echoes (not
+// "purely" allocation, so the whole-page check doesn't fire) sails through
+// with both copies intact. Confirmed by real upload testing: the same
+// product turning up twice in the review list, which — before this — had
+// no fix beyond QuotationReviewModal's own per-row manual "remove"
+// button (see its own comment: "most commonly a genuine duplicate ... that
+// no deterministic rule caught").
+//
+// The one safe, deterministic signal, same reasoning as the
+// isNonProductLabel amount-gate used for the "Curtain Setup" mislabeled-row
+// case further below: a genuine echo NEVER carries its own price — the
+// real order line always does. Two items with near-identical labels
+// (same 0.6 threshold as dedupeWithinPass) where exactly ONE has amount
+// null are the same product restated, not two distinct order lines; the
+// unpriced one is dropped. Deliberately NOT applied when both sides already
+// have an amount (two real, separately priced rows — the ordinary
+// dedupeWithinPass/reconcileChunkPasses path already covers an exact
+// full-price duplicate there) or when both are null (an ambiguous case with
+// no way to tell "restated echo" from "two genuinely unpriced rows" without
+// guessing).
+export function dropUnpricedEchoes(items: QuotationItem[]): QuotationItem[] {
+  const dropped = new Set<number>()
+  for (let i = 0; i < items.length; i++) {
+    if (dropped.has(i)) continue
+    for (let j = i + 1; j < items.length; j++) {
+      if (dropped.has(j)) continue
+      const a = items[i], b = items[j]
+      if ((a.amount == null) === (b.amount == null)) continue // need exactly one priced, one not
+      if (labelSimilarity(a.label, b.label) < 0.6) continue
+      dropped.add(a.amount == null ? i : j)
+      if (a.amount == null) break // i itself was dropped — move to the next i
+    }
+  }
+  return items.filter((_, i) => !dropped.has(i))
+}
+
 function reconcileChunkPasses(passesForChunk: RawItem[][]): RawItem[] {
   passesForChunk = passesForChunk.map(dedupeWithinPass)
   if (passesForChunk.length <= 1) return passesForChunk[0] ?? []
@@ -1684,6 +1727,8 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
     }
   })
 
+  const dedupedItems = dropUnpricedEchoes(items)
+
   // The prompt above already tells the AI to skip administrative/summary rows
   // ("Subtotal", "Quote Value", "Installation Instruction & Setup Charges") and
   // a bare section title with no total of its own — but live testing showed a
@@ -1881,7 +1926,7 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   // exactly as before while never again discarding a row with a real price
   // attached just because of what its label happened to say.
   const fabricatedItems: QuotationItem[] = []
-  const validItems = items.filter(it => {
+  const validItems = dedupedItems.filter(it => {
     if (!it.label || isBareNumberLabel(it.label)) return false
     if (it.amount == null && isNonProductLabel(it.label)) return false
     if (isLikelyFabricated(it.label)) {
