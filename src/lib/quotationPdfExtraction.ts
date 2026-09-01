@@ -2061,24 +2061,26 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   const items: QuotationItem[] = []
   const chunkFailures: { pages: number[]; message: string }[] = []
 
-  // Read the whole document two full times — page 1 through the last page,
-  // then again from page 1 — rather than trusting a single pass, so a
-  // quantity/rate/amount/product-name misread in one pass has a real
-  // independent second read to catch it against instead of silently
-  // standing (see reconcileChunkPasses).
+  // Was 2 full passes over the document (a genuine independent second read
+  // to cross-check the first against — see reconcileChunkPasses) — and
+  // before that flip-flopped between 1 and 3 chasing "AI service is busy,"
+  // reverted back up each time because the THEORY at the time was that this
+  // was a per-minute REQUEST-count ceiling or flat account-level
+  // exhaustion, neither of which fewer passes was confirmed to fix.
   //
-  // Was 3, briefly cut to 1 chasing a persistent "AI service is busy"
-  // failure on real uploads — that turned out to be genuine account-level
-  // Groq capacity exhaustion (confirmed live: spacing out requests, see
-  // INTER_CHUNK_DELAY_MS in runOnePass above, didn't help either, ruling
-  // out a per-minute rate cap specifically), which cutting passes doesn't
-  // actually fix — reverted back to 3 once that was confirmed. Settled on
-  // 2 as the working middle ground: real cross-checking (one independent
-  // pass to catch the other's misreads) without the full AI-call volume of
-  // 3, while the account-capacity problem itself still needs an
-  // account-level fix (waiting for quota reset, or a plan upgrade) rather
-  // than anything tunable here.
-  const PASSES = 2
+  // That theory was wrong. Confirmed 2026-09-01 against Groq's own
+  // published limits: the free tier's real bottleneck is 6,000 TOKENS per
+  // minute (rolling window), not request count or a daily quota — and
+  // every extra pass literally doubles total token usage across the whole
+  // document, which is the one thing that budget is actually counting.
+  // Combined with the 60s inter-chunk spacing above (already sized to keep
+  // ONE pass under that budget), a second pass no longer buys "more
+  // reliable" so much as "twice the time, twice the total token spend."
+  // Cut to 1: single pass, no cross-check between two independent reads —
+  // but each page still gets its own dedicated, single-table AI call (the
+  // per-page chunking fix from earlier the same day), which already does
+  // most of the accuracy work the second pass existed to catch.
+  const PASSES = 1
   const passOutcomes: { perChunk: (RawItem[] | null)[]; statedGrandTotal: number | null; lastError: (string | null)[] }[] = []
   for (let pass = 1; pass <= PASSES; pass++) {
     passOutcomes.push(await runOnePass(chunks, totalPagesInPdf, `Pass ${pass} of ${PASSES}`, onProgress))
