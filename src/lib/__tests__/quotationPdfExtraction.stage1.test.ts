@@ -282,15 +282,45 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
   // confirmed live to ALSO mislabel an unrelated stray digit in front of a
   // "Subtotal" row and a per-room quantity echo digit on two OTHER
   // documents as fake "Sr.N" rows, corrupting them instead.
-  it.skipIf(!haveFixtures)('labels a lone Sr digit followed by an orphaned-Qty placeholder dash, without mislabeling Subtotal or per-room echo digits elsewhere (manoj_bokadia_19p.pdf, altaf.pdf, lalaram_curtain.pdf, ruchir.pdf)', async () => {
+  //
+  // Updated for the isBareLabelTabJoinedCandidate fix (below): Sr.3's own
+  // real name, "Deco - eap 225 router", sits on the line immediately
+  // before this row as a tab-joined two-column fragment ("Deco - \t eap
+  // 225 router" — a Y-clustering split, not a genuine second table
+  // column). It's now correctly merged into the row instead of being left
+  // as an orphan line above a bare "-" placeholder, so this assertion was
+  // updated from expecting the bare placeholder to expecting the real,
+  // now-complete label.
+  it.skipIf(!haveFixtures)('labels a lone Sr digit followed by an orphaned-Qty placeholder dash, and recovers its real label from the tab-joined line above it, without mislabeling Subtotal or per-room echo digits elsewhere (manoj_bokadia_19p.pdf, altaf.pdf, lalaram_curtain.pdf, ruchir.pdf)', async () => {
     if (!fixtures.includes('manoj_bokadia_19p.pdf')) return
     const { pages } = await readAllPages(loadFixture('manoj_bokadia_19p.pdf'))
     const fullText = pages.map(p => p.text).join('\n')
-    expect(fullText).toMatch(/Sr\.3\s*\t\s*-\s*\t\s*4,900/i)
+    expect(fullText).toMatch(/Sr\.3\s*\t\s*Deco - eap 225 router\s*\t\s*4,900/i)
     expect(fullText).not.toMatch(/^3\s*\t\s*-\s*\t\s*4,900/im)
+    expect(fullText).not.toMatch(/^Deco - \t eap 225 router\s*$/im)
     // The other 3 documents are checked by their own dedicated tests above
     // (altaf.pdf, lalaram_curtain.pdf, ruchir.pdf) — this test exists
     // purely to name them here too, so a future regression in THIS fix
     // specifically is easy to find by searching for it.
+  }, 60000)
+
+  // Regression coverage for the orphanQtyEligibleSrNumbers fix — confirmed
+  // live, the SAME WiFi Setup table, a DIFFERENT row (Sr.1, "5 MP Wifi
+  // Camera with 2 way Audio, with Motion Detector, Night Detector"). This
+  // row's only two numeric candidates are Sr (1) and what looks like a
+  // second candidate right after it (5400) — but 5400 is really the Rate,
+  // not the Qty (looksLikeImplausibleQty, an already-existing check, left
+  // it correctly unlabeled for exactly this reason). The row's REAL Qty
+  // (4) turned out to be sitting on its own bare orphaned line further
+  // down the page, past this row's own trailing suffix text ("Night
+  // Detector") — previously silently discarded as if it were an ordinary
+  // per-room quantity echo digit (the isBareRoomNumber case, confirmed
+  // correct and still needed for Ruchir's document), losing the row's real
+  // Qty entirely rather than just leaving it ambiguous.
+  it.skipIf(!haveFixtures)('recovers a row\'s real orphaned Qty digit from its own trailing run instead of discarding it as per-room noise (manoj_bokadia_19p.pdf)', async () => {
+    if (!fixtures.includes('manoj_bokadia_19p.pdf')) return
+    const { pages } = await readAllPages(loadFixture('manoj_bokadia_19p.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.1\s*\t\s*5 MP Wifi Camera with 2 way Audio, with Motion Detector, Night Detector Qty\.4\s*\t\s*5400/i)
   }, 60000)
 })

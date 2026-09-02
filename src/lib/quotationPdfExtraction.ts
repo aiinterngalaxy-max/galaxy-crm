@@ -823,7 +823,35 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           if (hops > 0 && currentLabel.length > 0 && !hasUnmatchedOpenParen(currentLabel) && !stillLooksLikeBareFragment) break
           const cand = finalPageLines[j]
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
-          if (!isTextOnlyShort) break
+          // hasOrphanedQtyPlaceholder above deliberately preserves a bare "-"
+          // as a row's own label column when its real name sits on the line
+          // immediately before it — but that name can itself land as a
+          // TAB-JOINED two-column line ("Deco - \t eap 225 router") purely
+          // from Y-clustering splitting one visual line's sub-fragments onto
+          // slightly different y positions, not a genuine second table
+          // column — confirmed live (Manoj Bokadia's WiFi Setup table,
+          // Sr.3): with only the ordinary isTextOnlyShort check (which
+          // requires no tab at all — needed everywhere else to avoid
+          // absorbing a genuine table header, see this file's own comment on
+          // that exact regression above), the walk broke immediately and
+          // Sr.3's real name was lost entirely rather than just truncated.
+          // Trusted only in this exact narrow shape — hop 0, the row's own
+          // label is literally just the "-" placeholder (never any real,
+          // even partial, name to protect), and the candidate line has NO
+          // column that itself looks like a genuine numeric/price/qty cell
+          // (a plain digit check alone is too strict here — a real model
+          // name can embed a digit, confirmed live on this very row: "eap
+          // 225 router" — so this checks per COLUMN, the same shape
+          // isNumericColumn/isPriceish already use everywhere else in this
+          // file, not "any digit anywhere") and doesn't read as this
+          // vendor's own column-header vocabulary (isHeaderRowLine, the same
+          // denylist the pure-numeric-row merge above already trusts) —
+          // keeping this from ever re-absorbing the exact table-header shape
+          // ("Offer \t (INR)") that sank the earlier, unscoped version of
+          // this same idea (see this gate's own comment above).
+          const candLooksLikeAllTextColumns = cand.split(' \t ').every(c => !isPriceish(c) && !isNumericColumn(c))
+          const isBareLabelTabJoinedCandidate = hops === 0 && currentLabel === '-' && cand.includes('\t') && cand.trim().length < 60 && !PRICE_LIKE.test(cand) && candLooksLikeAllTextColumns && !isHeaderRowLine(cand)
+          if (!isTextOnlyShort && !isBareLabelTabJoinedCandidate) break
           // Was `currentLabel.length === 0 || /^[a-z(]/.test(currentLabel)` —
           // treating ANY lowercase-starting label as "obviously incomplete"
           // was never independently confirmed on its own; the one real case
@@ -880,7 +908,12 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // one — so it's just as reliable a leading-character signal as an
           // unclosed "(".
           const startsWithBareModelCode = /^[A-Z]{1,4}\/[A-Z]{1,4}\/\d+\b/.test(currentLabel)
-          const labelReadsIncomplete = currentLabel.length === 0 || currentLabel.startsWith('(') || startsWithBareModelCode
+          // A label that's still literally just "-" (hasOrphanedQtyPlaceholder's
+          // own placeholder, never real content) is exactly as unresolved as an
+          // empty one — added alongside the isBareLabelTabJoinedCandidate check
+          // above so the jPrevIsCompletedRow guard right below doesn't block the
+          // one merge that check exists to allow.
+          const labelReadsIncomplete = currentLabel.length === 0 || currentLabel === '-' || currentLabel.startsWith('(') || startsWithBareModelCode
           // Was `jPrev != null && /^Sr\.\d+\s*\t/.test(jPrev) && ...` — only
           // ever checking the SINGLE line right before the candidate. That
           // misses a chain more than one line deep — confirmed live
@@ -918,7 +951,14 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // (confirmed live, Altaf's "IR - RF" / "IR - RF Controller").
           if (jPrevIsCompletedRow && !labelReadsIncomplete) break
           if (currentLabel.toLowerCase().startsWith(cand.trim().toLowerCase())) break
-          cols[1] = `${cand.trim()} ${currentLabel}`.trim()
+          // The bare "-" placeholder itself is never real content — replaced
+          // outright by the tab-joined candidate's own text (rejoined with
+          // spaces, not tabs, now that it's confirmed to be one wrapped label
+          // rather than a genuine multi-column row) instead of prepended
+          // alongside it the way every other candidate here is.
+          cols[1] = isBareLabelTabJoinedCandidate
+            ? cand.split(' \t ').map(c => c.trim()).join(' ')
+            : `${cand.trim()} ${currentLabel}`.trim()
           consumedByPrefix.add(j)
           j--
           hops++
