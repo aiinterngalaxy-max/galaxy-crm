@@ -11,7 +11,7 @@ function arg(v: Val) {
   return { type: 'text', value: String(v) }
 }
 
-async function sql(query: string, args: Val[] = []) {
+async function sql(query: string, args: Val[] = []): Promise<Record<string, Val>[]> {
   const r = await fetch(`${TURSO_URL}/v2/pipeline`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${TURSO_TOKEN}`, 'Content-Type': 'application/json' },
