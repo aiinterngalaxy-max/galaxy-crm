@@ -65,7 +65,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const rows = await sql('SELECT * FROM topz_quotations ORDER BY createdAt DESC')
     return res.status(200).json(rows.map(r => {
       let extraCharges: unknown = undefined
-      if (r.extraCharges) { try { extraCharges = JSON.parse(r.extraCharges) } catch { extraCharges = undefined } }
+      if (r.extraCharges) { try { extraCharges = JSON.parse(String(r.extraCharges)) } catch { extraCharges = undefined } }
       return {
         ...r, isRoundTrip: r.isRoundTrip === '1' || r.isRoundTrip === 1, days: Number(r.days), totalAmount: Number(r.totalAmount),
         units: r.units != null ? Number(r.units) : 1, sentBy: r.sentBy ?? undefined, extraCharges, specialDiscount: r.specialDiscount != null ? Number(r.specialDiscount) : undefined,
