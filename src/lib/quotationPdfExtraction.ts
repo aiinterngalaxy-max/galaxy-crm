@@ -850,7 +850,27 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // ("Offer \t (INR)") that sank the earlier, unscoped version of
           // this same idea (see this gate's own comment above).
           const candLooksLikeAllTextColumns = cand.split(' \t ').every(c => !isPriceish(c) && !isNumericColumn(c))
-          const isBareLabelTabJoinedCandidate = hops === 0 && currentLabel === '-' && cand.includes('\t') && cand.trim().length < 60 && !PRICE_LIKE.test(cand) && candLooksLikeAllTextColumns && !isHeaderRowLine(cand)
+          // The "-" placeholder isn't the only way a row's own label column
+          // can arrive with nothing to protect — confirmed live (Nishit's
+          // LCD Panels table, Sr.9, "1-GS-T2E-TPA10-M2A MAX is a Smart
+          // Central Control Panel..."): this row's OWN raw line has NO label
+          // column at all (empty string, not even a "-" placeholder) between
+          // its Sr number and its Qty marker, and its real name sits on the
+          // line immediately above as a tab-joined two-column fragment
+          // ("GS-T2E-TPA1 \t Bluetooth support chips, integrate Zigbee and")
+          // — the exact same Y-clustering split as the "-" case just above,
+          // just without a placeholder character present to trigger the old
+          // check. Without this, the walk broke immediately (isTextOnlyShort
+          // requires no tab) and Sr.9 reached the AI with a totally blank
+          // label, which live-tested as a real loss: the model reconstructed
+          // a garbled, incomplete model code ("GS-T2E-TPA0-M2A") with none of
+          // the row's real description text. Gated on labelStartedEmpty (not
+          // just "currentLabel is empty," which could otherwise also be true
+          // after some hypothetical future hop) — same reasoning, and same
+          // candLooksLikeAllTextColumns / isHeaderRowLine guards, as the "-"
+          // case directly above, so this can't re-absorb a genuine table
+          // header any more than that one already can't.
+          const isBareLabelTabJoinedCandidate = hops === 0 && (currentLabel === '-' || (labelStartedEmpty && currentLabel === '')) && cand.includes('\t') && cand.trim().length < 60 && !PRICE_LIKE.test(cand) && candLooksLikeAllTextColumns && !isHeaderRowLine(cand)
           if (!isTextOnlyShort && !isBareLabelTabJoinedCandidate) break
           // Was `currentLabel.length === 0 || /^[a-z(]/.test(currentLabel)` —
           // treating ANY lowercase-starting label as "obviously incomplete"
