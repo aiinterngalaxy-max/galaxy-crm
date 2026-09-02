@@ -156,6 +156,27 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).toMatch(/GF-32A\s*\t\s*32A RELAY/i)
   }, 30000)
 
+  // Regression coverage for the trailing-run boundary's nextLooksSubstantial
+  // check reading only the single column right after the Sr number —
+  // confirmed live (Sachin's Vitrum/Zigbee table, via extractQuotationPdf
+  // end-to-end, not just this Stage-1 layer): that table's own layout splits
+  // a row's label across TWO columns ("Part Code" then "Specifications"
+  // right next to it — "GF-32A" / "32A RELAY" for Sr.41), so reading column
+  // 1 alone saw only the one-word "GF-32A" and wrongly judged Sr.41 "not
+  // substantial enough" to bound Sr.32's own trailing run — discarding
+  // Sr.32's real suffix ("SOCKET" / "+ SKT") entirely instead of merging it
+  // in. Fixed by walking forward through every consecutive still-label-
+  // shaped column, not just the first one, when deciding whether the next
+  // Sr row already reads as a complete name.
+  it.skipIf(!haveFixtures)('merges a row\'s trailing suffix even when the next row\'s own label is split across two columns (sachin.pdf)', async () => {
+    if (!fixtures.includes('sachin.pdf')) return
+    const { pages } = await readAllPages(loadFixture('sachin.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.32\s*\t[^\n]*SOCKET[^\n]*\+ SKT/i)
+    expect(fullText).not.toMatch(/^SOCKET\s*$/m)
+    expect(fullText).not.toMatch(/^\+\s*SKT\s*$/m)
+  }, 30000)
+
   // Regression coverage for the isBareNumericJunkRow trailing-run boundary
   // fix — confirmed live (Sunil Patil's quotation): the document's ONE real
   // product row (Sr.1, "8 Channel Retrofit Wifi Modul", Qty 1, Rate 10500)

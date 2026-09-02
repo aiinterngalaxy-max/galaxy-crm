@@ -1128,7 +1128,31 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
             // Controller Single" (a genuinely complete name) from "VDP" (a
             // stub that only look complete by capitalization alone) without
             // needing a vendor-specific abbreviation list.
-            const nextLabel = (cand.split(' \t ')[1] ?? '').trim()
+            // Was just `cand.split(' \t ')[1]` — the single column right
+            // after the Sr number. Confirmed live, a THIRD real case this
+            // check has to account for (Sachin's Vitrum/Zigbee table):
+            // that table's own layout splits a row's label across TWO
+            // separate columns instead of one ("Sr. | Part Code |
+            // Specifications | Images | Size | Qty | ..." — "GF-32A" in
+            // Part Code, "32A RELAY" in its own Specifications column
+            // right next to it), so reading column 1 alone sees only
+            // "GF-32A" — one word, not "substantial" by this check — even
+            // though the row's real, full name is "GF-32A 32A RELAY", two
+            // real words. That wrongly failed to bound Sr.32's own run,
+            // discarding its real trailing suffix ("SOCKET" / "+ SKT")
+            // entirely instead of merging it. Walking forward through every
+            // consecutive column that isn't itself numeric/price/Qty-shaped
+            // (the same isPriceish/isNumericColumn column tests already
+            // trusted elsewhere in this file) picks up every column that's
+            // still genuinely part of the label, on either table shape: a
+            // single merged label column stops immediately at its own next
+            // (numeric) column, same as before, while a split label/spec
+            // pair like this one keeps going long enough to see the real
+            // two-word name.
+            const candCols = cand.split(' \t ').map(c => c.trim())
+            let labelEnd = 1
+            while (labelEnd < candCols.length && candCols[labelEnd] && !isPriceish(candCols[labelEnd]) && !isNumericColumn(candCols[labelEnd]) && !/^Qty\.\d/i.test(candCols[labelEnd])) labelEnd++
+            const nextLabel = candCols.slice(1, labelEnd).join(' ').trim()
             // Was `!/^[a-z(]/.test(nextLabel)` — excluding any lowercase-
             // starting label as "not substantial yet" is the exact same
             // overreach the backward prefix-walk's own labelReadsIncomplete
