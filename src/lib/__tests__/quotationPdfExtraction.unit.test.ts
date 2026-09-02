@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { extractCurtainLength, dimensionToFeet, dropUnpricedEchoes, reconcileRateAmount } from '../quotationPdfExtraction'
-import type { QuotationItem } from '../quotationPdfExtraction'
+import { extractCurtainLength, dimensionToFeet, dropUnpricedEchoes, reconcileRateAmount, buildChunks } from '../quotationPdfExtraction'
+import type { QuotationItem, PageText } from '../quotationPdfExtraction'
 
 function item(overrides: Partial<QuotationItem>): QuotationItem {
   return {
@@ -87,5 +87,36 @@ describe('dropUnpricedEchoes', () => {
     const b = item({ label: 'Presence Sensor', amount: null, quantity: null })
     const result = dropUnpricedEchoes([a, b])
     expect(result).toEqual([a, b])
+  })
+})
+
+describe('buildChunks', () => {
+  // Regression coverage for the SINGLE_CALL_TOTAL_BUDGET early-return
+  // predating (and never actually covered by) the "never combine different
+  // pages into one chunk" fix (commit 18d6989) — it summed characters across
+  // every filtered page with no check on how many distinct pages that total
+  // came from, so a small multi-page document still went out as one combined
+  // multi-table call. Confirmed live, twice reproducibly (deepak_chunda.pdf,
+  // Elysia page 2 + Fiber Optics page 6 combined under budget): every row's
+  // unitPrice/amount came back null, with Stage-1 text confirmed already
+  // correct — the AI losing the numeric columns specifically when asked to
+  // hold two structurally different tables in mind for one call. Splitting
+  // by page here eliminated the systematic (100%-repro) failure; each page
+  // now gets its own call, same as any other multi-page document.
+  function page(n: number, text: string): PageText { return { page: n, text } }
+
+  it('never combines two different pages into one chunk, even when both fit comfortably under the single-call budget', () => {
+    const pages = [page(2, 'Elysia table text, short'), page(6, 'Fiber Optics table text, short')]
+    const chunks = buildChunks(pages)
+    expect(chunks.length).toBe(2)
+    expect(chunks[0].map(p => p.page)).toEqual([2])
+    expect(chunks[1].map(p => p.page)).toEqual([6])
+  })
+
+  it('still sends a genuinely single-page document as one chunk', () => {
+    const pages = [page(2, 'One page of table text, short')]
+    const chunks = buildChunks(pages)
+    expect(chunks.length).toBe(1)
+    expect(chunks[0].map(p => p.page)).toEqual([2])
   })
 })

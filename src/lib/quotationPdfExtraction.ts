@@ -1489,7 +1489,28 @@ const SINGLE_CALL_TOTAL_BUDGET = CHUNK_CHAR_BUDGET
 export function buildChunks(pages: PageText[]): PageText[][] {
   const filtered = pages.filter(p => !isCoverIndexPage(p.text) && !isRoomAllocationPage(p.text) && !isLightingPage(p.text))
   const totalChars = filtered.reduce((s, p) => s + p.text.length, 0)
-  if (filtered.length && totalChars <= SINGLE_CALL_TOTAL_BUDGET) return [filtered]
+  // This early return predates the "never combine different pages" fix just
+  // above (commit 18d6989) and was never actually covered by it — it summed
+  // characters across every FILTERED page, with no check on how many
+  // distinct pages that total came from, so a small multi-page document
+  // (comfortably under SINGLE_CALL_TOTAL_BUDGET by character count alone)
+  // still went out as one combined multi-table call, exactly the shape that
+  // fix's own reasoning says is unreliable regardless of size. Confirmed
+  // live, twice, reproducibly (temperature 0, same result both times):
+  // deepak_chunda.pdf's Elysia (page 2) + Fiber Optics (page 6) tables sent
+  // together this way came back with every single row's unitPrice/amount
+  // null — the Stage-1 text itself has every figure present and correctly
+  // labeled, so this is the AI losing the numeric columns specifically when
+  // asked to hold two structurally different tables in mind in one call,
+  // same failure mode as the Altaf case this file already fixed for the
+  // fallback path below. jimir_shah.pdf's 4-page combined single call showed
+  // the identical failure on one of two live runs. Restricted to genuinely
+  // single-page documents (or one oversized page, already down to its own
+  // pieces before this runs) — a real multi-page document now always goes
+  // through the per-page chunking path below instead, same as it would if
+  // it were too large for this shortcut to ever apply in the first place.
+  const distinctPages = new Set(filtered.map(p => p.page)).size
+  if (filtered.length && distinctPages === 1 && totalChars <= SINGLE_CALL_TOTAL_BUDGET) return [filtered]
 
   const pieces = filtered.flatMap(splitOversizedPage)
   const chunks: PageText[][] = []
