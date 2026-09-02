@@ -96,7 +96,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
   useEffect(() => {
     getDocs(collection(db, 'users')).then(snap => {
       const users = snap.docs.map(d => ({ id: d.id, ...d.data() }) as User)
-      const hiddenNames = ['aryan mehta', 'galaxy ai intern', 'jack', 'varsha galaxyquote', 'galaxyhome automation']
+      const hiddenNames = ['aryan mehta', 'galaxy ai intern', 'jack', 'varsha galaxyquote', 'galaxyhome automation', 'galaxy homeautomation', 'maadhav agarwal', 'purva raut']
       setBdUsers(users.filter(u =>
         ['bd_exec', 'dept_head', 'management', 'super_admin'].includes(u.role) &&
         !hiddenNames.includes((u.name || '').trim().toLowerCase())
