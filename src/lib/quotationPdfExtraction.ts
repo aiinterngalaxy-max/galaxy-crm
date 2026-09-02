@@ -2440,11 +2440,30 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
   // colliding with a real mislabeled row's own wording (see
   // isNonProductLabelUnpriced's own comment) in a way an exact phrase match
   // against this vendor's own fixed administrative vocabulary cannot.
+  // A Terms & Conditions clause's own leading number ("1 GST Extra 18%", "12
+  // Five Scenes per room free setup...") is genuinely part of the row's own
+  // text on the source page (readAllPages' own isTermsClauseLine filter only
+  // catches a clause long enough and vocabulary-rich enough to be sure —
+  // these two are both short enough, or worded plainly enough, to slip past
+  // it) — confirmed live, reproducibly (harsh_shah.pdf, both live runs):
+  // stripAnnotationTokens never touches a plain leading digit (only "Sr."/
+  // "Qty."/"Watt:" tokens), so it survives into the label the AI returns,
+  // and neither the exact match nor the prefix-fallback below ever matches
+  // once that digit is glued onto the very front of the string — "1gstextra18"
+  // and "gstextra18" (or "12fivescenes..." and "fivescenes...") diverge at
+  // their first character, so neither exact equality nor a startsWith check
+  // in either direction can ever succeed. Stripped once, here, before either
+  // check runs: a genuine numbered clause always has this exact "1-2 digits
+  // then whitespace" shape at its very start, and stripping it from a real
+  // product label that merely happens to start with a number of its own
+  // (e.g. "8 Channel Retrofit Wifi Modul") changes nothing — that string was
+  // never going to match any entry in NON_PRODUCT_LABELS either way.
+  const stripLeadingClauseNumber = (s: string): string => s.replace(/^\d{1,2}\s+/, '')
   function isNonProductLabelExact(label: string): boolean {
-    return NON_PRODUCT_LABELS.has(normalizeForMatch(label.trim()))
+    return NON_PRODUCT_LABELS.has(normalizeForMatch(stripLeadingClauseNumber(label.trim())))
   }
   function isNonProductLabelUnpriced(label: string): boolean {
-    const t = label.trim()
+    const t = stripLeadingClauseNumber(label.trim())
     const normalized = normalizeForMatch(t)
     if (NON_PRODUCT_PATTERNS.some(re => re.test(t))) return true
     // A terms clause that wraps across a page/row boundary can get read as
