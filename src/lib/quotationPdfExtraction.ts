@@ -555,6 +555,21 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
       // this shape without loosening the gate to match on bare numbers
       // alone — a genuinely unrelated line (room-allocation echoes, table
       // captions) never carries this vendor's own currency placeholder.
+      // Populated below whenever a row's real Qty was left deliberately bare
+      // because its only other numeric candidate looked like an implausible
+      // Qty (see looksLikeImplausibleQty's own comment) — the row's own real
+      // Qty in that exact shape isn't missing, it's sitting on its own
+      // separate orphaned line further down the page (confirmed live,
+      // Manoj Bokadia's WiFi Setup table, Sr.1: Rate 5400 immediately after
+      // Sr.1 looks like a plausible-position Qty candidate and is correctly
+      // left bare, while the row's real Qty, 4, prints on its own bare line
+      // between this row's own trailing suffix ("Night Detector") and the
+      // next row). The trailing-run walk below uses this set to tell that
+      // shape apart from an ordinary per-room quantity echo digit (Ruchir's
+      // "isBareRoomNumber" case just below it), which must still be dropped,
+      // not captured, since in that case the row already has a real Qty of
+      // its own from its own numeric line.
+      const orphanQtyEligibleSrNumbers = new Set<string>()
       const finalPageLines = mergedTexts.map(line => {
         if (!PRICE_LIKE.test(line) && !line.split(' \t ').some(c => isPriceish(c))) return line
         let cols = line.split(' \t ')
@@ -661,6 +676,7 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // off plausible magnitude instead of candidate count.
           const looksLikeImplausibleQty = Number(cols[candidateIdxs[1]].trim().replace(/\D/g, '')) >= 1000
           if (!looksLikeImplausibleQty) cols[candidateIdxs[1]] = `Qty.${cols[candidateIdxs[1]].trim()}`
+          else orphanQtyEligibleSrNumbers.add(cols[0].replace(/^Sr\./, '').trim())
         } else if (candidateIdxs[0] === 0) {
           cols[0] = `Sr.${cols[0].trim()}`
         }
@@ -1029,7 +1045,15 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
       }
       const consumedByTrailingRun = new Set<number>()
       for (let i = 0; i < withSuffixMerged.length; i++) {
-        if (!/^Sr\.\d+\s*\t/.test(withSuffixMerged[i])) continue
+        const srMatchForRow = /^Sr\.(\d+)\s*\t/.exec(withSuffixMerged[i])
+        if (!srMatchForRow) continue
+        // Only trust this row's set membership when it doesn't already carry
+        // a "Qty." token of its own — orphanQtyEligibleSrNumbers is set once,
+        // deterministically, when the row's Qty was left bare, so this should
+        // always hold, but re-checking here means a bare digit downstream is
+        // NEVER reinterpreted as Qty for a row that already has one from some
+        // other path, whatever that path turns out to be.
+        let awaitingOrphanQty = orphanQtyEligibleSrNumbers.has(srMatchForRow[1]) && !/Qty\.\d/.test(withSuffixMerged[i])
         const run: { idx: number; text: string }[] = []
         let j = i + 1
         let boundedByMarker = false
@@ -1128,7 +1152,29 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           }
           const isTextOnlyShort = !cand.includes('\t') && cand.trim().length > 0 && cand.trim().length < 60 && !PRICE_LIKE.test(cand)
           const echoLabel = isTextOnlyShort ? null : isLabelFragmentWithNumericEcho(cand)
-          if (!isTextOnlyShort && echoLabel === null) break
+          if (!isTextOnlyShort && echoLabel === null) {
+            // Confirmed live (Manoj Bokadia's WiFi Setup table): `cand` here
+            // can be a genuine 2-column label row (e.g. "Deco - \t eap 225
+            // router") that belongs to the NEXT product row's own still-
+            // empty label — its own Sr digit sits a line or two further
+            // down (this is exactly the hasOrphanedQtyPlaceholder shape
+            // above: an Sr row whose label starts empty because its real
+            // Qty took the position a label fragment would normally sit
+            // next to). Without this check, hitting an unrecognized row
+            // like this just aborted the WHOLE run unbounded — discarding
+            // Sr.1's own real trailing suffix ("Night Detector") AND its
+            // own orphaned Qty digit entirely, which the AI then read as
+            // belonging to the WRONG (following) row instead, corrupting
+            // both rows' Qty/Rate split via the arithmetic backfill.
+            // Looked ahead a couple of lines (not just the very next one)
+            // since "access system" — a further prefix/description
+            // fragment for that same next row — can still sit between
+            // `cand` and its own Sr line.
+            const nextFewLines = withSuffixMerged.slice(j, j + 3)
+            const boundedByUpcomingEmptyLabelRow = nextFewLines.some(l => /^Sr\.\d+\s*\t\s*-?\s*\t/.test(l))
+            if (boundedByUpcomingEmptyLabelRow) { boundedByMarker = true; break }
+            break
+          }
           // A standalone line that's NOTHING but a bare 1-3 digit number —
           // confirmed live (Ruchir's Curtain Setup table): a lone "2" sits,
           // on its own line with no tab and no label text at all, between
@@ -1149,7 +1195,20 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // strips — the line is still consumed (keeps the run from
           // breaking early) but contributes nothing to the merged text.
           const isBareRoomNumber = isTextOnlyShort && /^\d{1,3}$/.test(cand.trim())
-          run.push({ idx: j, text: isBareRoomNumber ? '' : (echoLabel ?? cand.trim()) })
+          // A row flagged orphanQtyEligible (see its own comment above) has
+          // NO Qty of its own yet at all — unlike Ruchir's genuine per-room
+          // echo case just above, where the row's real Qty was already read
+          // off its own numeric line and this bare digit is a redundant
+          // extra. The first bare digit encountered while still awaiting one
+          // is trusted as that missing Qty, using the same "Qty.<number>"
+          // token format the AI prompt is already told to read verbatim
+          // wherever it appears in a row's text — and only the first: once
+          // claimed, any further bare digit in this same run falls back to
+          // the ordinary "known noise" treatment, same as every other row.
+          const claimsOrphanQty = isBareRoomNumber && awaitingOrphanQty
+          if (claimsOrphanQty) awaitingOrphanQty = false
+          const runText = claimsOrphanQty ? `Qty.${cand.trim()}` : (isBareRoomNumber ? '' : (echoLabel ?? cand.trim()))
+          run.push({ idx: j, text: runText })
           j++
         }
         if (boundedByMarker && run.length > 0) {
