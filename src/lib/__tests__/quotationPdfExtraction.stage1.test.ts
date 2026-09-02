@@ -267,4 +267,30 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     expect(fullText).toMatch(/Sr\.1\s*\t\s*Zero-fire 4 -key switch \(4-way load control\)\s*\t\s*Qty\.5/i)
     expect(fullText).not.toMatch(/Black \/ White/i)
   }, 60000)
+
+  // Regression coverage for the hasOrphanedQtyPlaceholder fix — confirmed
+  // live (Manoj Bokadia's WiFi Setup table): the "Deco - / eap 225 router"
+  // row's own real Qty (5) sits on a separate orphaned line further down
+  // the page, so its own numeric row prints "3 \t - \t 4,900 \t ...": a
+  // lone Sr digit followed by a bare "-" placeholder, not a second numeric
+  // candidate. The pre-existing 2-candidate-only Sr labeling had NO branch
+  // for a single candidate at all, leaving this row's Sr number bare —
+  // indistinguishable from junk to the model, and confirmed live to simply
+  // be dropped from extraction entirely, not misread. Deliberately narrow
+  // (gated on column 1 being EXACTLY "-", not just any single-candidate
+  // row) — an earlier, unconditional version of this same fix was
+  // confirmed live to ALSO mislabel an unrelated stray digit in front of a
+  // "Subtotal" row and a per-room quantity echo digit on two OTHER
+  // documents as fake "Sr.N" rows, corrupting them instead.
+  it.skipIf(!haveFixtures)('labels a lone Sr digit followed by an orphaned-Qty placeholder dash, without mislabeling Subtotal or per-room echo digits elsewhere (manoj_bokadia_19p.pdf, altaf.pdf, lalaram_curtain.pdf, ruchir.pdf)', async () => {
+    if (!fixtures.includes('manoj_bokadia_19p.pdf')) return
+    const { pages } = await readAllPages(loadFixture('manoj_bokadia_19p.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.3\s*\t\s*-\s*\t\s*4,900/i)
+    expect(fullText).not.toMatch(/^3\s*\t\s*-\s*\t\s*4,900/im)
+    // The other 3 documents are checked by their own dedicated tests above
+    // (altaf.pdf, lalaram_curtain.pdf, ruchir.pdf) — this test exists
+    // purely to name them here too, so a future regression in THIS fix
+    // specifically is easy to find by searching for it.
+  }, 60000)
 })

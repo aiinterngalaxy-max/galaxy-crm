@@ -583,7 +583,29 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
         for (let i = 0; i < priceIdx; i++) {
           if (isNumericColumn(cols[i])) candidateIdxs.push(i)
         }
-        if (candidateIdxs.length < 2) return line
+        // Confirmed live (Manoj Bokadia's WiFi Setup table): a row whose own
+        // real Qty sits on a separate, orphaned line elsewhere on the page
+        // prints a bare "-" placeholder immediately after its own Sr digit
+        // where a second numeric candidate would normally be — that "-"
+        // itself matches isPriceish, so priceIdx lands one column early and
+        // the scan above only ever finds the lone Sr digit. Labeling that
+        // single candidate was tried unconditionally first and reverted:
+        // confirmed live to also relabel an unrelated stray digit sitting
+        // in front of a "Subtotal"/administrative row, or a per-room
+        // quantity echo digit, as a fake "Sr.N" on two other documents —
+        // both of those cases have real TEXT immediately after the digit
+        // (the admin row's own label, or nothing at column 1 at all),
+        // never a bare, literal "-" standing alone. Gating on column 1
+        // being EXACTLY "-" (not just isPriceish, which "8,900-" or a
+        // trailing dash spacer also satisfies) narrows this to just the
+        // shape actually confirmed safe: a real product row's Sr digit
+        // directly followed by an empty placeholder column, nothing else.
+        const hasOrphanedQtyPlaceholder = candidateIdxs.length === 1 && candidateIdxs[0] === 0 && cols[1]?.trim() === '-'
+        if (candidateIdxs.length < 2 && !hasOrphanedQtyPlaceholder) return line
+        if (hasOrphanedQtyPlaceholder) {
+          cols[0] = `Sr.${cols[0].trim()}`
+          return cols.join(' \t ')
+        }
         if (hasWattColumn) {
           // Label every candidate except the LAST (which, by this table's own
           // column order, is always the real Qty) — a leading one at position
@@ -1278,6 +1300,18 @@ export function isLightingPage(text: string): boolean {
     // failure this function exists to prevent.
     /\bbody color\b/i, /\bled color\b/i,
   ]
+  // Confirmed live (Manoj Bokadia's quotation, page 8): a lighting fixture
+  // spec row can sit ALONE on its own page — no letterhead, no "Lightings"
+  // heading, no other lighting vocabulary at all — just a model code plus
+  // a wattage and a body-size dimension pair on one short line ("EGL LH
+  // 335   3W   64*20"). Neither the two direct checks above nor the
+  // 2-signal threshold below can fire on a page this bare. This exact
+  // pairing — a wattage figure together with an "NN*NN"-style body-size
+  // dimension — is a lighting spec sheet's own column shape and doesn't
+  // occur on any Elysia/Curtain/Lock/WiFi table in any of the real
+  // documents checked, so it's trusted alone rather than needing a second
+  // signal to corroborate it.
+  if (/\b\d+\s*w\b/i.test(text) && /\b\d{2,4}\s*\*\s*\d{2,4}\b/.test(text)) return true
   return signals.filter(re => re.test(text)).length >= 2
 }
 
