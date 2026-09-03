@@ -112,6 +112,15 @@ function Cell({ value, onSave, numeric, readOnly, className, align = 'left' }: C
 
 interface ViewProps {
   items: InventoryItem[]
+  /** The FULL set of items for this line, unaffected by the Stock Table's own
+   *  filter chips (Type/Color/Rack/Module) — `items` above is narrowed by
+   *  those chips, which is right for what's ON SCREEN, but wrong for "which
+   *  item can I record a movement for": a chip filter silently emptying the
+   *  Daily Register's own item picker (see NewTransactionModal in
+   *  ElysiaRegister.tsx) is a real bug, not a feature. Falls back to `items`
+   *  when not supplied (keeps callers that don't have a broader set working).
+   */
+  allItems?: InventoryItem[]
   canEdit: boolean
   userId: string
   userName: string
@@ -271,7 +280,7 @@ function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRo
 
 /**
  * Opens as a daily register, because that is what the Elysia team was already
- * doing on paper — General, Vitrum and Curtains share this same view. The grid below is the same
+ * doing on paper — General, Vitrum, Curtains and Lights share this same view. The grid below is the same
  * sheet as before — kept, not replaced, since correcting a wrong figure is a
  * different job from recording the day's movements, and only this view can
  * do it.

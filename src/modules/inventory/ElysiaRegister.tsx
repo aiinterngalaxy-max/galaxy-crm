@@ -426,9 +426,15 @@ function NewTransactionModal({
 // ─── Register ──────────────────────────────────────────────────────────────────
 
 export function ElysiaRegister({
-  items, canEdit, userId, userName,
+  items, allItems, canEdit, userId, userName,
 }: {
   items: InventoryItem[]
+  /** Full line item set, unaffected by the Stock Table's filter chips — see
+   *  ElysiaSpreadsheet.tsx's ViewProps for why. Used only for the New
+   *  Transaction item picker; everything else (Current Stock, which log rows
+   *  are visible) keeps using the chip-filtered `items`, matching what's
+   *  actually on screen. */
+  allItems?: InventoryItem[]
   canEdit: boolean
   userId: string
   userName: string
@@ -542,6 +548,14 @@ export function ElysiaRegister({
   const stockRows = useMemo(
     () => [...items].sort((a, b) => a.itemName.localeCompare(b.itemName)),
     [items],
+  )
+
+  // Same sort, but from the UNFILTERED line set — only for the New
+  // Transaction item picker, so an active Stock Table filter chip (Type,
+  // Color, Rack, Module) can never leave that dropdown with nothing to pick.
+  const pickerRows = useMemo(
+    () => [...(allItems ?? items)].sort((a, b) => a.itemName.localeCompare(b.itemName)),
+    [allItems, items],
   )
 
   const periodLabel = period === 'today' ? "Today's Transactions"
@@ -737,7 +751,7 @@ export function ElysiaRegister({
 
       {showForm && (
         <NewTransactionModal
-          items={stockRows}
+          items={pickerRows}
           customers={customerOptions}
           suppliers={supplierOptions}
           carriers={carrierOptions}

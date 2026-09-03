@@ -155,11 +155,12 @@ const CATEGORIES_BY_LINE: Record<string, string[]> = {
   vitrum:    ['1M', '2M', '3M', '4M', '6M', '7M', '8M', '10M', 'CITRUM', 'OTHER'],
   curtains:  ['Motor', 'Remote', 'Carriers', 'Drive Pulley', 'Hook', 'Runners', 'Roller', 'Track', 'AM 35', 'Clamp', 'Bracket', 'OTHER'],
   general:   ['Sensor', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER'],
+  lights:    ['COB Light', 'Panel Light', 'Strip Light', 'Downlight', 'Spotlight', 'Color Changing Light', 'Driver', 'Controller', 'OTHER'],
 }
 
 /** Lines with a hand-recounted stock sheet, so the Spreadsheet tab makes
  *  sense — see the tab-list comment further down for why the others don't. */
-const SPREADSHEET_LINES = ['elysia', 'general', 'vitrum', 'curtains']
+const SPREADSHEET_LINES = ['elysia', 'general', 'vitrum', 'curtains', 'lights']
 
 const ELYSIA_MATERIALS = ['Skin', 'Aluminium', 'PC']
 const ELYSIA_COLORS = ['Grey', 'Black', 'White', 'Blue', 'Red', 'Gold', 'Silver', 'Brown', 'Orange', 'Rose Gold']
@@ -1872,6 +1873,7 @@ export function InventoryPage() {
                  both views rather than being duplicated. */
               <ElysiaSpreadsheet
                 items={filtered}
+                allItems={lineItems}
                 canEdit={canManage}
                 userId={user?.id ?? ''}
                 userName={user?.name ?? 'Unknown'}
