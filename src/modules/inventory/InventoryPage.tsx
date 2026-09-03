@@ -157,6 +157,10 @@ const CATEGORIES_BY_LINE: Record<string, string[]> = {
   general:   ['SENSORS', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER'],
 }
 
+/** Lines with a hand-recounted stock sheet, so the Spreadsheet tab makes
+ *  sense — see the tab-list comment further down for why the others don't. */
+const SPREADSHEET_LINES = ['elysia', 'general']
+
 const ELYSIA_MATERIALS = ['Skin', 'Aluminium', 'PC']
 const ELYSIA_COLORS = ['Grey', 'Black', 'White', 'Blue', 'Red', 'Gold', 'Silver', 'Brown', 'Orange', 'Rose Gold']
 const ELYSIA_SWITCH_MODULES = ['1T', '2T', '3T', '4T', 'D/T Knob', 'Music Knob', '4T LCD', '6T', '8T', 'Multifunctional Switch', 'Multifunctional Type-C', '4T Socket', '4T Touch']
@@ -1319,10 +1323,11 @@ export function InventoryPage() {
     }
   }
 
-  // The Spreadsheet tab only exists for Elysia. Switching product line while it
-  // is open would otherwise leave a selected tab with no button to leave it by.
+  // The Spreadsheet tab only exists for Elysia and General. Switching product
+  // line while it is open would otherwise leave a selected tab with no button
+  // to leave it by.
   useEffect(() => {
-    if (tab === 'sheet' && line !== 'elysia') setTab('stock')
+    if (tab === 'sheet' && !SPREADSHEET_LINES.includes(line ?? '')) setTab('stock')
   }, [line, tab])
 
   const canManage = role ? ['super_admin', 'management', 'dept_head'].includes(role) : false
@@ -1678,12 +1683,13 @@ export function InventoryPage() {
 
       {/* Tabs */}
       <div data-tour="inv-tabs" className="flex gap-1 border-b border-gray-800">
-        {/* Spreadsheet is Elysia-only: it is the line the warehouse recounts by
-            hand, and the other lines have their own workflows (curtain dispatch,
-            Vitrum's code scheme) that an editable grid would not respect. */}
+        {/* Spreadsheet is Elysia and General only: those are the lines the
+            warehouse recounts by hand, and the other lines have their own
+            workflows (curtain dispatch, Vitrum's code scheme) that an editable
+            grid would not respect. */}
         {([
           ['stock', 'Stock Table', Package],
-          ...(line === 'elysia' ? [['sheet', 'Spreadsheet', FileSpreadsheet] as const] : []),
+          ...(SPREADSHEET_LINES.includes(line ?? '') ? [['sheet', 'Spreadsheet', FileSpreadsheet] as const] : []),
           ['log', 'Transaction Log', History],
         ] as const).map(([t, label, Icon]) => (
           <button
@@ -1865,6 +1871,7 @@ export function InventoryPage() {
                 canEdit={canManage}
                 userId={user?.id ?? ''}
                 userName={user?.name ?? 'Unknown'}
+                productLine={line ?? 'elysia'}
               />
             ) : filtered.length === 0 ? (
               <div className="p-12 text-center">

@@ -117,6 +117,14 @@ interface ViewProps {
   userName: string
 }
 
+interface NewItemRowProps extends ViewProps {
+  /** Which line a newly-added item is tagged with — the sheet is shared across
+   *  lines (see InventoryPage's SPREADSHEET_LINES), so this can't be a fixed
+   *  'elysia' or new items added while viewing e.g. General would silently be
+   *  filed under Elysia instead. */
+  productLine: string
+}
+
 /**
  * The "Add new item…" row, the same shape the leads grid uses: a dashed line at
  * the top of the table that turns into inputs when clicked, so adding a product
@@ -127,7 +135,7 @@ interface ViewProps {
  * never checked, and nobody can tell which row is the real one. One typo here
  * is how that happens again.
  */
-function NewItemRow({ items, canEdit, userId, userName }: ViewProps) {
+function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRowProps) {
   const [active, setActive] = useState(false)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
@@ -167,7 +175,7 @@ function NewItemRow({ items, canEdit, userId, userName }: ViewProps) {
         color: colour.trim(),
         material: material.trim(),
         location: rack.trim(),
-        productLine: 'elysia',
+        productLine,
         openingStock: open,
         importedQty: 0,
         issuedQty: 0,
@@ -261,12 +269,13 @@ function NewItemRow({ items, canEdit, userId, userName }: ViewProps) {
 }
 
 /**
- * The Elysia section opens as a daily register, because that is what the team
- * was already doing on paper. The grid below is the same sheet as before — kept,
- * not replaced, since correcting a wrong figure is a different job from
- * recording the day's movements, and only this view can do it.
+ * Opens as a daily register, because that is what the Elysia team was already
+ * doing on paper — General shares this same view. The grid below is the same
+ * sheet as before — kept, not replaced, since correcting a wrong figure is a
+ * different job from recording the day's movements, and only this view can
+ * do it.
  */
-export function ElysiaSpreadsheet(props: ViewProps) {
+export function ElysiaSpreadsheet({ productLine, ...props }: NewItemRowProps) {
   const [view, setView] = useState<'register' | 'sheet'>('register')
 
   return (
@@ -292,14 +301,14 @@ export function ElysiaSpreadsheet(props: ViewProps) {
         ))}
       </div>
 
-      {view === 'register' ? <ElysiaRegister {...props} /> : <SheetGrid {...props} />}
+      {view === 'register' ? <ElysiaRegister {...props} /> : <SheetGrid {...props} productLine={productLine} />}
     </div>
   )
 }
 
 function SheetGrid({
-  items, canEdit, userId, userName,
-}: ViewProps) {
+  items, canEdit, userId, userName, productLine,
+}: NewItemRowProps) {
   /** Plain field edit — no stock movement, so no transaction record. */
   const saveText = async (item: InventoryItem, field: TextField, value: string) => {
     await runTransaction(db, async tx => {
@@ -457,7 +466,7 @@ function SheetGrid({
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
-            <NewItemRow items={items} canEdit={canEdit} userId={userId} userName={userName} />
+            <NewItemRow items={items} canEdit={canEdit} userId={userId} userName={userName} productLine={productLine} />
             {items.length === 0 && (
               <tr><td colSpan={13} className="px-4 py-8 text-center text-sm text-gray-600">No items match the filters above.</td></tr>
             )}
