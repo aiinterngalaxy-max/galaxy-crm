@@ -159,7 +159,7 @@ const CATEGORIES_BY_LINE: Record<string, string[]> = {
 
 /** Lines with a hand-recounted stock sheet, so the Spreadsheet tab makes
  *  sense — see the tab-list comment further down for why the others don't. */
-const SPREADSHEET_LINES = ['elysia', 'general']
+const SPREADSHEET_LINES = ['elysia', 'general', 'vitrum']
 
 const ELYSIA_MATERIALS = ['Skin', 'Aluminium', 'PC']
 const ELYSIA_COLORS = ['Grey', 'Black', 'White', 'Blue', 'Red', 'Gold', 'Silver', 'Brown', 'Orange', 'Rose Gold']
@@ -1690,10 +1690,10 @@ export function InventoryPage() {
 
       {/* Tabs */}
       <div data-tour="inv-tabs" className="flex gap-1 border-b border-gray-800">
-        {/* Spreadsheet is Elysia and General only: those are the lines the
-            warehouse recounts by hand, and the other lines have their own
-            workflows (curtain dispatch, Vitrum's code scheme) that an editable
-            grid would not respect. */}
+        {/* Spreadsheet is Elysia, General and Vitrum only (SPREADSHEET_LINES):
+            those are the lines the warehouse recounts by hand. Curtains has
+            its own workflow (curtain dispatch) that an editable grid would
+            not respect. */}
         {([
           ['stock', 'Stock Table', Package],
           ...(SPREADSHEET_LINES.includes(line ?? '') ? [['sheet', 'Spreadsheet', FileSpreadsheet] as const] : []),

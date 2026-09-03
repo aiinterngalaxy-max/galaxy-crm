@@ -271,7 +271,7 @@ function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRo
 
 /**
  * Opens as a daily register, because that is what the Elysia team was already
- * doing on paper — General shares this same view. The grid below is the same
+ * doing on paper — General and Vitrum share this same view. The grid below is the same
  * sheet as before — kept, not replaced, since correcting a wrong figure is a
  * different job from recording the day's movements, and only this view can
  * do it.
