@@ -170,7 +170,7 @@ const ELYSIA_SWITCH_MODULES = ['1T', '2T', '3T', '4T', 'D/T Knob', 'Music Knob',
 // its own short list rather than removing D/T Knob / Music Knob from
 // ELYSIA_SWITCH_MODULES above, so Switch's existing module dropdown is
 // unchanged for anyone still used to picking a knob that way.
-const ELYSIA_KNOB_MODULES = ['D/T Knob', 'Music Knob']
+const ELYSIA_KNOB_MODULES = ['D/T Knob', 'Music Knob', '4T Touch']
 
 const VITRUM_MODULES = ['1M', '2M', '3M', '4M', '6M', '7M', '8M', '10M', 'CITRUM', 'OTHER']
 const VITRUM_TOUCH_OPTIONS = ['1T', '2T', '3T', '4T', '5T', '6T', '7T', '8T', '10T']
