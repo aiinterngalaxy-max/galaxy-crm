@@ -204,6 +204,16 @@ export function ProjectDetail() {
   })
   const [savingSite, setSavingSite] = useState(false)
 
+  // Supplier details edit mode
+  const [editingSupplier, setEditingSupplier] = useState(false)
+  const [supplierFields, setSupplierFields] = useState({
+    supplierName: '',
+    supplierContact: '',
+    supplierAddress: '',
+    supplierNotes: '',
+  })
+  const [savingSupplier, setSavingSupplier] = useState(false)
+
   // File uploads
   const sopInputRef = useRef<HTMLInputElement>(null)
   const layoutInputRef = useRef<HTMLInputElement>(null)
@@ -254,6 +264,7 @@ export function ProjectDetail() {
             clientContact?: string; clientDesignation?: string; city?: string; landmark?: string
             siteAddress?: string; mapsLink?: string; architectContact?: string
             electricianName?: string; electricianContact?: string
+            supplierName?: string; supplierContact?: string; supplierAddress?: string; supplierNotes?: string
             sopUrls?: string[]; layoutUrls?: string[]
             siteImages?: string[]; accessCode?: string
           }
@@ -268,6 +279,12 @@ export function ProjectDetail() {
             architectContact: p.architectContact || '',
             electricianName: p.electricianName || '',
             electricianContact: p.electricianContact || '',
+          })
+          setSupplierFields({
+            supplierName: p.supplierName || '',
+            supplierContact: p.supplierContact || '',
+            supplierAddress: p.supplierAddress || '',
+            supplierNotes: p.supplierNotes || '',
           })
         }
         const stages = stagesSnap.docs.map(d => ({ id: d.id, ...d.data() }) as WorkflowStage)
@@ -585,6 +602,26 @@ export function ProjectDetail() {
     }
   }
 
+  // ── Supplier details save ────────────────────────────────────────────────────
+
+  async function saveSupplier() {
+    if (!id) return
+    setSavingSupplier(true)
+    try {
+      await updateDoc(doc(db, 'projects', id), {
+        ...supplierFields,
+        updatedAt: serverTimestamp(),
+      })
+      setProject(prev => prev ? { ...prev, ...supplierFields } as Project : null)
+      setEditingSupplier(false)
+      toast.success('Supplier details saved')
+    } catch {
+      toast.error('Failed to save supplier details')
+    } finally {
+      setSavingSupplier(false)
+    }
+  }
+
   // ── Access code ──────────────────────────────────────────────────────────────
 
   async function regenerateAccessCode() {
@@ -741,6 +778,7 @@ export function ProjectDetail() {
     accessCode?: string; siteAddress?: string; clientContact?: string; clientDesignation?: string
     city?: string; landmark?: string; mapsLink?: string
     architectContact?: string; electricianName?: string; electricianContact?: string
+    supplierName?: string; supplierContact?: string; supplierAddress?: string; supplierNotes?: string
     sopUrls?: string[]; layoutUrls?: string[]; siteImages?: string[]
     totalValue?: number
   }
@@ -905,6 +943,61 @@ export function ProjectDetail() {
             )}
             {!p.clientContact && !p.city && !p.siteAddress && !p.electricianName && (
               <p className="text-gray-600 text-xs sm:col-span-2">No site details added yet.</p>
+            )}
+          </div>
+        )}
+      </Card></div>
+
+      {/* ── Supplier Details ── */}
+      <div data-tour="supplier-details"><Card>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-semibold text-gray-200">Supplier Details</h2>
+          {canManage && !editingSupplier && (
+            <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(true)}>Edit</Button>
+          )}
+        </div>
+        {editingSupplier ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Supplier Name" placeholder="e.g. Shree Electricals"
+                value={supplierFields.supplierName}
+                onChange={e => setSupplierFields(f => ({ ...f, supplierName: e.target.value }))} />
+              <Input label="Supplier Contact" placeholder="+91 98765 43210"
+                value={supplierFields.supplierContact}
+                onChange={e => setSupplierFields(f => ({ ...f, supplierContact: e.target.value }))} />
+            </div>
+            <Input label="Supplier Address" placeholder="Full supplier address"
+              value={supplierFields.supplierAddress}
+              onChange={e => setSupplierFields(f => ({ ...f, supplierAddress: e.target.value }))} />
+            <Textarea label="Notes" placeholder="Materials supplied, terms, etc."
+              value={supplierFields.supplierNotes}
+              onChange={e => setSupplierFields(f => ({ ...f, supplierNotes: e.target.value }))} />
+            <div className="flex gap-2 pt-1">
+              <Button size="sm" onClick={saveSupplier} loading={savingSupplier}>Save</Button>
+              <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <InfoRow icon={<User className="w-3.5 h-3.5" />} label="Supplier Name" value={p.supplierName} />
+            <InfoRow icon={<Phone className="w-3.5 h-3.5" />} label="Supplier Contact" value={p.supplierContact} />
+            {p.supplierAddress && (
+              <div className="sm:col-span-2 flex items-start gap-2">
+                <MapPin className="w-3.5 h-3.5 text-gray-500 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs text-gray-500">Supplier Address</p>
+                  <p className="text-gray-300 text-xs">{p.supplierAddress}</p>
+                </div>
+              </div>
+            )}
+            {p.supplierNotes && (
+              <div className="sm:col-span-2">
+                <p className="text-xs text-gray-500 mb-0.5">Notes</p>
+                <p className="text-gray-300 text-xs whitespace-pre-wrap">{p.supplierNotes}</p>
+              </div>
+            )}
+            {!p.supplierName && !p.supplierContact && !p.supplierAddress && !p.supplierNotes && (
+              <p className="text-gray-600 text-xs sm:col-span-2">No supplier details added yet.</p>
             )}
           </div>
         )}
