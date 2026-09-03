@@ -1209,6 +1209,25 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
               // between the two rows, same "leave it rather than guess
               // wrong" tradeoff as jPrevIsCompletedRow's own.
               if (hasUnmatchedOpenParen(nextLabel) && run.length > 0) run.pop()
+              // The mirror case of the check just above — confirmed live
+              // (Jimir Shah's Elysia table): Sr.8's real name ("Zero-fire
+              // 8-key switches (4-way scenario + 4-way load control)")
+              // opens with a color-list line ("Black / White / Zero-fire
+              // 8-key switches (4-") sitting between Sr.6's own already-
+              // complete row and Sr.8's — not a pure color list (so
+              // isColorListLine doesn't drop it), and its OWN open paren
+              // never closes within itself. The check above only reads
+              // nextLabel (Sr.8's own row-line text, "Grey / Gold way
+              // scenario + 4-way load") for paren imbalance — which has NO
+              // parens at all, so it never fired — while the actual signal
+              // that this fragment can't belong to Sr.6 is on the fragment
+              // ITSELF: it ends mid-sentence with an unmatched "(", the
+              // unmistakable mark of a name still in progress that can only
+              // complete in what comes after it, never before. Released
+              // back the same way, so Sr.8's own backward prefix-walk can
+              // claim it as ITS prefix instead of it being wrongly kept as
+              // Sr.6's own trailing suffix.
+              if (run.length > 0 && hasUnmatchedOpenParen(run[run.length - 1].text.trim())) run.pop()
               // A second, separate way the run's closest fragment can
               // really belong to the BOUNDING row instead of this one —
               // confirmed live (Manoj Bokadia's Elysia table, the same

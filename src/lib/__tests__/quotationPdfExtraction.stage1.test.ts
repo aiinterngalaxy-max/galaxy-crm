@@ -120,6 +120,27 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     }
   }, 30000)
 
+  // Regression coverage for the mirror case of the check just above — same
+  // underlying shape (a color-list line sitting between two Sr rows, mixed
+  // with real label text so isColorListLine doesn't drop it), but the OLD
+  // release-back check only read the BOUNDING row's own label
+  // (nextLabel — Sr.8's row-line text, "Grey / Gold way scenario + 4-way
+  // load") for an unmatched open paren, which has none at all, so it never
+  // fired. Confirmed live on jimir_shah.pdf: "Zero-fire 8-key switches (4-"
+  // — the real start of Sr.8's own name — was staying glued onto Sr.6's
+  // label ("Zero fire 4 key switches Zero-fire 8-key switches (4-") instead
+  // of being released for Sr.8's own backward prefix-walk. The real signal
+  // was on the fragment ITSELF, not the bounding row: it ends mid-sentence
+  // with its own unmatched "(", which can only mean its name continues in
+  // what comes after it.
+  it.skipIf(!haveFixtures)('releases a color-list-mixed fragment ending in an unmatched open paren back to the next row instead of the row before it (jimir_shah.pdf)', async () => {
+    if (!fixtures.includes('jimir_shah.pdf')) return
+    const { pages } = await readAllPages(loadFixture('jimir_shah.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.6\s*\t\s*Zero fire 4 key switches\s*\t\s*Qty\.7/i)
+    expect(fullText).not.toMatch(/Zero fire 4 key switches\s*Zero-fire 8-key/i)
+  }, 30000)
+
   // Regression coverage for the "nextLooksSubstantial" (2+ words) narrowing
   // of the trailing-run merge's Sr-row boundary — a first attempt at the
   // Motor Controller fix above (checking only "non-empty, not
