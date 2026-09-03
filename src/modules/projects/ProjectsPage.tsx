@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Search, MapPin, Phone, FolderKanban, Trash2 } from 'lucide-react'
+import { Plus, Search, MapPin, Phone, FolderKanban, Trash2, Truck } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
 import { Input } from '../../components/ui/Input'
@@ -52,6 +52,7 @@ export function ProjectsPage() {
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'all'>('all')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [showNewProject, setShowNewProject] = useState(false)
+  const [showSupplierMenu, setShowSupplierMenu] = useState(false)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({
     title: '', customerName: '', clientContact: '', city: '',
@@ -208,11 +209,37 @@ export function ProjectsPage() {
           <h1 className="page-title">Dashboard</h1>
           <p className="text-sm text-gray-500 mt-0.5">Track home automation projects and workflows in real time</p>
         </div>
-        {canCreate && (
-          <Button data-tour="add-btn" onClick={() => setShowNewProject(true)} icon={<Plus className="w-4 h-4" />} variant="warning">
-            New Project
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Button variant="ghost" onClick={() => setShowSupplierMenu(v => !v)} icon={<Truck className="w-4 h-4" />}>
+              Suppliers
+            </Button>
+            {showSupplierMenu && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setShowSupplierMenu(false)} />
+                <div className="absolute right-0 mt-1 w-52 rounded-lg border border-gray-800 bg-gray-900 shadow-lg z-50 overflow-hidden">
+                  <button
+                    onClick={() => { setShowSupplierMenu(false); navigate('/projects/suppliers/light') }}
+                    className="w-full text-left px-3 py-2 text-sm text-gray-300 hover:bg-gray-800"
+                  >
+                    Supplier of Light
+                  </button>
+                  <button
+                    onClick={() => { setShowSupplierMenu(false); navigate('/projects/suppliers/switches') }}
+                    className="w-full text-left px-3 py-2 text-sm text-gray-300 hover:bg-gray-800"
+                  >
+                    Supplier of Switches
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+          {canCreate && (
+            <Button data-tour="add-btn" onClick={() => setShowNewProject(true)} icon={<Plus className="w-4 h-4" />} variant="warning">
+              New Project
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Stats row */}

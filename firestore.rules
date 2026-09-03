@@ -217,6 +217,12 @@ service cloud.firestore {
       }
     }
 
+    match /suppliers/{supplierId} {
+      allow read: if isAuth() && isNotPending();
+      allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      allow delete: if isManagement();
+    }
+
     match /stockTransactions/{txId} {
       allow read: if isAuth() && isNotPending();
       allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
