@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractCurtainLength, dimensionToFeet, dropUnpricedEchoes, reconcileRateAmount, buildChunks } from '../quotationPdfExtraction'
+import { extractCurtainLength, dimensionToFeet, dropUnpricedEchoes, reconcileRateAmount, buildChunks, labelWithDescriptionFallback } from '../quotationPdfExtraction'
 import type { QuotationItem, PageText } from '../quotationPdfExtraction'
 
 function item(overrides: Partial<QuotationItem>): QuotationItem {
@@ -50,6 +50,21 @@ describe('reconcileRateAmount', () => {
 
   it('does not touch a null quantity or unitPrice', () => {
     expect(reconcileRateAmount(null, 5400, 21600)).toEqual({ quantity: null, unitPrice: 5400, amount: 21600 })
+  })
+})
+
+describe('labelWithDescriptionFallback', () => {
+  it('promotes description to label when the AI left label genuinely empty (real reported case: altaf.pdf Smart Locks row)', () => {
+    const desc = 'A modular electrical system with a linear track and movable sockets, Equipped with surge protection, overload protection, and fire-resistant materials for secure use, with some having blue LED indicators on activated sockets. Length: 1.5 mtr Sockets: 4'
+    expect(labelWithDescriptionFallback('', desc)).toEqual({ label: desc, description: '' })
+  })
+
+  it('leaves label and description alone when label is already present', () => {
+    expect(labelWithDescriptionFallback('Presence Sensor', 'extra notes')).toEqual({ label: 'Presence Sensor', description: 'extra notes' })
+  })
+
+  it('leaves both empty when there is genuinely nothing to promote', () => {
+    expect(labelWithDescriptionFallback('', '')).toEqual({ label: '', description: '' })
   })
 })
 

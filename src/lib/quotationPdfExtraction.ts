@@ -1872,6 +1872,23 @@ function dedupeWithinPass(pass: RawItem[]): RawItem[] {
 // full-price duplicate there) or when both are null (an ambiguous case with
 // no way to tell "restated echo" from "two genuinely unpriced rows" without
 // guessing).
+// A row with no short model/code name of its own (this vendor's "modular
+// electrical system with a linear track..." Smart Locks row is the
+// confirmed live case — altaf.pdf, page 6) still gets a real, full
+// description from the AI — every field correct (Qty 1, Amount 17,485,
+// Discount 35%) — but leaves label genuinely EMPTY rather than restating
+// the description there too. The final validity filter (further below)
+// drops any item with no label at all (`!it.label`, needed to catch a real
+// empty/junk row elsewhere) — with nothing done first, that silently
+// discarded this entire real, correctly-priced product with no issue
+// raised at all, not even a validation warning. A description this file's
+// own prompt already verified as real product text is exactly as usable as
+// a label — promoted here rather than losing the row outright; description
+// is then cleared so the same text doesn't appear twice on the item.
+export function labelWithDescriptionFallback(label: string, description: string): { label: string; description: string } {
+  return label ? { label, description } : { label: description, description: '' }
+}
+
 export function dropUnpricedEchoes(items: QuotationItem[]): QuotationItem[] {
   const dropped = new Set<number>()
   for (let i = 0; i < items.length; i++) {
@@ -2333,12 +2350,13 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
     const reconciled = reconcileChunkPasses(passesForChunk)
     for (const raw of reconciled) {
       const reconciledPrice = reconcileRateAmount(numOrNull(raw.quantity), numOrNull(raw.unitPrice), numOrNull(raw.amount))
+      const { label, description } = labelWithDescriptionFallback(stripAnnotationTokens(raw.label || ''), stripAnnotationTokens(raw.description || ''))
       items.push({
         id: uid(),
         room: (raw.room || '').trim(),
         category: normalizeCategory(raw.category),
-        label: stripAnnotationTokens(raw.label || ''),
-        description: stripAnnotationTokens(raw.description || ''),
+        label,
+        description,
         quantity: reconciledPrice.quantity,
         width: dimOrNull(raw.width),
         height: dimOrNull(raw.height),
