@@ -55,9 +55,9 @@ const items = [
   { itemCode: 'DOUBLE SKT WHITE',  category: 'SOCKET',  itemName: 'DOUBLE SKT WHITE',          location: '',       openingStock: 1,  importedQty: 0,  issuedQty: 0, reorderLevel: 0 },
 
   // Sensors
-  { itemCode: 'GHA-SN-001', category: 'SENSORS', itemName: 'PRESENCE SENSOR',     productLine: 'general', location: 'Rack 1', openingStock: 0, importedQty: 0, issuedQty: 0, reorderLevel: 2 },
-  { itemCode: 'GHA-SN-002', category: 'SENSORS', itemName: 'MOTION SENSOR',       productLine: 'general', location: 'Rack 1', openingStock: 0, importedQty: 0, issuedQty: 0, reorderLevel: 2 },
-  { itemCode: 'GHA-SN-003', category: 'SENSORS', itemName: 'SMART MOTION SENSOR', productLine: 'general', location: 'Rack 1', openingStock: 0, importedQty: 0, issuedQty: 0, reorderLevel: 2 },
+  { itemCode: 'GHA-SN-001', category: 'Sensor', itemName: 'PRESENCE SENSOR',     productLine: 'general', location: 'Rack 1', openingStock: 0, importedQty: 0, issuedQty: 0, reorderLevel: 2 },
+  { itemCode: 'GHA-SN-002', category: 'Sensor', itemName: 'MOTION SENSOR',       productLine: 'general', location: 'Rack 1', openingStock: 0, importedQty: 0, issuedQty: 0, reorderLevel: 2 },
+  { itemCode: 'GHA-SN-003', category: 'Sensor', itemName: 'SMART MOTION SENSOR', productLine: 'general', location: 'Rack 1', openingStock: 0, importedQty: 0, issuedQty: 0, reorderLevel: 2 },
 ]
 
 async function seed() {
