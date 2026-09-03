@@ -421,6 +421,12 @@ export interface InventoryItem {
   outwardQty?: number
   /** Who the outward stock went to. Free text — not a link to the CRM client. */
   clientName?: string
+  /** Local YYYY-MM-DD the current openingStock/importedQty/issuedQty/outwardQty
+   *  figures belong to — see rollLedgerForToday in lib/stock.ts. Absent on rows
+   *  from before the daily ledger existed; treated as "needs a roll" the first
+   *  time any of the three scoped write-paths (Stock In/Out, the Spreadsheet
+   *  Edit Sheet, Daily Register) touches that row. */
+  ledgerDate?: string
   closingStock: number
   reorderLevel: number
   stockStatus: StockStatus

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { closingOf, txnKindOf, isOutwardKind, TXN_LABEL } from '../stock'
+import { closingOf, txnKindOf, isOutwardKind, TXN_LABEL, todayKey, rollLedgerForToday } from '../stock'
 
 describe('closingOf', () => {
   it('adds imports and subtracts what left', () => {
@@ -49,5 +49,53 @@ describe('isOutwardKind', () => {
 describe('TXN_LABEL', () => {
   it('names every kind', () => {
     expect(TXN_LABEL).toEqual({ sent: 'Sent', returned: 'Returned', received: 'Received' })
+  })
+})
+
+describe('todayKey', () => {
+  it('formats as local YYYY-MM-DD, zero-padded', () => {
+    expect(todayKey(new Date(2026, 0, 5))).toBe('2026-01-05') // January is month 0
+    expect(todayKey(new Date(2026, 11, 25))).toBe('2026-12-25')
+  })
+})
+
+describe('rollLedgerForToday', () => {
+  it('is a true no-op when the ledger is already dated to today', () => {
+    const l = { openingStock: 5, importedQty: 3, issuedQty: 1, outwardQty: 0, ledgerDate: '2026-09-03' }
+    expect(rollLedgerForToday(l, '2026-09-03')).toEqual({})
+  })
+
+  it('promotes closingOf(l) to the new Opening and resets movement fields when the ledger is stale', () => {
+    const l = { openingStock: 5, importedQty: 3, issuedQty: 1, outwardQty: 0, ledgerDate: '2026-09-01' }
+    const rolled = rollLedgerForToday(l, '2026-09-03')
+    expect(rolled).toEqual({
+      openingStock: 7, // closingOf(l) = 5 + 3 - 1 - 0
+      importedQty: 0,
+      issuedQty: 0,
+      outwardQty: 0,
+      closingStock: 7,
+      ledgerDate: '2026-09-03',
+    })
+  })
+
+  it('rolls a row with no ledgerDate at all (pre-existing data), promoting its real current closing', () => {
+    const l = { openingStock: 1, importedQty: 5, issuedQty: 4, outwardQty: 0 }
+    const rolled = rollLedgerForToday(l, '2026-09-03')
+    expect(rolled.openingStock).toBe(2) // closingOf(l) = 1 + 5 - 4 - 0
+    expect(rolled.closingStock).toBe(2)
+    expect(rolled.importedQty).toBe(0)
+    expect(rolled.issuedQty).toBe(0)
+    expect(rolled.ledgerDate).toBe('2026-09-03')
+  })
+
+  it('a stale ledger already below zero rolls to a negative Opening rather than clamping', () => {
+    // Same "no silent clamping" contract as closingOf itself.
+    const l = { openingStock: 1, importedQty: 0, issuedQty: 4, outwardQty: 0, ledgerDate: 'yesterday' }
+    expect(rollLedgerForToday(l, 'today').openingStock).toBe(-3)
+  })
+
+  it('defaults `today` to the real current date when not passed', () => {
+    const l = { openingStock: 1, importedQty: 0, issuedQty: 0, outwardQty: 0, ledgerDate: '2000-01-01' }
+    expect(rollLedgerForToday(l).ledgerDate).toBe(todayKey())
   })
 })

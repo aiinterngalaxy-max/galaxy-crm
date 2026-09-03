@@ -6,7 +6,7 @@ import {
 import type { InventoryItem, StockStatus } from '../../types'
 import { cn } from '../../lib/utils'
 import { describeFirestoreError } from '../../lib/errorMessage'
-import { closingOf } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, todayKey } from '../../lib/stock'
 import { normaliseKey } from '../../lib/sheetImport'
 import { ElysiaRegister } from './ElysiaRegister'
 import toast from 'react-hot-toast'
@@ -181,6 +181,7 @@ function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRo
         issuedQty: 0,
         outwardQty: 0,
         closingStock: open,
+        ledgerDate: todayKey(),
         reorderLevel,
         stockStatus: computeStatus(open, reorderLevel),
         createdBy: userId,
@@ -336,12 +337,16 @@ function SheetGrid({
       const snap = await tx.get(ref)
       if (!snap.exists()) throw new Error('This item no longer exists')
       const cur = snap.data() as InventoryItem
+      // Daily register: roll to today's Opening/Imported/Issued/Outward
+      // before applying this edit, same as Stock In/Out and Daily Register —
+      // a no-op if this row has already been touched today.
+      const rolled = { ...cur, ...rollLedgerForToday(cur) }
 
-      const opening  = field === 'openingStock' ? next : cur.openingStock
-      const imported = field === 'importedQty'  ? next : cur.importedQty
-      const issued   = field === 'issuedQty'    ? next : cur.issuedQty
-      const outward  = field === 'outwardQty'   ? next : (cur.outwardQty ?? 0)
-      const reorder  = field === 'reorderLevel' ? next : cur.reorderLevel
+      const opening  = field === 'openingStock' ? next : rolled.openingStock
+      const imported = field === 'importedQty'  ? next : rolled.importedQty
+      const issued   = field === 'issuedQty'    ? next : rolled.issuedQty
+      const outward  = field === 'outwardQty'   ? next : (rolled.outwardQty ?? 0)
+      const reorder  = field === 'reorderLevel' ? next : rolled.reorderLevel
       const closing  = closingOf({ openingStock: opening, importedQty: imported, issuedQty: issued, outwardQty: outward })
 
       tx.update(ref, {
@@ -351,6 +356,7 @@ function SheetGrid({
         outwardQty: outward,
         reorderLevel: reorder,
         closingStock: closing,
+        ledgerDate: rolled.ledgerDate,
         stockStatus: computeStatus(closing, reorder),
         updatedAt: serverTimestamp(),
       })
@@ -358,9 +364,9 @@ function SheetGrid({
       // Reorder level is a threshold, not stock, so it moves nothing and needs
       // no transaction. The other four change the stock position.
       if (field !== 'reorderLevel') {
-        const before = field === 'openingStock' ? cur.openingStock
-          : field === 'importedQty' ? cur.importedQty
-          : field === 'issuedQty' ? cur.issuedQty : (cur.outwardQty ?? 0)
+        const before = field === 'openingStock' ? rolled.openingStock
+          : field === 'importedQty' ? rolled.importedQty
+          : field === 'issuedQty' ? rolled.issuedQty : (rolled.outwardQty ?? 0)
         const delta = next - before
         if (delta !== 0) {
           // Outward is stock leaving for a client, so the log names who it went
@@ -404,23 +410,25 @@ function SheetGrid({
       const snap = await tx.get(ref)
       if (!snap.exists()) throw new Error('This item no longer exists')
       const cur = snap.data() as InventoryItem
+      const rolled = { ...cur, ...rollLedgerForToday(cur) }
 
-      const movements = cur.importedQty - cur.issuedQty - (cur.outwardQty ?? 0)
+      const movements = rolled.importedQty - rolled.issuedQty - (rolled.outwardQty ?? 0)
       const opening = target - movements
       if (opening < 0) {
         throw new Error(
-          `Can't reach a closing of ${target} — ${cur.importedQty} imported already exceeds it. Correct Imported first.`,
+          `Can't reach a closing of ${target} — ${rolled.importedQty} imported today already exceeds it. Correct Imported first.`,
         )
       }
 
       tx.update(ref, {
         openingStock: opening,
         closingStock: target,
-        stockStatus: computeStatus(target, cur.reorderLevel),
+        ledgerDate: rolled.ledgerDate,
+        stockStatus: computeStatus(target, rolled.reorderLevel),
         updatedAt: serverTimestamp(),
       })
 
-      const delta = target - cur.closingStock
+      const delta = target - rolled.closingStock
       if (delta !== 0) {
         const txRef = doc(collection(db, 'stockTransactions'))
         tx.set(txRef, {
@@ -429,7 +437,7 @@ function SheetGrid({
           itemName: cur.itemName,
           type: delta > 0 ? 'import' : 'issue',
           quantity: Math.abs(delta),
-          note: `Spreadsheet edit — closing ${cur.closingStock} → ${target} (opening adjusted to ${opening})`,
+          note: `Spreadsheet edit — closing ${rolled.closingStock} → ${target} (opening adjusted to ${opening})`,
           recordedBy: userId,
           recordedByName: userName,
           createdAt: serverTimestamp(),
@@ -449,7 +457,7 @@ function SheetGrid({
     <div>
       <div className="px-4 py-2.5 text-[11px] text-gray-500 border-b border-gray-800">
         {canEdit
-          ? 'Click any cell to edit — every column, Closing included. Outward is stock leaving the warehouse for the client named on the row, and every quantity change is written to the Transaction Log.'
+          ? 'Click any cell to edit — every column, Closing included. Opening is today\'s starting stock; Imported/Issued/Outward reset to 0 each new day and only show today\'s movement. Outward is stock leaving the warehouse for the client named on the row, and every quantity change is written to the Transaction Log.'
           : 'Read-only — your role cannot edit stock.'}
       </div>
 
@@ -552,7 +560,7 @@ function SheetGrid({
       </div>
 
       <div className="px-4 py-2 text-[11px] text-gray-600 border-t border-gray-800">
-        {items.length} item{items.length === 1 ? '' : 's'} · Closing = Opening + Imported − Issued − Outward
+        {items.length} item{items.length === 1 ? '' : 's'} · Closing = Opening + Imported − Issued − Outward (today's figures)
       </div>
     </div>
   )

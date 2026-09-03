@@ -15,7 +15,7 @@ import {
 } from '../../lib/firebase'
 import type { InventoryItem, StockTransaction, StockStatus } from '../../types'
 import { ElysiaSpreadsheet } from './ElysiaSpreadsheet'
-import { closingOf, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
 import { ScannerModal } from './ScannerModal'
@@ -1052,12 +1052,19 @@ function StockModal({ item, type, onClose, userId, userName }: StockModalProps) 
         const snap = await tx.get(itemRef)
         if (!snap.exists()) throw new Error('Item not found')
         const data = snap.data() as InventoryItem
-        const newImported = type === 'import' ? data.importedQty + quantity : data.importedQty
-        const newIssued   = type === 'issue'  ? data.issuedQty  + quantity : data.issuedQty
-        const newClosing  = closingOf({ ...data, importedQty: newImported, issuedQty: newIssued })
+        // Daily register: yesterday's Closing becomes today's Opening, and
+        // Imported/Issued reset to 0 first if this row hasn't been touched
+        // yet today — a no-op merge if it already has been.
+        const rolled = { ...data, ...rollLedgerForToday(data) }
+        const newImported = type === 'import' ? rolled.importedQty + quantity : rolled.importedQty
+        const newIssued   = type === 'issue'  ? rolled.issuedQty  + quantity : rolled.issuedQty
+        const newClosing  = closingOf({ ...rolled, importedQty: newImported, issuedQty: newIssued })
         tx.update(itemRef, {
+          openingStock: rolled.openingStock,
+          ledgerDate: rolled.ledgerDate,
           importedQty: newImported,
           issuedQty:   newIssued,
+          outwardQty:  rolled.outwardQty ?? 0,
           closingStock: newClosing,
           stockStatus: computeStatus(newClosing, data.reorderLevel),
           updatedAt: serverTimestamp(),
