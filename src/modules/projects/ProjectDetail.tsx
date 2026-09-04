@@ -235,6 +235,8 @@ export function ProjectDetail() {
   }>({ light: [], switches: [] })
   const [supplierPickerLoaded, setSupplierPickerLoaded] = useState(false)
   const [loadingSupplierPicker, setLoadingSupplierPicker] = useState(false)
+  const [supplierStep, setSupplierStep] = useState<'category' | 'pick' | 'form'>('category')
+  const [supplierCategory, setSupplierCategory] = useState<'light' | 'switches' | null>(null)
 
   // File uploads
   const sopInputRef = useRef<HTMLInputElement>(null)
@@ -1005,52 +1007,86 @@ export function ProjectDetail() {
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-semibold text-gray-200">Supplier Details</h2>
           {canManage && !editingSupplier && (
-            <Button size="sm" variant="ghost" onClick={() => { setEditingSupplier(true); loadSupplierPicker() }}>Edit</Button>
+            <Button size="sm" variant="ghost" onClick={() => {
+              setEditingSupplier(true)
+              setSupplierStep('category')
+              setSupplierCategory(null)
+              loadSupplierPicker()
+            }}>Edit</Button>
           )}
         </div>
         {editingSupplier ? (
           <div className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Select
-                label="Pick from Supplier of Light"
-                placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a light supplier'}
-                value=""
-                onChange={e => applySupplierPick('light', e.target.value)}
-                options={supplierPicker.light.map(s => ({
-                  value: s.id,
-                  label: s.type ? `${s.name} — ${s.type}` : s.name,
-                }))}
-              />
-              <Select
-                label="Pick from Supplier of Switches"
-                placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a switch supplier'}
-                value=""
-                onChange={e => applySupplierPick('switches', e.target.value)}
-                options={supplierPicker.switches.map(s => ({
-                  value: s.id,
-                  label: [s.code, s.name].filter(Boolean).join(' — '),
-                }))}
-              />
-            </div>
-            <p className="text-xs text-gray-500 -mt-1">Picking a supplier fills the fields below — you can still edit them before saving.</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Supplier Name" placeholder="e.g. Shree Electricals"
-                value={supplierFields.supplierName}
-                onChange={e => setSupplierFields(f => ({ ...f, supplierName: e.target.value }))} />
-              <Input label="Supplier Contact" placeholder="+91 98765 43210"
-                value={supplierFields.supplierContact}
-                onChange={e => setSupplierFields(f => ({ ...f, supplierContact: e.target.value }))} />
-            </div>
-            <Input label="Supplier Address" placeholder="Full supplier address"
-              value={supplierFields.supplierAddress}
-              onChange={e => setSupplierFields(f => ({ ...f, supplierAddress: e.target.value }))} />
-            <Textarea label="Notes" placeholder="Materials supplied, terms, etc."
-              value={supplierFields.supplierNotes}
-              onChange={e => setSupplierFields(f => ({ ...f, supplierNotes: e.target.value }))} />
-            <div className="flex gap-2 pt-1">
-              <Button size="sm" onClick={saveSupplier} loading={savingSupplier}>Save</Button>
-              <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
-            </div>
+            {supplierStep === 'category' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <button type="button"
+                    onClick={() => { setSupplierCategory('light'); setSupplierStep('pick') }}
+                    className="rounded-lg border border-gray-700 hover:border-yellow-500 hover:bg-gray-800/50 p-4 text-center text-sm font-semibold text-gray-200 transition-colors">
+                    Light
+                  </button>
+                  <button type="button"
+                    onClick={() => { setSupplierCategory('switches'); setSupplierStep('pick') }}
+                    className="rounded-lg border border-gray-700 hover:border-yellow-500 hover:bg-gray-800/50 p-4 text-center text-sm font-semibold text-gray-200 transition-colors">
+                    Switches
+                  </button>
+                </div>
+                <div className="flex justify-end">
+                  <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
+                </div>
+              </div>
+            )}
+
+            {supplierStep === 'pick' && supplierCategory && (
+              <div className="space-y-3">
+                <Select
+                  label={`Pick a ${supplierCategory === 'light' ? 'Light' : 'Switch'} Supplier`}
+                  placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a supplier'}
+                  value=""
+                  onChange={e => {
+                    applySupplierPick(supplierCategory, e.target.value)
+                    setSupplierStep('form')
+                  }}
+                  options={supplierPicker[supplierCategory].map(s => ({
+                    value: s.id,
+                    label: supplierCategory === 'switches'
+                      ? [s.code, s.name].filter(Boolean).join(' — ')
+                      : (s.type ? `${s.name} — ${s.type}` : s.name),
+                  }))}
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => setSupplierStep('category')}>Back</Button>
+                  <Button size="sm" variant="ghost" onClick={() => {
+                    setSupplierFields({ supplierName: '', supplierContact: '', supplierAddress: '', supplierNotes: '' })
+                    setSupplierStep('form')
+                  }}>Enter manually instead</Button>
+                </div>
+              </div>
+            )}
+
+            {supplierStep === 'form' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input label="Supplier Name" placeholder="e.g. Shree Electricals"
+                    value={supplierFields.supplierName}
+                    onChange={e => setSupplierFields(f => ({ ...f, supplierName: e.target.value }))} />
+                  <Input label="Supplier Contact" placeholder="+91 98765 43210"
+                    value={supplierFields.supplierContact}
+                    onChange={e => setSupplierFields(f => ({ ...f, supplierContact: e.target.value }))} />
+                </div>
+                <Input label="Supplier Address" placeholder="Full supplier address"
+                  value={supplierFields.supplierAddress}
+                  onChange={e => setSupplierFields(f => ({ ...f, supplierAddress: e.target.value }))} />
+                <Textarea label="Notes" placeholder="Materials supplied, terms, etc."
+                  value={supplierFields.supplierNotes}
+                  onChange={e => setSupplierFields(f => ({ ...f, supplierNotes: e.target.value }))} />
+                <div className="flex gap-2 pt-1">
+                  <Button size="sm" onClick={saveSupplier} loading={savingSupplier}>Save</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setSupplierStep('pick')}>Back</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
