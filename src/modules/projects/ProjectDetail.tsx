@@ -681,7 +681,10 @@ export function ProjectDetail() {
     setSupplierFields({ supplierName: '', supplierContact: '', supplierAddress: '', supplierNotes: '' })
   }
 
-  async function addSupplierEntry() {
+  // closeAfter=false is "Add": saves this entry and keeps the panel open,
+  // reset for the next one. closeAfter=true is "Save": saves this entry and
+  // closes the panel — for when this is the last supplier being added.
+  async function addSupplierEntry(closeAfter: boolean) {
     if (!id || !supplierCategory) return
     if (!supplierFields.supplierName.trim()) {
       toast.error('Supplier name is required')
@@ -702,9 +705,11 @@ export function ProjectDetail() {
       await updateDoc(doc(db, 'projects', id), { supplierEntries: updated, updatedAt: serverTimestamp() })
       setProject(prev => prev ? { ...prev, supplierEntries: updated } as Project : null)
       toast.success('Supplier added')
-      // Reset the form (category + fields) but keep the panel open so
-      // adding a second or third supplier doesn't require clicking Edit again.
-      resetSupplierAddForm()
+      if (closeAfter) {
+        setEditingSupplier(false)
+      } else {
+        resetSupplierAddForm()
+      }
     } catch {
       toast.error('Failed to add supplier')
     } finally {
@@ -1187,7 +1192,8 @@ export function ProjectDetail() {
             )}
 
             <div className="flex gap-2 pt-1">
-              <Button size="sm" onClick={addSupplierEntry} loading={savingSupplier} disabled={!showSupplierFields}>Save</Button>
+              <Button size="sm" variant="secondary" onClick={() => addSupplierEntry(false)} loading={savingSupplier} disabled={!showSupplierFields}>Add</Button>
+              <Button size="sm" onClick={() => addSupplierEntry(true)} loading={savingSupplier} disabled={!showSupplierFields}>Save</Button>
               <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
             </div>
           </div>
