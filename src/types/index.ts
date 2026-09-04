@@ -53,6 +53,11 @@ export interface User {
   avatarUrl?: string
   createdAt: Timestamp
   lastLoginAt?: Timestamp
+  /** Last known GPS position while this user had the CRM open in their
+   *  browser and had granted location permission — see useLocationTracking.
+   *  Absent until they've granted permission at least once. */
+  lastLocation?: { lat: number; lng: number }
+  lastLocationAt?: Timestamp
 }
 
 // ─── Lead System ───────────────────────────────────────────────────────────────

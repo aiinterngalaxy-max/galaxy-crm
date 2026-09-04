@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { StatCard, Card } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
+import { TeamLocationCard } from './TeamLocationCard'
 import { useNavigate } from 'react-router-dom'
 import { db, collection, query, where, orderBy, limit, getDocs, onSnapshot } from '../../lib/firebase'
 import { Timestamp } from 'firebase/firestore'
@@ -342,6 +343,8 @@ export function ManagementDashboard() {
           </div>
         </Card>
       </div>
+
+      <TeamLocationCard />
 
       {/* Project Health */}
       <Card padding="none">
