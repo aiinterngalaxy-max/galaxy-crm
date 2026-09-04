@@ -25,6 +25,9 @@ interface Supplier {
   contact: string
   address: string
   notes: string
+  /** Switches-only — see CODE_TYPE_CATEGORIES below. Absent on Light suppliers. */
+  code?: string
+  type?: string
 }
 
 const CATEGORY_LABEL: Record<SupplierCategory, string> = {
@@ -32,7 +35,12 @@ const CATEGORY_LABEL: Record<SupplierCategory, string> = {
   switches: 'Supplier of Switches',
 }
 
-const emptyForm = { name: '', contact: '', address: '', notes: '' }
+/** Which categories get the Code/Type fields — Switches only, per the request
+ *  that added them. Light suppliers keep the plain Name/Contact/Address/Notes
+ *  form. */
+const CODE_TYPE_CATEGORIES: SupplierCategory[] = ['switches']
+
+const emptyForm = { name: '', contact: '', address: '', notes: '', code: '', type: '' }
 
 export function SuppliersPage() {
   const { category } = useParams<{ category: string }>()
@@ -65,7 +73,7 @@ export function SuppliersPage() {
 
   const openEdit = (s: Supplier) => {
     setEditing(s)
-    setForm({ name: s.name, contact: s.contact, address: s.address, notes: s.notes })
+    setForm({ name: s.name, contact: s.contact, address: s.address, notes: s.notes, code: s.code ?? '', type: s.type ?? '' })
     setModalOpen(true)
   }
 
@@ -76,12 +84,16 @@ export function SuppliersPage() {
     }
     setSaving(true)
     try {
+      // Code/Type only apply to Switches — never write them onto a Light
+      // supplier, even if the form state happens to carry stale values.
+      const { code, type, ...rest } = form
+      const fields = CODE_TYPE_CATEGORIES.includes(cat) ? { ...rest, code, type } : rest
       if (editing) {
-        await updateDoc(doc(db, 'suppliers', editing.id), { ...form, updatedAt: serverTimestamp() })
+        await updateDoc(doc(db, 'suppliers', editing.id), { ...fields, updatedAt: serverTimestamp() })
         toast.success('Supplier updated')
       } else {
         await addDoc(collection(db, 'suppliers'), {
-          category: cat, ...form,
+          category: cat, ...fields,
           createdBy: user?.id ?? '', createdByName: user?.name ?? '',
           createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         })
@@ -135,7 +147,12 @@ export function SuppliersPage() {
           {suppliers.map(s => (
             <Card key={s.id}>
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-sm font-semibold text-gray-100">{s.name}</h3>
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="text-sm font-semibold text-gray-100 truncate">{s.name}</h3>
+                  {s.code && (
+                    <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">{s.code}</span>
+                  )}
+                </div>
                 {canManage && (
                   <div className="flex items-center gap-1 shrink-0">
                     <button onClick={() => openEdit(s)} className="p-1 rounded hover:bg-gray-800 text-gray-500 hover:text-gray-300">
@@ -148,6 +165,7 @@ export function SuppliersPage() {
                 )}
               </div>
               <div className="mt-2 space-y-1.5 text-xs text-gray-400">
+                {s.type && <div className="text-gray-300">Type: {s.type}</div>}
                 {s.contact && (
                   <div className="flex items-center gap-1.5"><Phone className="w-3 h-3 shrink-0" /> {s.contact}</div>
                 )}
@@ -175,6 +193,14 @@ export function SuppliersPage() {
         <div className="space-y-3">
           <Input label="Supplier Name *" placeholder="e.g. Shree Electricals"
             value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+          {CODE_TYPE_CATEGORIES.includes(cat) && (
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="Code" placeholder="e.g. YI01"
+                value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} />
+              <Input label="Type" placeholder="e.g. Zigbee"
+                value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))} />
+            </div>
+          )}
           <Input label="Contact" placeholder="+91 98765 43210"
             value={form.contact} onChange={e => setForm(f => ({ ...f, contact: e.target.value }))} />
           <Input label="Address" placeholder="Full supplier address"
