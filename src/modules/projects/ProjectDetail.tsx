@@ -1067,7 +1067,11 @@ export function ProjectDetail() {
 
         {/* Existing suppliers already attached to this project */}
         {(p.supplierEntries && p.supplierEntries.length > 0) ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-4">
+          <div className="mb-4">
+            <p className="text-xs text-gray-500 mb-2">
+              {p.supplierEntries.length} supplier{p.supplierEntries.length === 1 ? '' : 's'} added
+            </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             {p.supplierEntries.map(entry => (
               <div key={entry.id} className="rounded-lg border border-gray-800 p-3">
                 <div className="flex items-start justify-between gap-2">
@@ -1091,6 +1095,7 @@ export function ProjectDetail() {
                 </div>
               </div>
             ))}
+          </div>
           </div>
         ) : !editingSupplier && (p.supplierName || p.supplierContact || p.supplierAddress || p.supplierNotes) ? (
           // Legacy single-supplier fields from before the multi-supplier list existed.
@@ -1182,7 +1187,7 @@ export function ProjectDetail() {
             )}
 
             <div className="flex gap-2 pt-1">
-              <Button size="sm" onClick={addSupplierEntry} loading={savingSupplier} disabled={!showSupplierFields}>Add</Button>
+              <Button size="sm" onClick={addSupplierEntry} loading={savingSupplier} disabled={!showSupplierFields}>Save</Button>
               <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
             </div>
           </div>
