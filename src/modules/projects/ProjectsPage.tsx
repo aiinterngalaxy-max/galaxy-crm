@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Search, MapPin, Phone, FolderKanban, Trash2, Truck } from 'lucide-react'
+import { Plus, Search, MapPin, Phone, FolderKanban, Trash2, Truck, Users as UsersIcon } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
 import { Input } from '../../components/ui/Input'
@@ -234,6 +234,9 @@ export function ProjectsPage() {
               </>
             )}
           </div>
+          <Button variant="ghost" onClick={() => navigate('/projects/employees')} icon={<UsersIcon className="w-4 h-4" />}>
+            Employees
+          </Button>
           {canCreate && (
             <Button data-tour="add-btn" onClick={() => setShowNewProject(true)} icon={<Plus className="w-4 h-4" />} variant="warning">
               New Project

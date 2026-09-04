@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import {
   ArrowLeft, Plus, CheckCircle2, Circle, Lock, ChevronDown, ChevronUp,
   Camera, Copy, RefreshCw, MapPin, Phone, User, Upload, Trash2, AlertTriangle,
-  ExternalLink, Users as UsersIcon, Navigation
+  ExternalLink
 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -247,13 +247,6 @@ export function ProjectDetail() {
     switches: MasterSupplier[]
   }>({ light: [], switches: [] })
   const [supplierPickerLoaded, setSupplierPickerLoaded] = useState(false)
-  // Employee location panel — lazy-loaded the same way as the supplier
-  // picker above: no point burning a Firestore read on every project page
-  // load for a list most visits never open.
-  const [employeePanelOpen, setEmployeePanelOpen] = useState(false)
-  const [employees, setEmployees] = useState<AppUser[]>([])
-  const [employeesLoaded, setEmployeesLoaded] = useState(false)
-  const [loadingEmployees, setLoadingEmployees] = useState(false)
   const [loadingSupplierPicker, setLoadingSupplierPicker] = useState(false)
   const [supplierCategory, setSupplierCategory] = useState<'light' | 'switches' | null>(null)
   // Light has many more suppliers than Switches, spread across materials
@@ -684,31 +677,6 @@ export function ProjectDetail() {
       supplierNotes: [s.type ? `Type: ${s.type}` : '', s.notes].filter(Boolean).join('\n'),
     })
     setShowSupplierFields(true)
-  }
-
-  // ── Employee location panel ──────────────────────────────────────────────────
-
-  async function loadEmployees() {
-    if (employeesLoaded || loadingEmployees) return
-    setLoadingEmployees(true)
-    try {
-      const snap = await getDocs(collection(db, 'users'))
-      const all = snap.docs.map(d => ({ id: d.id, ...d.data() }) as AppUser)
-      setEmployees(all.filter(u => u.isActive))
-      setEmployeesLoaded(true)
-    } catch {
-      toast.error("Couldn't load employee list")
-    } finally {
-      setLoadingEmployees(false)
-    }
-  }
-
-  function openEmployeeLocation(emp: AppUser) {
-    if (!emp.lastLocation) {
-      toast.error(`${emp.name} hasn't shared their location yet — it appears once they open the CRM and allow location access`)
-      return
-    }
-    window.open(`https://www.google.com/maps?q=${emp.lastLocation.lat},${emp.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
   }
 
   function resetSupplierAddForm() {
@@ -1267,52 +1235,6 @@ export function ProjectDetail() {
               <Button size="sm" onClick={() => addSupplierEntry(true)} loading={savingSupplier} disabled={!showSupplierFields}>Save</Button>
               <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
             </div>
-          </div>
-        )}
-      </Card></div>
-
-      {/* ── Employee Location ── */}
-      <div><Card>
-        <div className="flex items-center justify-between mb-1">
-          <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
-            <UsersIcon className="w-4 h-4 text-gray-400" /> Employee
-          </h2>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              const next = !employeePanelOpen
-              setEmployeePanelOpen(next)
-              if (next) loadEmployees()
-            }}
-          >
-            {employeePanelOpen ? 'Close' : 'Employee'}
-          </Button>
-        </div>
-        {employeePanelOpen && (
-          <div className="mt-3 border-t border-gray-800 pt-3">
-            <p className="text-xs text-gray-600 mb-3">
-              Tap a name to open their last shared location in Google Maps — live only while they have the CRM open.
-            </p>
-            {loadingEmployees ? (
-              <p className="text-xs text-gray-600 text-center py-4">Loading…</p>
-            ) : employees.length === 0 ? (
-              <p className="text-xs text-gray-600 text-center py-4">No employees found.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {employees.map(emp => (
-                  <button
-                    key={emp.id}
-                    onClick={() => openEmployeeLocation(emp)}
-                    className="flex items-center gap-2 rounded-lg border border-gray-800 px-3 py-2 text-left hover:border-indigo-500 hover:bg-gray-800/50 transition-colors"
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${emp.lastLocation ? 'bg-green-500' : 'bg-gray-700'}`} />
-                    <span className="text-xs text-gray-200 font-medium truncate flex-1">{emp.name}</span>
-                    <Navigation className="w-3.5 h-3.5 text-gray-600 shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         )}
       </Card></div>
