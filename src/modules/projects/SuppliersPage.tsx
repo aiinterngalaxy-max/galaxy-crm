@@ -26,8 +26,13 @@ interface Supplier {
   contact: string
   address: string
   notes: string
-  /** Switches-only — see CODE_TYPE_CATEGORIES below. Absent on Light suppliers. */
+  /** Switches only — the switch's identifying code (e.g. "YI01"). Never set
+   *  on a Light supplier. */
   code?: string
+  /** Both categories, but means something different in each: for Switches
+   *  it's the switch type (e.g. "Zigbee"); for Light it's the material the
+   *  supplier deals in (e.g. "Cob light", "LED Light"). Required on both —
+   *  see handleSave. */
   type?: string
 }
 
@@ -35,11 +40,6 @@ const CATEGORY_LABEL: Record<SupplierCategory, string> = {
   light: 'Supplier of Light',
   switches: 'Supplier of Switches',
 }
-
-/** Which categories get the Code/Type fields — Switches only, per the request
- *  that added them. Light suppliers keep the plain Name/Contact/Address/Notes
- *  form. */
-const CODE_TYPE_CATEGORIES: SupplierCategory[] = ['switches']
 
 const emptyForm = { name: '', contact: '', address: '', notes: '', code: '', type: '' }
 
@@ -90,25 +90,24 @@ export function SuppliersPage() {
   }
 
   const handleSave = async () => {
-    // Switches identifies a supplier by Code/Type, not Name — so those two
-    // are the required pair there, and Name (along with Contact/Address/
-    // Notes) is optional. Light has no Code/Type field at all, so Name stays
-    // the one required thing there, same as before.
-    if (CODE_TYPE_CATEGORIES.includes(cat)) {
+    // Switches identifies a supplier by Code/Type — Name (and Contact/
+    // Address/Notes) is optional there. Light identifies one by Name/Type
+    // (the material it supplies) — no Code field exists for Light at all.
+    if (cat === 'switches') {
       if (!form.code.trim() || !form.type.trim()) {
         toast.error('Code and Type are both required')
         return
       }
-    } else if (!form.name.trim()) {
-      toast.error('Supplier name is required')
+    } else if (!form.name.trim() || !form.type.trim()) {
+      toast.error('Name and Type are both required')
       return
     }
     setSaving(true)
     try {
-      // Code/Type only apply to Switches — never write them onto a Light
-      // supplier, even if the form state happens to carry stale values.
+      // Code only ever applies to Switches — never write it onto a Light
+      // supplier, even if the form state happens to carry a stale value.
       const { code, type, ...rest } = form
-      const fields = CODE_TYPE_CATEGORIES.includes(cat) ? { ...rest, code, type } : rest
+      const fields = cat === 'switches' ? { ...rest, code, type } : { ...rest, type }
       if (editing) {
         await updateDoc(doc(db, 'suppliers', editing.id), { ...fields, updatedAt: serverTimestamp() })
         toast.success('Supplier updated')
@@ -215,15 +214,18 @@ export function SuppliersPage() {
         }
       >
         <div className="space-y-3">
-          <Input label={CODE_TYPE_CATEGORIES.includes(cat) ? 'Supplier Name' : 'Supplier Name *'} placeholder="e.g. Shree Electricals"
+          <Input label={cat === 'switches' ? 'Supplier Name' : 'Supplier Name *'} placeholder="e.g. Shree Electricals"
             value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-          {CODE_TYPE_CATEGORIES.includes(cat) && (
+          {cat === 'switches' ? (
             <div className="grid grid-cols-2 gap-3">
               <Input label="Code *" placeholder="e.g. YI01"
                 value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} />
               <Input label="Type *" placeholder="e.g. Zigbee"
                 value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))} />
             </div>
+          ) : (
+            <Input label="Type *" placeholder="e.g. Cob light"
+              value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))} />
           )}
           <Input label="Contact" placeholder="+91 98765 43210"
             value={form.contact} onChange={e => setForm(f => ({ ...f, contact: e.target.value }))} />
