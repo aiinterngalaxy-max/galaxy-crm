@@ -1,14 +1,37 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeft, Navigation, Users as UsersIcon } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation } from 'lucide-react'
+import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
+import { Modal } from '../../components/ui/Modal'
+import { Input } from '../../components/ui/Input'
+import { Textarea } from '../../components/ui/Textarea'
+import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
-import { db, collection, getDocs } from '../../lib/firebase'
-import type { User as AppUser } from '../../types'
+import {
+  db, collection, query, orderBy, onSnapshot, addDoc, updateDoc, doc, serverTimestamp,
+} from '../../lib/firebase'
+import { canManageProjects } from '../../lib/utils'
+import { trashItem } from '../../lib/trash'
+import { describeFirestoreError } from '../../lib/errorMessage'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import toast from 'react-hot-toast'
 
-// Same "live" window as the Management dashboard's Team Location card — a
-// position counts as live for this long after its last ping.
+// A manually-maintained roster (name, contact) — separate from the 'users'
+// login-accounts collection, since most field employees never sign into the
+// CRM. lastLocation/lastLocationAt stay optional: they only ever get set if
+// this employee's name is later wired up to a real location source.
+interface Employee {
+  id: string
+  name: string
+  contact: string
+  notes: string
+  lastLocation?: { lat: number; lng: number }
+  lastLocationAt?: unknown
+}
+
+const emptyForm = { name: '', contact: '', notes: '' }
+
+// Same "live" window used by the Management dashboard's Team Location card.
 const LIVE_WINDOW_MS = 5 * 60_000
 
 function timeAgo(ms: number): string {
@@ -22,47 +45,113 @@ function timeAgo(ms: number): string {
 }
 
 export function EmployeesPage() {
+  const { user, role } = useAuth()
+  const canManage = canManageProjects(role ?? 'pending')
   const goBack = useGoBack('/projects')
-  const [employees, setEmployees] = useState<AppUser[]>([])
+
+  const [employees, setEmployees] = useState<Employee[]>([])
   const [loading, setLoading] = useState(true)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editing, setEditing] = useState<Employee | null>(null)
+  const [form, setForm] = useState(emptyForm)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    getDocs(collection(db, 'users'))
-      .then(snap => {
-        const all = snap.docs.map(d => ({ id: d.id, ...d.data() }) as AppUser)
-        setEmployees(all.filter(u => u.isActive).sort((a, b) => a.name.localeCompare(b.name)))
-      })
-      .catch(() => toast.error("Couldn't load employees"))
-      .finally(() => setLoading(false))
+    const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
+    return onSnapshot(
+      q,
+      snap => {
+        setEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Employee))
+        setLoading(false)
+      },
+      err => {
+        console.error(err)
+        setLoading(false)
+        toast.error(describeFirestoreError(err, "Couldn't load employees"))
+      },
+    )
   }, [])
 
-  function openLocation(emp: AppUser) {
-    if (!emp.lastLocation) {
-      toast.error(`${emp.name} hasn't shared their location yet — it appears once they open the CRM and allow location access`)
+  const openAdd = () => {
+    setEditing(null)
+    setForm(emptyForm)
+    setModalOpen(true)
+  }
+
+  const openEdit = (e: Employee) => {
+    setEditing(e)
+    setForm({ name: e.name, contact: e.contact, notes: e.notes })
+    setModalOpen(true)
+  }
+
+  const handleSave = async () => {
+    if (!form.name.trim()) {
+      toast.error('Name is required')
       return
     }
-    window.open(`https://www.google.com/maps?q=${emp.lastLocation.lat},${emp.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
+    setSaving(true)
+    try {
+      if (editing) {
+        await updateDoc(doc(db, 'employees', editing.id), { ...form, updatedAt: serverTimestamp() })
+        toast.success('Employee updated')
+      } else {
+        await addDoc(collection(db, 'employees'), {
+          ...form,
+          createdBy: user?.id ?? '', createdByName: user?.name ?? '',
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        })
+        toast.success('Employee added')
+      }
+      setModalOpen(false)
+    } catch (err) {
+      toast.error(describeFirestoreError(err, 'Failed to save employee'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async (e: Employee) => {
+    if (!window.confirm(`Delete "${e.name}"? It will go to the Recycle Bin.`)) return
+    try {
+      await trashItem('employees', e.id, user?.id ?? '', user?.name ?? 'Unknown')
+      toast.success('Employee moved to Recycle Bin')
+    } catch {
+      toast.error('Failed to delete employee')
+    }
+  }
+
+  function openLocation(e: Employee) {
+    if (!e.lastLocation) {
+      toast.error(`${e.name} hasn't shared a location yet`)
+      return
+    }
+    window.open(`https://www.google.com/maps?q=${e.lastLocation.lat},${e.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
   }
 
   if (loading) return <PageLoader />
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <div>
-          <h1 className="page-title">Employees</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            {employees.length} employee{employees.length === 1 ? '' : 's'} · tap a name to open their last shared location
-          </p>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div>
+            <h1 className="page-title">Employees</h1>
+            <p className="text-sm text-gray-500 mt-0.5">{employees.length} employee{employees.length === 1 ? '' : 's'}</p>
+          </div>
         </div>
+        {canManage && (
+          <Button onClick={openAdd} icon={<Plus className="w-4 h-4" />} variant="warning">
+            Add Employee
+          </Button>
+        )}
       </div>
 
       {employees.length === 0 ? (
         <Card>
-          <p className="text-gray-500 text-sm text-center py-8">No employees found.</p>
+          <p className="text-gray-500 text-sm text-center py-8">No employees added yet.</p>
         </Card>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -73,30 +162,62 @@ export function EmployeesPage() {
               : null
             const isLive = ms !== null && Date.now() - ms < LIVE_WINDOW_MS
             return (
-              <button key={emp.id} onClick={() => openLocation(emp)} className="text-left">
-                <Card className="hover:border-indigo-500 transition-colors cursor-pointer h-full">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-indigo-900/40 flex items-center justify-center shrink-0">
-                      <span className="text-sm font-bold text-indigo-400">{emp.name?.[0] ?? '?'}</span>
+              <Card key={emp.id}>
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-gray-100 truncate">{emp.name}</h3>
+                  {canManage && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button onClick={() => openEdit(emp)} className="p-1 rounded hover:bg-gray-800 text-gray-500 hover:text-gray-300">
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button onClick={() => handleDelete(emp)} className="p-1 rounded hover:bg-gray-800 text-gray-500 hover:text-red-400">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-gray-100 truncate">{emp.name}</p>
-                      <p className="text-xs text-gray-500 capitalize">{emp.role?.replace(/_/g, ' ')}</p>
-                    </div>
-                    <Navigation className="w-4 h-4 text-gray-600 shrink-0" />
-                  </div>
-                  <div className="mt-3 flex items-center gap-1.5 text-xs">
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
-                    <span className="text-gray-500">
-                      {ms === null ? 'No location shared yet' : isLive ? 'Live' : `Last seen ${timeAgo(ms)}`}
-                    </span>
-                  </div>
-                </Card>
-              </button>
+                  )}
+                </div>
+                <div className="mt-2 space-y-1.5 text-xs text-gray-400">
+                  {emp.contact && (
+                    <div className="flex items-center gap-1.5"><Phone className="w-3 h-3 shrink-0" /> {emp.contact}</div>
+                  )}
+                  {emp.notes && <p className="text-gray-500 whitespace-pre-wrap pt-1">{emp.notes}</p>}
+                </div>
+                <button
+                  onClick={() => openLocation(emp)}
+                  className="mt-3 w-full flex items-center gap-1.5 text-xs rounded-lg border border-gray-800 px-3 py-2 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors"
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
+                  <span className="text-gray-500 flex-1 text-left">
+                    {ms === null ? 'No location shared yet' : isLive ? 'Live' : `Last seen ${timeAgo(ms)}`}
+                  </span>
+                  <Navigation className="w-3.5 h-3.5 text-gray-600 shrink-0" />
+                </button>
+              </Card>
             )
           })}
         </div>
       )}
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'Edit Employee' : 'Add Employee'}
+        footer={
+          <div className="flex gap-2 justify-end">
+            <Button variant="ghost" onClick={() => setModalOpen(false)}>Cancel</Button>
+            <Button onClick={handleSave} loading={saving}>Save</Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <Input label="Name *" placeholder="e.g. Dheeraj"
+            value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+          <Input label="Contact" placeholder="+91 98765 43210"
+            value={form.contact} onChange={e => setForm(f => ({ ...f, contact: e.target.value }))} />
+          <Textarea label="Notes" placeholder="Role, site, etc."
+            value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
+        </div>
+      </Modal>
     </div>
   )
 }
