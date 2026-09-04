@@ -29,6 +29,18 @@ import { ProjectMaterials } from './ProjectMaterials'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
 import toast from 'react-hot-toast'
 
+// A row from the 'suppliers' master list (see SuppliersPage.tsx) — only the
+// fields the picker dropdown and auto-fill need.
+interface MasterSupplier {
+  id: string
+  name: string
+  code?: string
+  type?: string
+  contact: string
+  address: string
+  notes: string
+}
+
 // ─── Workflow Types ────────────────────────────────────────────────────────────
 
 interface WorkflowTask {
@@ -213,6 +225,16 @@ export function ProjectDetail() {
     supplierNotes: '',
   })
   const [savingSupplier, setSavingSupplier] = useState(false)
+
+  // Pick-from-master-list dropdowns for Supplier Details — lazy-loaded only
+  // once the section is opened for editing, to avoid burning a Firestore
+  // read on every project page load for a list most visits never touch.
+  const [supplierPicker, setSupplierPicker] = useState<{
+    light: MasterSupplier[]
+    switches: MasterSupplier[]
+  }>({ light: [], switches: [] })
+  const [supplierPickerLoaded, setSupplierPickerLoaded] = useState(false)
+  const [loadingSupplierPicker, setLoadingSupplierPicker] = useState(false)
 
   // File uploads
   const sopInputRef = useRef<HTMLInputElement>(null)
@@ -604,6 +626,36 @@ export function ProjectDetail() {
 
   // ── Supplier details save ────────────────────────────────────────────────────
 
+  async function loadSupplierPicker() {
+    if (supplierPickerLoaded || loadingSupplierPicker) return
+    setLoadingSupplierPicker(true)
+    try {
+      const snap = await getDocs(collection(db, 'suppliers'))
+      const all = snap.docs.map(d => ({ id: d.id, ...d.data() }) as MasterSupplier & { category?: string })
+      setSupplierPicker({
+        light: all.filter(s => s.category === 'light'),
+        switches: all.filter(s => s.category === 'switches'),
+      })
+      setSupplierPickerLoaded(true)
+    } catch {
+      toast.error("Couldn't load supplier list")
+    } finally {
+      setLoadingSupplierPicker(false)
+    }
+  }
+
+  function applySupplierPick(category: 'light' | 'switches', supplierId: string) {
+    if (!supplierId) return
+    const s = supplierPicker[category].find(x => x.id === supplierId)
+    if (!s) return
+    setSupplierFields({
+      supplierName: s.name || s.code || '',
+      supplierContact: s.contact || '',
+      supplierAddress: s.address || '',
+      supplierNotes: [s.type ? `Type: ${s.type}` : '', s.notes].filter(Boolean).join('\n'),
+    })
+  }
+
   async function saveSupplier() {
     if (!id) return
     setSavingSupplier(true)
@@ -953,11 +1005,34 @@ export function ProjectDetail() {
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-semibold text-gray-200">Supplier Details</h2>
           {canManage && !editingSupplier && (
-            <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(true)}>Edit</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setEditingSupplier(true); loadSupplierPicker() }}>Edit</Button>
           )}
         </div>
         {editingSupplier ? (
           <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select
+                label="Pick from Supplier of Light"
+                placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a light supplier'}
+                value=""
+                onChange={e => applySupplierPick('light', e.target.value)}
+                options={supplierPicker.light.map(s => ({
+                  value: s.id,
+                  label: s.type ? `${s.name} — ${s.type}` : s.name,
+                }))}
+              />
+              <Select
+                label="Pick from Supplier of Switches"
+                placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a switch supplier'}
+                value=""
+                onChange={e => applySupplierPick('switches', e.target.value)}
+                options={supplierPicker.switches.map(s => ({
+                  value: s.id,
+                  label: [s.code, s.name].filter(Boolean).join(' — '),
+                }))}
+              />
+            </div>
+            <p className="text-xs text-gray-500 -mt-1">Picking a supplier fills the fields below — you can still edit them before saving.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input label="Supplier Name" placeholder="e.g. Shree Electricals"
                 value={supplierFields.supplierName}
