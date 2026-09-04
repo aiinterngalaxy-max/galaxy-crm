@@ -249,6 +249,10 @@ export function ProjectDetail() {
   const [supplierPickerLoaded, setSupplierPickerLoaded] = useState(false)
   const [loadingSupplierPicker, setLoadingSupplierPicker] = useState(false)
   const [supplierCategory, setSupplierCategory] = useState<'light' | 'switches' | null>(null)
+  // Light has many more suppliers than Switches, spread across materials
+  // (Cob light, LED Light, Profile Patti, ...) — filtering by material first
+  // keeps the name dropdown short. Switches skips this, it's a short list.
+  const [supplierLightType, setSupplierLightType] = useState<string | null>(null)
   // Address/Contact/Notes only reveal once a supplier name has been picked
   // (or "Enter manually" chosen) — not as soon as a category is picked.
   const [showSupplierFields, setShowSupplierFields] = useState(false)
@@ -677,6 +681,7 @@ export function ProjectDetail() {
 
   function resetSupplierAddForm() {
     setSupplierCategory(null)
+    setSupplierLightType(null)
     setShowSupplierFields(false)
     setSupplierFields({ supplierName: '', supplierContact: '', supplierAddress: '', supplierNotes: '' })
   }
@@ -1162,6 +1167,21 @@ export function ProjectDetail() {
               </button>
             </div>
 
+            {/* Light has far more suppliers than Switches, so it gets an extra
+                material-type filter before the name dropdown — Switches goes
+                straight to picking a name. */}
+            {supplierCategory === 'light' && (
+              <Select
+                label="Type"
+                placeholder="Select a material type"
+                value={supplierLightType ?? ''}
+                onChange={e => setSupplierLightType(e.target.value || null)}
+                options={Array.from(new Set(supplierPicker.light.map(s => s.type).filter((t): t is string => !!t)))
+                  .sort()
+                  .map(t => ({ value: t, label: t }))}
+              />
+            )}
+
             {supplierCategory && (
               <div className="space-y-3">
                 <Select
@@ -1169,7 +1189,10 @@ export function ProjectDetail() {
                   placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a supplier'}
                   value=""
                   onChange={e => applySupplierPick(supplierCategory, e.target.value)}
-                  options={supplierPicker[supplierCategory].map(s => ({
+                  options={(supplierCategory === 'light' && supplierLightType
+                    ? supplierPicker.light.filter(s => s.type === supplierLightType)
+                    : supplierPicker[supplierCategory]
+                  ).map(s => ({
                     value: s.id,
                     label: supplierCategory === 'switches'
                       ? [s.code, s.name].filter(Boolean).join(' — ')
