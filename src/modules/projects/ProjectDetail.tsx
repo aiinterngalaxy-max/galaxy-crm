@@ -971,6 +971,12 @@ export function ProjectDetail() {
                 {formatCurrency(totalValue)}
               </button>
             )}
+            {/* Total − amount received across completed stages. Computed live from
+                workflowStages (not the denormalized project.stagesPaidAmount) so it
+                updates the instant a stage's payment is marked received, with no reload. */}
+            <p className="text-xs text-red-400 font-medium mt-1">
+              {formatCurrency(totalValue - stagesPaidAmount(workflowStages))} pending
+            </p>
           </div>
         </div>
         <div className="h-3 bg-gray-800 rounded-full overflow-hidden">
