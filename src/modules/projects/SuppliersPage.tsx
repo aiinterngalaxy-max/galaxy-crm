@@ -90,7 +90,16 @@ export function SuppliersPage() {
   }
 
   const handleSave = async () => {
-    if (!form.name.trim()) {
+    // Switches identifies a supplier by Code/Type, not Name — so those two
+    // are the required pair there, and Name (along with Contact/Address/
+    // Notes) is optional. Light has no Code/Type field at all, so Name stays
+    // the one required thing there, same as before.
+    if (CODE_TYPE_CATEGORIES.includes(cat)) {
+      if (!form.code.trim() || !form.type.trim()) {
+        toast.error('Code and Type are both required')
+        return
+      }
+    } else if (!form.name.trim()) {
       toast.error('Supplier name is required')
       return
     }
@@ -112,8 +121,8 @@ export function SuppliersPage() {
         toast.success('Supplier added')
       }
       setModalOpen(false)
-    } catch {
-      toast.error('Failed to save supplier')
+    } catch (err) {
+      toast.error(describeFirestoreError(err, 'Failed to save supplier'))
     } finally {
       setSaving(false)
     }
@@ -160,8 +169,11 @@ export function SuppliersPage() {
             <Card key={s.id}>
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h3 className="text-sm font-semibold text-gray-100 truncate">{s.name}</h3>
-                  {s.code && (
+                  {/* Name is optional for Switches (Code/Type are what's required) — a
+                      blank name would otherwise render as an empty heading, so the code
+                      itself becomes the heading text instead of a small side badge. */}
+                  <h3 className="text-sm font-semibold text-gray-100 truncate">{s.name || s.code || 'Untitled'}</h3>
+                  {s.code && s.name && (
                     <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">{s.code}</span>
                   )}
                 </div>
@@ -203,13 +215,13 @@ export function SuppliersPage() {
         }
       >
         <div className="space-y-3">
-          <Input label="Supplier Name *" placeholder="e.g. Shree Electricals"
+          <Input label={CODE_TYPE_CATEGORIES.includes(cat) ? 'Supplier Name' : 'Supplier Name *'} placeholder="e.g. Shree Electricals"
             value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
           {CODE_TYPE_CATEGORIES.includes(cat) && (
             <div className="grid grid-cols-2 gap-3">
-              <Input label="Code" placeholder="e.g. YI01"
+              <Input label="Code *" placeholder="e.g. YI01"
                 value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} />
-              <Input label="Type" placeholder="e.g. Zigbee"
+              <Input label="Type *" placeholder="e.g. Zigbee"
                 value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))} />
             </div>
           )}
