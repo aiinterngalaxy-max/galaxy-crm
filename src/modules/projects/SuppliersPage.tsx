@@ -13,6 +13,7 @@ import {
 } from '../../lib/firebase'
 import { canManageProjects } from '../../lib/utils'
 import { trashItem } from '../../lib/trash'
+import { describeFirestoreError } from '../../lib/errorMessage'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import toast from 'react-hot-toast'
 
@@ -59,10 +60,21 @@ export function SuppliersPage() {
   useEffect(() => {
     setLoading(true)
     const q = query(collection(db, 'suppliers'), where('category', '==', cat), orderBy('name', 'asc'))
-    return onSnapshot(q, snap => {
-      setSuppliers(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Supplier))
-      setLoading(false)
-    })
+    return onSnapshot(
+      q,
+      snap => {
+        setSuppliers(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Supplier))
+        setLoading(false)
+      },
+      // Without this, a failed query (e.g. a missing composite index) left
+      // `loading` stuck true forever — the page spun with no error and no
+      // way to tell why, instead of surfacing whatever actually went wrong.
+      err => {
+        console.error(err)
+        setLoading(false)
+        toast.error(describeFirestoreError(err, "Couldn't load suppliers"))
+      },
+    )
   }, [cat])
 
   const openAdd = () => {
