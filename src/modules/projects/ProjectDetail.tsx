@@ -1123,7 +1123,7 @@ export function ProjectDetail() {
                 highlights it, it never disappears. */}
             <div className="grid grid-cols-2 gap-3">
               <button type="button"
-                onClick={() => { setSupplierCategory('light'); setShowSupplierFields(false) }}
+                onClick={() => setSupplierCategory('light')}
                 className={`rounded-lg border p-4 text-center text-sm font-semibold transition-colors ${
                   supplierCategory === 'light'
                     ? 'border-yellow-500 bg-gray-800/50 text-gray-100'
@@ -1132,7 +1132,7 @@ export function ProjectDetail() {
                 Light
               </button>
               <button type="button"
-                onClick={() => { setSupplierCategory('switches'); setShowSupplierFields(false) }}
+                onClick={() => setSupplierCategory('switches')}
                 className={`rounded-lg border p-4 text-center text-sm font-semibold transition-colors ${
                   supplierCategory === 'switches'
                     ? 'border-yellow-500 bg-gray-800/50 text-gray-100'
@@ -1156,11 +1156,9 @@ export function ProjectDetail() {
                       : (s.type ? `${s.name} — ${s.type}` : s.name),
                   }))}
                 />
-                {!showSupplierFields && (
-                  <Button size="sm" variant="ghost" onClick={() => setShowSupplierFields(true)}>
-                    Enter manually instead
-                  </Button>
-                )}
+                <Button size="sm" variant="ghost" onClick={() => setShowSupplierFields(true)}>
+                  Enter manually instead
+                </Button>
               </div>
             )}
 
