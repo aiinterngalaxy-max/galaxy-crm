@@ -1093,10 +1093,20 @@ export function ProjectDetail() {
                     </button>
                   )}
                 </div>
-                <div className="mt-1.5 space-y-1 text-xs text-gray-400">
-                  {entry.contact && <div className="flex items-center gap-1.5"><Phone className="w-3 h-3 shrink-0" /> {entry.contact}</div>}
-                  {entry.address && <div className="flex items-start gap-1.5"><MapPin className="w-3 h-3 shrink-0 mt-0.5" /> {entry.address}</div>}
-                  {entry.notes && <p className="text-gray-500 whitespace-pre-wrap pt-0.5">{entry.notes}</p>}
+                {/* Every field always shows, with a placeholder when blank —
+                    so nothing about what was saved is left implicit. */}
+                <div className="mt-2 space-y-1.5 text-xs">
+                  <div className="flex items-center gap-1.5 text-gray-400">
+                    <Phone className="w-3 h-3 shrink-0" />
+                    <span className="text-gray-500">Contact:</span> {entry.contact || '—'}
+                  </div>
+                  <div className="flex items-start gap-1.5 text-gray-400">
+                    <MapPin className="w-3 h-3 shrink-0 mt-0.5" />
+                    <span className="text-gray-500 shrink-0">Address:</span> {entry.address || '—'}
+                  </div>
+                  <div className="text-gray-400">
+                    <span className="text-gray-500">Notes:</span> {entry.notes || '—'}
+                  </div>
                 </div>
               </div>
             ))}
