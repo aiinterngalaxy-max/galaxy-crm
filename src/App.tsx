@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from './contexts/ThemeContext'
 import { Layout } from './components/layout/Layout'
 import { LoginPage } from './modules/auth/LoginPage'
 import { DemoFeedbackPage } from './modules/leads/DemoFeedbackPage'
+import { EmployeeCheckIn } from './modules/projects/EmployeeCheckIn'
 import { PendingApprovalPage } from './modules/auth/PendingApprovalPage'
 import { ChooseAppPage } from './modules/auth/ChooseAppPage'
 import { PageLoader } from './components/ui/LoadingSpinner'
@@ -128,6 +129,19 @@ function AppRoutes() {
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/feedback/:token" element={<DemoFeedbackPage />} />
+        </Routes>
+      </Suspense>
+    )
+  }
+
+  // Same rationale as /feedback/ above: an employee opening their check-in
+  // link has no Galaxy account and nothing to wait on, so this is checked
+  // before the auth-loading gate rather than sitting behind it.
+  if (window.location.pathname.startsWith('/checkin/')) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/checkin/:employeeId" element={<EmployeeCheckIn />} />
         </Routes>
       </Suspense>
     )

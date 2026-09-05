@@ -227,9 +227,24 @@ service cloud.firestore {
     // Employees page — separate from the 'users' login accounts collection,
     // since most field employees don't have CRM logins.
     match /employees/{employeeId} {
-      allow read: if isAuth() && isNotPending();
-      allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      allow list: if isAuth() && isNotPending();
+      allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
       allow delete: if isManagement();
+
+      // Two very different callers can update the same doc:
+      //  - CRM staff editing name/contact/notes through the Employees page.
+      //  - The employee themselves, unauthenticated, from their own
+      //    /checkin/{employeeId} link (the doc id doubles as the secret
+      //    token — same pattern as demoFeedbackLinks below) — restricted to
+      //    ONLY lastLocation/lastLocationAt so that link can't rename or
+      //    delete anyone, only report a position.
+      allow update: if (isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'])
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLocation', 'lastLocationAt']);
+
+      // The check-in page needs to read the employee's name before it knows
+      // who's visiting — same public "get by secret id" shape as
+      // demoFeedbackLinks, not a listable query.
+      allow get: if true;
     }
 
     match /stockTransactions/{txId} {

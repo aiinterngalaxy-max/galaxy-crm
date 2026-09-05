@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation } from 'lucide-react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -128,6 +128,13 @@ export function EmployeesPage() {
     window.open(`https://www.google.com/maps?q=${e.lastLocation.lat},${e.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
   }
 
+  function copyCheckInLink(e: Employee) {
+    const link = `${window.location.origin}/checkin/${e.id}`
+    navigator.clipboard.writeText(link)
+      .then(() => toast.success(`Check-in link copied — send it to ${e.name}`))
+      .catch(() => toast.error('Could not copy link'))
+  }
+
   if (loading) return <PageLoader />
 
   return (
@@ -192,6 +199,14 @@ export function EmployeesPage() {
                   </span>
                   <Navigation className="w-3.5 h-3.5 text-gray-600 shrink-0" />
                 </button>
+                {canManage && (
+                  <button
+                    onClick={() => copyCheckInLink(emp)}
+                    className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs text-gray-500 hover:text-indigo-400 py-1"
+                  >
+                    <LinkIcon className="w-3 h-3 shrink-0" /> Copy check-in link
+                  </button>
+                )}
               </Card>
             )
           })}
