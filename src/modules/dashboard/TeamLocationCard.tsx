@@ -80,7 +80,9 @@ export function TeamLocationCard() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-medium text-gray-200 truncate">{u.name}</p>
-                  <p className="text-xs text-gray-500">{isLive ? 'Live' : `Not connected · last seen ${timeAgo(u.ms)}`}</p>
+                  <p className="text-xs text-gray-500">
+                    {isLive ? 'Live' : `Not connected (screen locked or closed) · last seen ${timeAgo(u.ms)}`}
+                  </p>
                 </div>
                 <MapPin className="w-3.5 h-3.5 text-gray-700 shrink-0" />
               </a>
