@@ -31,8 +31,11 @@ interface Employee {
 
 const emptyForm = { name: '', contact: '', notes: '' }
 
-// Same "live" window used by the Management dashboard's Team Location card.
-const LIVE_WINDOW_MS = 5 * 60_000
+// Position pings arrive at most every 30s (see EmployeeCheckIn.tsx), so this
+// needs to be comfortably above that or a live connection would flicker to
+// "Not connected" between pings — 90s gives one full missed ping of slack
+// before actually calling it disconnected.
+const LIVE_WINDOW_MS = 90_000
 
 function timeAgo(ms: number): string {
   const diff = Date.now() - ms
@@ -195,7 +198,7 @@ export function EmployeesPage() {
                 >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
                   <span className="text-gray-500 flex-1 text-left">
-                    {ms === null ? 'No location shared yet' : isLive ? 'Live' : `Last seen ${timeAgo(ms)}`}
+                    {ms === null ? 'No location shared yet' : isLive ? 'Live' : `Not connected · last seen ${timeAgo(ms)}`}
                   </span>
                   <Navigation className="w-3.5 h-3.5 text-gray-600 shrink-0" />
                 </button>
