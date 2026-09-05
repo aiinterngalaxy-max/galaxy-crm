@@ -1,4 +1,172 @@
-# Galaxy CRM — Full Architecture Document
+# Galaxy CRM — ARCHITECTURE
+
+The file tree tells you **where** the code is. Part I tells you **how the system is supposed to fit
+together** — the intent an agent would otherwise have to infer, and get wrong. Part II is the full
+technical reference: directory map, every Firestore collection, every Turso table, routes, RBAC,
+business logic, deployment.
+
+Part I answers six questions: what exists, who owns what, what may depend on what, how data moves,
+what must stay true, and when to stop and ask instead of coding. Where Part I and the code disagree,
+the code wins — say so and fix the doc.
+
+---
+
+# Part I — the architectural contract
+
+## 1. What exists — the high-level map
+
+```
+  BROWSER (React 18 + TS + Vite SPA, Vercel)
+      |
+      |-- Firebase Auth (Google OAuth)  --> AuthContext: user + role
+      |-- Firestore  (direct from client, governed by firestore.rules)
+      |-- Firebase Storage
+      |
+      |-- Turso / libSQL  (Content Studio tables)          <-- see the note below
+      |
+      +-- /api/*  Vercel serverless functions
+             api/lib/turso.ts        server-side DB access
+             api/content-studio/*    creative, social-preview, thumb, video-plan
+             api/ai/chat.ts          model calls (Groq key stays server-side)
+             api/topz*, distance, cloudinary-sign
+```
+
+Two data stores, on purpose: **Firestore** is the business system of record (leads, quotations,
+projects, customers, invoices, inventory, reports); **Turso** backs Content Studio only, and is
+shared with the wider Galaxy bot fleet.
+
+Two trust zones: anything the **browser** holds is public; anything under **`api/`** is not. That
+line is the single most important thing in this document — see §3.
+
+> **Known open item, stated plainly rather than hidden:** Content Studio still reads Turso from the
+> client via `VITE_TURSO_*`, which means the token is in a bundle every visitor downloads. The
+> server-side fix lives on the unmerged branch `claude/turso-server-side`, and the token needs
+> rotating as part of merging it. Until that lands, this is a live exposure, not a design choice.
+
+---
+
+## 2. Who owns what
+
+One responsibility, one owner. If behaviour already has an owner, change the owner — do not add a
+second implementation beside it.
+
+| Component | Owns | Explicitly does NOT own |
+|---|---|---|
+| `src/types/index.ts` | Every core domain interface. The vocabulary of the app | Runtime behaviour |
+| `contexts/AuthContext.tsx` | Global user + role state, driven by `onAuthStateChanged` | Authorization decisions per module |
+| `lib/utils.ts` → `MODULE_ACCESS` | Which roles may see which module, client-side | Enforcement — a client check is UX, not security |
+| `firestore.rules` | THE real access control. 297 lines, server-enforced | Anything about the UI |
+| `lib/firebase.ts` | Firebase init, auth helpers, CRUD wrappers | Business rules |
+| `lib/counters.ts` | Atomic code generation for lead / quote / project codes | Anything non-atomic — codes must never collide |
+| `lib/pricingEngine.ts` | Quotation pricing | Persisting a quotation |
+| `lib/content-studio/db.ts` + `queries.ts` | Content Studio data access | Business (Firestore) data — the two stores never mix |
+| `lib/env.ts` | Detecting Vercel's `[SENSITIVE]` build-time placeholder before it reaches a library | Providing values |
+| `api/lib/turso.ts` | Server-side database access | Being imported by another `api/` handler (see §3) |
+| `api/ai/chat.ts`, `api/content-studio/*` | Every call that needs a secret key or a CORS-blocked endpoint | Anything the browser could do safely by itself |
+| `vercel.json` / `vite.config.ts` | Build and routing config | Application logic |
+
+---
+
+## 3. What may depend on what
+
+```
+components / pages
+      |  read role from AuthContext, data through lib/*
+      v
+lib/  (firebase, counters, pricingEngine, content-studio/*)
+      |
+      +--> Firestore / Storage        (client, enforced by firestore.rules)
+      +--> Turso                      (Content Studio)
+      +--> fetch('/api/...')          (anything needing a secret)
+
+api/*   each file is its own serverless function; talks to Groq, Graph API, Turso, Cloudinary
+```
+
+- A page depends on `lib/`, never on Firebase SDK internals directly.
+- `api/` depends on nothing in `src/`, and `src/` never imports from `api/`.
+
+### Forbidden paths — these are architecture, not style
+
+| Forbidden | Why |
+|---|---|
+| A secret -X- reaching a `VITE_*` variable | Vite inlines `import.meta.env.VITE_x` at build time, so it ships inside a JS bundle every visitor downloads. Marking it "Sensitive" in Vercel does not help — it only replaces the value with the literal string `[SENSITIVE]`, which passes every truthiness check and then fails deep inside the consuming library. Both failure modes have already happened here. |
+| Client-side role checks -X- being treated as security | `MODULE_ACCESS` shapes the UI. `firestore.rules` is what actually stops a request. A feature guarded only in React is not guarded. |
+| One `api/` handler -X- importing another | Vercel treats each file under `api/` as its own serverless function; importing a sibling handler has broken the function outright in this project (`FUNCTION_INVOCATION_FAILED`). Shared code goes in `api/lib/`, and handlers stay self-contained. |
+| `src/` -X- importing from `api/`, or the reverse | They are different runtimes with different trust levels. Sharing a module across that line is how a server-only key ends up in a bundle. |
+| Content Studio data -X- mixing with business data | Firestore is the business system of record; Turso is Content Studio (and shared with the bot fleet). One feature reading across both makes neither store authoritative. |
+| A generated code -X- being produced non-atomically | Lead / quote / project codes come from `lib/counters.ts` transactions. A non-atomic path produces duplicate customer-facing codes. |
+| A Firestore write -X- spreading a whole edit object | `saveEdit()` picks fields explicitly; spreading `editData` sends invalid/id fields and Firestore rejects the write (2026-07-01). |
+| `serverTimestamp()` -X- being rendered in optimistic UI | A `FieldValue` is not a date. Optimistic updates use `Timestamp.fromDate(new Date())`. |
+| A new module -X- shipping without its `firestore.rules` entry | Rules are part of the feature, not a follow-up. |
+
+---
+
+## 4. How data moves — the critical flows
+
+### 4a. Sign-in and authorization
+
+```
+Google OAuth --> onAuthStateChanged --> read users/{uid}
+   new user      -> users doc with role 'pending' + accessRequests doc -> PendingApprovalPage
+   approved      -> AuthContext holds user + role -> role-specific dashboard
+   every request -> firestore.rules re-checks the role server-side
+```
+
+### 4b. The business lifecycle
+
+```
+lead capture --> AI score (calculateLeadScore) --> follow-ups
+   --> quotation (pricingEngine, atomic quote code) --> approval by dept_head/management
+   --> project (milestones, site reports) --> invoice / payment
+   --> customer record
+```
+
+### 4c. Anything needing a secret
+
+```
+browser --fetch--> /api/<handler>  --> Groq / Graph API / Cloudinary / Turso
+                     key read from process.env, never returned to the client
+```
+
+If a call needs a key, or hits an endpoint with no CORS headers, it belongs in `api/`. Those are the
+two reasons — both real, both already encountered.
+
+---
+
+## 5. What must stay true — invariants
+
+1. **The browser is public.** Anything it can read, a visitor can read.
+2. **`firestore.rules` is the access control.** Client-side role checks are UX.
+3. **Secrets live in `process.env` behind `api/`**, never in a `VITE_*` variable.
+4. **Each `api/` file is self-contained**; shared code goes in `api/lib/`.
+5. **Firestore is the business system of record; Turso is Content Studio.**
+6. **Customer-facing codes are generated atomically.**
+7. **A pending user sees nothing** until an approver changes their role.
+8. **Every new module ships with its rules and its role entry.**
+9. **New architectural patterns are not introduced silently** — a new data store, a new external API,
+   a new trust boundary, or a new shared module gets written down here in the same change.
+
+---
+
+## 6. When to stop
+
+If a task cannot be done without breaking one of §3's forbidden paths or §5's invariants:
+
+1. **STOP** — do not ship the boundary-breaking version, even temporarily.
+2. **Explain the conflict** — name the rule and the part of the request that collides with it.
+3. **Show the impact** — e.g. "putting the Groq key in a `VITE_` var means every visitor downloads a
+   key that spends the user's money, and rotating it becomes a redeploy".
+4. **Propose the smallest change that respects the boundary** — a new `api/` handler, a new rules
+   clause, a new `api/lib/` module, rather than a shortcut through the trust boundary.
+
+Stop and ask, rather than deciding alone, when the request would: move a secret into the client
+bundle, loosen `firestore.rules`, have one store write the other's data, or expose an `api/` route
+without auth.
+
+---
+
+# Part II — full technical reference
+
 
 > **Purpose:** Complete technical reference for the Galaxy CRM system. Any developer or AI agent reading this should be able to understand, maintain, and extend the codebase from scratch.
 
