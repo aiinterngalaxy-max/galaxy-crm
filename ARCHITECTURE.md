@@ -979,3 +979,18 @@ meta/counters: read any authenticated; write none (use transactions from client 
 - No class components — function components only
 - File naming: PascalCase for components, camelCase for hooks/utils
 - `@/` path alias maps to `src/`
+
+## Shared AI slot pool — use it by default for list-shaped work
+
+Nine provider slots (2 Claude accounts, 6 independent Groq accounts, 1 local qwen) run
+concurrently and are shared across every Galaxy repo. **If the work here is a LIST of same-shaped
+items — draft N follow-ups, score N leads, classify N rows — it goes to the pool, not to Claude.**
+One headless Claude turn measures at about $0.34 because it re-creates ~44,000 tokens of cached
+context first; the same brief on a Groq slot is free. Keep Claude for judgement, verification,
+anything client-facing, and anything that must read this repo.
+
+Pool output is UNVERIFIED (`verified=False`) and every brief must be self-contained with the real
+figures pasted in — a pooled model cannot read your files and will invent a missing number.
+
+How to call it: `docs/SHARED_AI_POOL.md` in this repo. Canonical doc and proof:
+`Galaxy Home Automation CEO/docs/USING_THE_POOL.md` and that repo's `docs/INTER_MODEL_HARNESS.md` §10.
