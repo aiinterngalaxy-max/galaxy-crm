@@ -994,3 +994,12 @@ figures pasted in — a pooled model cannot read your files and will invent a mi
 
 How to call it: `docs/SHARED_AI_POOL.md` in this repo. Canonical doc and proof:
 `Galaxy Home Automation CEO/docs/USING_THE_POOL.md` and that repo's `docs/INTER_MODEL_HARNESS.md` §10.
+
+## Render/Canva backends — this repo owns when they run
+
+`GalaxyRenderServer` (at-logon) and `GalaxyCanvaBackend` (at-boot) currently start on every boot
+and logon whether or not anyone is using Galaxy CRM, and both have been failing unnoticed. A
+scheduled trigger cannot know whether a user is in the app; only this repo can. So the trigger
+belongs here: start the backend on demand when a session needs it, stop it when idle,
+idempotently. Commands, permission caveat, and the reason the auto-start triggers have NOT been
+disabled yet are in `docs/RENDER_ON_DEMAND.md`.
