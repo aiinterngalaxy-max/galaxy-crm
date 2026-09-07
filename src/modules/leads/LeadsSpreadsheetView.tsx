@@ -393,12 +393,20 @@ function NoteCell({ leadId, latestNote, canEdit }: {
   const loadNotes = useCallback(async () => {
     setLoadingNotes(true)
     try {
+      // Filtering on type here too (where + orderBy on a different field) would
+      // need a composite index that doesn't exist for this subcollection. A
+      // lead's activity log is small, so fetch all of it sorted by createdAt
+      // (a single-field sort, always indexed automatically) and filter to
+      // notes client-side instead of asking Firestore to do both.
       const snap = await getDocs(query(
         collection(db, 'leads', leadId, 'activities'),
-        where('type', '==', 'note'),
         orderBy('createdAt', 'desc'),
       ))
-      setNotes(snap.docs.map(d => ({ id: d.id, ...d.data() }) as LeadActivity))
+      setNotes(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() }) as LeadActivity)
+          .filter(a => a.type === 'note'),
+      )
     } catch {
       toast.error("Couldn't load notes")
     } finally {
