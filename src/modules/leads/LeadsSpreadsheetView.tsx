@@ -333,6 +333,138 @@ function QuoteSlots({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
   )
 }
 
+// ─── Note Cell ────────────────────────────────────────────────────────────────
+//
+// The Note column used to overwrite whatever note was already there, so only
+// the latest one survived. This shows the latest inline but, on click, opens
+// a dropdown with every past note (timestamped) plus a box to add a new one
+// — adding always creates a fresh activity doc, it never overwrites. Full
+// history is only fetched (getDocs, not onSnapshot) once the dropdown opens,
+// so leads nobody clicks into don't cost an extra live listener each.
+
+function NoteCell({ leadId, latestNote, canEdit }: {
+  leadId: string
+  latestNote: string
+  canEdit: boolean
+}) {
+  const { user } = useAuth()
+  const [open, setOpen] = useState(false)
+  const [notes, setNotes] = useState<LeadActivity[]>([])
+  const [loadingNotes, setLoadingNotes] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onOutside(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [open])
+
+  const loadNotes = useCallback(async () => {
+    setLoadingNotes(true)
+    try {
+      const snap = await getDocs(query(
+        collection(db, 'leads', leadId, 'activities'),
+        where('type', '==', 'note'),
+        orderBy('createdAt', 'desc'),
+      ))
+      setNotes(snap.docs.map(d => ({ id: d.id, ...d.data() }) as LeadActivity))
+    } catch {
+      toast.error("Couldn't load notes")
+    } finally {
+      setLoadingNotes(false)
+    }
+  }, [leadId])
+
+  const openDropdown = () => {
+    setOpen(true)
+    loadNotes()
+  }
+
+  const addNote = async () => {
+    if (!draft.trim()) return
+    setSaving(true)
+    try {
+      await addDoc(collection(db, 'leads', leadId, 'activities'), {
+        leadId,
+        type: 'note',
+        description: draft.trim(),
+        followUpDate: null,
+        performedBy: user?.id ?? '',
+        performedByName: user?.name ?? '',
+        createdAt: serverTimestamp(),
+      })
+      setDraft('')
+      await loadNotes()
+    } catch {
+      toast.error('Failed to add note')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="relative" ref={wrapRef}>
+      <span
+        onClick={openDropdown}
+        className="cursor-pointer hover:bg-gray-700/60 rounded px-1 py-0.5 transition-colors block truncate text-xs text-gray-300"
+        title={latestNote || 'Click to view/add notes'}
+      >
+        {latestNote || <span className="text-gray-600 italic">click to view notes</span>}
+      </span>
+
+      {open && (
+        <div className="absolute z-20 top-full left-0 mt-1 w-80 rounded-lg border border-gray-700 bg-gray-800 shadow-xl p-2.5 text-xs">
+          {canEdit && (
+            <div className="space-y-1.5 mb-2.5 pb-2.5 border-b border-gray-700">
+              <textarea
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                placeholder="Add a new note…"
+                rows={2}
+                className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-gray-200 placeholder:text-gray-600 focus:outline-none focus:border-indigo-500 resize-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  onClick={addNote}
+                  disabled={!draft.trim() || saving}
+                  className="px-2.5 py-1 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/40 transition-colors disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Add'}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="max-h-64 overflow-y-auto space-y-2.5">
+            {loadingNotes ? (
+              <div className="text-gray-500 text-center py-2 flex items-center justify-center gap-1.5">
+                <Loader2 className="w-3 h-3 animate-spin" /> Loading…
+              </div>
+            ) : notes.length === 0 ? (
+              <p className="text-gray-500 text-center py-2">No notes yet</p>
+            ) : notes.map(n => {
+              const ts = n.createdAt as any
+              const d: Date | null = ts?.toDate ? ts.toDate() : null
+              return (
+                <div key={n.id}>
+                  <p className="text-gray-200 whitespace-pre-wrap">{n.description}</p>
+                  <p className="text-gray-600 mt-0.5">
+                    {d ? formatDateTime(d) : '—'}{n.performedByName ? ` · ${n.performedByName}` : ''}
+                  </p>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Lead Row ─────────────────────────────────────────────────────────────────
 
 function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
@@ -395,7 +527,7 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
    * switching a row into or out of 'call' has to move callCount with it.
    */
   const saveActivityField = useCallback(async (
-    field: 'description' | 'type' | 'followUpDate' | 'createdAt',
+    field: 'type' | 'followUpDate' | 'createdAt',
     value: string,
   ) => {
     // "YYYY-MM-DD" is parsed as UTC midnight by Date, which lands on the previous
@@ -419,7 +551,7 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
       await addDoc(collection(db, 'leads', lead.id, 'activities'), {
         leadId: lead.id,
         type,
-        description: field === 'description' ? value : '',
+        description: '',
         followUpDate: followUp ? Timestamp.fromDate(followUp) : null,
         performedBy: user?.id ?? '',
         performedByName: user?.name ?? '',
@@ -444,35 +576,6 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
       // Keep the denormalised call count honest across the switch.
       const delta = (after === 'call' ? 1 : 0) - (before === 'call' ? 1 : 0)
       if (delta !== 0) await adjustLeadCallCount(lead.id, delta)
-      return
-    }
-
-    if (field === 'description') {
-      /**
-       * A note carries its own time. Before this, writing one only changed the
-       * text of whatever activity happened to be latest, so the Date & Time
-       * column kept showing when that older thing happened — a note typed today
-       * could read as last week.
-       *
-       * Which activity it belongs to depends on what is already there. Anything
-       * the app wrote itself — a status change, a floor plan upload — has a
-       * description that is the audit trail, so a person's note starts a new
-       * entry rather than overwriting it. Editing an actual note is the same
-       * note being revised, so the text and its time both move.
-       */
-      if (latestActivity.type !== 'note') {
-        await addDoc(collection(db, 'leads', lead.id, 'activities'), {
-          leadId: lead.id,
-          type: 'note',
-          description: value,
-          followUpDate: null,
-          performedBy: user?.id ?? '',
-          performedByName: user?.name ?? '',
-          createdAt: serverTimestamp(),
-        })
-        return
-      }
-      await updateDoc(ref, { description: value, createdAt: serverTimestamp() })
       return
     }
 
@@ -639,13 +742,7 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
 
       {/* Activity Note */}
       <td className="px-2 py-2 max-w-sm">
-        <EditableCell
-          value={latestActivity?.description ?? ''}
-          onSave={v => saveActivityField('description', v)}
-          readOnly={!canEdit}
-          placeholder="—"
-          className="text-xs text-gray-300"
-        />
+        <NoteCell leadId={lead.id} latestNote={latestActivity?.description ?? ''} canEdit={canEdit} />
       </td>
 
       {/* Follow-up Date */}
