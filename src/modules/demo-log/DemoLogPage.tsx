@@ -51,6 +51,10 @@ interface DemoLog {
   createdAt: unknown
 }
 
+// Sentinel option value for "+ Add new employee…" in the Employee dropdown —
+// distinct from any real Firestore doc id.
+const NEW_EMPLOYEE_VALUE = '__new__'
+
 const emptyForm = {
   employeeId: '', clientName: '', place: '', products: '',
   demoDate: new Date().toISOString().slice(0, 10), status: 'scheduled' as DemoStatus, notes: '',
@@ -73,6 +77,9 @@ export function DemoLogPage() {
   const [editing, setEditing] = useState<DemoLog | null>(null)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
+  // Selecting the "+ Add new employee…" sentinel reveals this instead of
+  // requiring a trip to Projects > Employees first.
+  const [newEmployeeName, setNewEmployeeName] = useState('')
 
   useEffect(() => {
     let empLoaded = false, demoLoaded = false
@@ -128,6 +135,7 @@ export function DemoLogPage() {
   const openAdd = (employeeId?: string) => {
     setEditing(null)
     setForm({ ...emptyForm, employeeId: employeeId ?? '' })
+    setNewEmployeeName('')
     setModalOpen(true)
   }
 
@@ -137,18 +145,33 @@ export function DemoLogPage() {
       employeeId: d.employeeId, clientName: d.clientName, place: d.place,
       products: d.products.join(', '), demoDate: d.demoDate, status: d.status, notes: d.notes,
     })
+    setNewEmployeeName('')
     setModalOpen(true)
   }
 
   const handleSave = async () => {
-    const employee = rows.find(e => e.id === form.employeeId)
-    if (!employee) { toast.error('Select an employee'); return }
+    const addingNewEmployee = form.employeeId === NEW_EMPLOYEE_VALUE
+    if (addingNewEmployee && !newEmployeeName.trim()) { toast.error("Enter the new employee's name"); return }
+    let employee = addingNewEmployee ? null : rows.find(e => e.id === form.employeeId)
+    if (!addingNewEmployee && !employee) { toast.error('Select an employee'); return }
     if (!form.clientName.trim() && !form.place.trim()) { toast.error('Enter a client or place'); return }
 
     const products = form.products.split(',').map(p => p.trim()).filter(Boolean)
 
     setSaving(true)
     try {
+      if (addingNewEmployee) {
+        // Also lands them on the roster (Projects > Employees), same shape
+        // EmployeesPage itself writes, so they show up there too from now on.
+        const newDoc = await addDoc(collection(db, 'employees'), {
+          name: newEmployeeName.trim(), contact: '', notes: '',
+          createdBy: user?.id ?? '', createdByName: user?.name ?? '',
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        })
+        employee = { id: newDoc.id, name: newEmployeeName.trim() }
+      }
+      if (!employee) { setSaving(false); return } // unreachable, satisfies TS
+
       const fields = {
         employeeId: employee.id,
         employeeName: employee.name,
@@ -299,8 +322,15 @@ export function DemoLogPage() {
           <Select
             label="Employee *" placeholder="Select employee"
             value={form.employeeId} onChange={e => setForm(f => ({ ...f, employeeId: e.target.value }))}
-            options={rows.map(e => ({ value: e.id, label: e.name }))}
+            options={[
+              ...rows.map(e => ({ value: e.id, label: e.name })),
+              { value: NEW_EMPLOYEE_VALUE, label: '+ Add new employee…' },
+            ]}
           />
+          {form.employeeId === NEW_EMPLOYEE_VALUE && (
+            <Input label="New Employee Name *" placeholder="e.g. Rakesh"
+              value={newEmployeeName} onChange={e => setNewEmployeeName(e.target.value)} />
+          )}
           <Input label="Client Name" placeholder="e.g. Mr. Himmat Raka"
             value={form.clientName} onChange={e => setForm(f => ({ ...f, clientName: e.target.value }))} />
           <Input label="Place / Location" placeholder="e.g. Goregaon East, Mumbai"
