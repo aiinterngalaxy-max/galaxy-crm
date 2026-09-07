@@ -22,6 +22,30 @@ const ALL_STAGES: LeadStatus[] = ['new', 'contacted', 'qualified', 'floor_plan',
 
 type ViewMode = 'kanban' | 'list' | 'spreadsheet'
 
+// Filters live in sessionStorage (not just useState) so switching to another
+// tab and back — which unmounts and remounts this page — doesn't silently
+// reset "June 2026" back to "All Months" etc. sessionStorage rather than
+// localStorage: cleared on tab close, same as the rest of this session's state.
+const LEADS_FILTERS_KEY = 'galaxy-leads-filters'
+
+interface StoredLeadsFilters {
+  searchQuery: string
+  filterStage: LeadStatus | 'all'
+  filterPlatform: string
+  filterEmployee: string
+  filterDate: string
+  filterMonth: string
+  sortScore: 'none' | 'high' | 'low'
+}
+
+function loadStoredLeadsFilters(): Partial<StoredLeadsFilters> {
+  try {
+    return JSON.parse(sessionStorage.getItem(LEADS_FILTERS_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+
 // ─── Lead Hover Tooltip ────────────────────────────────────────────────────────
 
 function LeadTooltip({ lead, anchorRect }: { lead: Lead; anchorRect: DOMRect }) {
@@ -91,10 +115,10 @@ export function LeadsPage() {
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [showForm, setShowForm] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>('all')
-  const [filterPlatform, setFilterPlatform] = useState<string>('all')
-  const [filterEmployee, setFilterEmployee] = useState<string>('all')
+  const [searchQuery, setSearchQuery] = useState(() => loadStoredLeadsFilters().searchQuery ?? '')
+  const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>(() => loadStoredLeadsFilters().filterStage ?? 'all')
+  const [filterPlatform, setFilterPlatform] = useState<string>(() => loadStoredLeadsFilters().filterPlatform ?? 'all')
+  const [filterEmployee, setFilterEmployee] = useState<string>(() => loadStoredLeadsFilters().filterEmployee ?? 'all')
   const [tooltip, setTooltip] = useState<{ lead: Lead; rect: DOMRect } | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -107,10 +131,23 @@ export function LeadsPage() {
     if (hoverTimer.current) clearTimeout(hoverTimer.current)
     setTooltip(null)
   }, [])
-  const [filterDate, setFilterDate] = useState<string>('')
-  const [filterMonth, setFilterMonth] = useState<string>('all')
-  const [sortScore, setSortScore] = useState<'none' | 'high' | 'low'>('none')
+  const [filterDate, setFilterDate] = useState<string>(() => loadStoredLeadsFilters().filterDate ?? '')
+  const [filterMonth, setFilterMonth] = useState<string>(() => loadStoredLeadsFilters().filterMonth ?? 'all')
+  const [sortScore, setSortScore] = useState<'none' | 'high' | 'low'>(() => loadStoredLeadsFilters().sortScore ?? 'none')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+
+  // Persist whenever any filter changes, so remounting this page (e.g. after
+  // switching to another tab and back) restores exactly what was selected.
+  useEffect(() => {
+    const toStore: StoredLeadsFilters = {
+      searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore,
+    }
+    try {
+      sessionStorage.setItem(LEADS_FILTERS_KEY, JSON.stringify(toStore))
+    } catch {
+      // sessionStorage unavailable (private mode etc.) — filters just won't persist
+    }
+  }, [searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore])
 
   const canCreate = role ? canManageLeads(role) : false
 
