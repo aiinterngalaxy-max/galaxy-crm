@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { Plus, Check, X, Loader2, FileText } from 'lucide-react'
 import {
   db, collection, query, orderBy, onSnapshot,
@@ -341,6 +342,12 @@ function QuoteSlots({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
 // — adding always creates a fresh activity doc, it never overwrites. Full
 // history is only fetched (getDocs, not onSnapshot) once the dropdown opens,
 // so leads nobody clicks into don't cost an extra live listener each.
+//
+// Rendered through a portal into document.body (same approach as
+// NotificationPanel), positioned via the trigger's own getBoundingClientRect —
+// the sheet's row area is an overflow-y-auto scroll box, so a plain
+// absolutely-positioned child gets clipped by that ancestor instead of
+// floating over the table.
 
 function NoteCell({ leadId, latestNote, canEdit }: {
   leadId: string
@@ -353,12 +360,31 @@ function NoteCell({ leadId, latestNote, canEdit }: {
   const [loadingNotes, setLoadingNotes] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
-  const wrapRef = useRef<HTMLDivElement>(null)
+  const [coords, setCoords] = useState({ top: 0, left: 0 })
+  const triggerRef = useRef<HTMLSpanElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open || !triggerRef.current) return
+    const rect = triggerRef.current.getBoundingClientRect()
+    const panelWidth = 320
+    setCoords({
+      top: rect.bottom + 4,
+      // Keep the panel on-screen if the cell sits near the right edge.
+      left: Math.min(rect.left, window.innerWidth - panelWidth - 8),
+    })
+  }, [open])
 
   useEffect(() => {
     if (!open) return
     function onOutside(e: MouseEvent) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (
+        triggerRef.current && !triggerRef.current.contains(target) &&
+        panelRef.current && !panelRef.current.contains(target)
+      ) {
+        setOpen(false)
+      }
     }
     document.addEventListener('mousedown', onOutside)
     return () => document.removeEventListener('mousedown', onOutside)
@@ -408,8 +434,9 @@ function NoteCell({ leadId, latestNote, canEdit }: {
   }
 
   return (
-    <div className="relative" ref={wrapRef}>
+    <>
       <span
+        ref={triggerRef}
         onClick={openDropdown}
         className="cursor-pointer hover:bg-gray-700/60 rounded px-1 py-0.5 transition-colors block truncate text-xs text-gray-300"
         title={latestNote || 'Click to view/add notes'}
@@ -417,8 +444,12 @@ function NoteCell({ leadId, latestNote, canEdit }: {
         {latestNote || <span className="text-gray-600 italic">click to view notes</span>}
       </span>
 
-      {open && (
-        <div className="absolute z-20 top-full left-0 mt-1 w-80 rounded-lg border border-gray-700 bg-gray-800 shadow-xl p-2.5 text-xs">
+      {open && createPortal(
+        <div
+          ref={panelRef}
+          style={{ position: 'fixed', top: coords.top, left: coords.left }}
+          className="z-50 w-80 rounded-lg border border-gray-700 bg-gray-800 shadow-2xl p-2.5 text-xs"
+        >
           {canEdit && (
             <div className="space-y-1.5 mb-2.5 pb-2.5 border-b border-gray-700">
               <textarea
@@ -426,6 +457,7 @@ function NoteCell({ leadId, latestNote, canEdit }: {
                 onChange={e => setDraft(e.target.value)}
                 placeholder="Add a new note…"
                 rows={2}
+                autoFocus
                 className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-gray-200 placeholder:text-gray-600 focus:outline-none focus:border-indigo-500 resize-none"
               />
               <div className="flex justify-end">
@@ -459,9 +491,10 @@ function NoteCell({ leadId, latestNote, canEdit }: {
               )
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
-    </div>
+    </>
   )
 }
 
