@@ -1,9 +1,15 @@
 /**
  * Fires the daily automatic AI follow-up calls. Triggered by Vercel Cron —
- * see the `crons` entries in vercel.json. Three entries hit this same
- * endpoint ~30 minutes apart (e.g. 6:00, 6:30, 7:00 PM) to give unanswered
- * calls up to two retries; each run skips anyone already answered today so
- * a later run never double-calls someone who already reported in.
+ * see the `crons` entry in vercel.json (currently a single 6:00 PM IST run).
+ *
+ * Vercel's Hobby plan allows only one cron run per day, so same-day
+ * automatic retries for a missed call aren't possible here without
+ * upgrading to a paid Vercel plan (which would let this fire a few more
+ * times spaced out, skipping anyone already answered — the
+ * dailyCallAttempts/dailyCallAnswered bookkeeping below is already built
+ * for that). Until then, someone who misses today's call is covered by:
+ *  - calling back the Vapi number themselves (it accepts inbound calls), or
+ *  - a manual "Call Now" retry from the Employees page.
  *
  * Vercel signs cron requests with a bearer token matching CRON_SECRET (set
  * that env var and Vercel adds the header automatically — no extra setup

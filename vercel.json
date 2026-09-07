@@ -8,8 +8,6 @@
     }
   },
   "crons": [
-    { "path": "/api/vapi/daily-calls", "schedule": "30 12 * * *" },
-    { "path": "/api/vapi/daily-calls", "schedule": "0 13 * * *" },
-    { "path": "/api/vapi/daily-calls", "schedule": "30 13 * * *" }
+    { "path": "/api/vapi/daily-calls", "schedule": "30 12 * * *" }
   ]
 }
