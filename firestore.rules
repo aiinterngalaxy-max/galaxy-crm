@@ -223,6 +223,14 @@ service cloud.firestore {
       allow delete: if isManagement();
     }
 
+    // Demo Log — per-employee record of demo visits (client/place/products).
+    // Same manage-role set as suppliers/employees/inventory.
+    match /demoLogs/{demoId} {
+      allow read: if isAuth() && isNotPending();
+      allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      allow delete: if isManagement();
+    }
+
     // Manually-maintained employee roster (name, contact) shown on the
     // Employees page — separate from the 'users' login accounts collection,
     // since most field employees don't have CRM logins.
