@@ -253,6 +253,16 @@ service cloud.firestore {
       // who's visiting — same public "get by secret id" shape as
       // demoFeedbackLinks, not a listable query.
       allow get: if true;
+
+      // AI follow-up call records (transcript, recording, structured summary).
+      // Written only by api/vapi/webhook.ts and api/vapi/daily-calls.ts via
+      // the Firebase Admin SDK, which bypasses these rules entirely — so
+      // "if false" here isn't a mistake, it's confirming no client, however
+      // authenticated, can forge a call record.
+      match /calls/{callId} {
+        allow read: if isAuth() && isNotPending();
+        allow write: if false;
+      }
     }
 
     match /stockTransactions/{txId} {

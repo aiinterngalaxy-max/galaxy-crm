@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon } from 'lucide-react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -8,13 +8,24 @@ import { Textarea } from '../../components/ui/Textarea'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
 import {
-  db, collection, query, orderBy, onSnapshot, addDoc, updateDoc, doc, serverTimestamp,
+  db, collection, query, orderBy, limit, getDocs, onSnapshot, addDoc, updateDoc, doc, serverTimestamp, auth,
 } from '../../lib/firebase'
 import { canManageProjects } from '../../lib/utils'
 import { trashItem } from '../../lib/trash'
 import { describeFirestoreError } from '../../lib/errorMessage'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import toast from 'react-hot-toast'
+
+interface EmployeeCall {
+  id: string
+  startedAt: string | null
+  endedAt: string | null
+  endedReason: string
+  transcript: string
+  recordingUrl: string
+  summary: string
+  analysis: Record<string, unknown> | null
+}
 
 // A manually-maintained roster (name, contact) — separate from the 'users'
 // login-accounts collection, since most field employees never sign into the
@@ -27,6 +38,9 @@ interface Employee {
   notes: string
   lastLocation?: { lat: number; lng: number }
   lastLocationAt?: unknown
+  /** Written by api/vapi/webhook.ts after each AI follow-up call. */
+  lastCallStatus?: 'answered' | 'missed'
+  lastCallAt?: unknown
 }
 
 const emptyForm = { name: '', contact: '', notes: '' }
@@ -58,6 +72,10 @@ export function EmployeesPage() {
   const [editing, setEditing] = useState<Employee | null>(null)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
+  const [callingId, setCallingId] = useState<string | null>(null)
+  const [historyOpenId, setHistoryOpenId] = useState<string | null>(null)
+  const [callHistory, setCallHistory] = useState<Record<string, EmployeeCall[]>>({})
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
 
   useEffect(() => {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
@@ -129,6 +147,58 @@ export function EmployeesPage() {
       return
     }
     window.open(`https://www.google.com/maps?q=${e.lastLocation.lat},${e.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
+  }
+
+  async function callNow(e: Employee) {
+    if (!e.contact.trim()) {
+      toast.error(`Add a phone number for ${e.name} first`)
+      return
+    }
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) {
+      toast.error('You must be signed in')
+      return
+    }
+    setCallingId(e.id)
+    try {
+      const res = await fetch('/api/vapi/call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ employeeId: e.id, employeeName: e.name, phoneNumber: e.contact.trim() }),
+      })
+      const data = await res.json()
+      if (res.status === 501) {
+        toast.error('AI calling is not set up yet — Vapi credentials are missing.')
+        return
+      }
+      if (!res.ok) {
+        toast.error(data?.error || 'Failed to start call')
+        return
+      }
+      toast.success(`Calling ${e.name}…`)
+    } catch {
+      toast.error('Failed to start call')
+    } finally {
+      setCallingId(null)
+    }
+  }
+
+  async function toggleHistory(e: Employee) {
+    const next = historyOpenId === e.id ? null : e.id
+    setHistoryOpenId(next)
+    if (next && !callHistory[e.id]) {
+      setLoadingHistoryId(e.id)
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'employees', e.id, 'calls'), orderBy('createdAt', 'desc'), limit(10)),
+        )
+        setCallHistory(prev => ({ ...prev, [e.id]: snap.docs.map(d => ({ id: d.id, ...d.data() }) as EmployeeCall) }))
+      } catch {
+        toast.error("Couldn't load call history")
+      } finally {
+        setLoadingHistoryId(null)
+      }
+    }
   }
 
   function copyCheckInLink(e: Employee) {
@@ -213,6 +283,62 @@ export function EmployeesPage() {
                   >
                     <LinkIcon className="w-3 h-3 shrink-0" /> Copy check-in link
                   </button>
+                )}
+
+                {canManage && (
+                  <div className="mt-2 pt-2 border-t border-gray-800">
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm" variant="secondary" className="flex-1"
+                        icon={<PhoneCall className="w-3.5 h-3.5" />}
+                        loading={callingId === emp.id}
+                        onClick={() => callNow(emp)}
+                      >
+                        Call Now
+                      </Button>
+                      <button
+                        onClick={() => toggleHistory(emp)}
+                        className="p-2 rounded-lg border border-gray-800 text-gray-500 hover:text-gray-300 hover:border-gray-700"
+                        title="Call history"
+                      >
+                        {historyOpenId === emp.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    {emp.lastCallStatus && (
+                      <p className="text-[10px] text-gray-600 mt-1.5">
+                        Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}
+                      </p>
+                    )}
+
+                    {historyOpenId === emp.id && (
+                      <div className="mt-2 space-y-2">
+                        {loadingHistoryId === emp.id ? (
+                          <p className="text-xs text-gray-600 text-center py-3">Loading…</p>
+                        ) : (callHistory[emp.id] ?? []).length === 0 ? (
+                          <p className="text-xs text-gray-600 text-center py-3">No calls yet.</p>
+                        ) : (
+                          (callHistory[emp.id] ?? []).map(call => (
+                            <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between text-gray-500">
+                                <span>{call.startedAt ? new Date(call.startedAt).toLocaleString() : 'Unknown time'}</span>
+                                <span className="capitalize">{call.endedReason.replace(/-/g, ' ')}</span>
+                              </div>
+                              {call.summary && <p className="text-gray-300">{call.summary}</p>}
+                              {call.transcript && (
+                                <p className="text-gray-500 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                              )}
+                              {call.recordingUrl && (
+                                <a href={call.recordingUrl} target="_blank" rel="noreferrer"
+                                  className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
+                                  <PlayCircle className="w-3.5 h-3.5" /> Play recording
+                                </a>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </Card>
             )
