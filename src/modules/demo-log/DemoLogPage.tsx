@@ -73,7 +73,6 @@ export function DemoLogPage() {
   const [editing, setEditing] = useState<DemoLog | null>(null)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     let empLoaded = false, demoLoaded = false
@@ -189,14 +188,6 @@ export function DemoLogPage() {
     }
   }
 
-  const toggleExpanded = (employeeId: string) => {
-    setExpanded(prev => {
-      const next = new Set(prev)
-      next.has(employeeId) ? next.delete(employeeId) : next.add(employeeId)
-      return next
-    })
-  }
-
   if (loading) return <PageLoader />
 
   return (
@@ -224,87 +215,67 @@ export function DemoLogPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {rows.map(emp => {
-            const empDemos = byEmployee.get(emp.id) ?? []
-            const latest = empDemos[0]
-            const history = empDemos.slice(1)
-            const isExpanded = expanded.has(emp.id)
+            // Oldest first so "Demo 1" always means the first one ever logged
+            // for this employee, and a new entry always appends as the next
+            // number — the list only ever grows downward.
+            const empDemos = [...(byEmployee.get(emp.id) ?? [])].sort((a, b) => a.demoDate.localeCompare(b.demoDate))
             return (
               <Card key={emp.id}>
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-sm font-semibold text-gray-100 truncate">{emp.name}</h3>
-                  {latest && (
-                    <span className={cn('shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full', STATUS_COLOR[latest.status])}>
-                      {STATUS_LABEL[latest.status]}
-                    </span>
-                  )}
-                </div>
-
-                {!latest ? (
-                  <p className="text-xs text-gray-600 mt-3">No demo logged yet.</p>
-                ) : (
-                  <div className="mt-2 space-y-1.5 text-xs text-gray-400">
-                    {latest.clientName && (
-                      <div className="flex items-center gap-1.5"><Building2 className="w-3 h-3 shrink-0" /> {latest.clientName}</div>
-                    )}
-                    {latest.place && (
-                      <div className="flex items-start gap-1.5"><MapPin className="w-3 h-3 shrink-0 mt-0.5" /> {latest.place}</div>
-                    )}
-                    <div className="flex items-center gap-1.5"><Clock className="w-3 h-3 shrink-0" /> {formatDate(latest.demoDate)}</div>
-                    {latest.products.length > 0 && (
-                      <div className="flex items-start gap-1.5 pt-1">
-                        <Package className="w-3 h-3 shrink-0 mt-0.5" />
-                        <div className="flex flex-wrap gap-1">
-                          {latest.products.map((p, i) => (
-                            <span key={i} className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 text-[10px]">{p}</span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    {latest.notes && <p className="text-gray-500 whitespace-pre-wrap pt-1">{latest.notes}</p>}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 mt-3">
                   {canManage && (
-                    <button onClick={() => openAdd(emp.id)} className="flex-1 flex items-center justify-center gap-1.5 text-xs rounded-lg border border-gray-800 px-2 py-1.5 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors text-gray-400">
+                    <button onClick={() => openAdd(emp.id)} className="shrink-0 flex items-center gap-1 text-xs px-2 py-1 rounded-lg border border-gray-800 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors text-gray-400">
                       <PlayCircle className="w-3.5 h-3.5" /> Log Demo
                     </button>
                   )}
-                  {latest && canManage && (
-                    <>
-                      <button onClick={() => openEdit(latest)} className="p-1.5 rounded hover:bg-gray-800 text-gray-500 hover:text-gray-300" title="Edit">
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button onClick={() => handleDelete(latest)} className="p-1.5 rounded hover:bg-gray-800 text-gray-500 hover:text-red-400" title="Delete">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
                 </div>
 
-                {history.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-gray-800">
-                    <button onClick={() => toggleExpanded(emp.id)} className="text-xs text-gray-500 hover:text-gray-300">
-                      {isExpanded ? 'Hide' : 'Show'} history ({history.length})
-                    </button>
-                    {isExpanded && (
-                      <div className="mt-2 space-y-2">
-                        {history.map(d => (
-                          <div key={d.id} className="rounded-lg bg-gray-900/60 p-2 text-xs text-gray-500 flex items-start justify-between gap-2">
-                            <div>
-                              <div className="text-gray-400">{d.clientName || d.place || 'Demo'} — {formatDate(d.demoDate)}</div>
-                              {d.products.length > 0 && <div className="mt-0.5">{d.products.join(', ')}</div>}
-                            </div>
+                {empDemos.length === 0 ? (
+                  <p className="text-xs text-gray-600 mt-3">No demo logged yet.</p>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    {empDemos.map((d, i) => (
+                      <div key={d.id} className="rounded-lg border border-gray-800 p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-gray-300">Demo {i + 1}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', STATUS_COLOR[d.status])}>
+                              {STATUS_LABEL[d.status]}
+                            </span>
                             {canManage && (
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button onClick={() => openEdit(d)} className="p-1 rounded hover:bg-gray-800 hover:text-gray-300"><Pencil className="w-3 h-3" /></button>
-                                <button onClick={() => handleDelete(d)} className="p-1 rounded hover:bg-gray-800 hover:text-red-400"><Trash2 className="w-3 h-3" /></button>
-                              </div>
+                              <>
+                                <button onClick={() => openEdit(d)} className="p-1 rounded hover:bg-gray-800 text-gray-500 hover:text-gray-300" title="Edit">
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button onClick={() => handleDelete(d)} className="p-1 rounded hover:bg-gray-800 text-gray-500 hover:text-red-400" title="Delete">
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </>
                             )}
                           </div>
-                        ))}
+                        </div>
+                        <div className="mt-1.5 space-y-1 text-xs text-gray-400">
+                          {d.clientName && (
+                            <div className="flex items-center gap-1.5"><Building2 className="w-3 h-3 shrink-0" /> {d.clientName}</div>
+                          )}
+                          {d.place && (
+                            <div className="flex items-start gap-1.5"><MapPin className="w-3 h-3 shrink-0 mt-0.5" /> {d.place}</div>
+                          )}
+                          <div className="flex items-center gap-1.5"><Clock className="w-3 h-3 shrink-0" /> {formatDate(d.demoDate)}</div>
+                          {d.products.length > 0 && (
+                            <div className="flex items-start gap-1.5 pt-0.5">
+                              <Package className="w-3 h-3 shrink-0 mt-0.5" />
+                              <div className="flex flex-wrap gap-1">
+                                {d.products.map((p, pi) => (
+                                  <span key={pi} className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 text-[10px]">{p}</span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {d.notes && <p className="text-gray-500 whitespace-pre-wrap pt-0.5">{d.notes}</p>}
+                        </div>
                       </div>
-                    )}
+                    ))}
                   </div>
                 )}
               </Card>
