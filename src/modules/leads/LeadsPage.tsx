@@ -164,7 +164,11 @@ export function LeadsPage() {
   useEffect(() => {
     if (!user || !role) return
 
-    const q = query(collection(db, 'leads'), orderBy('updatedAt', 'desc'), limit(500))
+    // Ordered by createdAt, not updatedAt — editing a lead (e.g. logging a
+    // follow-up) must not shuffle it to the top of the list. Date Added stays
+    // fixed for a lead's whole life; Last Updated is still shown as a column,
+    // it just doesn't drive the order.
+    const q = query(collection(db, 'leads'), orderBy('createdAt', 'desc'), limit(500))
     const unsub = onSnapshot(q, snap => {
       setLeads(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Lead).filter(l => (l as any).businessType !== 'b2b'))
       setLoading(false)
