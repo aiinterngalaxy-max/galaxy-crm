@@ -31,7 +31,10 @@ const LEADS_FILTERS_KEY = 'galaxy-leads-filters'
 interface StoredLeadsFilters {
   searchQuery: string
   filterStage: LeadStatus | 'all'
-  filterPlatform: string
+  // Empty array = "All Platforms". A plain multi-select rather than a native
+  // <select multiple> so picking two or three platforms doesn't need
+  // ctrl/cmd-click, which most people never discover.
+  filterPlatform: string[]
   filterEmployee: string
   filterDate: string
   filterMonth: string
@@ -44,6 +47,65 @@ function loadStoredLeadsFilters(): Partial<StoredLeadsFilters> {
   } catch {
     return {}
   }
+}
+
+// ─── Platform Multi-Select ─────────────────────────────────────────────────────
+
+function PlatformMultiSelect({ options, selected, onChange }: {
+  options: string[]
+  selected: string[]
+  onChange: (next: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onOutside(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [open])
+
+  const toggle = (p: string) => {
+    onChange(selected.includes(p) ? selected.filter(s => s !== p) : [...selected, p])
+  }
+
+  const label = selected.length === 0
+    ? 'All Platforms'
+    : selected.length === 1
+      ? selected[0].replace(/_/g, ' ')
+      : `${selected.length} platforms`
+
+  return (
+    <div className="relative" ref={wrapRef}>
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer capitalize min-w-[10rem] text-left flex items-center justify-between gap-2"
+      >
+        <span className="truncate">{label}</span>
+        <span className="text-gray-500 text-[10px] shrink-0">▾</span>
+      </button>
+
+      {open && (
+        <div className="absolute z-30 mt-1 min-w-[13rem] max-h-72 overflow-y-auto rounded-lg border border-gray-700 bg-gray-800 shadow-xl py-1">
+          <label className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer">
+            <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} className="accent-indigo-500" />
+            All Platforms
+          </label>
+          <div className="border-t border-gray-700 my-1" />
+          {options.map(p => (
+            <label key={p} className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer capitalize">
+              <input type="checkbox" checked={selected.includes(p)} onChange={() => toggle(p)} className="accent-indigo-500" />
+              {p.replace(/_/g, ' ')}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 // ─── Lead Hover Tooltip ────────────────────────────────────────────────────────
@@ -117,7 +179,7 @@ export function LeadsPage() {
   const [showForm, setShowForm] = useState(false)
   const [searchQuery, setSearchQuery] = useState(() => loadStoredLeadsFilters().searchQuery ?? '')
   const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>(() => loadStoredLeadsFilters().filterStage ?? 'all')
-  const [filterPlatform, setFilterPlatform] = useState<string>(() => loadStoredLeadsFilters().filterPlatform ?? 'all')
+  const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
   const [filterEmployee, setFilterEmployee] = useState<string>(() => loadStoredLeadsFilters().filterEmployee ?? 'all')
   const [tooltip, setTooltip] = useState<{ lead: Lead; rect: DOMRect } | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -216,7 +278,7 @@ export function LeadsPage() {
     const q = searchQuery.trim().toLowerCase()
     let list = leads.filter(l => {
       const matchStage = filterStage === 'all' || l.status === filterStage
-      const matchPlatform = filterPlatform === 'all' || l.source === filterPlatform
+      const matchPlatform = filterPlatform.length === 0 || filterPlatform.includes(l.source)
       const matchEmployee = filterEmployee === 'all' || l.assignedToName === filterEmployee
       const matchDate = !filterDate || (() => {
         const ts = l.createdAt as any
@@ -311,17 +373,9 @@ export function LeadsPage() {
           ))}
         </select>
 
-        {/* Platform dropdown */}
-        <select
-          value={filterPlatform}
-          onChange={e => setFilterPlatform(e.target.value)}
-          className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
-        >
-          <option value="all">All Platforms</option>
-          {platformOptions.map(p => (
-            <option key={p} value={p}>{p.replace(/_/g, ' ')}</option>
-          ))}
-        </select>
+        {/* Platform dropdown — multi-select, so two or three platforms can be
+            picked at once instead of only one at a time. */}
+        <PlatformMultiSelect options={platformOptions} selected={filterPlatform} onChange={setFilterPlatform} />
 
         {/* Employee dropdown */}
         <select
@@ -444,7 +498,7 @@ export function LeadsPage() {
           {!loading && filtered.length === 0 && (
             <EmptyState
               title="No leads found"
-              description={searchQuery || filterStage !== 'all' || filterPlatform !== 'all' || filterEmployee !== 'all' || filterDate || filterMonth !== 'all' ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
+              description={searchQuery || filterStage !== 'all' || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth !== 'all' ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
               action={canCreate ? { label: 'Add Lead', onClick: () => setShowForm(true), icon: <Plus className="w-4 h-4" /> } : undefined}
             />
           )}
