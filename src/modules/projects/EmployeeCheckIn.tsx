@@ -13,9 +13,17 @@ type PageState = 'loading' | 'invalid' | 'ready' | 'sharing' | 'denied'
 // DemoFeedbackPage; firestore.rules only lets this page touch
 // lastLocation/lastLocationAt, never name/contact/notes.
 //
-// Only ever live while this tab stays open on the employee's phone — the
-// browser Geolocation API has no access once it's closed or the screen
-// locks, so this is NOT background tracking. The copy on this page says so.
+// Live while this tab stays open on the employee's phone. Backgrounding the
+// tab (switching apps) does NOT stop it — watchPosition keeps firing while
+// the browser process is alive. Screen auto-lock is the real threat: mobile
+// OSes freeze the whole page the instant the screen locks, which would kill
+// the watcher too. The Screen Wake Lock API (requestWakeLock below) holds
+// the screen on for as long as sharing is active so that auto-lock never
+// triggers in the first place — this is the only lever a web page has here;
+// there's no way to keep running once the screen is *actually* locked
+// (that needs a native app with background-location permission). Closing
+// the tab, or the OS killing the browser outright, still stops it — nothing
+// can prevent that from a web page either.
 const MIN_WRITE_INTERVAL_MS = 30_000
 
 export function EmployeeCheckIn() {
@@ -25,6 +33,8 @@ export function EmployeeCheckIn() {
   const [lastSentAt, setLastSentAt] = useState<Date | null>(null)
   const watchIdRef = useRef<number | null>(null)
   const lastWriteRef = useRef(0)
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null)
+  const sharingRef = useRef(false)
 
   useEffect(() => {
     if (!employeeId) { setState('invalid'); return }
@@ -37,13 +47,38 @@ export function EmployeeCheckIn() {
       .catch(() => setState('invalid'))
   }, [employeeId])
 
+  async function acquireWakeLock() {
+    if (!('wakeLock' in navigator)) return
+    try {
+      wakeLockRef.current = await navigator.wakeLock.request('screen')
+    } catch {
+      // Denied, unsupported in this context, or the tab isn't visible right
+      // now — harmless either way, geolocation keeps working regardless.
+    }
+  }
+
+  useEffect(() => {
+    // The wake lock is released by the browser the moment the tab is
+    // backgrounded, and does NOT come back on its own — re-request it the
+    // moment the employee switches back so the screen still won't lock
+    // while they're actively looking at the page again.
+    function onVisible() {
+      if (document.visibilityState === 'visible' && sharingRef.current) acquireWakeLock()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+
   useEffect(() => () => {
     if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current)
+    wakeLockRef.current?.release().catch(() => {})
   }, [])
 
   function startSharing() {
     if (!employeeId || !('geolocation' in navigator)) return
     setState('sharing')
+    sharingRef.current = true
+    acquireWakeLock()
     const watchId = navigator.geolocation.watchPosition(
       pos => {
         const now = Date.now()
@@ -92,8 +127,9 @@ export function EmployeeCheckIn() {
             <div>
               <h2 className="text-lg font-semibold text-gray-100">Hi {name || 'there'} 👋</h2>
               <p className="text-sm text-gray-400 mt-1">
-                Tap below to share your current location with your team. It only shares while this
-                page stays open on your phone — closing it or locking your screen stops it.
+                Tap below to share your current location with your team. It keeps your screen from
+                auto-locking while this page is open, so switching apps or tabs is fine — only
+                closing this tab stops sharing.
               </p>
             </div>
 
