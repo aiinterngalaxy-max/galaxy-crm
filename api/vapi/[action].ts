@@ -9,11 +9,62 @@
  *
  * Runs as a normal Node function (no edge config) because the webhook and
  * daily-calls branches need firebase-admin, which edge can't run.
+ *
+ * Everything is inlined into this one file on purpose — a previous version
+ * imported helpers from api/lib/firebaseAdmin.ts and api/lib/vapi.ts, and
+ * that shipped a deployment where the function ran but the imported files
+ * weren't actually included in its bundle (ERR_MODULE_NOT_FOUND at runtime,
+ * only visible in `vercel logs`, not in the build output). Every other
+ * function in this project is a single self-contained file with no local
+ * imports; matching that pattern is what actually fixes it, not chasing a
+ * bundler config.
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { FieldValue } from 'firebase-admin/firestore'
-import { getAdminDb } from '../lib/firebaseAdmin'
-import { isVapiConfigured, startVapiCall } from '../lib/vapi'
+import { initializeApp, getApps, cert, type App } from 'firebase-admin/app'
+import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+
+// ── Firebase Admin (server-only, bypasses Firestore security rules) ────────
+// Required env var: FIREBASE_SERVICE_ACCOUNT_JSON — full JSON key from
+// Firebase Console → Project Settings → Service Accounts → Generate new
+// private key, pasted as-is.
+
+let adminApp: App | undefined
+
+function getAdminDb() {
+  if (!adminApp) {
+    const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+    if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON not configured')
+    const serviceAccount = JSON.parse(raw)
+    adminApp = getApps()[0] ?? initializeApp({ credential: cert(serviceAccount) })
+  }
+  return getFirestore(adminApp)
+}
+
+// ── Vapi REST helpers ────────────────────────────────────────────────────
+// Required env vars: VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID, VAPI_PHONE_NUMBER_ID
+
+function isVapiConfigured(): boolean {
+  return Boolean(process.env.VAPI_PRIVATE_KEY && process.env.VAPI_ASSISTANT_ID && process.env.VAPI_PHONE_NUMBER_ID)
+}
+
+async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employeeId: string; employeeName: string; phoneNumber: string }) {
+  const res = await fetch('https://api.vapi.ai/call', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      assistantId: process.env.VAPI_ASSISTANT_ID,
+      phoneNumberId: process.env.VAPI_PHONE_NUMBER_ID,
+      customer: { number: phoneNumber, name: employeeName },
+      metadata: { employeeId, employeeName },
+    }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.message || `Vapi call failed (${res.status})`)
+  return data as { id: string; status: string }
+}
 
 async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<boolean> {
   try {
