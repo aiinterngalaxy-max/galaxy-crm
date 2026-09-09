@@ -23,6 +23,13 @@ const ALL_STAGES: LeadStatus[] = ['new', 'contacted', 'qualified', 'floor_plan',
 
 type ViewMode = 'kanban' | 'list' | 'spreadsheet'
 
+// Names to keep out of the "Assigned To" filter dropdown — stale/duplicate
+// values sitting on old leads (e.g. a lowercase "annu" alongside the real
+// "Annu") that only clutter the list rather than describing anyone currently
+// worth filtering by. Leads assigned to these names still show up under
+// "All Employees"; they just aren't offered as their own filter option.
+const HIDDEN_EMPLOYEE_OPTIONS = new Set(['Aryan Mehta', 'Purva Raut', 'Vaibhavi', 'annu', 'Jack'])
+
 // Filters live in sessionStorage (not just useState) so switching to another
 // tab and back — which unmounts and remounts this page — doesn't silently
 // reset "June 2026" back to "All Months" etc. sessionStorage rather than
@@ -189,7 +196,7 @@ export function LeadsPage() {
 
   const employeeOptions = useMemo(() => {
     const seen = new Set<string>()
-    leads.forEach(l => { if (l.assignedToName) seen.add(l.assignedToName) })
+    leads.forEach(l => { if (l.assignedToName && !HIDDEN_EMPLOYEE_OPTIONS.has(l.assignedToName)) seen.add(l.assignedToName) })
     return Array.from(seen).sort()
   }, [leads])
 
