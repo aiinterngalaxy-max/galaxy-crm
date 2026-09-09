@@ -1016,8 +1016,14 @@ export function LeadsSpreadsheetView({ leads, loading, canEdit }: Props) {
   const [maxHeight, setMaxHeight] = useState<number>()
   // This box scrolls independently of <main> — same reason the List view
   // needs its own call (see LeadsPage.tsx), so coming back from a lead's
-  // detail page doesn't dump the spreadsheet back to the top either.
-  useScrollRestoration(scrollRef, 'leads-spreadsheet-table')
+  // detail page doesn't dump the spreadsheet back to the top either. Merged
+  // onto the same element as scrollRef below, since the maxHeight effect
+  // still needs a plain .current ref of its own.
+  const restoreRef = useScrollRestoration('leads-spreadsheet-table')
+  const setScrollNode = useCallback((el: HTMLDivElement | null) => {
+    ;(scrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el
+    restoreRef(el)
+  }, [restoreRef])
 
   // Size the scroll box from its own position down to the bottom of the window, so
   // its horizontal scrollbar always lands on screen. A fixed max-height cannot do
@@ -1054,7 +1060,7 @@ export function LeadsSpreadsheetView({ leads, loading, canEdit }: Props) {
           track come from the global themed scrollbar in index.css, so every theme
           stays consistent. Height is set by the effect above. */}
       <div
-        ref={scrollRef}
+        ref={setScrollNode}
         style={{ maxHeight }}
         className="overflow-x-scroll overflow-y-auto [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar]:w-2.5"
       >

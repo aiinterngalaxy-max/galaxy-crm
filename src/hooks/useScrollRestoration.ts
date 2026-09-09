@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 
 /**
@@ -16,9 +16,18 @@ import { useLocation, useNavigationType } from 'react-router-dom'
  *
  * Some pages (e.g. Leads' List and Spreadsheet views) scroll an inner
  * container of their own instead of `<main>` — this same hook handles those
- * too, called a second time on that container's ref with a distinct
- * `keySuffix` so its position is tracked separately from `<main>`'s under
- * the same location.key rather than the two overwriting each other.
+ * too, called a second time with a distinct `keySuffix` so its position is
+ * tracked separately from `<main>`'s under the same location.key rather than
+ * the two overwriting each other.
+ *
+ * Takes no ref argument — it returns a callback ref instead. A plain
+ * `useRef` object never changes identity, so an effect keyed on it can't
+ * tell when the underlying DOM node actually appears; that broke this for
+ * any container that mounts conditionally (e.g. only once a Firestore
+ * listener's first page of results has loaded), where the ref was still
+ * null on the hook's first run and nothing then re-triggered the attempt.
+ * A callback ref stored in state re-renders (and so re-runs the effects)
+ * exactly when the node goes from absent to present.
  */
 
 // Module-level so positions survive the unmount/remount of every routed page.
@@ -38,7 +47,10 @@ function remember(key: string, top: number) {
   positions.set(key, top)
 }
 
-export function useScrollRestoration(ref: React.RefObject<HTMLElement>, keySuffix?: string) {
+export function useScrollRestoration(keySuffix?: string) {
+  const [node, setNode] = useState<HTMLElement | null>(null)
+  const ref = useCallback((el: HTMLElement | null) => setNode(el), [])
+
   const { key: locationKey } = useLocation()
   const key = keySuffix ? `${locationKey}:${keySuffix}` : locationKey
   const navigationType = useNavigationType()
@@ -48,20 +60,18 @@ export function useScrollRestoration(ref: React.RefObject<HTMLElement>, keySuffi
   // event that clamping-on-shrink produces — otherwise that 0 would overwrite
   // the position we just navigated away from.
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const onScroll = () => remember(key, el.scrollTop)
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [ref, key])
+    if (!node) return
+    const onScroll = () => remember(key, node.scrollTop)
+    node.addEventListener('scroll', onScroll, { passive: true })
+    return () => node.removeEventListener('scroll', onScroll)
+  }, [node, key])
 
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
+    if (!node) return
 
     const target = navigationType === 'POP' ? positions.get(key) ?? 0 : 0
     if (target <= 0) {
-      el.scrollTop = 0
+      node.scrollTop = 0
       return
     }
 
@@ -83,8 +93,8 @@ export function useScrollRestoration(ref: React.RefObject<HTMLElement>, keySuffi
     const attempt = () => {
       timer = 0
       if (done) return
-      const max = el.scrollHeight - el.clientHeight
-      el.scrollTop = Math.min(target, max)
+      const max = node.scrollHeight - node.clientHeight
+      node.scrollTop = Math.min(target, max)
       if (max >= target || Date.now() > deadline) {
         stop()
         return
@@ -93,17 +103,19 @@ export function useScrollRestoration(ref: React.RefObject<HTMLElement>, keySuffi
     }
 
     // Any manual scroll input means the user has taken over — stop fighting them.
-    el.addEventListener('wheel', stop, { passive: true })
-    el.addEventListener('touchmove', stop, { passive: true })
-    el.addEventListener('keydown', stop)
+    node.addEventListener('wheel', stop, { passive: true })
+    node.addEventListener('touchmove', stop, { passive: true })
+    node.addEventListener('keydown', stop)
 
     attempt()
 
     return () => {
       stop()
-      el.removeEventListener('wheel', stop)
-      el.removeEventListener('touchmove', stop)
-      el.removeEventListener('keydown', stop)
+      node.removeEventListener('wheel', stop)
+      node.removeEventListener('touchmove', stop)
+      node.removeEventListener('keydown', stop)
     }
-  }, [ref, key, navigationType])
+  }, [node, key, navigationType])
+
+  return ref
 }

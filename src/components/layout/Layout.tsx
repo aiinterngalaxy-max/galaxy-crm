@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Header } from './Header'
@@ -16,7 +16,6 @@ export function Layout() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const { user, role } = useAuth()
-  const mainRef = useRef<HTMLElement>(null)
 
   const isBD = ['super_admin', 'management', 'bd_exec', 'dept_head'].includes(role ?? '')
   useFollowUpNotifier(user?.id, isBD)
@@ -34,7 +33,7 @@ export function Layout() {
   useLocationTracking(user?.id, !!user)
   // <main> is the scroll container, so going back to a list must put the scroll
   // position back by hand — the browser can't do it for us.
-  useScrollRestoration(mainRef)
+  const mainRef = useScrollRestoration()
 
   return (
     <div className="relative w-full h-screen overflow-hidden">

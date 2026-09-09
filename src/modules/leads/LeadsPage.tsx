@@ -119,8 +119,7 @@ export function LeadsPage() {
   // List view scrolls this inner box, not <main> — without its own
   // restoration call, coming back from a lead's detail page always landed
   // at the top of the list regardless of where you'd scrolled to.
-  const listScrollRef = useRef<HTMLDivElement>(null)
-  useScrollRestoration(listScrollRef, 'leads-list-table')
+  const listScrollRef = useScrollRestoration('leads-list-table')
   const [searchQuery, setSearchQuery] = useState(() => loadStoredLeadsFilters().searchQuery ?? '')
   const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>(() => loadStoredLeadsFilters().filterStage ?? 'all')
   const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
