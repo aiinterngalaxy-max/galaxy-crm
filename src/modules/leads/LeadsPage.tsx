@@ -10,7 +10,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { LeadForm } from './LeadForm'
 import { useAuth } from '../../contexts/AuthContext'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
-import { db, collection, query, orderBy, onSnapshot, limit } from '../../lib/firebase'
+import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
 import { trashItem } from '../../lib/trash'
 import {
   cn, LEAD_STATUS_CONFIG, getScoreColor, formatRelative, formatDate,
@@ -161,7 +161,15 @@ export function LeadsPage() {
     // follow-up) must not shuffle it to the top of the list. Date Added stays
     // fixed for a lead's whole life; Last Updated is still shown as a column,
     // it just doesn't drive the order.
-    const q = query(collection(db, 'leads'), orderBy('createdAt', 'desc'), limit(500))
+    //
+    // No limit() here — there used to be a limit(500), which silently hid
+    // every lead older than the 500 most recently created ones from this
+    // page (list, spreadsheet, search, filters, all of it), while the
+    // duplicate-phone check in LeadForm queries the whole collection with no
+    // such cap. That mismatch is exactly what made "phone already used by
+    // lead X" errors reference leads nobody could find or edit anywhere in
+    // the UI — the lead was real, just past the cutoff.
+    const q = query(collection(db, 'leads'), orderBy('createdAt', 'desc'))
     const unsub = onSnapshot(q, snap => {
       setLeads(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Lead).filter(l => (l as any).businessType !== 'b2b'))
       setLoading(false)
