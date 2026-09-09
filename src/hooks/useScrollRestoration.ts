@@ -13,6 +13,12 @@ import { useLocation, useNavigationType } from 'react-router-dom'
  * Keyed by `location.key` (unique per history entry), so a *forward* navigation
  * to the same path — clicking "Customers" in the sidebar — still starts at the
  * top, while browser-back / `navigate(-1)` returns you where you were.
+ *
+ * Some pages (e.g. Leads' List and Spreadsheet views) scroll an inner
+ * container of their own instead of `<main>` — this same hook handles those
+ * too, called a second time on that container's ref with a distinct
+ * `keySuffix` so its position is tracked separately from `<main>`'s under
+ * the same location.key rather than the two overwriting each other.
  */
 
 // Module-level so positions survive the unmount/remount of every routed page.
@@ -32,8 +38,9 @@ function remember(key: string, top: number) {
   positions.set(key, top)
 }
 
-export function useScrollRestoration(ref: React.RefObject<HTMLElement>) {
-  const { key } = useLocation()
+export function useScrollRestoration(ref: React.RefObject<HTMLElement>, keySuffix?: string) {
+  const { key: locationKey } = useLocation()
+  const key = keySuffix ? `${locationKey}:${keySuffix}` : locationKey
   const navigationType = useNavigationType()
 
   // Track the current entry's position. Layout effects (not passive ones) so the

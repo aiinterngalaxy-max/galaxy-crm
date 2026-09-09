@@ -10,6 +10,7 @@ import {
 } from '../../lib/quoteUpload'
 import { describeUploadError, logStage } from '../../lib/uploadDiagnostics'
 import { useAuth } from '../../contexts/AuthContext'
+import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { LEAD_STATUS_CONFIG, getScoreColor, formatDate, formatDateTime, cn, calculateLeadScore } from '../../lib/utils'
 import { nextLeadCode } from '../../lib/counters'
 import { recalcLeadScore, registerLeadCall, adjustLeadCallCount } from '../../lib/leadScore'
@@ -1013,6 +1014,10 @@ interface Props {
 export function LeadsSpreadsheetView({ leads, loading, canEdit }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [maxHeight, setMaxHeight] = useState<number>()
+  // This box scrolls independently of <main> — same reason the List view
+  // needs its own call (see LeadsPage.tsx), so coming back from a lead's
+  // detail page doesn't dump the spreadsheet back to the top either.
+  useScrollRestoration(scrollRef, 'leads-spreadsheet-table')
 
   // Size the scroll box from its own position down to the bottom of the window, so
   // its horizontal scrollbar always lands on screen. A fixed max-height cannot do

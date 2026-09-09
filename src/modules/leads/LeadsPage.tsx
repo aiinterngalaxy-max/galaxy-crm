@@ -9,6 +9,7 @@ import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { LeadForm } from './LeadForm'
 import { useAuth } from '../../contexts/AuthContext'
+import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { db, collection, query, orderBy, onSnapshot, limit } from '../../lib/firebase'
 import { trashItem } from '../../lib/trash'
 import {
@@ -115,6 +116,11 @@ export function LeadsPage() {
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [showForm, setShowForm] = useState(false)
+  // List view scrolls this inner box, not <main> — without its own
+  // restoration call, coming back from a lead's detail page always landed
+  // at the top of the list regardless of where you'd scrolled to.
+  const listScrollRef = useRef<HTMLDivElement>(null)
+  useScrollRestoration(listScrollRef, 'leads-list-table')
   const [searchQuery, setSearchQuery] = useState(() => loadStoredLeadsFilters().searchQuery ?? '')
   const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>(() => loadStoredLeadsFilters().filterStage ?? 'all')
   const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
@@ -435,7 +441,7 @@ export function LeadsPage() {
                   every row, so reaching the right-hand columns meant scrolling to
                   the very bottom first. Capping the height to the viewport keeps
                   that scrollbar on screen at all times. */}
-              <div className="overflow-auto table-scroll max-h-[calc(100vh-18rem)] min-h-[20rem]">
+              <div ref={listScrollRef} className="overflow-auto table-scroll max-h-[calc(100vh-18rem)] min-h-[20rem]">
                 <table className="w-full text-sm">
                   {/* Sticky so the column names stay put now that the rows scroll
                       within the box instead of with the page. */}
