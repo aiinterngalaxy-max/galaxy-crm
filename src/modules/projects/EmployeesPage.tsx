@@ -73,6 +73,10 @@ export function EmployeesPage() {
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
   const [callingId, setCallingId] = useState<string | null>(null)
+  // Live "ringing / in progress / ended" text shown next to Call Now while a
+  // call is active — polled from Vapi rather than waiting for the
+  // end-of-call webhook, which can take a while to land.
+  const [liveStatus, setLiveStatus] = useState<Record<string, string>>({})
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null)
   const [callHistory, setCallHistory] = useState<Record<string, EmployeeCall[]>>({})
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
@@ -176,11 +180,44 @@ export function EmployeesPage() {
         return
       }
       toast.success(`Calling ${e.name}…`)
+      setLiveStatus(prev => ({ ...prev, [e.id]: 'queued' }))
+      if (data.callId) pollCallStatus(e.id, data.callId, idToken)
     } catch {
       toast.error('Failed to start call')
     } finally {
       setCallingId(null)
     }
+  }
+
+  // Polls every 3s for up to 2 minutes, or until Vapi reports the call has
+  // ended — whichever comes first. Stops on its own either way so a stuck
+  // call can't poll forever.
+  function pollCallStatus(employeeId: string, callId: string, idToken: string) {
+    let attempts = 0
+    const maxAttempts = 40
+    const interval = setInterval(async () => {
+      attempts++
+      try {
+        const res = await fetch(`/api/vapi/status?callId=${encodeURIComponent(callId)}`, {
+          headers: { Authorization: `Bearer ${idToken}` },
+        })
+        const data = await res.json()
+        if (res.ok && data.status) {
+          setLiveStatus(prev => ({ ...prev, [employeeId]: data.status }))
+          if (data.status === 'ended') {
+            clearInterval(interval)
+            // Give the webhook a moment to land, then clear the live badge
+            // so the card falls back to its normal "Last call" line.
+            setTimeout(() => setLiveStatus(prev => {
+              const next = { ...prev }
+              delete next[employeeId]
+              return next
+            }), 5000)
+          }
+        }
+      } catch { /* skip this tick, try again next interval */ }
+      if (attempts >= maxAttempts) clearInterval(interval)
+    }, 3000)
   }
 
   async function toggleHistory(e: Employee) {
@@ -287,6 +324,20 @@ export function EmployeesPage() {
 
                 {canManage && (
                   <div className="mt-2 pt-2 border-t border-gray-800">
+                    {liveStatus[emp.id] && (
+                      <div className="flex items-center gap-1.5 mb-2 text-xs">
+                        <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-yellow-500 animate-pulse" />
+                        <span className="text-yellow-400 font-medium">
+                          {{
+                            queued: 'Queued…',
+                            ringing: 'Ringing…',
+                            'in-progress': 'Call in progress…',
+                            forwarding: 'Connecting…',
+                            ended: 'Call ended',
+                          }[liveStatus[emp.id]] ?? liveStatus[emp.id]}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center gap-2">
                       <Button
                         size="sm" variant="secondary" className="flex-1"
@@ -304,7 +355,7 @@ export function EmployeesPage() {
                         {historyOpenId === emp.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     </div>
-                    {emp.lastCallStatus && (
+                    {!liveStatus[emp.id] && emp.lastCallStatus && (
                       <p className="text-[10px] text-gray-600 mt-1.5">
                         Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}
                       </p>

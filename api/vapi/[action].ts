@@ -114,6 +114,39 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
   }
 }
 
+// ── /api/vapi/status — live polling while a call is in progress ────────────
+// The client hits this every few seconds after "Call Now" so the UI can show
+// ringing → in-progress → ended instead of going silent until the webhook
+// eventually lands.
+
+async function handleStatus(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') return res.status(405).json({ error: 'GET only' })
+
+  const idToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  if (!idToken) return res.status(401).json({ error: 'missing auth' })
+  const firebaseApiKey = process.env.FIREBASE_API_KEY || 'AIzaSyDkf5CBWbAtISfbo5bWIRJvi9qX88DyogU'
+  if (!(await verifyFirebaseUser(idToken, firebaseApiKey))) {
+    return res.status(403).json({ error: 'not signed in' })
+  }
+
+  const callId = req.query.callId
+  if (!callId || typeof callId !== 'string') return res.status(400).json({ error: 'callId required' })
+
+  try {
+    const r = await fetch(`https://api.vapi.ai/call/${callId}`, {
+      headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
+    })
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok) return res.status(502).json({ error: data?.message || `Vapi status check failed (${r.status})` })
+    return res.status(200).json({
+      status: data.status,
+      endedReason: data.endedReason ?? null,
+    })
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'Failed to check call status' })
+  }
+}
+
 // ── /api/vapi/webhook — Vapi's end-of-call report ───────────────────────────
 
 async function handleWebhook(req: VercelRequest, res: VercelResponse) {
@@ -230,6 +263,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const action = req.query.action
   switch (action) {
     case 'call': return handleCall(req, res)
+    case 'status': return handleStatus(req, res)
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
