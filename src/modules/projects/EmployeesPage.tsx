@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle } from 'lucide-react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, MessageCircle } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -27,6 +27,13 @@ interface EmployeeCall {
   analysis: Record<string, unknown> | null
 }
 
+interface WhatsappMessage {
+  id: string
+  direction: 'outbound' | 'inbound'
+  body: string
+  status: string
+}
+
 // A manually-maintained roster (name, contact) — separate from the 'users'
 // login-accounts collection, since most field employees never sign into the
 // CRM. lastLocation/lastLocationAt stay optional: they only ever get set if
@@ -41,6 +48,9 @@ interface Employee {
   /** Written by api/vapi/webhook.ts after each AI follow-up call. */
   lastCallStatus?: 'answered' | 'missed'
   lastCallAt?: unknown
+  /** Written by the whatsapp-send/whatsapp-webhook actions. */
+  lastWhatsappStatus?: 'sent' | 'replied'
+  lastWhatsappAt?: unknown
 }
 
 const emptyForm = { name: '', contact: '', notes: '' }
@@ -80,6 +90,10 @@ export function EmployeesPage() {
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null)
   const [callHistory, setCallHistory] = useState<Record<string, EmployeeCall[]>>({})
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
+  const [sendingWhatsappId, setSendingWhatsappId] = useState<string | null>(null)
+  const [whatsappHistoryOpenId, setWhatsappHistoryOpenId] = useState<string | null>(null)
+  const [whatsappHistory, setWhatsappHistory] = useState<Record<string, WhatsappMessage[]>>({})
+  const [loadingWhatsappHistoryId, setLoadingWhatsappHistoryId] = useState<string | null>(null)
 
   useEffect(() => {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
@@ -238,6 +252,61 @@ export function EmployeesPage() {
     }
   }
 
+  async function sendWhatsapp(e: Employee) {
+    if (!e.contact.trim()) {
+      toast.error(`Add a phone number for ${e.name} first`)
+      return
+    }
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) {
+      toast.error('You must be signed in')
+      return
+    }
+    setSendingWhatsappId(e.id)
+    try {
+      const res = await fetch('/api/vapi/whatsapp-send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ employeeId: e.id, phoneNumber: e.contact.trim() }),
+      })
+      const data = await res.json()
+      if (res.status === 501) {
+        toast.error('WhatsApp is not set up yet — Twilio credentials are missing.')
+        return
+      }
+      if (!res.ok) {
+        toast.error(data?.error || 'Failed to send WhatsApp message')
+        return
+      }
+      toast.success(`WhatsApp sent to ${e.name}`)
+    } catch {
+      toast.error('Failed to send WhatsApp message')
+    } finally {
+      setSendingWhatsappId(null)
+    }
+  }
+
+  async function toggleWhatsappHistory(e: Employee) {
+    const next = whatsappHistoryOpenId === e.id ? null : e.id
+    setWhatsappHistoryOpenId(next)
+    if (next) {
+      // Always refetch (not cached like call history) so a just-sent
+      // message or a reply that arrived while the panel was closed shows
+      // up immediately rather than needing a page refresh.
+      setLoadingWhatsappHistoryId(e.id)
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'employees', e.id, 'whatsapp'), orderBy('createdAt', 'desc'), limit(20)),
+        )
+        setWhatsappHistory(prev => ({ ...prev, [e.id]: snap.docs.map(d => ({ id: d.id, ...d.data() }) as WhatsappMessage) }))
+      } catch {
+        toast.error("Couldn't load WhatsApp history")
+      } finally {
+        setLoadingWhatsappHistoryId(null)
+      }
+    }
+  }
+
   function copyCheckInLink(e: Employee) {
     const link = `${window.location.origin}/checkin/${e.id}`
     navigator.clipboard.writeText(link)
@@ -389,6 +458,49 @@ export function EmployeesPage() {
                         )}
                       </div>
                     )}
+
+                    <div className="mt-2 pt-2 border-t border-gray-800">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm" variant="secondary" className="flex-1"
+                          icon={<MessageCircle className="w-3.5 h-3.5" />}
+                          loading={sendingWhatsappId === emp.id}
+                          onClick={() => sendWhatsapp(emp)}
+                        >
+                          Send WhatsApp
+                        </Button>
+                        <button
+                          onClick={() => toggleWhatsappHistory(emp)}
+                          className="p-2 rounded-lg border border-gray-800 text-gray-500 hover:text-gray-300 hover:border-gray-700"
+                          title="WhatsApp history"
+                        >
+                          {whatsappHistoryOpenId === emp.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                      {emp.lastWhatsappStatus && (
+                        <p className="text-[10px] text-gray-600 mt-1.5">
+                          {emp.lastWhatsappStatus === 'replied' ? 'They replied' : 'Sent, no reply yet'}
+                        </p>
+                      )}
+
+                      {whatsappHistoryOpenId === emp.id && (
+                        <div className="mt-2 space-y-2">
+                          {loadingWhatsappHistoryId === emp.id ? (
+                            <p className="text-xs text-gray-600 text-center py-3">Loading…</p>
+                          ) : (whatsappHistory[emp.id] ?? []).length === 0 ? (
+                            <p className="text-xs text-gray-600 text-center py-3">No messages yet.</p>
+                          ) : (
+                            (whatsappHistory[emp.id] ?? []).map(msg => (
+                              <div key={msg.id}
+                                className={`rounded-lg border p-2.5 text-xs ${msg.direction === 'inbound' ? 'border-green-900 bg-green-950/30' : 'border-gray-800'}`}>
+                                <p className="text-gray-500 mb-1">{msg.direction === 'inbound' ? `${emp.name} replied` : 'Sent'}</p>
+                                <p className="text-gray-300 whitespace-pre-wrap">{msg.body}</p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </Card>

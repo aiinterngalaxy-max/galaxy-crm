@@ -18,6 +18,13 @@
  * function in this project is a single self-contained file with no local
  * imports; matching that pattern is what actually fixes it, not chasing a
  * bundler config.
+ *
+ * Also hosts the WhatsApp actions (whatsapp-send / whatsapp-webhook) even
+ * though the path says "vapi" — the Hobby plan's 12-function cap already
+ * bit this project once (see commit history), so a second messaging
+ * channel goes into the existing function's dispatch table rather than a
+ * new file. The URL naming is a little odd as a result; that's a smaller
+ * cost than risking the deploy again.
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { initializeApp, getApps, cert, type App } from 'firebase-admin/app'
@@ -257,6 +264,132 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ date: today, results })
 }
 
+// ── WhatsApp (Twilio) ────────────────────────────────────────────────────────
+// Required env vars:
+//   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN  from twilio.com console
+//   TWILIO_WHATSAPP_FROM                   e.g. "whatsapp:+14155238886" — the
+//     Twilio Sandbox number while testing, or your own approved WhatsApp
+//     Business number once verified with Meta for production use.
+//
+// Twilio Sandbox limitation: each recipient must first send the sandbox's
+// join code (e.g. "join some-word") to TWILIO_WHATSAPP_FROM from their own
+// WhatsApp, once, before they can receive messages from it. That's a
+// one-time step per employee, done by them — not something this code can
+// skip. Production (a real approved WhatsApp Business number) removes that
+// requirement but needs Meta business verification first.
+
+function isWhatsappConfigured(): boolean {
+  return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_WHATSAPP_FROM)
+}
+
+async function sendWhatsappMessage(toE164: string, body: string) {
+  const sid = process.env.TWILIO_ACCOUNT_SID
+  const auth = process.env.TWILIO_AUTH_TOKEN
+  const from = process.env.TWILIO_WHATSAPP_FROM!
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${sid}:${auth}`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({
+      From: from,
+      To: `whatsapp:${toE164}`,
+      Body: body,
+    }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.message || `Twilio send failed (${res.status})`)
+  return data as { sid: string; status: string }
+}
+
+const DEFAULT_WHATSAPP_MESSAGE =
+  "Hi! This is Galaxy Home Automation's daily check-in. Could you reply with: 1) which site(s) you visited today, 2) roughly what % of work is complete, and 3) any issues? Thanks!"
+
+// ── /api/vapi/whatsapp-send — "Send WhatsApp" button ────────────────────────
+
+async function handleWhatsappSend(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
+
+  if (!isWhatsappConfigured()) {
+    return res.status(501).json({
+      error: 'not-configured',
+      message: 'WhatsApp is not set up yet — add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_WHATSAPP_FROM in Vercel.',
+    })
+  }
+
+  const idToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  if (!idToken) return res.status(401).json({ error: 'missing auth' })
+  const firebaseApiKey = process.env.FIREBASE_API_KEY || 'AIzaSyDkf5CBWbAtISfbo5bWIRJvi9qX88DyogU'
+  if (!(await verifyFirebaseUser(idToken, firebaseApiKey))) {
+    return res.status(403).json({ error: 'not signed in' })
+  }
+
+  const { employeeId, phoneNumber, message } = req.body ?? {}
+  if (!employeeId || !phoneNumber) {
+    return res.status(400).json({ error: 'employeeId and phoneNumber are required' })
+  }
+
+  const body = (message && String(message).trim()) || DEFAULT_WHATSAPP_MESSAGE
+
+  try {
+    const sent = await sendWhatsappMessage(phoneNumber, body)
+    const db = getAdminDb()
+    await db.collection('employees').doc(employeeId).collection('whatsapp').add({
+      direction: 'outbound',
+      body,
+      status: sent.status,
+      createdAt: FieldValue.serverTimestamp(),
+    })
+    await db.collection('employees').doc(employeeId).set(
+      { lastWhatsappStatus: 'sent', lastWhatsappAt: FieldValue.serverTimestamp() },
+      { merge: true },
+    )
+    return res.status(200).json({ ok: true, messageSid: sent.sid })
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'Failed to send WhatsApp message' })
+  }
+}
+
+// ── /api/vapi/whatsapp-webhook — Twilio's inbound-reply webhook ────────────
+// Configure in Twilio Console → WhatsApp Sandbox/Sender → "When a message
+// comes in": https://<your-domain>/api/vapi/whatsapp-webhook
+
+async function handleWhatsappWebhook(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return res.status(405).send('POST only')
+
+  const from: string | undefined = req.body?.From // "whatsapp:+91XXXXXXXXXX"
+  const text: string = req.body?.Body ?? ''
+  if (!from) return res.status(200).send('')
+
+  const digits = from.replace(/\D/g, '').slice(-10) // last 10 digits, ignoring country code/formatting
+
+  try {
+    const db = getAdminDb()
+    const snap = await db.collection('employees').get()
+    const match = snap.docs.find(d => (d.data().contact || '').replace(/\D/g, '').slice(-10) === digits)
+
+    if (match) {
+      await match.ref.collection('whatsapp').add({
+        direction: 'inbound',
+        body: text,
+        status: 'received',
+        createdAt: FieldValue.serverTimestamp(),
+      })
+      await match.ref.set(
+        { lastWhatsappStatus: 'replied', lastWhatsappAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      )
+    }
+  } catch (err) {
+    console.error('whatsapp webhook error', err)
+  }
+
+  // Empty TwiML response — tells Twilio not to auto-reply anything back.
+  res.setHeader('Content-Type', 'text/xml')
+  return res.status(200).send('<Response></Response>')
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -266,6 +399,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'status': return handleStatus(req, res)
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
+    case 'whatsapp-send': return handleWhatsappSend(req, res)
+    case 'whatsapp-webhook': return handleWhatsappWebhook(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
   }
 }

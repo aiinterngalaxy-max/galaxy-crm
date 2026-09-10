@@ -263,6 +263,15 @@ service cloud.firestore {
         allow read: if isAuth() && isNotPending();
         allow write: if false;
       }
+
+      // WhatsApp message log (outbound daily check-in prompts + inbound
+      // replies). Written only by api/vapi/[action].ts's whatsapp-send and
+      // whatsapp-webhook actions via the Admin SDK — same "if false" pattern
+      // as calls above, for the same reason.
+      match /whatsapp/{messageId} {
+        allow read: if isAuth() && isNotPending();
+        allow write: if false;
+      }
     }
 
     match /stockTransactions/{txId} {
