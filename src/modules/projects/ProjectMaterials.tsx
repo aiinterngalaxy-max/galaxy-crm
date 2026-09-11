@@ -1245,7 +1245,7 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                     <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
                       value={m.orderedQty} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
                     <input type="number" min="0" className="form-input text-xs" placeholder="Unit ₹"
-                      value={m.unitPrice || ''} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
+                      value={m.unitPrice} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
                   </div>
                 </div>
               )
@@ -1287,7 +1287,7 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                     <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
                       value={m.orderedQty} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
                     <input type="number" min="0" className="form-input text-xs" placeholder="Unit ₹"
-                      value={m.unitPrice || ''} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
+                      value={m.unitPrice} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
                   </div>
                 </div>
               )
