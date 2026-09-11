@@ -29,6 +29,31 @@ import { ProjectMaterials } from './ProjectMaterials'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
 import toast from 'react-hot-toast'
 
+// A row from the 'suppliers' master list (see SuppliersPage.tsx) — only the
+// fields the picker dropdown and auto-fill need.
+interface MasterSupplier {
+  id: string
+  name: string
+  code?: string
+  type?: string
+  contact: string
+  address: string
+  notes: string
+}
+
+// One supplier attached to a project — a project can have several (e.g. one
+// Light supplier and one Switch supplier, or more than one of each), stored
+// as an array field on the project doc rather than a subcollection so
+// existing 'projects' write rules already cover it.
+interface SupplierEntry {
+  id: string
+  category: 'light' | 'switches'
+  name: string
+  contact: string
+  address: string
+  notes: string
+}
+
 // ─── Workflow Types ────────────────────────────────────────────────────────────
 
 interface WorkflowTask {
@@ -204,6 +229,34 @@ export function ProjectDetail() {
   })
   const [savingSite, setSavingSite] = useState(false)
 
+  // Supplier details edit mode
+  const [editingSupplier, setEditingSupplier] = useState(false)
+  const [supplierFields, setSupplierFields] = useState({
+    supplierName: '',
+    supplierContact: '',
+    supplierAddress: '',
+    supplierNotes: '',
+  })
+  const [savingSupplier, setSavingSupplier] = useState(false)
+
+  // Pick-from-master-list dropdowns for Supplier Details — lazy-loaded only
+  // once the section is opened for editing, to avoid burning a Firestore
+  // read on every project page load for a list most visits never touch.
+  const [supplierPicker, setSupplierPicker] = useState<{
+    light: MasterSupplier[]
+    switches: MasterSupplier[]
+  }>({ light: [], switches: [] })
+  const [supplierPickerLoaded, setSupplierPickerLoaded] = useState(false)
+  const [loadingSupplierPicker, setLoadingSupplierPicker] = useState(false)
+  const [supplierCategory, setSupplierCategory] = useState<'light' | 'switches' | null>(null)
+  // Light has many more suppliers than Switches, spread across materials
+  // (Cob light, LED Light, Profile Patti, ...) — filtering by material first
+  // keeps the name dropdown short. Switches skips this, it's a short list.
+  const [supplierLightType, setSupplierLightType] = useState<string | null>(null)
+  // Address/Contact/Notes only reveal once a supplier name has been picked
+  // (or "Enter manually" chosen) — not as soon as a category is picked.
+  const [showSupplierFields, setShowSupplierFields] = useState(false)
+
   // File uploads
   const sopInputRef = useRef<HTMLInputElement>(null)
   const layoutInputRef = useRef<HTMLInputElement>(null)
@@ -254,6 +307,8 @@ export function ProjectDetail() {
             clientContact?: string; clientDesignation?: string; city?: string; landmark?: string
             siteAddress?: string; mapsLink?: string; architectContact?: string
             electricianName?: string; electricianContact?: string
+            supplierName?: string; supplierContact?: string; supplierAddress?: string; supplierNotes?: string
+            supplierEntries?: SupplierEntry[]
             sopUrls?: string[]; layoutUrls?: string[]
             siteImages?: string[]; accessCode?: string
           }
@@ -268,6 +323,12 @@ export function ProjectDetail() {
             architectContact: p.architectContact || '',
             electricianName: p.electricianName || '',
             electricianContact: p.electricianContact || '',
+          })
+          setSupplierFields({
+            supplierName: p.supplierName || '',
+            supplierContact: p.supplierContact || '',
+            supplierAddress: p.supplierAddress || '',
+            supplierNotes: p.supplierNotes || '',
           })
         }
         const stages = stagesSnap.docs.map(d => ({ id: d.id, ...d.data() }) as WorkflowStage)
@@ -585,6 +646,95 @@ export function ProjectDetail() {
     }
   }
 
+  // ── Supplier details save ────────────────────────────────────────────────────
+
+  async function loadSupplierPicker() {
+    if (supplierPickerLoaded || loadingSupplierPicker) return
+    setLoadingSupplierPicker(true)
+    try {
+      const snap = await getDocs(collection(db, 'suppliers'))
+      const all = snap.docs.map(d => ({ id: d.id, ...d.data() }) as MasterSupplier & { category?: string })
+      setSupplierPicker({
+        light: all.filter(s => s.category === 'light'),
+        switches: all.filter(s => s.category === 'switches'),
+      })
+      setSupplierPickerLoaded(true)
+    } catch {
+      toast.error("Couldn't load supplier list")
+    } finally {
+      setLoadingSupplierPicker(false)
+    }
+  }
+
+  function applySupplierPick(category: 'light' | 'switches', supplierId: string) {
+    if (!supplierId) return
+    const s = supplierPicker[category].find(x => x.id === supplierId)
+    if (!s) return
+    setSupplierFields({
+      supplierName: s.name || s.code || '',
+      supplierContact: s.contact || '',
+      supplierAddress: s.address || '',
+      supplierNotes: [s.type ? `Type: ${s.type}` : '', s.notes].filter(Boolean).join('\n'),
+    })
+    setShowSupplierFields(true)
+  }
+
+  function resetSupplierAddForm() {
+    setSupplierCategory(null)
+    setSupplierLightType(null)
+    setShowSupplierFields(false)
+    setSupplierFields({ supplierName: '', supplierContact: '', supplierAddress: '', supplierNotes: '' })
+  }
+
+  // closeAfter=false is "Add": saves this entry and keeps the panel open,
+  // reset for the next one. closeAfter=true is "Save": saves this entry and
+  // closes the panel — for when this is the last supplier being added.
+  async function addSupplierEntry(closeAfter: boolean) {
+    if (!id || !supplierCategory) return
+    if (!supplierFields.supplierName.trim()) {
+      toast.error('Supplier name is required')
+      return
+    }
+    setSavingSupplier(true)
+    try {
+      const entry: SupplierEntry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        category: supplierCategory,
+        name: supplierFields.supplierName,
+        contact: supplierFields.supplierContact,
+        address: supplierFields.supplierAddress,
+        notes: supplierFields.supplierNotes,
+      }
+      const existing = (project as (Project & { supplierEntries?: SupplierEntry[] }) | null)?.supplierEntries || []
+      const updated = [...existing, entry]
+      await updateDoc(doc(db, 'projects', id), { supplierEntries: updated, updatedAt: serverTimestamp() })
+      setProject(prev => prev ? { ...prev, supplierEntries: updated } as Project : null)
+      toast.success('Supplier added')
+      if (closeAfter) {
+        setEditingSupplier(false)
+      } else {
+        resetSupplierAddForm()
+      }
+    } catch {
+      toast.error('Failed to add supplier')
+    } finally {
+      setSavingSupplier(false)
+    }
+  }
+
+  async function removeSupplierEntry(entryId: string) {
+    if (!id) return
+    const existing = (project as (Project & { supplierEntries?: SupplierEntry[] }) | null)?.supplierEntries || []
+    const updated = existing.filter(e => e.id !== entryId)
+    try {
+      await updateDoc(doc(db, 'projects', id), { supplierEntries: updated, updatedAt: serverTimestamp() })
+      setProject(prev => prev ? { ...prev, supplierEntries: updated } as Project : null)
+      toast.success('Supplier removed')
+    } catch {
+      toast.error('Failed to remove supplier')
+    }
+  }
+
   // ── Access code ──────────────────────────────────────────────────────────────
 
   async function regenerateAccessCode() {
@@ -741,6 +891,8 @@ export function ProjectDetail() {
     accessCode?: string; siteAddress?: string; clientContact?: string; clientDesignation?: string
     city?: string; landmark?: string; mapsLink?: string
     architectContact?: string; electricianName?: string; electricianContact?: string
+    supplierName?: string; supplierContact?: string; supplierAddress?: string; supplierNotes?: string
+    supplierEntries?: SupplierEntry[]
     sopUrls?: string[]; layoutUrls?: string[]; siteImages?: string[]
     totalValue?: number
   }
@@ -819,6 +971,12 @@ export function ProjectDetail() {
                 {formatCurrency(totalValue)}
               </button>
             )}
+            {/* Total − amount received across completed stages. Computed live from
+                workflowStages (not the denormalized project.stagesPaidAmount) so it
+                updates the instant a stage's payment is marked received, with no reload. */}
+            <p className="text-xs text-red-400 font-medium mt-1">
+              {formatCurrency(totalValue - stagesPaidAmount(workflowStages))} pending
+            </p>
           </div>
         </div>
         <div className="h-3 bg-gray-800 rounded-full overflow-hidden">
@@ -906,6 +1064,177 @@ export function ProjectDetail() {
             {!p.clientContact && !p.city && !p.siteAddress && !p.electricianName && (
               <p className="text-gray-600 text-xs sm:col-span-2">No site details added yet.</p>
             )}
+          </div>
+        )}
+      </Card></div>
+
+      {/* ── Supplier Details ── */}
+      <div data-tour="supplier-details"><Card>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-semibold text-gray-200">Supplier Details</h2>
+          {canManage && !editingSupplier && (
+            <Button size="sm" variant="ghost" onClick={() => {
+              setEditingSupplier(true)
+              resetSupplierAddForm()
+              loadSupplierPicker()
+            }}>Add Supplier</Button>
+          )}
+        </div>
+
+        {/* Existing suppliers already attached to this project */}
+        {(p.supplierEntries && p.supplierEntries.length > 0) ? (
+          <div className="mb-4">
+            <p className="text-xs text-gray-500 mb-2">
+              {p.supplierEntries.length} supplier{p.supplierEntries.length === 1 ? '' : 's'} added
+            </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            {p.supplierEntries.map(entry => (
+              <div key={entry.id} className="rounded-lg border border-gray-800 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">
+                      {entry.category === 'light' ? 'Light' : 'Switches'}
+                    </span>
+                    <p className="text-gray-200 text-xs font-semibold truncate">{entry.name}</p>
+                  </div>
+                  {canManage && (
+                    <button onClick={() => removeSupplierEntry(entry.id)}
+                      className="p-1 rounded hover:bg-gray-800 text-gray-500 hover:text-red-400 shrink-0">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {/* Every field always shows, with a placeholder when blank —
+                    so nothing about what was saved is left implicit. */}
+                <div className="mt-2 space-y-1.5 text-xs">
+                  <div className="flex items-center gap-1.5 text-gray-400">
+                    <Phone className="w-3 h-3 shrink-0" />
+                    <span className="text-gray-500">Contact:</span> {entry.contact || '—'}
+                  </div>
+                  <div className="flex items-start gap-1.5 text-gray-400">
+                    <MapPin className="w-3 h-3 shrink-0 mt-0.5" />
+                    <span className="text-gray-500 shrink-0">Address:</span> {entry.address || '—'}
+                  </div>
+                  <div className="text-gray-400">
+                    <span className="text-gray-500">Notes:</span> {entry.notes || '—'}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          </div>
+        ) : !editingSupplier && (p.supplierName || p.supplierContact || p.supplierAddress || p.supplierNotes) ? (
+          // Legacy single-supplier fields from before the multi-supplier list existed.
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-4">
+            <InfoRow icon={<User className="w-3.5 h-3.5" />} label="Supplier Name" value={p.supplierName} />
+            <InfoRow icon={<Phone className="w-3.5 h-3.5" />} label="Supplier Contact" value={p.supplierContact} />
+            {p.supplierAddress && (
+              <div className="sm:col-span-2 flex items-start gap-2">
+                <MapPin className="w-3.5 h-3.5 text-gray-500 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs text-gray-500">Supplier Address</p>
+                  <p className="text-gray-300 text-xs">{p.supplierAddress}</p>
+                </div>
+              </div>
+            )}
+            {p.supplierNotes && (
+              <div className="sm:col-span-2">
+                <p className="text-xs text-gray-500 mb-0.5">Notes</p>
+                <p className="text-gray-300 text-xs whitespace-pre-wrap">{p.supplierNotes}</p>
+              </div>
+            )}
+          </div>
+        ) : !editingSupplier && (
+          <p className="text-gray-600 text-xs mb-4">No suppliers added yet.</p>
+        )}
+
+        {editingSupplier && (
+          <div className="space-y-3 border-t border-gray-800 pt-4">
+            {/* Light/Switches stays visible the whole time — picking one just
+                highlights it, it never disappears. */}
+            <div className="grid grid-cols-2 gap-3">
+              <button type="button"
+                onClick={() => setSupplierCategory('light')}
+                className={`rounded-lg border p-4 text-center text-sm font-semibold transition-colors ${
+                  supplierCategory === 'light'
+                    ? 'border-yellow-500 bg-gray-800/50 text-gray-100'
+                    : 'border-gray-700 text-gray-200 hover:border-yellow-500 hover:bg-gray-800/50'
+                }`}>
+                Light
+              </button>
+              <button type="button"
+                onClick={() => setSupplierCategory('switches')}
+                className={`rounded-lg border p-4 text-center text-sm font-semibold transition-colors ${
+                  supplierCategory === 'switches'
+                    ? 'border-yellow-500 bg-gray-800/50 text-gray-100'
+                    : 'border-gray-700 text-gray-200 hover:border-yellow-500 hover:bg-gray-800/50'
+                }`}>
+                Switches
+              </button>
+            </div>
+
+            {/* Light has far more suppliers than Switches, so it gets an extra
+                material-type filter before the name dropdown — Switches goes
+                straight to picking a name. */}
+            {supplierCategory === 'light' && (
+              <Select
+                label="Type"
+                placeholder="Select a material type"
+                value={supplierLightType ?? ''}
+                onChange={e => setSupplierLightType(e.target.value || null)}
+                options={Array.from(new Set(supplierPicker.light.map(s => s.type).filter((t): t is string => !!t)))
+                  .sort()
+                  .map(t => ({ value: t, label: t }))}
+              />
+            )}
+
+            {supplierCategory && (
+              <div className="space-y-3">
+                <Select
+                  label={`Supplier Name (${supplierCategory === 'light' ? 'Light' : 'Switches'})`}
+                  placeholder={loadingSupplierPicker ? 'Loading…' : 'Select a supplier'}
+                  value=""
+                  onChange={e => applySupplierPick(supplierCategory, e.target.value)}
+                  options={(supplierCategory === 'light' && supplierLightType
+                    ? supplierPicker.light.filter(s => s.type === supplierLightType)
+                    : supplierPicker[supplierCategory]
+                  ).map(s => ({
+                    value: s.id,
+                    label: supplierCategory === 'switches'
+                      ? [s.code, s.name].filter(Boolean).join(' — ')
+                      : (s.type ? `${s.name} — ${s.type}` : s.name),
+                  }))}
+                />
+                <Button size="sm" variant="ghost" onClick={() => setShowSupplierFields(true)}>
+                  Enter manually instead
+                </Button>
+              </div>
+            )}
+
+            {showSupplierFields && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input label="Supplier Name" placeholder="e.g. Shree Electricals"
+                    value={supplierFields.supplierName}
+                    onChange={e => setSupplierFields(f => ({ ...f, supplierName: e.target.value }))} />
+                  <Input label="Supplier Contact" placeholder="+91 98765 43210"
+                    value={supplierFields.supplierContact}
+                    onChange={e => setSupplierFields(f => ({ ...f, supplierContact: e.target.value }))} />
+                </div>
+                <Input label="Supplier Address" placeholder="Full supplier address"
+                  value={supplierFields.supplierAddress}
+                  onChange={e => setSupplierFields(f => ({ ...f, supplierAddress: e.target.value }))} />
+                <Textarea label="Notes" placeholder="Materials supplied, terms, etc."
+                  value={supplierFields.supplierNotes}
+                  onChange={e => setSupplierFields(f => ({ ...f, supplierNotes: e.target.value }))} />
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
+              <Button size="sm" variant="secondary" onClick={() => addSupplierEntry(false)} loading={savingSupplier} disabled={!showSupplierFields}>Add</Button>
+              <Button size="sm" onClick={() => addSupplierEntry(true)} loading={savingSupplier} disabled={!showSupplierFields}>Save</Button>
+              <Button size="sm" variant="ghost" onClick={() => setEditingSupplier(false)}>Cancel</Button>
+            </div>
           </div>
         )}
       </Card></div>

@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from './contexts/ThemeContext'
 import { Layout } from './components/layout/Layout'
 import { LoginPage } from './modules/auth/LoginPage'
 import { DemoFeedbackPage } from './modules/leads/DemoFeedbackPage'
+import { EmployeeCheckIn } from './modules/projects/EmployeeCheckIn'
 import { PendingApprovalPage } from './modules/auth/PendingApprovalPage'
 import { ChooseAppPage } from './modules/auth/ChooseAppPage'
 import { PageLoader } from './components/ui/LoadingSpinner'
@@ -22,7 +23,10 @@ const QuotationBuilder = lazy(() => import('./modules/quotations/QuotationBuilde
 const BOQPreview = lazy(() => import('./modules/quotations/BOQPreview').then(m => ({ default: m.BOQPreview })))
 const ProjectsPage = lazy(() => import('./modules/projects/ProjectsPage').then(m => ({ default: m.ProjectsPage })))
 const ProjectDetail = lazy(() => import('./modules/projects/ProjectDetail').then(m => ({ default: m.ProjectDetail })))
+const SuppliersPage = lazy(() => import('./modules/projects/SuppliersPage').then(m => ({ default: m.SuppliersPage })))
+const EmployeesPage = lazy(() => import('./modules/projects/EmployeesPage').then(m => ({ default: m.EmployeesPage })))
 const DailyReportsPage = lazy(() => import('./modules/daily-reports/DailyReportsPage').then(m => ({ default: m.DailyReportsPage })))
+const DemoLogPage = lazy(() => import('./modules/demo-log/DemoLogPage').then(m => ({ default: m.DemoLogPage })))
 const ContentStudioLayout = lazy(() => import('./components/content-studio/ContentStudioLayout').then(m => ({ default: m.ContentStudioLayout })))
 const OverviewPage = lazy(() => import('./pages/content-studio/OverviewPage').then(m => ({ default: m.OverviewPage })))
 const BrandsPage = lazy(() => import('./pages/content-studio/BrandsPage').then(m => ({ default: m.BrandsPage })))
@@ -131,6 +135,19 @@ function AppRoutes() {
     )
   }
 
+  // Same rationale as /feedback/ above: an employee opening their check-in
+  // link has no Galaxy account and nothing to wait on, so this is checked
+  // before the auth-loading gate rather than sitting behind it.
+  if (window.location.pathname.startsWith('/checkin/')) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/checkin/:employeeId" element={<EmployeeCheckIn />} />
+        </Routes>
+      </Suspense>
+    )
+  }
+
   if (loading) return <PageLoader />
 
   return (
@@ -181,9 +198,14 @@ function AppRoutes() {
           {/* Projects */}
           <Route path="projects" element={<RequireRole module="projects"><ProjectsPage /></RequireRole>} />
           <Route path="projects/:id" element={<RequireRole module="projects"><ProjectDetail /></RequireRole>} />
+          <Route path="projects/suppliers/:category" element={<RequireRole module="projects"><SuppliersPage /></RequireRole>} />
+          <Route path="projects/employees" element={<RequireRole module="projects"><EmployeesPage /></RequireRole>} />
 
           {/* Daily Reports */}
           <Route path="daily-reports" element={<RequireRole module="daily-reports"><DailyReportsPage /></RequireRole>} />
+
+          {/* Demo Log */}
+          <Route path="demo-log" element={<RequireRole module="demo-log"><DemoLogPage /></RequireRole>} />
 
           {/* Content Studio */}
           <Route path="content-studio" element={<RequireRole module="content-studio"><ContentStudioLayout /></RequireRole>}>

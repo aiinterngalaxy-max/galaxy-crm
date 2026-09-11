@@ -6,7 +6,7 @@ import {
 import type { InventoryItem, StockStatus } from '../../types'
 import { cn } from '../../lib/utils'
 import { describeFirestoreError } from '../../lib/errorMessage'
-import { closingOf } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, todayKey } from '../../lib/stock'
 import { normaliseKey } from '../../lib/sheetImport'
 import { ElysiaRegister } from './ElysiaRegister'
 import toast from 'react-hot-toast'
@@ -112,9 +112,26 @@ function Cell({ value, onSave, numeric, readOnly, className, align = 'left' }: C
 
 interface ViewProps {
   items: InventoryItem[]
+  /** The FULL set of items for this line, unaffected by the Stock Table's own
+   *  filter chips (Type/Color/Rack/Module) — `items` above is narrowed by
+   *  those chips, which is right for what's ON SCREEN, but wrong for "which
+   *  item can I record a movement for": a chip filter silently emptying the
+   *  Daily Register's own item picker (see NewTransactionModal in
+   *  ElysiaRegister.tsx) is a real bug, not a feature. Falls back to `items`
+   *  when not supplied (keeps callers that don't have a broader set working).
+   */
+  allItems?: InventoryItem[]
   canEdit: boolean
   userId: string
   userName: string
+}
+
+interface NewItemRowProps extends ViewProps {
+  /** Which line a newly-added item is tagged with — the sheet is shared across
+   *  lines (see InventoryPage's SPREADSHEET_LINES), so this can't be a fixed
+   *  'elysia' or new items added while viewing e.g. General would silently be
+   *  filed under Elysia instead. */
+  productLine: string
 }
 
 /**
@@ -127,7 +144,7 @@ interface ViewProps {
  * never checked, and nobody can tell which row is the real one. One typo here
  * is how that happens again.
  */
-function NewItemRow({ items, canEdit, userId, userName }: ViewProps) {
+function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRowProps) {
   const [active, setActive] = useState(false)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
@@ -167,12 +184,13 @@ function NewItemRow({ items, canEdit, userId, userName }: ViewProps) {
         color: colour.trim(),
         material: material.trim(),
         location: rack.trim(),
-        productLine: 'elysia',
+        productLine,
         openingStock: open,
         importedQty: 0,
         issuedQty: 0,
         outwardQty: 0,
         closingStock: open,
+        ledgerDate: todayKey(),
         reorderLevel,
         stockStatus: computeStatus(open, reorderLevel),
         createdBy: userId,
@@ -261,12 +279,13 @@ function NewItemRow({ items, canEdit, userId, userName }: ViewProps) {
 }
 
 /**
- * The Elysia section opens as a daily register, because that is what the team
- * was already doing on paper. The grid below is the same sheet as before — kept,
- * not replaced, since correcting a wrong figure is a different job from
- * recording the day's movements, and only this view can do it.
+ * Opens as a daily register, because that is what the Elysia team was already
+ * doing on paper — General, Vitrum, Curtains and Lights share this same view. The grid below is the same
+ * sheet as before — kept, not replaced, since correcting a wrong figure is a
+ * different job from recording the day's movements, and only this view can
+ * do it.
  */
-export function ElysiaSpreadsheet(props: ViewProps) {
+export function ElysiaSpreadsheet({ productLine, ...props }: NewItemRowProps) {
   const [view, setView] = useState<'register' | 'sheet'>('register')
 
   return (
@@ -292,14 +311,14 @@ export function ElysiaSpreadsheet(props: ViewProps) {
         ))}
       </div>
 
-      {view === 'register' ? <ElysiaRegister {...props} /> : <SheetGrid {...props} />}
+      {view === 'register' ? <ElysiaRegister {...props} /> : <SheetGrid {...props} productLine={productLine} />}
     </div>
   )
 }
 
 function SheetGrid({
-  items, canEdit, userId, userName,
-}: ViewProps) {
+  items, canEdit, userId, userName, productLine,
+}: NewItemRowProps) {
   /** Plain field edit — no stock movement, so no transaction record. */
   const saveText = async (item: InventoryItem, field: TextField, value: string) => {
     await runTransaction(db, async tx => {
@@ -327,12 +346,16 @@ function SheetGrid({
       const snap = await tx.get(ref)
       if (!snap.exists()) throw new Error('This item no longer exists')
       const cur = snap.data() as InventoryItem
+      // Daily register: roll to today's Opening/Imported/Issued/Outward
+      // before applying this edit, same as Stock In/Out and Daily Register —
+      // a no-op if this row has already been touched today.
+      const rolled = { ...cur, ...rollLedgerForToday(cur) }
 
-      const opening  = field === 'openingStock' ? next : cur.openingStock
-      const imported = field === 'importedQty'  ? next : cur.importedQty
-      const issued   = field === 'issuedQty'    ? next : cur.issuedQty
-      const outward  = field === 'outwardQty'   ? next : (cur.outwardQty ?? 0)
-      const reorder  = field === 'reorderLevel' ? next : cur.reorderLevel
+      const opening  = field === 'openingStock' ? next : rolled.openingStock
+      const imported = field === 'importedQty'  ? next : rolled.importedQty
+      const issued   = field === 'issuedQty'    ? next : rolled.issuedQty
+      const outward  = field === 'outwardQty'   ? next : (rolled.outwardQty ?? 0)
+      const reorder  = field === 'reorderLevel' ? next : rolled.reorderLevel
       const closing  = closingOf({ openingStock: opening, importedQty: imported, issuedQty: issued, outwardQty: outward })
 
       tx.update(ref, {
@@ -342,6 +365,7 @@ function SheetGrid({
         outwardQty: outward,
         reorderLevel: reorder,
         closingStock: closing,
+        ledgerDate: rolled.ledgerDate,
         stockStatus: computeStatus(closing, reorder),
         updatedAt: serverTimestamp(),
       })
@@ -349,9 +373,9 @@ function SheetGrid({
       // Reorder level is a threshold, not stock, so it moves nothing and needs
       // no transaction. The other four change the stock position.
       if (field !== 'reorderLevel') {
-        const before = field === 'openingStock' ? cur.openingStock
-          : field === 'importedQty' ? cur.importedQty
-          : field === 'issuedQty' ? cur.issuedQty : (cur.outwardQty ?? 0)
+        const before = field === 'openingStock' ? rolled.openingStock
+          : field === 'importedQty' ? rolled.importedQty
+          : field === 'issuedQty' ? rolled.issuedQty : (rolled.outwardQty ?? 0)
         const delta = next - before
         if (delta !== 0) {
           // Outward is stock leaving for a client, so the log names who it went
@@ -395,23 +419,25 @@ function SheetGrid({
       const snap = await tx.get(ref)
       if (!snap.exists()) throw new Error('This item no longer exists')
       const cur = snap.data() as InventoryItem
+      const rolled = { ...cur, ...rollLedgerForToday(cur) }
 
-      const movements = cur.importedQty - cur.issuedQty - (cur.outwardQty ?? 0)
+      const movements = rolled.importedQty - rolled.issuedQty - (rolled.outwardQty ?? 0)
       const opening = target - movements
       if (opening < 0) {
         throw new Error(
-          `Can't reach a closing of ${target} — ${cur.importedQty} imported already exceeds it. Correct Imported first.`,
+          `Can't reach a closing of ${target} — ${rolled.importedQty} imported today already exceeds it. Correct Imported first.`,
         )
       }
 
       tx.update(ref, {
         openingStock: opening,
         closingStock: target,
-        stockStatus: computeStatus(target, cur.reorderLevel),
+        ledgerDate: rolled.ledgerDate,
+        stockStatus: computeStatus(target, rolled.reorderLevel),
         updatedAt: serverTimestamp(),
       })
 
-      const delta = target - cur.closingStock
+      const delta = target - rolled.closingStock
       if (delta !== 0) {
         const txRef = doc(collection(db, 'stockTransactions'))
         tx.set(txRef, {
@@ -420,7 +446,7 @@ function SheetGrid({
           itemName: cur.itemName,
           type: delta > 0 ? 'import' : 'issue',
           quantity: Math.abs(delta),
-          note: `Spreadsheet edit — closing ${cur.closingStock} → ${target} (opening adjusted to ${opening})`,
+          note: `Spreadsheet edit — closing ${rolled.closingStock} → ${target} (opening adjusted to ${opening})`,
           recordedBy: userId,
           recordedByName: userName,
           createdAt: serverTimestamp(),
@@ -440,7 +466,7 @@ function SheetGrid({
     <div>
       <div className="px-4 py-2.5 text-[11px] text-gray-500 border-b border-gray-800">
         {canEdit
-          ? 'Click any cell to edit — every column, Closing included. Outward is stock leaving the warehouse for the client named on the row, and every quantity change is written to the Transaction Log.'
+          ? 'Click any cell to edit — every column, Closing included. Opening is today\'s starting stock; Imported/Issued/Outward reset to 0 each new day and only show today\'s movement. Outward is stock leaving the warehouse for the client named on the row, and every quantity change is written to the Transaction Log.'
           : 'Read-only — your role cannot edit stock.'}
       </div>
 
@@ -457,7 +483,7 @@ function SheetGrid({
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
-            <NewItemRow items={items} canEdit={canEdit} userId={userId} userName={userName} />
+            <NewItemRow items={items} canEdit={canEdit} userId={userId} userName={userName} productLine={productLine} />
             {items.length === 0 && (
               <tr><td colSpan={13} className="px-4 py-8 text-center text-sm text-gray-600">No items match the filters above.</td></tr>
             )}
@@ -543,7 +569,7 @@ function SheetGrid({
       </div>
 
       <div className="px-4 py-2 text-[11px] text-gray-600 border-t border-gray-800">
-        {items.length} item{items.length === 1 ? '' : 's'} · Closing = Opening + Imported − Issued − Outward
+        {items.length} item{items.length === 1 ? '' : 's'} · Closing = Opening + Imported − Issued − Outward (today's figures)
       </div>
     </div>
   )

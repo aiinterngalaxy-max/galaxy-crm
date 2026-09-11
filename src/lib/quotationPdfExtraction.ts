@@ -850,7 +850,27 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
           // ("Offer \t (INR)") that sank the earlier, unscoped version of
           // this same idea (see this gate's own comment above).
           const candLooksLikeAllTextColumns = cand.split(' \t ').every(c => !isPriceish(c) && !isNumericColumn(c))
-          const isBareLabelTabJoinedCandidate = hops === 0 && currentLabel === '-' && cand.includes('\t') && cand.trim().length < 60 && !PRICE_LIKE.test(cand) && candLooksLikeAllTextColumns && !isHeaderRowLine(cand)
+          // The "-" placeholder isn't the only way a row's own label column
+          // can arrive with nothing to protect — confirmed live (Nishit's
+          // LCD Panels table, Sr.9, "1-GS-T2E-TPA10-M2A MAX is a Smart
+          // Central Control Panel..."): this row's OWN raw line has NO label
+          // column at all (empty string, not even a "-" placeholder) between
+          // its Sr number and its Qty marker, and its real name sits on the
+          // line immediately above as a tab-joined two-column fragment
+          // ("GS-T2E-TPA1 \t Bluetooth support chips, integrate Zigbee and")
+          // — the exact same Y-clustering split as the "-" case just above,
+          // just without a placeholder character present to trigger the old
+          // check. Without this, the walk broke immediately (isTextOnlyShort
+          // requires no tab) and Sr.9 reached the AI with a totally blank
+          // label, which live-tested as a real loss: the model reconstructed
+          // a garbled, incomplete model code ("GS-T2E-TPA0-M2A") with none of
+          // the row's real description text. Gated on labelStartedEmpty (not
+          // just "currentLabel is empty," which could otherwise also be true
+          // after some hypothetical future hop) — same reasoning, and same
+          // candLooksLikeAllTextColumns / isHeaderRowLine guards, as the "-"
+          // case directly above, so this can't re-absorb a genuine table
+          // header any more than that one already can't.
+          const isBareLabelTabJoinedCandidate = hops === 0 && (currentLabel === '-' || (labelStartedEmpty && currentLabel === '')) && cand.includes('\t') && cand.trim().length < 60 && !PRICE_LIKE.test(cand) && candLooksLikeAllTextColumns && !isHeaderRowLine(cand)
           if (!isTextOnlyShort && !isBareLabelTabJoinedCandidate) break
           // Was `currentLabel.length === 0 || /^[a-z(]/.test(currentLabel)` —
           // treating ANY lowercase-starting label as "obviously incomplete"
@@ -1189,6 +1209,25 @@ export async function readAllPages(file: File): Promise<{ pages: PageText[]; tot
               // between the two rows, same "leave it rather than guess
               // wrong" tradeoff as jPrevIsCompletedRow's own.
               if (hasUnmatchedOpenParen(nextLabel) && run.length > 0) run.pop()
+              // The mirror case of the check just above — confirmed live
+              // (Jimir Shah's Elysia table): Sr.8's real name ("Zero-fire
+              // 8-key switches (4-way scenario + 4-way load control)")
+              // opens with a color-list line ("Black / White / Zero-fire
+              // 8-key switches (4-") sitting between Sr.6's own already-
+              // complete row and Sr.8's — not a pure color list (so
+              // isColorListLine doesn't drop it), and its OWN open paren
+              // never closes within itself. The check above only reads
+              // nextLabel (Sr.8's own row-line text, "Grey / Gold way
+              // scenario + 4-way load") for paren imbalance — which has NO
+              // parens at all, so it never fired — while the actual signal
+              // that this fragment can't belong to Sr.6 is on the fragment
+              // ITSELF: it ends mid-sentence with an unmatched "(", the
+              // unmistakable mark of a name still in progress that can only
+              // complete in what comes after it, never before. Released
+              // back the same way, so Sr.8's own backward prefix-walk can
+              // claim it as ITS prefix instead of it being wrongly kept as
+              // Sr.6's own trailing suffix.
+              if (run.length > 0 && hasUnmatchedOpenParen(run[run.length - 1].text.trim())) run.pop()
               // A second, separate way the run's closest fragment can
               // really belong to the BOUNDING row instead of this one —
               // confirmed live (Manoj Bokadia's Elysia table, the same
@@ -1833,6 +1872,23 @@ function dedupeWithinPass(pass: RawItem[]): RawItem[] {
 // full-price duplicate there) or when both are null (an ambiguous case with
 // no way to tell "restated echo" from "two genuinely unpriced rows" without
 // guessing).
+// A row with no short model/code name of its own (this vendor's "modular
+// electrical system with a linear track..." Smart Locks row is the
+// confirmed live case — altaf.pdf, page 6) still gets a real, full
+// description from the AI — every field correct (Qty 1, Amount 17,485,
+// Discount 35%) — but leaves label genuinely EMPTY rather than restating
+// the description there too. The final validity filter (further below)
+// drops any item with no label at all (`!it.label`, needed to catch a real
+// empty/junk row elsewhere) — with nothing done first, that silently
+// discarded this entire real, correctly-priced product with no issue
+// raised at all, not even a validation warning. A description this file's
+// own prompt already verified as real product text is exactly as usable as
+// a label — promoted here rather than losing the row outright; description
+// is then cleared so the same text doesn't appear twice on the item.
+export function labelWithDescriptionFallback(label: string, description: string): { label: string; description: string } {
+  return label ? { label, description } : { label: description, description: '' }
+}
+
 export function dropUnpricedEchoes(items: QuotationItem[]): QuotationItem[] {
   const dropped = new Set<number>()
   for (let i = 0; i < items.length; i++) {
@@ -2294,12 +2350,13 @@ export async function extractQuotationPdf(file: File, onProgress?: (message: str
     const reconciled = reconcileChunkPasses(passesForChunk)
     for (const raw of reconciled) {
       const reconciledPrice = reconcileRateAmount(numOrNull(raw.quantity), numOrNull(raw.unitPrice), numOrNull(raw.amount))
+      const { label, description } = labelWithDescriptionFallback(stripAnnotationTokens(raw.label || ''), stripAnnotationTokens(raw.description || ''))
       items.push({
         id: uid(),
         room: (raw.room || '').trim(),
         category: normalizeCategory(raw.category),
-        label: stripAnnotationTokens(raw.label || ''),
-        description: stripAnnotationTokens(raw.description || ''),
+        label,
+        description,
         quantity: reconciledPrice.quantity,
         width: dimOrNull(raw.width),
         height: dimOrNull(raw.height),

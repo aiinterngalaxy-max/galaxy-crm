@@ -120,6 +120,27 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     }
   }, 30000)
 
+  // Regression coverage for the mirror case of the check just above — same
+  // underlying shape (a color-list line sitting between two Sr rows, mixed
+  // with real label text so isColorListLine doesn't drop it), but the OLD
+  // release-back check only read the BOUNDING row's own label
+  // (nextLabel — Sr.8's row-line text, "Grey / Gold way scenario + 4-way
+  // load") for an unmatched open paren, which has none at all, so it never
+  // fired. Confirmed live on jimir_shah.pdf: "Zero-fire 8-key switches (4-"
+  // — the real start of Sr.8's own name — was staying glued onto Sr.6's
+  // label ("Zero fire 4 key switches Zero-fire 8-key switches (4-") instead
+  // of being released for Sr.8's own backward prefix-walk. The real signal
+  // was on the fragment ITSELF, not the bounding row: it ends mid-sentence
+  // with its own unmatched "(", which can only mean its name continues in
+  // what comes after it.
+  it.skipIf(!haveFixtures)('releases a color-list-mixed fragment ending in an unmatched open paren back to the next row instead of the row before it (jimir_shah.pdf)', async () => {
+    if (!fixtures.includes('jimir_shah.pdf')) return
+    const { pages } = await readAllPages(loadFixture('jimir_shah.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.6\s*\t\s*Zero fire 4 key switches\s*\t\s*Qty\.7/i)
+    expect(fullText).not.toMatch(/Zero fire 4 key switches\s*Zero-fire 8-key/i)
+  }, 30000)
+
   // Regression coverage for the "nextLooksSubstantial" (2+ words) narrowing
   // of the trailing-run merge's Sr-row boundary — a first attempt at the
   // Motor Controller fix above (checking only "non-empty, not
@@ -343,5 +364,39 @@ describe.skipIf(!haveFixtures)('quotationPdfExtraction Stage 1 (row clustering)'
     const { pages } = await readAllPages(loadFixture('manoj_bokadia_19p.pdf'))
     const fullText = pages.map(p => p.text).join('\n')
     expect(fullText).toMatch(/Sr\.1\s*\t\s*5 MP Wifi Camera with 2 way Audio, with Motion Detector, Night Detector Qty\.4\s*\t\s*5400/i)
+  }, 60000)
+
+  // Regression coverage for extending isBareLabelTabJoinedCandidate to a
+  // genuinely EMPTY label column, not just the "-" placeholder — confirmed
+  // live end-to-end (nishit.pdf's LCD Panels table, Sr.9, "1-GS-T2E-TPA10-M2A
+  // MAX is a Smart Central Control Panel, Zigbee & Bluetooth support chips,
+  // integrate Zigbee and Bluetooth gateway functions, support Bluetooth BLE &
+  // BLE mesh Sub-devicee."). Unlike Manoj Bokadia's Sr.3 above (whose own raw
+  // line prints a literal "-" placeholder where its label would be, from
+  // hasOrphanedQtyPlaceholder), this row's own raw line has NOTHING at all
+  // between "Sr.9" and "Qty.1" — no placeholder character, just an empty
+  // column — because this row never went through hasOrphanedQtyPlaceholder in
+  // the first place (its own line has zero numeric candidates at all, not
+  // one). Its real name sits on the line immediately above as a tab-joined
+  // two-column fragment ("GS-T2E-TPA1 \t Bluetooth support chips, integrate
+  // Zigbee and" — a Y-clustering split of the same wrapped label line, not a
+  // genuine second table column), which the old "-"-only check couldn't
+  // touch (isTextOnlyShort requires no tab at all, and the row's own label
+  // wasn't literally "-"). Confirmed live end-to-end: with the label left
+  // fully blank, the model reconstructed a garbled, incomplete model code
+  // ("GS-T2E-TPA0-M2A") with none of the row's real description text at all
+  // — a real, deterministic loss, not run-to-run variance (identical on two
+  // independent live calls). This test only recovers the SAME-line-above
+  // fragment (the forward suffix half — "0-M2A" and "Bluetooth gateway
+  // functions..." two lines further down — is a separate, still-open gap not
+  // addressed by this fix); a partial, verbatim-sourced label is still a
+  // strictly better model input than a totally blank one.
+  it.skipIf(!haveFixtures)('recovers a row\'s real label from a tab-joined line above it even when the row itself has NO placeholder at all, not just a bare "-" (nishit.pdf)', async () => {
+    if (!fixtures.includes('nishit.pdf')) return
+    const { pages } = await readAllPages(loadFixture('nishit.pdf'))
+    const fullText = pages.map(p => p.text).join('\n')
+    expect(fullText).toMatch(/Sr\.9\s*\t\s*GS-T2E-TPA1 Bluetooth support chips, integrate Zigbee and\s*\t\s*Qty\.1/i)
+    expect(fullText).not.toMatch(/^GS-T2E-TPA1\s*\t\s*Bluetooth support chips, integrate Zigbee and\s*$/im)
+    expect(fullText).not.toMatch(/Sr\.9\s*\t\s*Qty\.1/i)
   }, 60000)
 })

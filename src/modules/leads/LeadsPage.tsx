@@ -9,7 +9,8 @@ import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { LeadForm } from './LeadForm'
 import { useAuth } from '../../contexts/AuthContext'
-import { db, collection, query, orderBy, onSnapshot, limit } from '../../lib/firebase'
+import { useScrollRestoration } from '../../hooks/useScrollRestoration'
+import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
 import { trashItem } from '../../lib/trash'
 import {
   cn, LEAD_STATUS_CONFIG, getScoreColor, formatRelative, formatDate,
@@ -22,64 +23,95 @@ const ALL_STAGES: LeadStatus[] = ['new', 'contacted', 'qualified', 'floor_plan',
 
 type ViewMode = 'kanban' | 'list' | 'spreadsheet'
 
-// ─── Lead Hover Tooltip ────────────────────────────────────────────────────────
+// Names to keep out of the "Assigned To" filter dropdown — stale/duplicate
+// values sitting on old leads (e.g. a lowercase "annu" alongside the real
+// "Annu") that only clutter the list rather than describing anyone currently
+// worth filtering by. Leads assigned to these names still show up under
+// "All Employees"; they just aren't offered as their own filter option.
+const HIDDEN_EMPLOYEE_OPTIONS = new Set(['Aryan Mehta', 'Purva Raut', 'Vaibhavi', 'annu', 'Jack'])
 
-function LeadTooltip({ lead, anchorRect }: { lead: Lead; anchorRect: DOMRect }) {
-  const status = LEAD_STATUS_CONFIG[lead.status]
-  const viewportH = window.innerHeight
-  const tooltipH = 280
-  const top = anchorRect.bottom + tooltipH > viewportH
-    ? anchorRect.top - tooltipH - 8
-    : anchorRect.bottom + 8
+// Filters live in sessionStorage (not just useState) so switching to another
+// tab and back — which unmounts and remounts this page — doesn't silently
+// reset "June 2026" back to "All Months" etc. sessionStorage rather than
+// localStorage: cleared on tab close, same as the rest of this session's state.
+const LEADS_FILTERS_KEY = 'galaxy-leads-filters'
 
-  const rows: [string, string | undefined | null][] = [
-    ['Phone',        lead.phone],
-    ['WhatsApp',     lead.whatsapp],
-    ['Email',        lead.email],
-    ['Business',     lead.businessType?.toUpperCase()],
-    ['Partner',      lead.partnerName],
-    ['Project Type', lead.projectType],
-    ['Property',     lead.propertySize],
-    ['Budget',       lead.estimatedBudget ? formatCurrency(lead.estimatedBudget) : null],
-    ['Demo Given',   lead.demoGiven ? 'Yes' : 'No'],
-    ['Score',        String(lead.aiScore ?? '—')],
-    ['Notes',        lead.notes],
-  ]
+interface StoredLeadsFilters {
+  searchQuery: string
+  filterStage: LeadStatus | 'all'
+  // Empty array = "All Platforms". A plain multi-select rather than a native
+  // <select multiple> so picking two or three platforms doesn't need
+  // ctrl/cmd-click, which most people never discover.
+  filterPlatform: string[]
+  filterEmployee: string
+  filterDate: string
+  filterMonth: string
+  sortScore: 'none' | 'high' | 'low'
+}
+
+function loadStoredLeadsFilters(): Partial<StoredLeadsFilters> {
+  try {
+    return JSON.parse(sessionStorage.getItem(LEADS_FILTERS_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+
+// ─── Platform Multi-Select ─────────────────────────────────────────────────────
+
+function PlatformMultiSelect({ options, selected, onChange }: {
+  options: string[]
+  selected: string[]
+  onChange: (next: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onOutside(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [open])
+
+  const toggle = (p: string) => {
+    onChange(selected.includes(p) ? selected.filter(s => s !== p) : [...selected, p])
+  }
+
+  const label = selected.length === 0
+    ? 'All Platforms'
+    : selected.length === 1
+      ? selected[0].replace(/_/g, ' ')
+      : `${selected.length} platforms`
 
   return (
-    <div
-      className="fixed z-[9999] pointer-events-none"
-      style={{ left: anchorRect.left, top, minWidth: 280, maxWidth: 380 }}
-    >
-      <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="px-4 py-3 bg-gray-800 border-b border-gray-700">
-          <p className="text-sm font-semibold text-white">{lead.name}</p>
-          <div className="flex items-center gap-2 mt-1">
-            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${status?.color} ${status?.bg}`}>
-              {status?.label}
-            </span>
-            {lead.assignedToName && (
-              <span className="text-xs text-gray-400">→ {lead.assignedToName}</span>
-            )}
-          </div>
-        </div>
-        {/* Fields */}
-        <div className="px-4 py-3 space-y-1.5">
-          {rows.filter(([, v]) => v).map(([label, value]) => (
-            <div key={label} className="flex gap-2 text-xs">
-              <span className="text-gray-500 w-24 shrink-0">{label}</span>
-              <span className={`text-gray-200 ${label === 'Notes' ? 'line-clamp-3' : 'truncate'}`}>{value}</span>
-            </div>
+    <div className="relative" ref={wrapRef}>
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer capitalize min-w-[10rem] text-left flex items-center justify-between gap-2"
+      >
+        <span className="truncate">{label}</span>
+        <span className="text-gray-500 text-[10px] shrink-0">▾</span>
+      </button>
+
+      {open && (
+        <div className="absolute z-30 mt-1 min-w-[13rem] max-h-72 overflow-y-auto rounded-lg border border-gray-700 bg-gray-800 shadow-xl py-1">
+          <label className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer">
+            <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} className="accent-indigo-500" />
+            All Platforms
+          </label>
+          <div className="border-t border-gray-700 my-1" />
+          {options.map(p => (
+            <label key={p} className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer capitalize">
+              <input type="checkbox" checked={selected.includes(p)} onChange={() => toggle(p)} className="accent-indigo-500" />
+              {p.replace(/_/g, ' ')}
+            </label>
           ))}
-          {lead.address && (
-            <div className="flex gap-2 text-xs">
-              <span className="text-gray-500 w-24 shrink-0">Address</span>
-              <span className="text-gray-200 line-clamp-2">{lead.address}</span>
-            </div>
-          )}
         </div>
-      </div>
+      )}
     </div>
   )
 }
@@ -91,26 +123,31 @@ export function LeadsPage() {
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [showForm, setShowForm] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>('all')
-  const [filterPlatform, setFilterPlatform] = useState<string>('all')
-  const [filterEmployee, setFilterEmployee] = useState<string>('all')
-  const [tooltip, setTooltip] = useState<{ lead: Lead; rect: DOMRect } | null>(null)
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const handleRowEnter = useCallback((lead: Lead, e: React.MouseEvent<HTMLTableRowElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    hoverTimer.current = setTimeout(() => setTooltip({ lead, rect }), 400)
-  }, [])
-
-  const handleRowLeave = useCallback(() => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current)
-    setTooltip(null)
-  }, [])
-  const [filterDate, setFilterDate] = useState<string>('')
-  const [filterMonth, setFilterMonth] = useState<string>('all')
-  const [sortScore, setSortScore] = useState<'none' | 'high' | 'low'>('none')
+  // List view scrolls this inner box, not <main> — without its own
+  // restoration call, coming back from a lead's detail page always landed
+  // at the top of the list regardless of where you'd scrolled to.
+  const listScrollRef = useScrollRestoration('leads-list-table')
+  const [searchQuery, setSearchQuery] = useState(() => loadStoredLeadsFilters().searchQuery ?? '')
+  const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>(() => loadStoredLeadsFilters().filterStage ?? 'all')
+  const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
+  const [filterEmployee, setFilterEmployee] = useState<string>(() => loadStoredLeadsFilters().filterEmployee ?? 'all')
+  const [filterDate, setFilterDate] = useState<string>(() => loadStoredLeadsFilters().filterDate ?? '')
+  const [filterMonth, setFilterMonth] = useState<string>(() => loadStoredLeadsFilters().filterMonth ?? 'all')
+  const [sortScore, setSortScore] = useState<'none' | 'high' | 'low'>(() => loadStoredLeadsFilters().sortScore ?? 'none')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+
+  // Persist whenever any filter changes, so remounting this page (e.g. after
+  // switching to another tab and back) restores exactly what was selected.
+  useEffect(() => {
+    const toStore: StoredLeadsFilters = {
+      searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore,
+    }
+    try {
+      sessionStorage.setItem(LEADS_FILTERS_KEY, JSON.stringify(toStore))
+    } catch {
+      // sessionStorage unavailable (private mode etc.) — filters just won't persist
+    }
+  }, [searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore])
 
   const canCreate = role ? canManageLeads(role) : false
 
@@ -127,7 +164,19 @@ export function LeadsPage() {
   useEffect(() => {
     if (!user || !role) return
 
-    const q = query(collection(db, 'leads'), orderBy('updatedAt', 'desc'), limit(500))
+    // Ordered by createdAt, not updatedAt — editing a lead (e.g. logging a
+    // follow-up) must not shuffle it to the top of the list. Date Added stays
+    // fixed for a lead's whole life; Last Updated is still shown as a column,
+    // it just doesn't drive the order.
+    //
+    // No limit() here — there used to be a limit(500), which silently hid
+    // every lead older than the 500 most recently created ones from this
+    // page (list, spreadsheet, search, filters, all of it), while the
+    // duplicate-phone check in LeadForm queries the whole collection with no
+    // such cap. That mismatch is exactly what made "phone already used by
+    // lead X" errors reference leads nobody could find or edit anywhere in
+    // the UI — the lead was real, just past the cutoff.
+    const q = query(collection(db, 'leads'), orderBy('createdAt', 'desc'))
     const unsub = onSnapshot(q, snap => {
       setLeads(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Lead).filter(l => (l as any).businessType !== 'b2b'))
       setLoading(false)
@@ -147,7 +196,7 @@ export function LeadsPage() {
 
   const employeeOptions = useMemo(() => {
     const seen = new Set<string>()
-    leads.forEach(l => { if (l.assignedToName) seen.add(l.assignedToName) })
+    leads.forEach(l => { if (l.assignedToName && !HIDDEN_EMPLOYEE_OPTIONS.has(l.assignedToName)) seen.add(l.assignedToName) })
     return Array.from(seen).sort()
   }, [leads])
 
@@ -175,7 +224,7 @@ export function LeadsPage() {
     const q = searchQuery.trim().toLowerCase()
     let list = leads.filter(l => {
       const matchStage = filterStage === 'all' || l.status === filterStage
-      const matchPlatform = filterPlatform === 'all' || l.source === filterPlatform
+      const matchPlatform = filterPlatform.length === 0 || filterPlatform.includes(l.source)
       const matchEmployee = filterEmployee === 'all' || l.assignedToName === filterEmployee
       const matchDate = !filterDate || (() => {
         const ts = l.createdAt as any
@@ -270,17 +319,9 @@ export function LeadsPage() {
           ))}
         </select>
 
-        {/* Platform dropdown */}
-        <select
-          value={filterPlatform}
-          onChange={e => setFilterPlatform(e.target.value)}
-          className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
-        >
-          <option value="all">All Platforms</option>
-          {platformOptions.map(p => (
-            <option key={p} value={p}>{p.replace(/_/g, ' ')}</option>
-          ))}
-        </select>
+        {/* Platform dropdown — multi-select, so two or three platforms can be
+            picked at once instead of only one at a time. */}
+        <PlatformMultiSelect options={platformOptions} selected={filterPlatform} onChange={setFilterPlatform} />
 
         {/* Employee dropdown */}
         <select
@@ -403,7 +444,7 @@ export function LeadsPage() {
           {!loading && filtered.length === 0 && (
             <EmptyState
               title="No leads found"
-              description={searchQuery || filterStage !== 'all' || filterPlatform !== 'all' || filterEmployee !== 'all' || filterDate || filterMonth !== 'all' ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
+              description={searchQuery || filterStage !== 'all' || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth !== 'all' ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
               action={canCreate ? { label: 'Add Lead', onClick: () => setShowForm(true), icon: <Plus className="w-4 h-4" /> } : undefined}
             />
           )}
@@ -414,7 +455,7 @@ export function LeadsPage() {
                   every row, so reaching the right-hand columns meant scrolling to
                   the very bottom first. Capping the height to the viewport keeps
                   that scrollbar on screen at all times. */}
-              <div className="overflow-auto table-scroll max-h-[calc(100vh-18rem)] min-h-[20rem]">
+              <div ref={listScrollRef} className="overflow-auto table-scroll max-h-[calc(100vh-18rem)] min-h-[20rem]">
                 <table className="w-full text-sm">
                   {/* Sticky so the column names stay put now that the rows scroll
                       within the box instead of with the page. */}
@@ -434,8 +475,6 @@ export function LeadsPage() {
                         data-tour={idx === 0 ? 'lead-row' : undefined}
                         onClick={() => navigate(`/leads/${lead.id}`)}
                         className="hover:bg-gray-800/50 cursor-pointer transition-colors"
-                        onMouseEnter={e => handleRowEnter(lead, e)}
-                        onMouseLeave={handleRowLeave}
                       >
                         <td className="px-4 py-3">
                           <div className="font-medium text-gray-200">{lead.name}</div>
@@ -537,9 +576,6 @@ export function LeadsPage() {
       >
         <LeadForm onSuccess={() => setShowForm(false)} onCancel={() => setShowForm(false)} />
       </Modal>
-
-      {/* Hover Tooltip */}
-      {tooltip && <LeadTooltip lead={tooltip.lead} anchorRect={tooltip.rect} />}
     </div>
   )
 }

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users2, UserSquare2, FileText, FolderKanban,
   ClipboardList, Sparkles, Bell, Settings,
-  Building2, ChevronRight, LogOut, Package, ChevronDown, Target, UserCog, Trash2, Calculator,
+  Building2, ChevronRight, LogOut, Package, ChevronDown, Target, UserCog, Trash2, Calculator, PlayCircle,
 } from 'lucide-react'
 import { cn, canAccess, ROLE_LABELS, getInitials } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
@@ -33,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Quotations',     icon: <FileText className="w-4 h-4" />,        path: '/quotations',      module: 'quotations' },
   { label: 'Projects',       icon: <FolderKanban className="w-4 h-4" />,    path: '/projects',        module: 'projects' },
   { label: 'Daily Reports',  icon: <ClipboardList className="w-4 h-4" />,   path: '/daily-reports',   module: 'daily-reports' },
+  { label: 'Demo Log',       icon: <PlayCircle className="w-4 h-4" />,      path: '/demo-log',        module: 'demo-log' },
   { label: 'Content Studio', icon: <Sparkles className="w-4 h-4" />,        path: '/content-studio',  module: 'content-studio' },
   {
     label: 'Inventory', icon: <Package className="w-4 h-4" />, path: '/inventory', module: 'inventory',
@@ -41,6 +42,7 @@ const NAV_ITEMS: NavItem[] = [
       { label: 'Vitrum',       path: '/inventory/vitrum' },
       { label: 'Curtains',     path: '/inventory/curtains' },
       { label: 'General',      path: '/inventory/general' },
+      { label: 'Lights',       path: '/inventory/lights' },
       { label: '⚠ Non-Working', path: '/inventory/non-working' },
     ],
   },

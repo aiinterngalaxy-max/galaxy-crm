@@ -160,6 +160,7 @@ export function canAccess(role: UserRole, module: string): boolean {
     projects:        ['project_manager', 'dept_head'],
     // Everyone
     'daily-reports': ['bd_exec', 'project_manager', 'marketing', 'dept_head'],
+    'demo-log':      ['bd_exec', 'project_manager', 'marketing', 'dept_head'],
     notifications:   ['bd_exec', 'project_manager', 'marketing', 'dept_head'],
     // Role-specific
     'content-studio':['marketing'],

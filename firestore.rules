@@ -217,6 +217,54 @@ service cloud.firestore {
       }
     }
 
+    match /suppliers/{supplierId} {
+      allow read: if isAuth() && isNotPending();
+      allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      allow delete: if isManagement();
+    }
+
+    // Demo Log — per-employee record of demo visits (client/place/products).
+    // Same manage-role set as suppliers/employees/inventory.
+    match /demoLogs/{demoId} {
+      allow read: if isAuth() && isNotPending();
+      allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      allow delete: if isManagement();
+    }
+
+    // Manually-maintained employee roster (name, contact) shown on the
+    // Employees page — separate from the 'users' login accounts collection,
+    // since most field employees don't have CRM logins.
+    match /employees/{employeeId} {
+      allow list: if isAuth() && isNotPending();
+      allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];
+      allow delete: if isManagement();
+
+      // Two very different callers can update the same doc:
+      //  - CRM staff editing name/contact/notes through the Employees page.
+      //  - The employee themselves, unauthenticated, from their own
+      //    /checkin/{employeeId} link (the doc id doubles as the secret
+      //    token — same pattern as demoFeedbackLinks below) — restricted to
+      //    ONLY lastLocation/lastLocationAt so that link can't rename or
+      //    delete anyone, only report a position.
+      allow update: if (isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'])
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLocation', 'lastLocationAt']);
+
+      // The check-in page needs to read the employee's name before it knows
+      // who's visiting — same public "get by secret id" shape as
+      // demoFeedbackLinks, not a listable query.
+      allow get: if true;
+
+      // AI follow-up call records (transcript, recording, structured summary).
+      // Written only by api/vapi/webhook.ts and api/vapi/daily-calls.ts via
+      // the Firebase Admin SDK, which bypasses these rules entirely — so
+      // "if false" here isn't a mistake, it's confirming no client, however
+      // authenticated, can forge a call record.
+      match /calls/{callId} {
+        allow read: if isAuth() && isNotPending();
+        allow write: if false;
+      }
+    }
+
     match /stockTransactions/{txId} {
       allow read: if isAuth() && isNotPending();
       allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];

@@ -25,6 +25,8 @@ const LABEL_MAP: Record<string, string> = {
   inventory: 'Inventory Item',
   nonWorkingInventory: 'Non-Working Item',
   accountDocuments: 'Account Document',
+  suppliers: 'Supplier',
+  demoLogs: 'Demo',
 }
 
 /**
@@ -79,7 +81,7 @@ async function mirrorExternalFile(
 function displayName(collectionName: string, data: Record<string, unknown>): string {
   const type = LABEL_MAP[collectionName] ?? collectionName
   const name = (
-    data.name ?? data.title ?? data.quotationCode ?? data.projectCode ?? data.leadCode ?? data.fileName ?? ''
+    data.name ?? data.title ?? data.quotationCode ?? data.projectCode ?? data.leadCode ?? data.fileName ?? data.employeeName ?? ''
   ) as string
   return name ? `${type}: ${name}` : type
 }

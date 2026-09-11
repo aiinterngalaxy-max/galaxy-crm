@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Header } from './Header'
@@ -8,6 +8,7 @@ import { useFollowUpNotifier } from '../../hooks/useFollowUpNotifier'
 import { useFollowUpReminders } from '../../hooks/useFollowUpReminders'
 import { useContentDueReminders } from '../../hooks/useContentDueReminders'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
+import { useLocationTracking } from '../../hooks/useLocationTracking'
 import { HelpTour } from '../ui/HelpTour'
 import { CRMChatbot } from '../../modules/chatbot/CRMChatbot'
 
@@ -15,7 +16,6 @@ export function Layout() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const { user, role } = useAuth()
-  const mainRef = useRef<HTMLElement>(null)
 
   const isBD = ['super_admin', 'management', 'bd_exec', 'dept_head'].includes(role ?? '')
   useFollowUpNotifier(user?.id, isBD)
@@ -25,9 +25,15 @@ export function Layout() {
   // when nothing else in the pipeline notifies them either.
   const hasContentStudio = ['super_admin', 'management', 'marketing', 'dept_head'].includes(role ?? '')
   useContentDueReminders(user?.id, hasContentStudio)
+  // Every signed-in user shares their live position while the app is open —
+  // powers the "Team Location" widget on the Management dashboard. Browser
+  // location permission is the actual gate; this just wires it up for
+  // everyone rather than only management, since it's the whole team being
+  // located, not just the people viewing the widget.
+  useLocationTracking(user?.id, !!user)
   // <main> is the scroll container, so going back to a list must put the scroll
   // position back by hand — the browser can't do it for us.
-  useScrollRestoration(mainRef)
+  const mainRef = useScrollRestoration()
 
   return (
     <div className="relative w-full h-screen overflow-hidden">

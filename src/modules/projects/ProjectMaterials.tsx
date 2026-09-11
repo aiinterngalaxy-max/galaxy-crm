@@ -450,7 +450,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
     const elysiaValid = mapping.filter(m => !m.isCurtain && !m.isGeneric && m.module && m.module !== 'CURTAIN' && m.color && m.orderedQty > 0)
     const curtainValid = mapping.filter(m => m.isCurtain)
-    const genericValid = mapping.filter(m => m.isGeneric && m.genericItemCode?.trim() && m.orderedQty > 0)
+    const genericValid = mapping.filter(m => m.isGeneric && m.genericItemCode?.trim())
     if (!elysiaValid.length && !curtainValid.length && !genericValid.length) {
       toast.error('No valid rows to import')
       return
@@ -466,7 +466,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const unresolved = mapping.filter(m => !m.isCurtain && !m.isGeneric && (!m.module || m.module === 'CURTAIN' || !m.color))
     const noQty = mapping.filter(m => {
       if (m.isCurtain) return false
-      if (m.isGeneric) return !m.genericItemCode?.trim() || m.orderedQty <= 0
+      if (m.isGeneric) return !m.genericItemCode?.trim()
       return (m.module && m.module !== 'CURTAIN' && m.color) && m.orderedQty <= 0
     })
     if (unresolved.length || noQty.length) {
@@ -1243,9 +1243,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                     />
 
                     <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
-                      value={m.orderedQty || ''} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
+                      value={m.orderedQty} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
                     <input type="number" min="0" className="form-input text-xs" placeholder="Unit ₹"
-                      value={m.unitPrice || ''} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
+                      value={m.unitPrice} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
                   </div>
                 </div>
               )
@@ -1285,9 +1285,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input type="number" min="0" className="form-input text-xs" placeholder="Qty"
-                      value={m.orderedQty || ''} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
+                      value={m.orderedQty} onChange={e => set(idx, { orderedQty: Number(e.target.value) || 0 })} />
                     <input type="number" min="0" className="form-input text-xs" placeholder="Unit ₹"
-                      value={m.unitPrice || ''} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
+                      value={m.unitPrice} onChange={e => set(idx, { unitPrice: Number(e.target.value) || 0 })} />
                   </div>
                 </div>
               )

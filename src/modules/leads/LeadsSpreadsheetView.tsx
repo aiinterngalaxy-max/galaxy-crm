@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { Plus, Check, X, Loader2, FileText } from 'lucide-react'
 import {
   db, collection, query, orderBy, onSnapshot,
@@ -9,6 +10,7 @@ import {
 } from '../../lib/quoteUpload'
 import { describeUploadError, logStage } from '../../lib/uploadDiagnostics'
 import { useAuth } from '../../contexts/AuthContext'
+import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { LEAD_STATUS_CONFIG, getScoreColor, formatDate, formatDateTime, cn, calculateLeadScore } from '../../lib/utils'
 import { nextLeadCode } from '../../lib/counters'
 import { recalcLeadScore, registerLeadCall, adjustLeadCallCount } from '../../lib/leadScore'
@@ -333,6 +335,188 @@ function QuoteSlots({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
   )
 }
 
+// ─── Note Cell ────────────────────────────────────────────────────────────────
+//
+// The Note column used to overwrite whatever note was already there, so only
+// the latest one survived. This shows the latest inline but, on click, opens
+// a dropdown with every past note (timestamped) plus a box to add a new one
+// — adding always creates a fresh activity doc, it never overwrites. Full
+// history is only fetched (getDocs, not onSnapshot) once the dropdown opens,
+// so leads nobody clicks into don't cost an extra live listener each.
+//
+// Rendered through a portal into document.body (same approach as
+// NotificationPanel), positioned via the trigger's own getBoundingClientRect —
+// the sheet's row area is an overflow-y-auto scroll box, so a plain
+// absolutely-positioned child gets clipped by that ancestor instead of
+// floating over the table.
+
+function NoteCell({ leadId, latestNote, leadNotes, canEdit }: {
+  leadId: string
+  latestNote: string
+  /** The lead's own free-text `notes` field, set on the lead form and edited via
+   *  "Edit" on the detail page — separate from the append-only activity log, and
+   *  invisible to this column unless shown explicitly (see module comment). */
+  leadNotes?: string
+  canEdit: boolean
+}) {
+  const { user } = useAuth()
+  const [open, setOpen] = useState(false)
+  const [notes, setNotes] = useState<LeadActivity[]>([])
+  const [loadingNotes, setLoadingNotes] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [coords, setCoords] = useState({ top: 0, left: 0 })
+  const triggerRef = useRef<HTMLSpanElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open || !triggerRef.current) return
+    const rect = triggerRef.current.getBoundingClientRect()
+    const panelWidth = 320
+    setCoords({
+      top: rect.bottom + 4,
+      // Keep the panel on-screen if the cell sits near the right edge.
+      left: Math.min(rect.left, window.innerWidth - panelWidth - 8),
+    })
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    function onOutside(e: MouseEvent) {
+      const target = e.target as Node
+      if (
+        triggerRef.current && !triggerRef.current.contains(target) &&
+        panelRef.current && !panelRef.current.contains(target)
+      ) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [open])
+
+  const loadNotes = useCallback(async () => {
+    setLoadingNotes(true)
+    try {
+      // Filtering on type here too (where + orderBy on a different field) would
+      // need a composite index that doesn't exist for this subcollection. A
+      // lead's activity log is small, so fetch all of it sorted by createdAt
+      // (a single-field sort, always indexed automatically) and filter to
+      // notes client-side instead of asking Firestore to do both.
+      const snap = await getDocs(query(
+        collection(db, 'leads', leadId, 'activities'),
+        orderBy('createdAt', 'desc'),
+      ))
+      setNotes(
+        snap.docs
+          .map(d => ({ id: d.id, ...d.data() }) as LeadActivity)
+          .filter(a => a.type === 'note'),
+      )
+    } catch {
+      toast.error("Couldn't load notes")
+    } finally {
+      setLoadingNotes(false)
+    }
+  }, [leadId])
+
+  const openDropdown = () => {
+    setOpen(true)
+    loadNotes()
+  }
+
+  const addNote = async () => {
+    if (!draft.trim()) return
+    setSaving(true)
+    try {
+      await addDoc(collection(db, 'leads', leadId, 'activities'), {
+        leadId,
+        type: 'note',
+        description: draft.trim(),
+        followUpDate: null,
+        performedBy: user?.id ?? '',
+        performedByName: user?.name ?? '',
+        createdAt: serverTimestamp(),
+      })
+      setDraft('')
+      await loadNotes()
+    } catch {
+      toast.error('Failed to add note')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        onClick={openDropdown}
+        className="cursor-pointer hover:bg-gray-700/60 rounded px-1 py-0.5 transition-colors block truncate text-xs text-gray-300"
+        title={latestNote || 'Click to view/add notes'}
+      >
+        {latestNote || <span className="text-gray-600 italic">click to view notes</span>}
+      </span>
+
+      {open && createPortal(
+        <div
+          ref={panelRef}
+          style={{ position: 'fixed', top: coords.top, left: coords.left }}
+          className="z-50 w-80 rounded-lg border border-gray-700 bg-gray-800 shadow-2xl p-2.5 text-xs"
+        >
+          {canEdit && (
+            <div className="space-y-1.5 mb-2.5 pb-2.5 border-b border-gray-700">
+              <textarea
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                placeholder="Add a new note…"
+                rows={2}
+                autoFocus
+                className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-gray-200 placeholder:text-gray-600 focus:outline-none focus:border-indigo-500 resize-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  onClick={addNote}
+                  disabled={!draft.trim() || saving}
+                  className="px-2.5 py-1 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/40 transition-colors disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Add'}
+                </button>
+              </div>
+            </div>
+          )}
+          {leadNotes && (
+            <div className="mb-2.5 pb-2.5 border-b border-gray-700">
+              <p className="text-gray-500 mb-1">Lead notes <span className="text-gray-600">(from lead form — edit via Edit)</span></p>
+              <p className="text-gray-200 whitespace-pre-wrap">{leadNotes}</p>
+            </div>
+          )}
+          <div className="max-h-64 overflow-y-auto space-y-2.5">
+            {loadingNotes ? (
+              <div className="text-gray-500 text-center py-2 flex items-center justify-center gap-1.5">
+                <Loader2 className="w-3 h-3 animate-spin" /> Loading…
+              </div>
+            ) : notes.length === 0 ? (
+              <p className="text-gray-500 text-center py-2">No activity notes yet</p>
+            ) : notes.map(n => {
+              const ts = n.createdAt as any
+              const d: Date | null = ts?.toDate ? ts.toDate() : null
+              return (
+                <div key={n.id}>
+                  <p className="text-gray-200 whitespace-pre-wrap">{n.description}</p>
+                  <p className="text-gray-600 mt-0.5">
+                    {d ? formatDateTime(d) : '—'}{n.performedByName ? ` · ${n.performedByName}` : ''}
+                  </p>
+                </div>
+              )
+            })}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  )
+}
+
 // ─── Lead Row ─────────────────────────────────────────────────────────────────
 
 function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
@@ -395,7 +579,7 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
    * switching a row into or out of 'call' has to move callCount with it.
    */
   const saveActivityField = useCallback(async (
-    field: 'description' | 'type' | 'followUpDate' | 'createdAt',
+    field: 'type' | 'followUpDate' | 'createdAt',
     value: string,
   ) => {
     // "YYYY-MM-DD" is parsed as UTC midnight by Date, which lands on the previous
@@ -419,7 +603,7 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
       await addDoc(collection(db, 'leads', lead.id, 'activities'), {
         leadId: lead.id,
         type,
-        description: field === 'description' ? value : '',
+        description: '',
         followUpDate: followUp ? Timestamp.fromDate(followUp) : null,
         performedBy: user?.id ?? '',
         performedByName: user?.name ?? '',
@@ -444,35 +628,6 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
       // Keep the denormalised call count honest across the switch.
       const delta = (after === 'call' ? 1 : 0) - (before === 'call' ? 1 : 0)
       if (delta !== 0) await adjustLeadCallCount(lead.id, delta)
-      return
-    }
-
-    if (field === 'description') {
-      /**
-       * A note carries its own time. Before this, writing one only changed the
-       * text of whatever activity happened to be latest, so the Date & Time
-       * column kept showing when that older thing happened — a note typed today
-       * could read as last week.
-       *
-       * Which activity it belongs to depends on what is already there. Anything
-       * the app wrote itself — a status change, a floor plan upload — has a
-       * description that is the audit trail, so a person's note starts a new
-       * entry rather than overwriting it. Editing an actual note is the same
-       * note being revised, so the text and its time both move.
-       */
-      if (latestActivity.type !== 'note') {
-        await addDoc(collection(db, 'leads', lead.id, 'activities'), {
-          leadId: lead.id,
-          type: 'note',
-          description: value,
-          followUpDate: null,
-          performedBy: user?.id ?? '',
-          performedByName: user?.name ?? '',
-          createdAt: serverTimestamp(),
-        })
-        return
-      }
-      await updateDoc(ref, { description: value, createdAt: serverTimestamp() })
       return
     }
 
@@ -639,12 +794,11 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
 
       {/* Activity Note */}
       <td className="px-2 py-2 max-w-sm">
-        <EditableCell
-          value={latestActivity?.description ?? ''}
-          onSave={v => saveActivityField('description', v)}
-          readOnly={!canEdit}
-          placeholder="—"
-          className="text-xs text-gray-300"
+        <NoteCell
+          leadId={lead.id}
+          latestNote={latestActivity?.description || lead.notes || ''}
+          leadNotes={lead.notes}
+          canEdit={canEdit}
         />
       </td>
 
@@ -860,6 +1014,16 @@ interface Props {
 export function LeadsSpreadsheetView({ leads, loading, canEdit }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [maxHeight, setMaxHeight] = useState<number>()
+  // This box scrolls independently of <main> — same reason the List view
+  // needs its own call (see LeadsPage.tsx), so coming back from a lead's
+  // detail page doesn't dump the spreadsheet back to the top either. Merged
+  // onto the same element as scrollRef below, since the maxHeight effect
+  // still needs a plain .current ref of its own.
+  const restoreRef = useScrollRestoration('leads-spreadsheet-table')
+  const setScrollNode = useCallback((el: HTMLDivElement | null) => {
+    ;(scrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el
+    restoreRef(el)
+  }, [restoreRef])
 
   // Size the scroll box from its own position down to the bottom of the window, so
   // its horizontal scrollbar always lands on screen. A fixed max-height cannot do
@@ -896,7 +1060,7 @@ export function LeadsSpreadsheetView({ leads, loading, canEdit }: Props) {
           track come from the global themed scrollbar in index.css, so every theme
           stays consistent. Height is set by the effect above. */}
       <div
-        ref={scrollRef}
+        ref={setScrollNode}
         style={{ maxHeight }}
         className="overflow-x-scroll overflow-y-auto [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar]:w-2.5"
       >

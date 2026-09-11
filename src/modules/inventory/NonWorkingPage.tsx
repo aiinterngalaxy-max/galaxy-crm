@@ -73,7 +73,7 @@ function buildVitrumItemCode(module: string, color: string, connectivity: string
 // ─── Curtain categories ────────────────────────────────────────────────────────
 
 const CURTAIN_CATEGORIES = ['Motor', 'Remote', 'Carriers', 'Belt', 'Runners', 'Bracket', 'Kaan', 'Track', 'Hook', 'OTHER']
-const GENERAL_CATEGORIES = ['SENSORS', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER']
+const GENERAL_CATEGORIES = ['Sensor', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER']
 
 const LINE_LABELS: Record<ProductLine, string> = {
   elysia: 'Elysia',

@@ -7,7 +7,7 @@ import {
 import { Button } from '../../components/ui/Button'
 import type { InventoryItem, StockStatus } from '../../types'
 import { cn } from '../../lib/utils'
-import { closingOf, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
 import { describeFirestoreError } from '../../lib/errorMessage'
 import toast from 'react-hot-toast'
 
@@ -233,36 +233,45 @@ function NewTransactionModal({
         const snap = await tx.get(ref)
         if (!snap.exists()) throw new Error('This item no longer exists')
         const cur = snap.data() as InventoryItem
+        // Daily register: roll to today's Opening/Imported/Issued/Outward
+        // before applying this entry, same as Stock In/Out and the
+        // Spreadsheet — a no-op if this row has already been touched today.
+        // Uses the real current date regardless of the entry's own `date`
+        // field (which only labels the log row — the live stock figures
+        // always track real time).
+        const rolled = { ...cur, ...rollLedgerForToday(cur) }
 
-        const curOutward = cur.outwardQty ?? 0
+        const curOutward = rolled.outwardQty ?? 0
         let outward = curOutward
-        let imported = cur.importedQty
+        let imported = rolled.importedQty
 
         if (kind === 'sent') {
           // Re-check against the stored figure: the screen may be a few seconds
           // stale, and two people dispatching the last units at once must not
           // both succeed.
-          const stock = closingOf(cur)
+          const stock = closingOf(rolled)
           if (quantity > stock) throw new Error(`Only ${stock} in stock now`)
           outward = curOutward + quantity
         } else if (kind === 'received') {
           // A delivery is simply stock in — it cancels nothing.
-          imported = cur.importedQty + quantity
+          imported = rolled.importedQty + quantity
         } else {
           // A return first cancels stock that went out. Anything beyond what is
           // still outstanding is stock arriving that never left, so it counts as
           // received — otherwise outward would go negative and inflate closing.
           outward = Math.max(0, curOutward - quantity)
-          imported = cur.importedQty + (quantity - (curOutward - outward))
+          imported = rolled.importedQty + (quantity - (curOutward - outward))
         }
 
-        const closing = closingOf({ ...cur, importedQty: imported, outwardQty: outward })
+        const closing = closingOf({ ...rolled, importedQty: imported, outwardQty: outward })
 
         tx.update(ref, {
+          openingStock: rolled.openingStock,
+          ledgerDate: rolled.ledgerDate,
           outwardQty: outward,
           importedQty: imported,
           closingStock: closing,
-          stockStatus: computeStatus(closing, cur.reorderLevel),
+          stockStatus: computeStatus(closing, rolled.reorderLevel),
           // Keep the sheet's Client column showing who the stock last went to.
           ...(kind === 'sent' ? { clientName: customer.trim() } : {}),
           updatedAt: serverTimestamp(),
@@ -417,9 +426,15 @@ function NewTransactionModal({
 // ─── Register ──────────────────────────────────────────────────────────────────
 
 export function ElysiaRegister({
-  items, canEdit, userId, userName,
+  items, allItems, canEdit, userId, userName,
 }: {
   items: InventoryItem[]
+  /** Full line item set, unaffected by the Stock Table's filter chips — see
+   *  ElysiaSpreadsheet.tsx's ViewProps for why. Used only for the New
+   *  Transaction item picker; everything else (Current Stock, which log rows
+   *  are visible) keeps using the chip-filtered `items`, matching what's
+   *  actually on screen. */
+  allItems?: InventoryItem[]
   canEdit: boolean
   userId: string
   userName: string
@@ -533,6 +548,14 @@ export function ElysiaRegister({
   const stockRows = useMemo(
     () => [...items].sort((a, b) => a.itemName.localeCompare(b.itemName)),
     [items],
+  )
+
+  // Same sort, but from the UNFILTERED line set — only for the New
+  // Transaction item picker, so an active Stock Table filter chip (Type,
+  // Color, Rack, Module) can never leave that dropdown with nothing to pick.
+  const pickerRows = useMemo(
+    () => [...(allItems ?? items)].sort((a, b) => a.itemName.localeCompare(b.itemName)),
+    [allItems, items],
   )
 
   const periodLabel = period === 'today' ? "Today's Transactions"
@@ -728,7 +751,7 @@ export function ElysiaRegister({
 
       {showForm && (
         <NewTransactionModal
-          items={stockRows}
+          items={pickerRows}
           customers={customerOptions}
           suppliers={supplierOptions}
           carriers={carrierOptions}

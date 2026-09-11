@@ -15,7 +15,7 @@ import {
 } from '../../lib/firebase'
 import type { InventoryItem, StockTransaction, StockStatus } from '../../types'
 import { ElysiaSpreadsheet } from './ElysiaSpreadsheet'
-import { closingOf, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
 import { ScannerModal } from './ScannerModal'
@@ -154,12 +154,23 @@ const CATEGORIES_BY_LINE: Record<string, string[]> = {
   elysia:    ['1T', '2T', '3T', '4T', 'D/T Knob', '4T LCD', '6T', '8T', 'Multifunctional Switch', 'SOCKET', 'OTHER'],
   vitrum:    ['1M', '2M', '3M', '4M', '6M', '7M', '8M', '10M', 'CITRUM', 'OTHER'],
   curtains:  ['Motor', 'Remote', 'Carriers', 'Drive Pulley', 'Hook', 'Runners', 'Roller', 'Track', 'AM 35', 'Clamp', 'Bracket', 'OTHER'],
-  general:   ['SENSORS', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER'],
+  general:   ['Sensor', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER'],
+  lights:    ['COB Light', 'Panel Light', 'Strip Light', 'Downlight', 'Spotlight', 'Track Light', 'Color Changing Light', 'Driver', 'Controller', 'OTHER'],
 }
+
+/** Lines with a hand-recounted stock sheet, so the Spreadsheet tab makes
+ *  sense — see the tab-list comment further down for why the others don't. */
+const SPREADSHEET_LINES = ['elysia', 'general', 'vitrum', 'curtains', 'lights']
 
 const ELYSIA_MATERIALS = ['Skin', 'Aluminium', 'PC']
 const ELYSIA_COLORS = ['Grey', 'Black', 'White', 'Blue', 'Red', 'Gold', 'Silver', 'Brown', 'Orange', 'Rose Gold']
 const ELYSIA_SWITCH_MODULES = ['1T', '2T', '3T', '4T', 'D/T Knob', 'Music Knob', '4T LCD', '6T', '8T', 'Multifunctional Switch', 'Multifunctional Type-C', '4T Socket', '4T Touch']
+// Knob is its own Product option (alongside Switch/Socket) so a knob item
+// doesn't have to be found buried inside the Switch module list — kept as
+// its own short list rather than removing D/T Knob / Music Knob from
+// ELYSIA_SWITCH_MODULES above, so Switch's existing module dropdown is
+// unchanged for anyone still used to picking a knob that way.
+const ELYSIA_KNOB_MODULES = ['D/T Knob', 'Music Knob', '4T Touch']
 
 const VITRUM_MODULES = ['1M', '2M', '3M', '4M', '6M', '7M', '8M', '10M', 'CITRUM', 'OTHER']
 const VITRUM_TOUCH_OPTIONS = ['1T', '2T', '3T', '4T', '5T', '6T', '7T', '8T', '10T']
@@ -218,7 +229,7 @@ function buildVitrumItemCode(module: string, features: VitrumFeatures, connectiv
 }
 const ELYSIA_SOCKET_MODULES = ['Single Socket USB C', 'Single Socket 5Pin', 'Single Socket 3Pin', 'Double Socket USB C', 'Double Socket 5Pin', 'Apple Wire Socket']
 
-function buildElysiaItemName(product: 'switch' | 'socket', module: string, color: string): string {
+function buildElysiaItemName(product: 'switch' | 'socket' | 'knob', module: string, color: string): string {
   const c = color.trim()
   if (product === 'socket') return `${module.toUpperCase()} ${c}`.trim()
   if (module === '4T LCD') return `4 TOUCH LCD ${c}`.trim()
@@ -288,10 +299,10 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
     openingStock: '', reorderLevel: '', productLine: defaultProductLine,
   })
 
-  // Simplified Elysia form: Product (Switch/Socket) + Module + Material + Color + Rack + Opening Stock —
+  // Simplified Elysia form: Product (Switch/Socket/Knob) + Module + Material + Color + Rack + Opening Stock —
   // Item Code/Name are derived; Reorder Level is set later via Stock In/Out.
   const [elysiaForm, setElysiaForm] = useState({
-    product: 'switch' as 'switch' | 'socket',
+    product: 'switch' as 'switch' | 'socket' | 'knob',
     module: ELYSIA_SWITCH_MODULES[0],
     material: '',
     color: '',
@@ -315,10 +326,10 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }))
   const categories = CATEGORIES_BY_LINE[form.productLine] ?? CATEGORIES_BY_LINE.vitrum
 
-  const setElysiaProduct = (product: 'switch' | 'socket') => {
+  const setElysiaProduct = (product: 'switch' | 'socket' | 'knob') => {
     setElysiaForm(f => ({
       ...f, product,
-      module: product === 'switch' ? ELYSIA_SWITCH_MODULES[0] : ELYSIA_SOCKET_MODULES[0],
+      module: product === 'switch' ? ELYSIA_SWITCH_MODULES[0] : product === 'knob' ? ELYSIA_KNOB_MODULES[0] : ELYSIA_SOCKET_MODULES[0],
     }))
   }
 
@@ -485,8 +496,8 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
           <form onSubmit={handleSubmitElysia} className="space-y-4">
             <div>
               <label className="form-label">Product</label>
-              <div className="grid grid-cols-2 gap-2">
-                {(['switch', 'socket'] as const).map(p => (
+              <div className="grid grid-cols-3 gap-2">
+                {(['switch', 'socket', 'knob'] as const).map(p => (
                   <button
                     key={p}
                     type="button"
@@ -511,7 +522,7 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
                   value={elysiaForm.module}
                   onChange={e => setElysiaForm(f => ({ ...f, module: e.target.value }))}
                 >
-                  {(elysiaForm.product === 'switch' ? ELYSIA_SWITCH_MODULES : ELYSIA_SOCKET_MODULES).map(m => (
+                  {(elysiaForm.product === 'switch' ? ELYSIA_SWITCH_MODULES : elysiaForm.product === 'knob' ? ELYSIA_KNOB_MODULES : ELYSIA_SOCKET_MODULES).map(m => (
                     <option key={m}>{m}</option>
                   ))}
                 </select>
@@ -799,8 +810,9 @@ function EditItemModal({ item, onClose }: EditItemModalProps) {
   const isElysia = (item.productLine ?? 'elysia') === 'elysia'
   const initialType = getItemType(item)
 
+  const isKnob = initialType === 'Switch' && ELYSIA_KNOB_MODULES.includes(item.category)
   const [elysiaForm, setElysiaForm] = useState({
-    product: (initialType === 'Socket' ? 'socket' : 'switch') as 'switch' | 'socket',
+    product: (initialType === 'Socket' ? 'socket' : isKnob ? 'knob' : 'switch') as 'switch' | 'socket' | 'knob',
     module: initialType === 'Switch'
       ? item.category
       : (ELYSIA_SOCKET_MODULES.find(m => item.itemName.toUpperCase().startsWith(m.toUpperCase())) ?? ELYSIA_SOCKET_MODULES[0]),
@@ -819,10 +831,10 @@ function EditItemModal({ item, onClose }: EditItemModalProps) {
   const [saving, setSaving] = useState(false)
   const genericCategories = CATEGORIES_BY_LINE[item.productLine ?? 'vitrum'] ?? CATEGORIES_BY_LINE.vitrum
 
-  const setElysiaProduct = (product: 'switch' | 'socket') => {
+  const setElysiaProduct = (product: 'switch' | 'socket' | 'knob') => {
     setElysiaForm(f => ({
       ...f, product,
-      module: product === 'switch' ? ELYSIA_SWITCH_MODULES[0] : ELYSIA_SOCKET_MODULES[0],
+      module: product === 'switch' ? ELYSIA_SWITCH_MODULES[0] : product === 'knob' ? ELYSIA_KNOB_MODULES[0] : ELYSIA_SOCKET_MODULES[0],
     }))
   }
 
@@ -890,8 +902,8 @@ function EditItemModal({ item, onClose }: EditItemModalProps) {
           <form onSubmit={handleSubmitElysia} className="space-y-4">
             <div>
               <label className="form-label">Product</label>
-              <div className="grid grid-cols-2 gap-2">
-                {(['switch', 'socket'] as const).map(p => (
+              <div className="grid grid-cols-3 gap-2">
+                {(['switch', 'socket', 'knob'] as const).map(p => (
                   <button
                     key={p}
                     type="button"
@@ -916,7 +928,7 @@ function EditItemModal({ item, onClose }: EditItemModalProps) {
                   value={elysiaForm.module}
                   onChange={e => setElysiaForm(f => ({ ...f, module: e.target.value }))}
                 >
-                  {(elysiaForm.product === 'switch' ? ELYSIA_SWITCH_MODULES : ELYSIA_SOCKET_MODULES).map(m => (
+                  {(elysiaForm.product === 'switch' ? ELYSIA_SWITCH_MODULES : elysiaForm.product === 'knob' ? ELYSIA_KNOB_MODULES : ELYSIA_SOCKET_MODULES).map(m => (
                     <option key={m}>{m}</option>
                   ))}
                 </select>
@@ -1048,12 +1060,19 @@ function StockModal({ item, type, onClose, userId, userName }: StockModalProps) 
         const snap = await tx.get(itemRef)
         if (!snap.exists()) throw new Error('Item not found')
         const data = snap.data() as InventoryItem
-        const newImported = type === 'import' ? data.importedQty + quantity : data.importedQty
-        const newIssued   = type === 'issue'  ? data.issuedQty  + quantity : data.issuedQty
-        const newClosing  = closingOf({ ...data, importedQty: newImported, issuedQty: newIssued })
+        // Daily register: yesterday's Closing becomes today's Opening, and
+        // Imported/Issued reset to 0 first if this row hasn't been touched
+        // yet today — a no-op merge if it already has been.
+        const rolled = { ...data, ...rollLedgerForToday(data) }
+        const newImported = type === 'import' ? rolled.importedQty + quantity : rolled.importedQty
+        const newIssued   = type === 'issue'  ? rolled.issuedQty  + quantity : rolled.issuedQty
+        const newClosing  = closingOf({ ...rolled, importedQty: newImported, issuedQty: newIssued })
         tx.update(itemRef, {
+          openingStock: rolled.openingStock,
+          ledgerDate: rolled.ledgerDate,
           importedQty: newImported,
           issuedQty:   newIssued,
+          outwardQty:  rolled.outwardQty ?? 0,
           closingStock: newClosing,
           stockStatus: computeStatus(newClosing, data.reorderLevel),
           updatedAt: serverTimestamp(),
@@ -1319,10 +1338,11 @@ export function InventoryPage() {
     }
   }
 
-  // The Spreadsheet tab only exists for Elysia. Switching product line while it
-  // is open would otherwise leave a selected tab with no button to leave it by.
+  // The Spreadsheet tab only exists for Elysia and General. Switching product
+  // line while it is open would otherwise leave a selected tab with no button
+  // to leave it by.
   useEffect(() => {
-    if (tab === 'sheet' && line !== 'elysia') setTab('stock')
+    if (tab === 'sheet' && !SPREADSHEET_LINES.includes(line ?? '')) setTab('stock')
   }, [line, tab])
 
   const canManage = role ? ['super_admin', 'management', 'dept_head'].includes(role) : false
@@ -1678,12 +1698,10 @@ export function InventoryPage() {
 
       {/* Tabs */}
       <div data-tour="inv-tabs" className="flex gap-1 border-b border-gray-800">
-        {/* Spreadsheet is Elysia-only: it is the line the warehouse recounts by
-            hand, and the other lines have their own workflows (curtain dispatch,
-            Vitrum's code scheme) that an editable grid would not respect. */}
+        {/* Which lines get the Spreadsheet tab — see SPREADSHEET_LINES. */}
         {([
           ['stock', 'Stock Table', Package],
-          ...(line === 'elysia' ? [['sheet', 'Spreadsheet', FileSpreadsheet] as const] : []),
+          ...(SPREADSHEET_LINES.includes(line ?? '') ? [['sheet', 'Spreadsheet', FileSpreadsheet] as const] : []),
           ['log', 'Transaction Log', History],
         ] as const).map(([t, label, Icon]) => (
           <button
@@ -1862,9 +1880,11 @@ export function InventoryPage() {
                  both views rather than being duplicated. */
               <ElysiaSpreadsheet
                 items={filtered}
+                allItems={lineItems}
                 canEdit={canManage}
                 userId={user?.id ?? ''}
                 userName={user?.name ?? 'Unknown'}
+                productLine={line ?? 'elysia'}
               />
             ) : filtered.length === 0 ? (
               <div className="p-12 text-center">

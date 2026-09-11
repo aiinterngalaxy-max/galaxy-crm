@@ -35,7 +35,18 @@ import { logStage, warnIfPlaceholderConfig, STALL_MS, UploadStalledError } from 
 // login page renders and shows setup instructions when not yet configured.
 const firebaseConfig = {
   apiKey:            import.meta.env.VITE_FIREBASE_API_KEY            || 'PLACEHOLDER_API_KEY',
-  authDomain:        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN        || 'placeholder.firebaseapp.com',
+  // Hardcoded rather than read from VITE_FIREBASE_AUTH_DOMAIN (whose configured
+  // value is the default galaxy-crm-7d4dc.firebaseapp.com): confirmed live that
+  // signInWithRedirect's round trip through that separate firebaseapp.com origin
+  // gets silently dropped by third-party-storage restrictions (Incognito, Edge's
+  // tracking prevention, and eventually any browser as these policies tighten) —
+  // the redirect to Google succeeds, but the app never recovers the result and
+  // just re-shows the login page. Pointing authDomain at this app's own origin
+  // instead (proxied to the real handler via vercel.json's /__/auth/:path*
+  // rewrite) keeps the whole handshake same-origin, avoiding that restriction
+  // entirely. This must stay a plain string, not an env var, or a future/stale
+  // VITE_FIREBASE_AUTH_DOMAIN value would silently undo the fix.
+  authDomain:        'galaxy-home-automation-crm.vercel.app',
   projectId:         import.meta.env.VITE_FIREBASE_PROJECT_ID         || 'placeholder-project',
   storageBucket:     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET     || 'placeholder.appspot.com',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID|| '000000000000',

@@ -13,6 +13,15 @@
  * reduce closing; they are separate so the sheet can show where stock went.
  * It is optional because rows created before the column existed have no value
  * for it — treat a missing one as 0 everywhere.
+ *
+ * Opening/Imported/Issued/Outward are a DAILY register, not a lifetime
+ * running total — see `rollLedgerForToday` below. Only three write-paths
+ * (Stock In/Out, the Elysia/General Spreadsheet's Edit Sheet, and the Daily
+ * Register's New Transaction) currently roll the ledger day-to-day; curtain
+ * dispatch, project material issue, CSV/Sheet import and Recycle Bin
+ * restore still treat these fields as an all-time running total, by design
+ * (kept out of scope of the daily-rollover change to avoid touching flows
+ * other teams depend on differently).
  */
 
 export interface StockLedger {
@@ -24,6 +33,47 @@ export interface StockLedger {
 
 export function closingOf(l: StockLedger): number {
   return l.openingStock + l.importedQty - l.issuedQty - (l.outwardQty ?? 0)
+}
+
+/** Local YYYY-MM-DD. Not toISOString(), which would shift the date in IST. */
+export function todayKey(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export interface DailyLedger extends StockLedger {
+  /** Which day the current opening/imported/issued/outward figures belong to. */
+  ledgerDate?: string
+}
+
+/**
+ * Rolls a ledger forward to `today` (default: right now) if it is still
+ * dated to an earlier day, matching how a paper/Excel daily register works:
+ * yesterday's Closing becomes today's Opening, and Imported/Issued/Outward
+ * reset to 0 so they only ever show TODAY's movement rather than a running
+ * total since the item was first created.
+ *
+ * Returns the fields to merge into the stored item BEFORE applying whatever
+ * new movement triggered the write — e.g. `{...rollLedgerForToday(cur),
+ * importedQty: rolled.importedQty + qty}`. Returns `{}` (a true no-op, safe
+ * to spread unconditionally) when the item is already dated to `today`, so
+ * this can — and should — be called on every write without checking first.
+ *
+ * A missing `ledgerDate` (every row that existed before this concept did)
+ * rolls exactly like a stale one: closingOf(l) is always the item's real,
+ * correct current stock regardless of how it got there, so it is exactly
+ * the right number to promote to Opening the first time a row is touched.
+ */
+export function rollLedgerForToday(l: DailyLedger, today: string = todayKey()): Partial<DailyLedger> & { closingStock?: number } {
+  if (l.ledgerDate === today) return {}
+  const opening = closingOf(l)
+  return {
+    openingStock: opening,
+    importedQty: 0,
+    issuedQty: 0,
+    outwardQty: 0,
+    closingStock: opening,
+    ledgerDate: today,
+  }
 }
 
 /**
