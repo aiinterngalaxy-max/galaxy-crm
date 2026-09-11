@@ -237,9 +237,11 @@ export function FollowUpsPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [now, setNow] = useState(new Date())
-  const [tab, setTab] = useState<'today' | 'tomorrow' | 'upcoming'>('today')
+  const [tab, setTab] = useState<'today' | 'tomorrow' | 'upcoming' | 'demo'>('today')
   const [doneModal, setDoneModal] = useState<Lead | null>(null)
   const [editModal, setEditModal] = useState<Lead | null>(null)
+  const [demoLeads, setDemoLeads] = useState<Lead[]>([])
+  const [demoLoading, setDemoLoading] = useState(true)
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60_000)
@@ -290,6 +292,18 @@ export function FollowUpsPage() {
       .finally(() => setLoading(false))
   }, [user, role])
 
+  // Demo List — every lead that's been given a demo, regardless of whether a
+  // follow-up date is set or the deal is already won/lost. Separate from the
+  // date-scoped query above on purpose: Today/Tomorrow/Upcoming answer "who do
+  // I need to call," this tab answers "show me the whole demo list."
+  useEffect(() => {
+    if (!user) return
+    getDocs(query(collection(db, 'leads'), where('demoGiven', '==', true)))
+      .then(snap => setDemoLeads(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Lead)))
+      .catch(err => console.error('[FollowUps] demo list fetch error:', err))
+      .finally(() => setDemoLoading(false))
+  }, [user])
+
   function handleDone(leadId: string) {
     setLeads(prev => prev.filter(l => l.id !== leadId))
     setDoneModal(null)
@@ -330,6 +344,7 @@ export function FollowUpsPage() {
     { key: 'today',    label: 'Today',    count: todayList.length + overdue.length },
     { key: 'tomorrow', label: 'Tomorrow', count: tomorrowList.length },
     { key: 'upcoming', label: 'Upcoming', count: upcoming.length },
+    { key: 'demo',     label: 'Demo List', count: demoLeads.length },
   ] as const
 
   return (
@@ -416,6 +431,62 @@ export function FollowUpsPage() {
             : <Empty />}
         </div>
       )}
+
+      {tab === 'demo' && (
+        <div>
+          {demoLoading ? (
+            <div className="glass-card p-12 text-center text-sm text-gray-600">Loading demo list…</div>
+          ) : demoLeads.length > 0 ? (
+            <DemoListSection leads={demoLeads} navigate={navigate} />
+          ) : (
+            <Empty />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Won -> green ("done"), Lost -> red ("rejected"), everything else -> amber
+// (still needs another follow-up) — the same three-color read the source
+// spreadsheet used, just as a plain dot next to each name instead of a
+// colored row.
+function demoDotClass(status: Lead['status']): string {
+  if (status === 'won') return 'bg-green-500'
+  if (status === 'lost') return 'bg-red-500'
+  return 'bg-amber-500'
+}
+
+function DemoListSection({ leads, navigate }: { leads: Lead[]; navigate: (path: string) => void }) {
+  const sorted = [...leads].sort((a, b) => a.name.localeCompare(b.name))
+  return (
+    <div className="glass-card divide-y divide-gray-800 overflow-hidden">
+      {sorted.map(lead => (
+        <div
+          key={lead.id}
+          onClick={() => navigate(`/leads/${lead.id}`)}
+          className="flex items-start gap-3 px-4 py-3.5 hover:bg-white/[0.02] transition-colors cursor-pointer"
+        >
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1.5 ${demoDotClass(lead.status)}`}
+            title={lead.status === 'won' ? 'Done' : lead.status === 'lost' ? 'Rejected' : 'Follow-up needed'}
+          />
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-gray-200 truncate">{lead.name}</p>
+            <div className="flex items-center gap-2 mt-0.5 flex-wrap text-xs text-gray-500">
+              {lead.phone && (
+                <span className="flex items-center gap-1"><Phone className="w-3 h-3" />{lead.phone}</span>
+              )}
+              {lead.address && <span>· {lead.address}</span>}
+              {lead.assignedToName && <span>· {lead.assignedToName}</span>}
+            </div>
+            {lead.notes && (
+              <p className="text-xs text-gray-600 mt-1 line-clamp-2">{lead.notes}</p>
+            )}
+          </div>
+          <ChevronRight className="w-4 h-4 text-gray-700 shrink-0 mt-1" />
+        </div>
+      ))}
     </div>
   )
 }
