@@ -10,6 +10,7 @@ import toast from 'react-hot-toast'
 const MODULES = [
   { id: 'dashboard',      label: 'Dashboard' },
   { id: 'leads',          label: 'Leads' },
+  { id: 'follow-ups',     label: 'Follow-ups' },
   { id: 'b2b-campaign',   label: 'B2B Campaign' },
   { id: 'partners',       label: 'B2B Partners' },
   { id: 'customers',      label: 'Customers' },
@@ -52,8 +53,8 @@ export function RolePermissionsTab() {
         // seed from current hardcoded defaults
         const defaults: RolePermissionsMap = {
           management:      MODULES.map(m => m.id),
-          dept_head:       ['dashboard','leads','b2b-campaign','partners','customers','quotations','projects','daily-reports','demo-log','inventory','notifications'],
-          bd_exec:         ['dashboard','leads','b2b-campaign','partners','customers','daily-reports','demo-log','notifications'],
+          dept_head:       ['dashboard','leads','follow-ups','b2b-campaign','partners','customers','quotations','projects','daily-reports','demo-log','inventory','notifications'],
+          bd_exec:         ['dashboard','leads','follow-ups','b2b-campaign','partners','customers','daily-reports','demo-log','notifications'],
           project_manager: ['dashboard','customers','quotations','projects','daily-reports','demo-log','inventory','notifications'],
           marketing:       ['dashboard','content-studio','daily-reports','demo-log','notifications'],
           ai_team:         MODULES.map(m => m.id),
