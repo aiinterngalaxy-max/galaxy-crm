@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2 } from 'lucide-react'
+import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import {
   db, collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy,
   serverTimestamp, runTransaction, getDocs, writeBatch,
 } from '../../lib/firebase'
+import { ColorsModal, emptyColorSelections, type ColorSelections } from './ColorsModal'
 import type { InventoryItem, StockStatus } from '../../types'
 import { formatCurrency } from '../../lib/utils'
 import toast from 'react-hot-toast'
@@ -239,6 +240,9 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [parsingFile, setParsingFile] = useState(false)
   const [parsingProgress, setParsingProgress] = useState('')
   const [quotationExtraction, setQuotationExtraction] = useState<QuotationExtractionResult | null>(null)
+  const [colorSelections, setColorSelections] = useState<ColorSelections>(emptyColorSelections)
+  const [showColorsModal, setShowColorsModal] = useState(false)
+  const [savingColors, setSavingColors] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -248,8 +252,30 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const unsubOrders = onSnapshot(query(collection(db, 'projects', projectId, 'orderItems'), orderBy('itemName')), snap => {
       setOrderItems(snap.docs.map(d => ({ id: d.id, ...d.data() }) as OrderItem))
     })
-    return () => { unsubInv(); unsubOrders() }
+    const unsubProject = onSnapshot(doc(db, 'projects', projectId), snap => {
+      const saved = snap.data()?.colorSelections as ColorSelections | undefined
+      setColorSelections(saved ?? emptyColorSelections)
+    })
+    return () => { unsubInv(); unsubOrders(); unsubProject() }
   }, [projectId])
+
+  const saveColorSelections = async (value: ColorSelections) => {
+    setSavingColors(true)
+    try {
+      await updateDoc(doc(db, 'projects', projectId), { colorSelections: value, updatedAt: serverTimestamp() })
+      toast.success('Colors saved')
+      setShowColorsModal(false)
+    } catch (err) {
+      toast.error('Failed to save colors')
+      console.error(err)
+    } finally {
+      setSavingColors(false)
+    }
+  }
+
+  const hasColorSelections =
+    colorSelections.elysiaAluminum.length > 0 || colorSelections.elysiaSkin.length > 0 ||
+    colorSelections.vitrumGlass.length > 0 || colorSelections.icons || colorSelections.noIcons
 
   const invById = useMemo(() => new Map(inventory.map(i => [i.id, i])), [inventory])
 
@@ -770,6 +796,9 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
               <Button size="sm" variant="secondary" onClick={() => setShowAddItem(true)}>
                 + Add Item
               </Button>
+              <Button size="sm" variant="secondary" icon={<Palette className="w-3.5 h-3.5" />} onClick={() => setShowColorsModal(true)}>
+                {hasColorSelections ? 'Edit Colors' : 'Select Colors'}
+              </Button>
               <input
                 ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden"
                 onChange={e => {
@@ -788,6 +817,23 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           )}
         </div>
       </div>
+
+      {hasColorSelections && (
+        <div className="px-4 py-3 border-b border-gray-800 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-gray-500 uppercase tracking-wider mr-1">Colors:</span>
+          {colorSelections.elysiaAluminum.map(c => (
+            <span key={`al-${c}`} className="px-2 py-0.5 rounded-full bg-indigo-900/30 text-indigo-300 text-[11px]">Aluminum {c}</span>
+          ))}
+          {colorSelections.elysiaSkin.map(c => (
+            <span key={`sk-${c}`} className="px-2 py-0.5 rounded-full bg-violet-900/30 text-violet-300 text-[11px]">Skin {c}</span>
+          ))}
+          {colorSelections.vitrumGlass.map(c => (
+            <span key={`vt-${c}`} className="px-2 py-0.5 rounded-full bg-teal-900/30 text-teal-300 text-[11px]">Vitrum {c}</span>
+          ))}
+          {colorSelections.icons && <span className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 text-[11px]">Icons</span>}
+          {colorSelections.noIcons && <span className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 text-[11px]">No Icons</span>}
+        </div>
+      )}
 
       {orderItems.length === 0 ? (
         <p className="p-6 text-xs text-gray-600 text-center">
@@ -920,6 +966,16 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           stock={invById.get(dispatchTarget.itemId)?.closingStock ?? 0}
           onConfirm={qty => doDispatch(dispatchTarget, qty)}
           onClose={() => setDispatchTarget(null)}
+        />
+      )}
+
+      {/* Colors modal */}
+      {showColorsModal && (
+        <ColorsModal
+          initial={colorSelections}
+          saving={savingColors}
+          onSave={saveColorSelections}
+          onClose={() => setShowColorsModal(false)}
         />
       )}
     </Card>
