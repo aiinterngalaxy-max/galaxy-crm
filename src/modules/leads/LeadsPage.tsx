@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, LayoutGrid, List, Phone, MessageSquare, Calendar, Trash2, Clock, Table2, Search, X } from 'lucide-react'
+import { Plus, LayoutGrid, List, Phone, MessageSquare, Calendar, Trash2, Clock, Table2, Search, X, Upload } from 'lucide-react'
 import { LeadsSpreadsheetView } from './LeadsSpreadsheetView'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -8,6 +8,7 @@ import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { LeadForm } from './LeadForm'
+import { ImportLeadsModal } from './ImportLeadsModal'
 import { useAuth } from '../../contexts/AuthContext'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
@@ -123,6 +124,7 @@ export function LeadsPage() {
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [showForm, setShowForm] = useState(false)
+  const [showImport, setShowImport] = useState(false)
   // List view scrolls this inner box, not <main> — without its own
   // restoration call, coming back from a lead's detail page always landed
   // at the top of the list regardless of where you'd scrolled to.
@@ -276,6 +278,11 @@ export function LeadsPage() {
           <Button variant="secondary" data-tour="follow-ups" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups')}>
             Follow-ups
           </Button>
+          {canCreate && (
+            <Button variant="secondary" onClick={() => setShowImport(true)} icon={<Upload className="w-4 h-4" />}>
+              Import
+            </Button>
+          )}
           {canCreate && (
             <Button data-tour="add-lead" onClick={() => setShowForm(true)} icon={<Plus className="w-4 h-4" />}>
               New Lead
@@ -576,6 +583,11 @@ export function LeadsPage() {
       >
         <LeadForm onSuccess={() => setShowForm(false)} onCancel={() => setShowForm(false)} />
       </Modal>
+
+      {/* Import Leads Modal */}
+      {showImport && (
+        <ImportLeadsModal onClose={() => setShowImport(false)} onImported={() => setShowImport(false)} />
+      )}
     </div>
   )
 }
