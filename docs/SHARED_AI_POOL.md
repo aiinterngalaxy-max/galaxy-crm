@@ -17,7 +17,25 @@ re-creates ~44,000 tokens of cached context before doing any work. The same brie
 costs **$0.00**, and the six accounts carry 6,000 requests a day between them. Keep Claude for
 judgement, verification, anything client-facing, and anything that must read the repo.
 
-## Call it
+## Call it — from anywhere, no Python needed (added 2026-09-20)
+
+`galaxy-pool` is a command on PATH on this PC. Run it from this repo's directory as-is:
+
+```
+galaxy-pool status                                          # 9 slots + job counts
+galaxy-pool tokens                                          # remaining per account
+galaxy-pool run -s "shared instruction" -b "brief 1" -b "brief 2" -b "brief 3"
+galaxy-pool run -s "..." -f briefs.txt                      # blank-line-separated briefs
+galaxy-pool run -s "..." -f briefs.json --json -o out.json  # for scripts
+```
+
+Why this was added: the pool sat idle 13 days with 5,990 free requests/day unused, because the only
+entry point was a Python `sys.path.insert` into another repo — unusable from a docs-only repo and
+invisible to a Claude session that never opens this file. Now it is one command, and the global
+`galaxy-pool` skill + `~/.claude/CLAUDE.md` tell every Claude session to reach for it. On a second
+PC: clone the CEO repo to the same relative path and copy `~/bin/galaxy-pool*` from PC1.
+
+Python callers (when you are already in Python) still work:
 
 ```python
 import sys
@@ -31,7 +49,6 @@ for r in out["results"]:
 ```
 
 Or from Telegram: `/pool a || b || c`, `/pool status`, `/tokens`.
-Or CLI: `py -3 pool.py demo "a" "b"`, `py -3 tokens.py`.
 
 ## Three rules that are not optional
 
