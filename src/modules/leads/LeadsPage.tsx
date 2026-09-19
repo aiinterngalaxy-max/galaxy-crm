@@ -274,7 +274,7 @@ export function LeadsPage() {
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" data-tour="follow-ups" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups')}>
-            Follow-ups
+            Demo Done
           </Button>
           {canCreate && (
             <Button data-tour="add-lead" onClick={() => setShowForm(true)} icon={<Plus className="w-4 h-4" />}>
