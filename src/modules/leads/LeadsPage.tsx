@@ -276,6 +276,9 @@ export function LeadsPage() {
           <Button variant="secondary" data-tour="follow-ups" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups')}>
             Demo Done
           </Button>
+          <Button variant="secondary" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups-live')}>
+            Follow-up
+          </Button>
           {canCreate && (
             <Button data-tour="add-lead" onClick={() => setShowForm(true)} icon={<Plus className="w-4 h-4" />}>
               New Lead

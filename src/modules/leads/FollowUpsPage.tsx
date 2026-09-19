@@ -332,7 +332,9 @@ export function FollowUpsPage() {
   const todayList    = active.filter(l => isSameDay(l.nextFollowUp, today) && toMs(l.nextFollowUp) >= now.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
   const tomorrowList = active.filter(l => isSameDay(l.nextFollowUp, tomorrow)).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
   const dayAfterTomorrow = new Date(tomorrow); dayAfterTomorrow.setDate(dayAfterTomorrow.getDate() + 1)
-  const upcoming     = active.filter(l => toMs(l.nextFollowUp) >= dayAfterTomorrow.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp)).slice(0, 10)
+  // Every future follow-up, not just the next 10 — the whole point of this
+  // tab is seeing every month's worth of remaining follow-ups at a glance.
+  const upcoming     = active.filter(l => toMs(l.nextFollowUp) >= dayAfterTomorrow.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
 
   const totalToday = todayList.length + overdue.length
 
