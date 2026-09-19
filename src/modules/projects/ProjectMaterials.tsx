@@ -1013,9 +1013,9 @@ function ColorChip({ label, color, canRemove, onRemove }: {
           type="button"
           onClick={onRemove}
           title={`Remove ${label}`}
-          className="rounded-full hover:bg-black/20 p-0.5 -mr-0.5"
+          className="rounded-full bg-black/25 hover:bg-black/50 p-[3px] -mr-0.5"
         >
-          <X className="w-2.5 h-2.5" />
+          <X className="w-3 h-3" strokeWidth={3} />
         </button>
       )}
     </span>
