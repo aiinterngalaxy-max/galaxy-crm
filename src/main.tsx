@@ -3,7 +3,15 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import * as Sentry from '@sentry/react'
 import App from './App'
+import { nudgeRepaint } from './lib/utils'
 import './index.css'
+
+// Same laptop/GPU-driver repaint bug nudgeRepaint was written for (see its
+// definition in lib/utils.ts) also shows up whenever a native file-picker
+// dialog closes at all — not just after a successful upload, e.g. cancelling
+// the dialog or the upload itself failing. The window regains focus every
+// time that dialog closes, so nudging there covers those cases too.
+window.addEventListener('focus', nudgeRepaint)
 
 Sentry.init({
   dsn: import.meta.env.VITE_SENTRY_DSN,
