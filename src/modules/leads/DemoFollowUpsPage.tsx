@@ -1,4 +1,5 @@
-import { ArrowLeft, Phone, MapPin } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowLeft, Phone, MapPin, Search, X } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { useGoBack } from '../../hooks/useGoBack'
@@ -94,6 +95,11 @@ function statusFor(remark: string): { label: string; color: string; bg: string }
 
 export function DemoFollowUpsPage() {
   const goBack = useGoBack('/leads')
+  const [search, setSearch] = useState('')
+
+  const q = search.trim().toLowerCase()
+  const matches = (row: [string, string, string, string, string]) =>
+    !q || row.some(field => field.toLowerCase().includes(q))
 
   return (
     <div className="space-y-6">
@@ -110,10 +116,30 @@ export function DemoFollowUpsPage() {
         </div>
       </div>
 
+      <div className="relative max-w-sm">
+        <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Search by name, phone or location…"
+          className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg pl-9 pr-8 py-2 w-full focus:outline-none focus:border-indigo-500"
+        />
+        {search && (
+          <button onClick={() => setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
       <div className="space-y-6">
+        {q && !rows.some(matches) && (
+          <p className="text-sm text-gray-500">No clients match "{search}".</p>
+        )}
         {monthBreaks.map((m, mi) => {
           const end = mi + 1 < monthBreaks.length ? monthBreaks[mi + 1].at : rows.length
-          const monthRows = rows.slice(m.at, end)
+          const monthRows = rows.slice(m.at, end).filter(matches)
+          if (monthRows.length === 0) return null
           return (
             <div key={m.label}>
               <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">{m.label}</h2>
