@@ -19,8 +19,9 @@ import { QuoteDocuments } from '../../components/QuoteDocuments'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   db, doc, getDoc, updateDoc, addDoc, collection, getDocs, query, where,
-  serverTimestamp, Timestamp, uploadFile, deleteDoc, orderBy, setDoc, onSnapshot,
+  serverTimestamp, Timestamp, uploadFileResumable, deleteDoc, orderBy, setDoc, onSnapshot,
 } from '../../lib/firebase'
+import { describeUploadError } from '../../lib/uploadDiagnostics'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
   formatCurrency, canManageLeads, nudgeRepaint
@@ -296,11 +297,7 @@ export function LeadDetail() {
     setUploadingFloorPlan(true)
     try {
       const ext = file.name.split('.').pop() ?? 'file'
-      const uploadPromise = uploadFile(`leads/${id}/floor-plan-${Date.now()}.${ext}`, file)
-      const timeout = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Upload timed out after 30s')), 30000)
-      )
-      const url = await Promise.race([uploadPromise, timeout])
+      const url = await uploadFileResumable(`leads/${id}/floor-plan-${Date.now()}.${ext}`, file, undefined, file.type)
       await updateDoc(doc(db, 'leads', id), { floorPlanUrl: url, updatedAt: serverTimestamp() })
       const newScore = await recalcLeadScore(id, { floorPlanUrl: url })
       setLead(prev => prev ? { ...prev, floorPlanUrl: url, ...(newScore != null ? { aiScore: newScore } : {}) } : null)
@@ -313,9 +310,9 @@ export function LeadDetail() {
         createdAt: serverTimestamp(),
       })
       toast.success('Floor plan uploaded!')
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Floor plan upload error:', err)
-      toast.error(err?.message ?? 'Upload failed — check Storage rules or CORS config')
+      toast.error(describeUploadError(err))
     } finally {
       setUploadingFloorPlan(false)
       nudgeRepaint()
