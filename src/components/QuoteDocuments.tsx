@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { FileText, Upload, Trash2, ExternalLink, Loader2 } from 'lucide-react'
 import { Card } from './ui/Card'
 import { db, doc, updateDoc, serverTimestamp } from '../lib/firebase'
-import { formatDate } from '../lib/utils'
+import { formatDate, nudgeRepaint } from '../lib/utils'
 import { recalcLeadScore } from '../lib/leadScore'
 import {
   uploadQuotePdf, MAX_QUOTE_BYTES, formatBytes, DuplicateQuoteError, type QuoteUploadProgress,
@@ -83,6 +83,7 @@ export function QuoteDocuments({
     } finally {
       setUploading(false)
       setProgress(null)
+      nudgeRepaint()
     }
   }
 

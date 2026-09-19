@@ -23,7 +23,7 @@ import {
 } from '../../lib/firebase'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
-  formatCurrency, canManageLeads
+  formatCurrency, canManageLeads, nudgeRepaint
 } from '../../lib/utils'
 import { recalcLeadScore, registerLeadCall } from '../../lib/leadScore'
 import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation } from '../../types'
@@ -318,6 +318,7 @@ export function LeadDetail() {
       toast.error(err?.message ?? 'Upload failed — check Storage rules or CORS config')
     } finally {
       setUploadingFloorPlan(false)
+      nudgeRepaint()
       e.target.value = ''
     }
   }

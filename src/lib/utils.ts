@@ -8,6 +8,21 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+// Chromium's native file-picker dialog (opened by <input type="file">) leaves the page
+// behind it un-repainted on some laptops/GPU drivers — the layout is correct in the DOM,
+// but the screen shows stale/blank pixels until something forces a reflow (scrolling,
+// resizing, or navigating away and back). Nudging the main scroll container's scrollTop
+// after an upload finishes forces that reflow without any visible jump.
+export function nudgeRepaint() {
+  requestAnimationFrame(() => {
+    const main = document.querySelector('main')
+    if (!main) return
+    const y = main.scrollTop
+    main.scrollTop = y + 1
+    requestAnimationFrame(() => { main.scrollTop = y })
+  })
+}
+
 // ─── Date Formatting ───────────────────────────────────────────────────────────
 
 export function toDate(value: Timestamp | Date | string | undefined | null): Date | null {
