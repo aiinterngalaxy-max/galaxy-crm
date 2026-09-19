@@ -273,6 +273,15 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
   }
 
+  // Removing a single chip from the summary row saves immediately — no need
+  // to reopen the modal just to uncheck one color.
+  const removeColor = (group: 'elysiaAluminum' | 'elysiaSkin' | 'vitrumGlass', value: string) => {
+    saveColorSelections({ ...colorSelections, [group]: colorSelections[group].filter(v => v !== value) })
+  }
+  const removeFinish = (key: 'icons' | 'noIcons') => {
+    saveColorSelections({ ...colorSelections, [key]: false })
+  }
+
   const hasColorSelections =
     colorSelections.elysiaAluminum.length > 0 || colorSelections.elysiaSkin.length > 0 ||
     colorSelections.vitrumGlass.length > 0 || colorSelections.icons || colorSelections.noIcons
@@ -822,16 +831,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         <div className="px-4 py-3 border-b border-gray-800 flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] font-medium text-gray-500 uppercase tracking-wider mr-1">Colors:</span>
           {colorSelections.elysiaAluminum.map(c => (
-            <span key={`al-${c}`} className="px-2 py-0.5 rounded-full bg-indigo-900/30 text-indigo-300 text-[11px]">Aluminum {c}</span>
+            <ColorChip key={`al-${c}`} label={`Aluminum ${c}`} color="indigo" canRemove={canManage} onRemove={() => removeColor('elysiaAluminum', c)} />
           ))}
           {colorSelections.elysiaSkin.map(c => (
-            <span key={`sk-${c}`} className="px-2 py-0.5 rounded-full bg-violet-900/30 text-violet-300 text-[11px]">Skin {c}</span>
+            <ColorChip key={`sk-${c}`} label={`Skin ${c}`} color="violet" canRemove={canManage} onRemove={() => removeColor('elysiaSkin', c)} />
           ))}
           {colorSelections.vitrumGlass.map(c => (
-            <span key={`vt-${c}`} className="px-2 py-0.5 rounded-full bg-teal-900/30 text-teal-300 text-[11px]">Vitrum {c}</span>
+            <ColorChip key={`vt-${c}`} label={`Vitrum ${c}`} color="teal" canRemove={canManage} onRemove={() => removeColor('vitrumGlass', c)} />
           ))}
-          {colorSelections.icons && <span className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 text-[11px]">Icons</span>}
-          {colorSelections.noIcons && <span className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 text-[11px]">No Icons</span>}
+          {colorSelections.icons && (
+            <ColorChip label="Icons" color="gray" canRemove={canManage} onRemove={() => removeFinish('icons')} />
+          )}
+          {colorSelections.noIcons && (
+            <ColorChip label="No Icons" color="gray" canRemove={canManage} onRemove={() => removeFinish('noIcons')} />
+          )}
         </div>
       )}
 
@@ -979,6 +992,33 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         />
       )}
     </Card>
+  )
+}
+
+const CHIP_COLORS: Record<string, string> = {
+  indigo: 'bg-indigo-900/30 text-indigo-300',
+  violet: 'bg-violet-900/30 text-violet-300',
+  teal: 'bg-teal-900/30 text-teal-300',
+  gray: 'bg-gray-800 text-gray-300',
+}
+
+function ColorChip({ label, color, canRemove, onRemove }: {
+  label: string; color: string; canRemove: boolean; onRemove: () => void
+}) {
+  return (
+    <span className={cn('pl-2 pr-1 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1', CHIP_COLORS[color])}>
+      {label}
+      {canRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          title={`Remove ${label}`}
+          className="rounded-full hover:bg-black/20 p-0.5 -mr-0.5"
+        >
+          <X className="w-2.5 h-2.5" />
+        </button>
+      )}
+    </span>
   )
 }
 
