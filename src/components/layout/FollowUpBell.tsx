@@ -48,8 +48,6 @@ export function FollowUpBell() {
     return () => clearInterval(t)
   }, [enabled])
 
-  if (!enabled) return null
-
   // A follow-up counts as "due" for the whole calendar day it's scheduled
   // on, not just once its exact time of day has passed — so the reminder
   // starts nagging first thing on the day it's due, same as "today" on the
@@ -57,19 +55,25 @@ export function FollowUpBell() {
   const endOfToday = new Date(now)
   endOfToday.setHours(23, 59, 59, 999)
 
-  const due = dueLeads.filter(l => {
-    if (['won', 'lost'].includes(l.status)) return false
-    const ts = l.nextFollowUp as any
-    const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : NaN
-    return !isNaN(ms) && ms <= endOfToday.getTime()
-  })
+  const due = enabled
+    ? dueLeads.filter(l => {
+        if (['won', 'lost'].includes(l.status)) return false
+        const ts = l.nextFollowUp as any
+        const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : NaN
+        return !isNaN(ms) && ms <= endOfToday.getTime()
+      })
+    : []
 
   const allDone = due.length === 0
   const label = allDone ? 'All follow-ups are done' : `${due.length} follow-up${due.length > 1 ? 's' : ''} due`
 
   // Re-pop a reminder toast on an interval for as long as anything is due,
   // so it doesn't just sit quietly as a badge — it stops the moment the
-  // due list empties out (follow-up logged / rescheduled).
+  // due list empties out (follow-up logged / rescheduled). Hooks must stay
+  // unconditional (called every render), so the enabled/allDone checks live
+  // inside the effect body, not around this useEffect call itself — the
+  // early "not logged in / no leads access" return happens below, after
+  // every hook in this component has already run.
   useEffect(() => {
     if (!enabled || allDone) return
     const fire = () => {
@@ -86,6 +90,8 @@ export function FollowUpBell() {
     const t = setInterval(fire, REMINDER_INTERVAL_MS)
     return () => clearInterval(t)
   }, [enabled, allDone, due.length])
+
+  if (!enabled) return null
 
   return (
     <button
