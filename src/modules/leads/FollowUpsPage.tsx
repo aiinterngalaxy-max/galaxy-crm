@@ -590,7 +590,7 @@ function Section({ title, icon, color, leads, now, navigate, showDate, onDone, o
                     {formatTime(lead.nextFollowUp)}
                   </p>
                   {showDate && (
-                    <p className="text-xs font-medium text-gray-300">{formatDateLabel(lead.nextFollowUp)}</p>
+                    <p className="text-xs font-bold text-white bg-gray-700 rounded px-1.5 py-0.5 mt-0.5 inline-block whitespace-nowrap">{formatDateLabel(lead.nextFollowUp)}</p>
                   )}
                 </div>
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusCfg.color} ${statusCfg.bg}`}>
