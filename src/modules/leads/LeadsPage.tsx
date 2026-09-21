@@ -10,7 +10,6 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { LeadForm } from './LeadForm'
 import { useAuth } from '../../contexts/AuthContext'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
-import { useFollowUpDue } from '../../hooks/useFollowUpDue'
 import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
 import { trashItem } from '../../lib/trash'
 import {
@@ -120,7 +119,6 @@ function PlatformMultiSelect({ options, selected, onChange }: {
 export function LeadsPage() {
   const navigate = useNavigate()
   const { user, role, isAdmin } = useAuth()
-  const { due: dueFollowUps } = useFollowUpDue()
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('list')
@@ -278,20 +276,8 @@ export function LeadsPage() {
           <Button variant="secondary" data-tour="follow-ups" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups')}>
             Demo Done
           </Button>
-          <Button
-            variant="secondary"
-            icon={<Clock className="w-4 h-4" />}
-            onClick={() => navigate('/follow-ups-live')}
-            className="relative"
-          >
+          <Button variant="secondary" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups-live')}>
             Follow-up
-            {dueFollowUps.length > 0 && (
-              <span
-                className="absolute -top-2 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-gray-950"
-              >
-                {dueFollowUps.length > 99 ? '99+' : dueFollowUps.length}
-              </span>
-            )}
           </Button>
           {canCreate && (
             <Button data-tour="add-lead" onClick={() => setShowForm(true)} icon={<Plus className="w-4 h-4" />}>
