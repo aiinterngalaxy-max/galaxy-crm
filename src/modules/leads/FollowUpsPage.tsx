@@ -239,7 +239,7 @@ export function FollowUpsPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [now, setNow] = useState(new Date())
-  const [tab, setTab] = useState<'overdue' | 'today' | 'tomorrow' | 'upcoming' | 'demo'>('overdue')
+  const [tab, setTab] = useState<'all' | 'overdue' | 'today' | 'tomorrow' | 'upcoming' | 'demo'>('all')
   const [doneModal, setDoneModal] = useState<Lead | null>(null)
   const [editModal, setEditModal] = useState<Lead | null>(null)
   const [demoLeads, setDemoLeads] = useState<Lead[]>([])
@@ -337,12 +337,17 @@ export function FollowUpsPage() {
   // Every future follow-up, not just the next 10 — the whole point of this
   // tab is seeing every month's worth of remaining follow-ups at a glance.
   const upcoming     = active.filter(l => toMs(l.nextFollowUp) >= dayAfterTomorrow.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
+  // Every follow-up regardless of date, newest first — opposite direction
+  // from Overdue's oldest-first (most-urgent-on-top) order, since "All" is
+  // meant as a single at-a-glance feed rather than a priority queue.
+  const all          = [...active].sort((a, b) => toMs(b.nextFollowUp) - toMs(a.nextFollowUp))
 
   if (loading) {
     return <div className="flex items-center justify-center h-64 text-sm text-gray-600">Loading follow-ups…</div>
   }
 
   const TABS = [
+    { key: 'all',      label: 'All',      count: all.length },
     { key: 'overdue',  label: 'Overdue',  count: overdue.length },
     { key: 'today',    label: 'Today',    count: todayList.length },
     { key: 'tomorrow', label: 'Tomorrow', count: tomorrowList.length },
@@ -403,6 +408,16 @@ export function FollowUpsPage() {
           </button>
         ))}
       </div>
+
+      {tab === 'all' && (
+        <div>
+          {all.length > 0
+            ? <Section title="All Follow-ups" icon={<Calendar className="w-4 h-4 text-gray-400" />}
+                color="text-gray-400" leads={all} now={now} navigate={navigate} showDate
+                onDone={setDoneModal} onEdit={setEditModal} lastActivities={lastActivities} />
+            : <Empty />}
+        </div>
+      )}
 
       {tab === 'overdue' && (
         <div>
