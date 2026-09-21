@@ -256,13 +256,16 @@ export function LeadDetail() {
       // Use current time for optimistic UI — serverTimestamp() can't be rendered locally
       const optimistic: LeadActivity = { ...data, id: ref.id, createdAt: Timestamp.fromDate(new Date()) } as LeadActivity
 
-      if (actFollowUp) {
-        await updateDoc(doc(db, 'leads', id), {
-          nextFollowUp: Timestamp.fromDate(new Date(actFollowUp)),
-          updatedAt: serverTimestamp(),
-        })
-        setLead(prev => prev ? { ...prev, nextFollowUp: Timestamp.fromDate(new Date(actFollowUp)) } : null)
-      }
+      // Logging an activity without picking a new follow-up date means this
+      // one's resolved — clear nextFollowUp so it drops off the reminder
+      // banner/badge/push instead of leaving the old date (and its popups)
+      // sitting there. Picking a new date reschedules it as before.
+      const newFollowUp = actFollowUp ? Timestamp.fromDate(new Date(actFollowUp)) : null
+      await updateDoc(doc(db, 'leads', id), {
+        nextFollowUp: newFollowUp,
+        updatedAt: serverTimestamp(),
+      })
+      setLead(prev => prev ? { ...prev, nextFollowUp: newFollowUp as any } : null)
 
       setActivities(prev => [optimistic, ...prev])
 
@@ -871,7 +874,8 @@ export function LeadDetail() {
             placeholder={user?.name ?? 'Select team member'}
           />
           <Input label="Schedule Follow-up" type="datetime-local"
-            value={actFollowUp} onChange={e => setActFollowUp(e.target.value)} />
+            value={actFollowUp} onChange={e => setActFollowUp(e.target.value)}
+            hint="Leave blank if no further follow-up is needed — this clears any pending reminder for this lead." />
         </div>
       </Modal>
 
