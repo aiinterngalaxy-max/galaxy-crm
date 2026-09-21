@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell, Check } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { db, collection, query, where, onSnapshot } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import type { Lead, UserRole } from '../../types'
+
+// How often to re-nag while follow-ups are still due.
+const REMINDER_INTERVAL_MS = 2 * 60_000
 
 // Must mirror firestore.rules' leads read role set — same list
 // useFollowUpReminders.ts already uses, so this never attempts a read this
@@ -55,6 +59,26 @@ export function FollowUpBell() {
 
   const allDone = due.length === 0
   const label = allDone ? 'All follow-ups are done' : `${due.length} follow-up${due.length > 1 ? 's' : ''} due`
+
+  // Re-pop a reminder toast on an interval for as long as anything is due,
+  // so it doesn't just sit quietly as a badge — it stops the moment the
+  // due list empties out (follow-up logged / rescheduled).
+  useEffect(() => {
+    if (!enabled || allDone) return
+    const fire = () => {
+      toast(
+        due.length > 1 ? `${due.length} follow-ups are due` : '1 follow-up is due',
+        {
+          id: 'follow-up-reminder',
+          icon: '🔔',
+          duration: 6000,
+        },
+      )
+    }
+    fire()
+    const t = setInterval(fire, REMINDER_INTERVAL_MS)
+    return () => clearInterval(t)
+  }, [enabled, allDone, due.length])
 
   return (
     <button
