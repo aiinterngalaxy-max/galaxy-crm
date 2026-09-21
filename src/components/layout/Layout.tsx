@@ -11,6 +11,7 @@ import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { useLocationTracking } from '../../hooks/useLocationTracking'
 import { HelpTour } from '../ui/HelpTour'
 import { CRMChatbot } from '../../modules/chatbot/CRMChatbot'
+import { FollowUpBell } from './FollowUpBell'
 
 export function Layout() {
   const [collapsed, setCollapsed] = useState(false)
@@ -73,6 +74,7 @@ export function Layout() {
 
       <HelpTour />
       <CRMChatbot />
+      <FollowUpBell />
 
       <Toaster
         position="top-right"
