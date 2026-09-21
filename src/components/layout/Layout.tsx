@@ -64,6 +64,7 @@ export function Layout() {
               else setCollapsed(c => !c)
             }}
           />
+          <FollowUpBell />
           <main ref={mainRef} className="flex-1 overflow-y-auto">
             <div className="p-5 md:p-6 max-w-screen-2xl mx-auto animate-fade-in">
               <Outlet />
@@ -74,16 +75,9 @@ export function Layout() {
 
       <HelpTour />
       <CRMChatbot />
-      <FollowUpBell />
 
       <Toaster
         position="top-right"
-        // Extra clearance below the app header + page title/button row (e.g.
-        // Leads page's Demo Done / Follow-up / New Lead buttons) — toasts
-        // render fixed to the viewport regardless of page content, so
-        // without this gap a tall toast (like the follow-up reminder) can
-        // land right on top of buttons that sit near the top of the page.
-        containerStyle={{ top: 150 }}
         toastOptions={{
           style: {
             background: '#1f2937',
