@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Clock, AlertCircle, Calendar, ChevronRight, CheckCircle2, Phone, X, Pencil, MessageSquare } from 'lucide-react'
+import { ArrowLeft, Clock, AlertCircle, Calendar, ChevronRight, CheckCircle2, Phone, X, Pencil, MessageSquare } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
+import { useGoBack } from '../../hooks/useGoBack'
 import {
   db, collection, query, where, getDocs, orderBy, limit,
   addDoc, updateDoc, doc, serverTimestamp,
@@ -232,6 +233,7 @@ function EditDateModal({ lead, onClose, onSaved }: EditDateModalProps) {
 export function FollowUpsPage() {
   const { user, role } = useAuth()
   const navigate = useNavigate()
+  const goBack = useGoBack('/leads')
   const [leads, setLeads] = useState<Lead[]>([])
   const [lastActivities, setLastActivities] = useState<Map<string, LastActivity>>(new Map())
   const [loading, setLoading] = useState(true)
@@ -358,7 +360,11 @@ export function FollowUpsPage() {
         <EditDateModal lead={editModal} onClose={() => setEditModal(null)} onSaved={handleDateSaved} />
       )}
 
-      <div>
+      <div className="flex items-center gap-3">
+        <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <div>
         <h1 className="page-title flex items-center gap-2">
           <Clock className="w-6 h-6 text-yellow-400" />
           Follow-ups
@@ -369,6 +375,7 @@ export function FollowUpsPage() {
             : 'No follow-ups due today'}
           {overdue.length > 0 && ` · ${overdue.length} overdue`}
         </p>
+        </div>
       </div>
 
       {loadError && (
