@@ -16,7 +16,7 @@ const CAN_READ_LEADS: UserRole[] = ['super_admin', 'management', 'dept_head', 'b
 
 // A floating bell — separate from the Chat/Help buttons it stacks above —
 // that only ever shows a badge while a lead's follow-up is actually due
-// (overdue or due right now) and its deal isn't already won/lost. The
+// (overdue or due today) and its deal isn't already won/lost. The
 // moment every one of those gets logged as done (nextFollowUp cleared or
 // pushed into the future from the Follow-ups page), the badge disappears
 // and the tooltip switches to confirming everything's caught up, rather
@@ -50,11 +50,18 @@ export function FollowUpBell() {
 
   if (!enabled) return null
 
+  // A follow-up counts as "due" for the whole calendar day it's scheduled
+  // on, not just once its exact time of day has passed — so the reminder
+  // starts nagging first thing on the day it's due, same as "today" on the
+  // Follow-ups page itself.
+  const endOfToday = new Date(now)
+  endOfToday.setHours(23, 59, 59, 999)
+
   const due = dueLeads.filter(l => {
     if (['won', 'lost'].includes(l.status)) return false
     const ts = l.nextFollowUp as any
     const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : NaN
-    return !isNaN(ms) && ms <= now
+    return !isNaN(ms) && ms <= endOfToday.getTime()
   })
 
   const allDone = due.length === 0
