@@ -35,32 +35,32 @@ export function FollowUpBell() {
           <div
             onClick={() => { toast.dismiss(t.id); navigate('/follow-ups-live') }}
             style={{
-              background: '#1f2937', color: '#f9fafb',
-              border: '1px solid #374151', borderRadius: 10,
-              padding: '10px 14px', fontSize: 13, cursor: 'pointer',
-              boxShadow: '0 4px 20px rgba(0,0,0,0.35)',
+              background: 'linear-gradient(135deg, #f59e0b, #ef4444)', color: '#fff',
+              border: '2px solid #fbbf24', borderRadius: 14,
+              padding: '18px 22px', fontSize: 16, cursor: 'pointer',
+              boxShadow: '0 8px 32px rgba(239,68,68,0.55), 0 0 0 4px rgba(251,191,36,0.15)',
               opacity: t.visible ? 1 : 0, transition: 'opacity 0.2s',
-              minWidth: 220,
+              minWidth: 320,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 6 }}>
-              <Bell className="w-4 h-4" style={{ color: '#fbbf24' }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 800, fontSize: 19, marginBottom: 10 }}>
+              <Bell className="w-6 h-6" style={{ color: '#fff' }} />
               {dueToday.length > 1 ? `${dueToday.length} follow-ups today` : '1 follow-up today'}
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {dueToday.slice(0, 5).map(l => (
-                <div key={l.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, color: '#d1d5db' }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.name}</span>
-                  <span style={{ color: '#fbbf24', fontWeight: 500, whiteSpace: 'nowrap' }}>{formatTime(l.nextFollowUp)}</span>
+                <div key={l.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: '#fff' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{l.name}</span>
+                  <span style={{ color: '#fffbeb', fontWeight: 700, whiteSpace: 'nowrap' }}>{formatTime(l.nextFollowUp)}</span>
                 </div>
               ))}
               {dueToday.length > 5 && (
-                <div style={{ color: '#9ca3af', fontSize: 11 }}>+{dueToday.length - 5} more</div>
+                <div style={{ color: '#fef3c7', fontSize: 13 }}>+{dueToday.length - 5} more</div>
               )}
             </div>
           </div>
         ),
-        { id: 'follow-up-reminder', duration: 8000 },
+        { id: 'follow-up-reminder', duration: 8000, position: 'top-right' },
       )
     }
 
