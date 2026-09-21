@@ -330,8 +330,12 @@ export function FollowUpsPage() {
 
   const active = leads.filter(l => !['won', 'lost'].includes(l.status) && l.nextFollowUp)
 
-  const overdue      = active.filter(l => toMs(l.nextFollowUp) < now.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
-  const todayList    = active.filter(l => isSameDay(l.nextFollowUp, today) && toMs(l.nextFollowUp) >= now.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
+  // Overdue = before today (a prior calendar day), not just "before this
+  // exact minute" — otherwise a follow-up due later today keeps sliding
+  // into Overdue the instant its clock time passes, even though it's still
+  // today. Today = the whole calendar day, time already passed or not.
+  const overdue      = active.filter(l => toMs(l.nextFollowUp) < today.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
+  const todayList    = active.filter(l => isSameDay(l.nextFollowUp, today)).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
   const tomorrowList = active.filter(l => isSameDay(l.nextFollowUp, tomorrow)).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
   const dayAfterTomorrow = new Date(tomorrow); dayAfterTomorrow.setDate(dayAfterTomorrow.getDate() + 1)
   // Every future follow-up, not just the next 10 — the whole point of this
