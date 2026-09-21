@@ -129,11 +129,28 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
    * autofilled value can still be unparseable. Timestamp.fromDate() throws on an
    * Invalid Date, which would fail the whole save, so fall back to the server
    * clock rather than losing the lead over a bad date.
+   *
+   * When the picked date is today, use serverTimestamp() (the actual moment of
+   * creation) rather than midnight UTC for that date — `new Date('2026-09-21')`
+   * lands at 00:00 UTC (~5:30am IST), which sorted a lead added this afternoon
+   * behind every lead added earlier the same day through the spreadsheet's
+   * quick-add row (which already used serverTimestamp()), so new leads landed
+   * in the middle of the list instead of at the top. A genuinely backdated
+   * date (someone entering an old lead late) keeps that date, combined with
+   * the current time of day so it still sorts sensibly among other backdated
+   * entries rather than always colliding at midnight.
    */
   const createdAtValue = (dateAdded?: string) => {
     if (!dateAdded) return serverTimestamp()
-    const d = new Date(dateAdded)
-    return isNaN(d.getTime()) ? serverTimestamp() : Timestamp.fromDate(d)
+    const picked = new Date(dateAdded)
+    if (isNaN(picked.getTime())) return serverTimestamp()
+    const now = new Date()
+    const isToday = picked.getFullYear() === now.getFullYear()
+      && picked.getMonth() === now.getMonth()
+      && picked.getDate() === now.getDate()
+    if (isToday) return serverTimestamp()
+    picked.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds())
+    return Timestamp.fromDate(picked)
   }
 
   const onSubmit = async (data: FormData) => {
