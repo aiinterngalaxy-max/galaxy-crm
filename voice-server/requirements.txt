@@ -1,0 +1,8 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-dotenv==1.0.1
+loguru==0.7.3
+twilio==9.4.1
+httpx==0.28.1
+pydantic==2.10.4
+pipecat-ai[deepgram,cartesia,groq,silero,twilio,websocket]==0.0.82
