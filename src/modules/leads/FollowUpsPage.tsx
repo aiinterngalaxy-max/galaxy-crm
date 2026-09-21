@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Clock, AlertCircle, Calendar, ChevronRight, CheckCircle2, Phone, X, Pencil, MessageSquare } from 'lucide-react'
+import { ArrowLeft, Clock, AlertCircle, Calendar, ChevronRight, CheckCircle2, Phone, X, Pencil, MessageSquare, Bell, BellRing } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
+import { usePushSubscription } from '../../hooks/usePushSubscription'
 import {
   db, collection, query, where, getDocs, orderBy, limit,
   addDoc, updateDoc, doc, serverTimestamp,
@@ -48,6 +49,36 @@ const ACTIVITY_TYPES = [
   { value: 'email', label: 'Email' },
   { value: 'note', label: 'Note' },
 ]
+
+// Opt-in desktop push notifications — real OS-level alerts that fire even
+// when the CRM isn't open (see usePushSubscription + public/sw.js + the
+// cron-driven /api/vapi/push-follow-ups endpoint). One click per device;
+// the browser's own permission prompt handles the rest.
+function DesktopAlertsButton() {
+  const { status, subscribe } = usePushSubscription()
+
+  if (status === 'unsupported' || status === 'denied') return null
+
+  if (status === 'granted') {
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-green-400 px-3 py-1.5">
+        <BellRing className="w-3.5 h-3.5" />
+        Desktop alerts on
+      </span>
+    )
+  }
+
+  return (
+    <button
+      onClick={subscribe}
+      disabled={status === 'subscribing'}
+      className="flex items-center gap-1.5 text-xs text-gray-300 border border-gray-700 rounded-lg px-3 py-1.5 hover:border-indigo-500 hover:text-indigo-300 transition-colors disabled:opacity-50"
+    >
+      <Bell className="w-3.5 h-3.5" />
+      {status === 'subscribing' ? 'Enabling…' : 'Enable Desktop Alerts'}
+    </button>
+  )
+}
 
 interface DoneModalProps {
   lead: Lead
@@ -368,22 +399,25 @@ export function FollowUpsPage() {
         <EditDateModal lead={editModal} onClose={() => setEditModal(null)} onSaved={handleDateSaved} />
       )}
 
-      <div className="flex items-center gap-3">
-        <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <div>
-        <h1 className="page-title flex items-center gap-2">
-          <Clock className="w-6 h-6 text-yellow-400" />
-          Follow-ups
-        </h1>
-        <p className="text-sm text-gray-500 mt-1">
-          {todayList.length > 0
-            ? `${todayList.length} follow-up${todayList.length > 1 ? 's' : ''} due today`
-            : 'No follow-ups due today'}
-          {overdue.length > 0 && ` · ${overdue.length} overdue`}
-        </p>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div>
+          <h1 className="page-title flex items-center gap-2">
+            <Clock className="w-6 h-6 text-yellow-400" />
+            Follow-ups
+          </h1>
+          <p className="text-sm text-gray-500 mt-1">
+            {todayList.length > 0
+              ? `${todayList.length} follow-up${todayList.length > 1 ? 's' : ''} due today`
+              : 'No follow-ups due today'}
+            {overdue.length > 0 && ` · ${overdue.length} overdue`}
+          </p>
+          </div>
         </div>
+        <DesktopAlertsButton />
       </div>
 
       {loadError && (

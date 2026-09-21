@@ -1,0 +1,20 @@
+name: Follow-up push reminders
+
+# Vercel's own Cron Jobs are capped at once/day on the Hobby plan, but the
+# follow-up reminder needs to fire every 1-2 hours — so this workflow is
+# the actual "every 1-2 hours" trigger instead. It just pings the API
+# route; all the real logic (who's due today, sending the push, cleaning
+# up dead subscriptions) lives in api/vapi/[action].ts on Vercel.
+on:
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger follow-up push reminder
+        run: |
+          curl -sf -X POST "https://galaxy-crm.vercel.app/api/vapi/push-follow-ups" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

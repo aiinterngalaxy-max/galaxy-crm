@@ -1,14 +1,18 @@
 /**
- * Combines call.ts, webhook.ts and daily-calls.ts into one Vercel function
- * using a dynamic route segment — the Hobby plan caps a deployment at 12
- * serverless functions, and this project was already close to that limit
- * before these three existed as separate files. The URLs stay exactly the
- * same (/api/vapi/call, /api/vapi/webhook, /api/vapi/daily-calls); Vercel
- * just routes all three to this one file via the [action] param instead of
- * three separate functions.
+ * Combines call.ts, webhook.ts, daily-calls.ts, and (now) push-follow-ups
+ * into one Vercel function using a dynamic route segment — the Hobby plan
+ * caps a deployment at 12 serverless functions (one per file under api/,
+ * since this project isn't Next.js/SvelteKit), and this project already
+ * sits at that cap. push-follow-ups lives here rather than its own file
+ * for that reason alone — it has nothing to do with Vapi calls, it just
+ * needed a home that doesn't cost a 13th function. The URLs stay exactly
+ * the same for the existing three (/api/vapi/call, /api/vapi/webhook,
+ * /api/vapi/daily-calls); Vercel just routes all four to this one file via
+ * the [action] param instead of separate files.
  *
- * Runs as a normal Node function (no edge config) because the webhook and
- * daily-calls branches need firebase-admin, which edge can't run.
+ * Runs as a normal Node function (no edge config) because the webhook,
+ * daily-calls, and push-follow-ups branches need firebase-admin, which
+ * edge can't run.
  *
  * Everything is inlined into this one file on purpose — a previous version
  * imported helpers from api/lib/firebaseAdmin.ts and api/lib/vapi.ts, and
@@ -17,11 +21,13 @@
  * only visible in `vercel logs`, not in the build output). Every other
  * function in this project is a single self-contained file with no local
  * imports; matching that pattern is what actually fixes it, not chasing a
- * bundler config.
+ * bundler config. (npm package imports like `web-push` are unaffected by
+ * this — only relative imports of other files in this repo broke.)
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { initializeApp, getApps, cert, type App } from 'firebase-admin/app'
 import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import webpush from 'web-push'
 
 // ── Firebase Admin (server-only, bypasses Firestore security rules) ────────
 // Required env var: FIREBASE_SERVICE_ACCOUNT_JSON — full JSON key from
@@ -257,6 +263,93 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ date: today, results })
 }
 
+// ── /api/vapi/push-follow-ups — GitHub Actions cron, every 1-2 hours ───────
+// Vercel Hobby cron jobs can only run once a day (deploy-time rejected
+// otherwise), so the every-1-2-hours schedule this needs lives as a GitHub
+// Actions workflow instead, hitting this URL with the same CRON_SECRET
+// bearer token the daily-calls cron already uses.
+//
+// Required env vars: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+// (e.g. mailto:someone@example.com — required by the Web Push spec).
+
+let vapidConfigured = false
+
+function ensureVapidConfigured() {
+  if (vapidConfigured) return
+  const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !VAPID_SUBJECT) {
+    throw new Error('VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT not configured')
+  }
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY)
+  vapidConfigured = true
+}
+
+function isSameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+async function handlePushFollowUps(req: VercelRequest, res: VercelResponse) {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ error: 'unauthorized' })
+  }
+
+  try {
+    ensureVapidConfigured()
+  } catch (err: any) {
+    return res.status(200).json({ skipped: true, reason: err.message })
+  }
+
+  const db = getAdminDb()
+  const now = new Date()
+
+  // Same "due today" rule the in-app banner uses: scheduled for today's
+  // calendar day (already-passed times included), lead not won/lost.
+  const leadsSnap = await db.collection('leads').where('nextFollowUp', '!=', null).get()
+  const dueToday = leadsSnap.docs
+    .map(d => d.data())
+    .filter(l => {
+      if (['won', 'lost'].includes(l.status)) return false
+      const ts = l.nextFollowUp
+      const date: Date | null = ts?.toDate ? ts.toDate() : ts ? new Date(ts) : null
+      return date && !isNaN(date.getTime()) && isSameDay(date, now)
+    })
+    .sort((a, b) => a.nextFollowUp.toDate().getTime() - b.nextFollowUp.toDate().getTime())
+
+  if (dueToday.length === 0) {
+    return res.status(200).json({ sent: 0, reason: 'nothing due today' })
+  }
+
+  const title = dueToday.length > 1 ? `${dueToday.length} follow-ups today` : '1 follow-up today'
+  const names = dueToday.slice(0, 5).map((l: any) => l.name).join(', ')
+  const body = dueToday.length > 5 ? `${names}, +${dueToday.length - 5} more` : names
+  const payload = JSON.stringify({ title, body, url: '/follow-ups-live' })
+
+  const subsSnap = await db.collection('pushSubscriptions').get()
+  let sent = 0
+  let removed = 0
+  const errors: string[] = []
+
+  await Promise.all(subsSnap.docs.map(async subDoc => {
+    const sub = subDoc.data() as { endpoint: string; keys: { p256dh: string; auth: string } }
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload)
+      sent++
+    } catch (err: any) {
+      // 404/410 = the browser/device unsubscribed or the subscription
+      // expired — clean it up so future runs don't keep retrying it.
+      if (err?.statusCode === 404 || err?.statusCode === 410) {
+        await subDoc.ref.delete()
+        removed++
+      } else {
+        errors.push(`${subDoc.id}: ${err?.message || 'unknown error'}`)
+      }
+    }
+  }))
+
+  return res.status(200).json({ dueToday: dueToday.length, sent, removed, errors })
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -266,6 +359,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'status': return handleStatus(req, res)
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
+    case 'push-follow-ups': return handlePushFollowUps(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
   }
 }
