@@ -239,7 +239,7 @@ export function FollowUpsPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [now, setNow] = useState(new Date())
-  const [tab, setTab] = useState<'today' | 'tomorrow' | 'upcoming' | 'demo'>('today')
+  const [tab, setTab] = useState<'overdue' | 'today' | 'tomorrow' | 'upcoming' | 'demo'>('overdue')
   const [doneModal, setDoneModal] = useState<Lead | null>(null)
   const [editModal, setEditModal] = useState<Lead | null>(null)
   const [demoLeads, setDemoLeads] = useState<Lead[]>([])
@@ -338,14 +338,13 @@ export function FollowUpsPage() {
   // tab is seeing every month's worth of remaining follow-ups at a glance.
   const upcoming     = active.filter(l => toMs(l.nextFollowUp) >= dayAfterTomorrow.getTime()).sort((a, b) => toMs(a.nextFollowUp) - toMs(b.nextFollowUp))
 
-  const totalToday = todayList.length + overdue.length
-
   if (loading) {
     return <div className="flex items-center justify-center h-64 text-sm text-gray-600">Loading follow-ups…</div>
   }
 
   const TABS = [
-    { key: 'today',    label: 'Today',    count: todayList.length + overdue.length },
+    { key: 'overdue',  label: 'Overdue',  count: overdue.length },
+    { key: 'today',    label: 'Today',    count: todayList.length },
     { key: 'tomorrow', label: 'Tomorrow', count: tomorrowList.length },
     { key: 'upcoming', label: 'Upcoming', count: upcoming.length },
     { key: 'demo',     label: 'Demo List', count: demoLeads.length },
@@ -370,8 +369,8 @@ export function FollowUpsPage() {
           Follow-ups
         </h1>
         <p className="text-sm text-gray-500 mt-1">
-          {totalToday > 0
-            ? `${totalToday} follow-up${totalToday > 1 ? 's' : ''} due today`
+          {todayList.length > 0
+            ? `${todayList.length} follow-up${todayList.length > 1 ? 's' : ''} due today`
             : 'No follow-ups due today'}
           {overdue.length > 0 && ` · ${overdue.length} overdue`}
         </p>
@@ -405,19 +404,23 @@ export function FollowUpsPage() {
         ))}
       </div>
 
+      {tab === 'overdue' && (
+        <div>
+          {overdue.length > 0
+            ? <Section title="Overdue" icon={<AlertCircle className="w-4 h-4 text-red-400" />}
+                color="text-red-400" leads={overdue} now={now} navigate={navigate} showDate
+                onDone={setDoneModal} onEdit={setEditModal} lastActivities={lastActivities} />
+            : <Empty />}
+        </div>
+      )}
+
       {tab === 'today' && (
-        <div className="space-y-4">
-          {overdue.length > 0 && (
-            <Section title="Overdue" icon={<AlertCircle className="w-4 h-4 text-red-400" />}
-              color="text-red-400" leads={overdue} now={now} navigate={navigate} showDate
-              onDone={setDoneModal} onEdit={setEditModal} lastActivities={lastActivities} />
-          )}
-          {todayList.length > 0 && (
-            <Section title="Today" icon={<Clock className="w-4 h-4 text-yellow-400" />}
-              color="text-yellow-400" leads={todayList} now={now} navigate={navigate}
-              onDone={setDoneModal} onEdit={setEditModal} lastActivities={lastActivities} />
-          )}
-          {overdue.length === 0 && todayList.length === 0 && <Empty />}
+        <div>
+          {todayList.length > 0
+            ? <Section title="Today" icon={<Clock className="w-4 h-4 text-yellow-400" />}
+                color="text-yellow-400" leads={todayList} now={now} navigate={navigate}
+                onDone={setDoneModal} onEdit={setEditModal} lastActivities={lastActivities} />
+            : <Empty />}
         </div>
       )}
 
