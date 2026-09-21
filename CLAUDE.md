@@ -35,3 +35,9 @@ These are recurring, high-impact bug classes here. They live *between* files, ar
 
 ### 4. Standard correctness/security review still applies
 Auth checks, input validation, injection, secrets in client code, error handling, etc.
+
+## Shared AI fleet — use it for list-shaped work
+`galaxy-pool` (on PATH) fans 2+ same-shaped briefs across 6 Groq + qwen + 2 Claude slots at $0.00,
+from this directory, no Python import. Anything you would do "N times in a row" goes there, not
+through Claude turns. See `docs/SHARED_AI_POOL.md`; load the `galaxy-pool` skill for the how.
+Briefs must be self-contained; pool output is unverified — you check what matters.
