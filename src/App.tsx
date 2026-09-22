@@ -1,5 +1,6 @@
 ﻿import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { ThemeProvider, useTheme } from './contexts/ThemeContext'
@@ -7,6 +8,7 @@ import { Layout } from './components/layout/Layout'
 import { LoginPage } from './modules/auth/LoginPage'
 import { DemoFeedbackPage } from './modules/leads/DemoFeedbackPage'
 import { EmployeeCheckIn } from './modules/projects/EmployeeCheckIn'
+import { NativeCheckIn } from './modules/projects/NativeCheckIn'
 import { PendingApprovalPage } from './modules/auth/PendingApprovalPage'
 import { ChooseAppPage } from './modules/auth/ChooseAppPage'
 import { PageLoader } from './components/ui/LoadingSpinner'
@@ -121,6 +123,16 @@ function RequireRole({
 
 function AppRoutes() {
   const { firebaseUser, role, loading } = useAuth()
+
+  // The Capacitor Android build (see capacitor.config.ts) is a
+  // single-purpose app for field employees only — it has no address bar,
+  // so there's no "/checkin/:id" URL to land on, and no reason to ever
+  // show the full CRM/login flow inside it. This check runs before
+  // anything else in this function and short-circuits the entire rest of
+  // the router.
+  if (Capacitor.isNativePlatform()) {
+    return <NativeCheckIn />
+  }
 
   // Never gated on Firebase Auth's own loading state: a client opening a
   // WhatsApp-shared feedback link has no Galaxy account and nothing to wait
