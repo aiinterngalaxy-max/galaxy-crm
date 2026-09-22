@@ -27,6 +27,7 @@ const ProjectsPage = lazy(() => import('./modules/projects/ProjectsPage').then(m
 const ProjectDetail = lazy(() => import('./modules/projects/ProjectDetail').then(m => ({ default: m.ProjectDetail })))
 const SuppliersPage = lazy(() => import('./modules/projects/SuppliersPage').then(m => ({ default: m.SuppliersPage })))
 const EmployeesPage = lazy(() => import('./modules/projects/EmployeesPage').then(m => ({ default: m.EmployeesPage })))
+const TeamMapPage = lazy(() => import('./modules/projects/TeamMapPage').then(m => ({ default: m.TeamMapPage })))
 const DailyReportsPage = lazy(() => import('./modules/daily-reports/DailyReportsPage').then(m => ({ default: m.DailyReportsPage })))
 const DemoLogPage = lazy(() => import('./modules/demo-log/DemoLogPage').then(m => ({ default: m.DemoLogPage })))
 const ContentStudioLayout = lazy(() => import('./components/content-studio/ContentStudioLayout').then(m => ({ default: m.ContentStudioLayout })))
@@ -217,6 +218,7 @@ function AppRoutes() {
           <Route path="projects/:id" element={<RequireRole module="projects"><ProjectDetail /></RequireRole>} />
           <Route path="projects/suppliers/:category" element={<RequireRole module="projects"><SuppliersPage /></RequireRole>} />
           <Route path="projects/employees" element={<RequireRole module="projects"><EmployeesPage /></RequireRole>} />
+          <Route path="projects/team-map" element={<RequireRole module="projects"><TeamMapPage /></RequireRole>} />
 
           {/* Daily Reports */}
           <Route path="daily-reports" element={<RequireRole module="daily-reports"><DailyReportsPage /></RequireRole>} />

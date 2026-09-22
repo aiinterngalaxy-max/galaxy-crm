@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState } from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { ArrowLeft } from 'lucide-react'
+import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
+import { useGoBack } from '../../hooks/useGoBack'
+import { describeFirestoreError } from '../../lib/errorMessage'
+import { PageLoader } from '../../components/ui/LoadingSpinner'
+import toast from 'react-hot-toast'
+
+// Fix default marker icons broken by bundlers — same fix RouteMap.tsx uses.
+delete (L.Icon.Default.prototype as any)._getIconUrl
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+})
+
+// Matches EmployeesPage.tsx's own live-connection window so both pages agree
+// on what counts as "Live" vs "last seen".
+const LIVE_WINDOW_MS = 90_000
+
+interface MappedEmployee {
+  id: string
+  name: string
+  lat: number
+  lng: number
+  isLive: boolean
+  lastSeenMs: number
+}
+
+function timeAgo(ms: number): string {
+  const diff = Date.now() - ms
+  if (diff < 60_000) return 'just now'
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  return `${Math.floor(hrs / 24)}d ago`
+}
+
+function pinIcon(label: string, isLive: boolean) {
+  const color = isLive ? '#22c55e' : '#f0c040'
+  return L.divIcon({
+    className: '',
+    html: `<div style="background:#1a1a2e;border:2px solid ${color};border-radius:50% 50% 50% 0;width:30px;height:30px;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.4);">
+             <span style="transform:rotate(45deg);font-size:10px;font-weight:700;color:${color};white-space:nowrap;">${label.slice(0, 2).toUpperCase()}</span>
+           </div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 30],
+    popupAnchor: [0, -30],
+  })
+}
+
+export function TeamMapPage() {
+  const goBack = useGoBack('/projects/employees')
+  const [loading, setLoading] = useState(true)
+  const [employees, setEmployees] = useState<MappedEmployee[]>([])
+  const containerRef = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<L.Map | null>(null)
+  const markersRef = useRef<L.Marker[]>([])
+  const hasFitBoundsRef = useRef(false)
+
+  useEffect(() => {
+    const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
+    return onSnapshot(
+      q,
+      snap => {
+        const mapped: MappedEmployee[] = []
+        snap.docs.forEach(d => {
+          const data = d.data() as any
+          if (!data.lastLocation) return
+          const ts = data.lastLocationAt
+          const ms: number | null = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : null
+          if (ms === null) return
+          mapped.push({
+            id: d.id,
+            name: data.name || 'Unknown',
+            lat: data.lastLocation.lat,
+            lng: data.lastLocation.lng,
+            isLive: Date.now() - ms < LIVE_WINDOW_MS,
+            lastSeenMs: ms,
+          })
+        })
+        setEmployees(mapped)
+        setLoading(false)
+      },
+      err => {
+        console.error(err)
+        setLoading(false)
+        toast.error(describeFirestoreError(err, "Couldn't load employee locations"))
+      },
+    )
+  }, [])
+
+  // Map init — once.
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return
+    mapRef.current = L.map(containerRef.current, { zoomControl: true, attributionControl: false })
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(mapRef.current)
+    L.control.attribution({ prefix: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapRef.current)
+    mapRef.current.setView([19.076, 72.877], 6) // Mumbai-centered default until real markers arrive
+    return () => { mapRef.current?.remove(); mapRef.current = null }
+  }, [])
+
+  // Redraw markers whenever employee locations change.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+
+    markersRef.current.forEach(m => m.remove())
+    markersRef.current = []
+
+    if (employees.length === 0) return
+
+    employees.forEach(emp => {
+      const marker = L.marker([emp.lat, emp.lng], { icon: pinIcon(emp.name, emp.isLive) }).addTo(map)
+      marker.bindPopup(
+        `<div style="font-family:inherit;">
+           <strong>${emp.name}</strong><br/>
+           <span style="color:${emp.isLive ? '#22c55e' : '#888'};">${emp.isLive ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span>
+         </div>`,
+      )
+      markersRef.current.push(marker)
+    })
+
+    // Only auto-fit the very first time markers appear — otherwise the map
+    // would re-center under the admin's hands every ~30s as positions update.
+    if (!hasFitBoundsRef.current) {
+      hasFitBoundsRef.current = true
+      if (employees.length === 1) {
+        map.setView([employees[0].lat, employees[0].lng], 14)
+      } else {
+        map.fitBounds(L.latLngBounds(employees.map(e => [e.lat, e.lng])), { padding: [48, 48] })
+      }
+    }
+  }, [employees])
+
+  if (loading) return <PageLoader />
+
+  const liveCount = employees.filter(e => e.isLive).length
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <div>
+          <h1 className="page-title">Team Map</h1>
+          <p className="text-sm text-gray-500 mt-0.5">
+            {employees.length} employee{employees.length === 1 ? '' : 's'} with a location
+            {liveCount > 0 && ` · ${liveCount} live`}
+          </p>
+        </div>
+      </div>
+
+      {employees.length === 0 ? (
+        <p className="text-sm text-gray-500 text-center py-16">
+          No employee locations yet — locations appear here once someone shares via their check-in link or the app.
+        </p>
+      ) : (
+        <div ref={containerRef} style={{ height: 'calc(100vh - 220px)', minHeight: 400, width: '100%', borderRadius: 12, overflow: 'hidden' }} />
+      )}
+    </div>
+  )
+}

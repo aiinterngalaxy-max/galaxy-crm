@@ -1,0 +1,24 @@
+diff --git a/node_modules/@capacitor-community/background-geolocation/android/src/main/java/com/equimaps/capacitor_background_geolocation/BackgroundGeolocationService.java b/node_modules/@capacitor-community/background-geolocation/android/src/main/java/com/equimaps/capacitor_background_geolocation/BackgroundGeolocationService.java
+index fafbb86..a705f8b 100644
+--- a/node_modules/@capacitor-community/background-geolocation/android/src/main/java/com/equimaps/capacitor_background_geolocation/BackgroundGeolocationService.java
++++ b/node_modules/@capacitor-community/background-geolocation/android/src/main/java/com/equimaps/capacitor_background_geolocation/BackgroundGeolocationService.java
+@@ -80,10 +80,16 @@ public class BackgroundGeolocationService extends Service {
+             FusedLocationProviderClient client = LocationServices.getFusedLocationProviderClient(
+                     BackgroundGeolocationService.this
+             );
++            // Patched for battery efficiency (galaxy-crm): the plugin's default was a 1-second
++            // GPS poll at PRIORITY_HIGH_ACCURACY (raw GPS chip, always-on) regardless of
++            // distanceFilter, which drains a phone fast over a full workday. 30s at
++            // PRIORITY_BALANCED_POWER_ACCURACY lets Android use WiFi/cell-tower positioning
++            // instead of GPS hardware most of the time, only reaching for GPS when needed —
++            // accuracy is still well within the ~30m distanceFilter this app already uses.
+             LocationRequest locationRequest = new LocationRequest();
+-            locationRequest.setMaxWaitTime(1000);
+-            locationRequest.setInterval(1000);
+-            locationRequest.setPriority(LocationRequest.PRIORITY_HIGH_ACCURACY);
++            locationRequest.setMaxWaitTime(60000);
++            locationRequest.setInterval(30000);
++            locationRequest.setPriority(LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY);
+             locationRequest.setSmallestDisplacement(distanceFilter);
+ 
+             LocationCallback callback = new LocationCallback(){

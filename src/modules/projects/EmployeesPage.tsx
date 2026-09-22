@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -119,6 +120,7 @@ export function EmployeesPage() {
   const { user, role } = useAuth()
   const canManage = canManageProjects(role ?? 'pending')
   const goBack = useGoBack('/projects')
+  const navigate = useNavigate()
 
   const [employees, setEmployees] = useState<Employee[]>([])
   const [loading, setLoading] = useState(true)
@@ -386,11 +388,16 @@ export function EmployeesPage() {
             <p className="text-sm text-gray-500 mt-0.5">{employees.length} employee{employees.length === 1 ? '' : 's'}</p>
           </div>
         </div>
-        {canManage && (
-          <Button onClick={openAdd} icon={<Plus className="w-4 h-4" />} variant="warning">
-            Add Employee
+        <div className="flex items-center gap-2">
+          <Button onClick={() => navigate('/projects/team-map')} icon={<Map className="w-4 h-4" />} variant="secondary">
+            Team Map
           </Button>
-        )}
+          {canManage && (
+            <Button onClick={openAdd} icon={<Plus className="w-4 h-4" />} variant="warning">
+              Add Employee
+            </Button>
+          )}
+        </div>
       </div>
 
       {canManage && (
