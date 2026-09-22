@@ -130,6 +130,43 @@ function extractClientReports(artifact: any): ClientReport[] {
   return reports
 }
 
+// Vapi's dashboard field editor doesn't support editing an already-saved
+// Structured Output field (every click on an existing field's row navigates
+// to Logs instead of an editor — confirmed dead end), so "speak in Hindi but
+// extract in English" can't be configured on the Vapi side. Translating here
+// instead, right after extraction, keeps it fully in our own control.
+// Reuses the Groq key already set up for the LLM swap elsewhere in this
+// project (VITE_-prefixed because it's normally read client-side, but env
+// vars aren't restricted from server functions — just a naming leftover).
+async function translateReportsToEnglish(reports: ClientReport[]): Promise<ClientReport[]> {
+  const groqKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY
+  if (!groqKey || reports.length === 0) return reports
+
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        temperature: 0,
+        messages: [
+          {
+            role: 'system',
+            content: 'Translate every string value in this JSON array to English if it is written in Hindi, Hinglish, or any other language. Leave values already in English unchanged. Preserve the exact same JSON structure, keys, and array order — do not add, remove, or rename anything. Respond with ONLY the JSON array, no explanation, no markdown fences.',
+          },
+          { role: 'user', content: JSON.stringify(reports) },
+        ],
+      }),
+    })
+    const data = await res.json().catch(() => ({}))
+    const text: string | undefined = data?.choices?.[0]?.message?.content
+    const parsed = text ? JSON.parse(text) : null
+    return Array.isArray(parsed) && parsed.length === reports.length ? parsed : reports
+  } catch {
+    return reports // translation failing shouldn't block saving the original report
+  }
+}
+
 async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<boolean> {
   try {
     const r = await fetch(
@@ -238,6 +275,8 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       employeeId = (await findEmployeeIdByPhone(db, message.call?.customer?.number)) ?? undefined
     }
 
+    const clientReports = await translateReportsToEnglish(extractClientReports(message.artifact))
+
     const callRecord = {
       // Vapi sends these at the top level of `message`, not under
       // `message.call` — the call object only carries them in some webhook
@@ -248,7 +287,7 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       transcript: message.transcript ?? '',
       recordingUrl: message.recordingUrl ?? message.artifact?.recordingUrl ?? '',
       summary: message.summary ?? '',
-      analysis: { ...(message.analysis ?? {}), clientReports: extractClientReports(message.artifact) },
+      analysis: { ...(message.analysis ?? {}), clientReports },
       direction: isInbound ? 'inbound' : 'outbound',
       createdAt: FieldValue.serverTimestamp(),
     }

@@ -443,7 +443,7 @@ export function EmployeesPage() {
                           </div>
                         )
                       }
-                      return call.summary ? <p className="text-white">{call.summary}</p> : null
+                      return <p className="text-gray-400">No site report captured for this call.</p>
                     })()}
                     {call.recordingUrl && (
                       <a href={call.recordingUrl} target="_blank" rel="noreferrer"
@@ -595,7 +595,7 @@ export function EmployeesPage() {
                                     </div>
                                   )
                                 }
-                                return call.summary ? <p className="text-white">{call.summary}</p> : null
+                                return <p className="text-gray-400">No site report captured for this call.</p>
                               })()}
                               {call.recordingUrl && (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"
