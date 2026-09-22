@@ -650,19 +650,18 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
     })
   }, [lead.id, latestActivity, user?.id, user?.name])
 
+  const flagColor = getLeadFlagColor(lead)
   return (
     <tr
       className="border-b border-gray-800 hover:bg-gray-800/30 transition-colors"
       title={
-        getLeadFlagColor(lead) === 'red' ? 'Latest note looks negative (e.g. "not required")'
-        : getLeadFlagColor(lead) === 'orange' ? 'Follow-up due now'
-        : getLeadFlagColor(lead) === 'blue' ? 'Follow-up scheduled'
+        flagColor === 'red' ? 'Not required / negative note'
+        : flagColor === 'orange' ? 'Follow-up due now'
+        : flagColor === 'blue' ? 'Follow-up scheduled'
+        : flagColor === 'green' ? 'Demo given'
         : undefined
       }
-      style={(() => {
-        const c = getLeadFlagColor(lead)
-        return c ? LEAD_FLAG_COLOR_STYLES[c] : undefined
-      })()}
+      style={flagColor ? LEAD_FLAG_COLOR_STYLES[flagColor] : undefined}
     >
       {/* Name */}
       <td className="px-2 py-2 min-w-[140px]">

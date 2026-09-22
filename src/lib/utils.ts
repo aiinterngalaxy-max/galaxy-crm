@@ -358,32 +358,39 @@ export function detectNegativeNote(text?: string | null): boolean {
   return NEGATIVE_NOTE_PHRASES.some(phrase => lower.includes(phrase))
 }
 
-export type LeadFlagColor = 'red' | 'orange' | 'blue'
+export type LeadFlagColor = 'red' | 'orange' | 'blue' | 'green'
 
 export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string; background: string }> = {
   red:    { borderLeft: '3px solid #ef4444', background: 'rgba(239,68,68,0.06)' },
   orange: { borderLeft: '3px solid #f59e0b', background: 'rgba(245,158,11,0.06)' },
   blue:   { borderLeft: '3px solid #3b82f6', background: 'rgba(59,130,246,0.06)' },
+  green:  { borderLeft: '3px solid #22c55e', background: 'rgba(34,197,94,0.06)' },
 }
 
 /**
- * The single color a lead's row should show across every list view:
- * - red: latest note reads negative (see detectNegativeNote) — always wins,
- *   regardless of what the follow-up date says.
+ * The single color a lead's row should show across every list view, most
+ * important signal first:
+ * - red: status is "lost" (shown elsewhere as the "Not Required" badge), or
+ *   the latest note reads negative (see detectNegativeNote) — always wins.
  * - orange: a follow-up is due now (today or overdue).
  * - blue: a follow-up is scheduled for a later day.
- * - null: nothing to flag (no follow-up, or the deal is already won/lost).
+ * - green: demo given, and none of the above apply.
+ * - null: nothing to flag.
  */
-export function getLeadFlagColor(lead: Pick<Lead, 'flaggedNegative' | 'nextFollowUp' | 'status'>): LeadFlagColor | null {
-  if (lead.flaggedNegative) return 'red'
-  if (!lead.nextFollowUp || ['won', 'lost'].includes(lead.status)) return null
+export function getLeadFlagColor(lead: Pick<Lead, 'flaggedNegative' | 'nextFollowUp' | 'status' | 'demoGiven'>): LeadFlagColor | null {
+  if (lead.flaggedNegative || lead.status === 'lost') return 'red'
 
-  const ts = lead.nextFollowUp as any
-  const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : new Date(ts).getTime()
-  if (isNaN(ms)) return null
+  if (lead.nextFollowUp && lead.status !== 'won') {
+    const ts = lead.nextFollowUp as any
+    const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : new Date(ts).getTime()
+    if (!isNaN(ms)) {
+      const endOfToday = new Date()
+      endOfToday.setHours(23, 59, 59, 999)
+      return ms <= endOfToday.getTime() ? 'orange' : 'blue'
+    }
+  }
 
-  const endOfToday = new Date()
-  endOfToday.setHours(23, 59, 59, 999)
+  if (lead.demoGiven) return 'green'
 
-  return ms <= endOfToday.getTime() ? 'orange' : 'blue'
+  return null
 }

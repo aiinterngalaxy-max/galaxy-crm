@@ -486,22 +486,22 @@ export function LeadsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800" data-tour="lead-rows">
-                    {filtered.map((lead, idx) => (
+                    {filtered.map((lead, idx) => {
+                      const flagColor = getLeadFlagColor(lead)
+                      return (
                       <tr
                         key={lead.id}
                         data-tour={idx === 0 ? 'lead-row' : undefined}
                         onClick={() => navigate(`/leads/${lead.id}`)}
                         title={
-                          getLeadFlagColor(lead) === 'red' ? 'Latest note looks negative (e.g. "not required")'
-                          : getLeadFlagColor(lead) === 'orange' ? 'Follow-up due now'
-                          : getLeadFlagColor(lead) === 'blue' ? 'Follow-up scheduled'
+                          flagColor === 'red' ? 'Not required / negative note'
+                          : flagColor === 'orange' ? 'Follow-up due now'
+                          : flagColor === 'blue' ? 'Follow-up scheduled'
+                          : flagColor === 'green' ? 'Demo given'
                           : undefined
                         }
                         className="hover:bg-gray-800/50 cursor-pointer transition-colors"
-                        style={(() => {
-                          const c = getLeadFlagColor(lead)
-                          return c ? LEAD_FLAG_COLOR_STYLES[c] : undefined
-                        })()}
+                        style={flagColor ? LEAD_FLAG_COLOR_STYLES[flagColor] : undefined}
                       >
                         <td className="px-4 py-3">
                           <div className="font-medium text-gray-200">{lead.name}</div>
@@ -555,7 +555,7 @@ export function LeadsPage() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    )})}
                   </tbody>
                 </table>
               </div>
@@ -614,9 +614,10 @@ function LeadKanbanCard({ lead, onClick }: { lead: Lead; onClick: () => void }) 
       onClick={onClick}
       className="pipeline-card"
       title={
-        flagColor === 'red' ? 'Latest note looks negative (e.g. "not required")'
+        flagColor === 'red' ? 'Not required / negative note'
         : flagColor === 'orange' ? 'Follow-up due now'
         : flagColor === 'blue' ? 'Follow-up scheduled'
+        : flagColor === 'green' ? 'Demo given'
         : undefined
       }
       style={flagColor ? { borderLeft: LEAD_FLAG_COLOR_STYLES[flagColor].borderLeft } : undefined}

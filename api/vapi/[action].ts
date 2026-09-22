@@ -350,6 +350,60 @@ async function handlePushFollowUps(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ dueToday: dueToday.length, sent, removed, errors })
 }
 
+// ── /api/vapi/backfill-flagged-negative — one-off, remove after running ────
+// Sets flaggedNegative=true on any lead (not already status 'lost', which
+// getLeadFlagColor() already covers directly) whose most recent note/activity
+// text matches the same negative-phrase list the app checks going forward —
+// covers leads that were marked "not required" as free text before this
+// feature existed, so they show red immediately instead of waiting for the
+// next note.
+
+const NEGATIVE_NOTE_PHRASES = [
+  'not required', 'not needed', "don't need", 'dont need', 'no need',
+  'not interested', 'not intrested', 'no longer interested',
+  'not looking', 'no longer looking',
+  'cancel', 'cancelled', 'canceled',
+  'reject', 'rejected', 'declined', 'decline',
+  'dead lead', 'drop this', 'dropped',
+]
+
+function detectNegativeNote(text?: string): boolean {
+  if (!text) return false
+  const lower = text.toLowerCase()
+  return NEGATIVE_NOTE_PHRASES.some(phrase => lower.includes(phrase))
+}
+
+async function handleBackfillFlaggedNegative(req: VercelRequest, res: VercelResponse) {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ error: 'unauthorized' })
+  }
+
+  const db = getAdminDb()
+  const leadsSnap = await db.collection('leads').get()
+
+  let checked = 0
+  const flagged: string[] = []
+
+  for (const leadDoc of leadsSnap.docs) {
+    const lead = leadDoc.data()
+    if (lead.status === 'lost' || lead.flaggedNegative) continue
+
+    const actSnap = await db.collection('leads').doc(leadDoc.id)
+      .collection('activities').orderBy('createdAt', 'desc').limit(1).get()
+    checked++
+    if (actSnap.empty) continue
+
+    const latest = actSnap.docs[0].data()
+    if (detectNegativeNote(latest.description)) {
+      await leadDoc.ref.update({ flaggedNegative: true })
+      flagged.push(`${lead.name} (${leadDoc.id}): "${latest.description}"`)
+    }
+  }
+
+  return res.status(200).json({ totalLeads: leadsSnap.size, checked, flaggedCount: flagged.length, flagged })
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -360,6 +414,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
+    case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
   }
 }
