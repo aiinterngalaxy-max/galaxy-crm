@@ -15,7 +15,7 @@ import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
 import { trashItem } from '../../lib/trash'
 import {
   cn, LEAD_STATUS_CONFIG, getScoreColor, formatRelative, formatDate,
-  formatCurrency, canManageLeads,
+  formatCurrency, canManageLeads, getLeadFlagColor, LEAD_FLAG_COLOR_STYLES,
 } from '../../lib/utils'
 import type { Lead, LeadStatus } from '../../types'
 
@@ -491,12 +491,17 @@ export function LeadsPage() {
                         key={lead.id}
                         data-tour={idx === 0 ? 'lead-row' : undefined}
                         onClick={() => navigate(`/leads/${lead.id}`)}
-                        title={lead.flaggedNegative ? 'Latest note looks negative (e.g. "not required")' : undefined}
+                        title={
+                          getLeadFlagColor(lead) === 'red' ? 'Latest note looks negative (e.g. "not required")'
+                          : getLeadFlagColor(lead) === 'orange' ? 'Follow-up due now'
+                          : getLeadFlagColor(lead) === 'blue' ? 'Follow-up scheduled'
+                          : undefined
+                        }
                         className="hover:bg-gray-800/50 cursor-pointer transition-colors"
-                        style={lead.flaggedNegative ? {
-                          borderLeft: '3px solid #ef4444',
-                          background: 'rgba(239,68,68,0.06)',
-                        } : undefined}
+                        style={(() => {
+                          const c = getLeadFlagColor(lead)
+                          return c ? LEAD_FLAG_COLOR_STYLES[c] : undefined
+                        })()}
                       >
                         <td className="px-4 py-3">
                           <div className="font-medium text-gray-200">{lead.name}</div>
@@ -603,8 +608,19 @@ export function LeadsPage() {
 }
 
 function LeadKanbanCard({ lead, onClick }: { lead: Lead; onClick: () => void }) {
+  const flagColor = getLeadFlagColor(lead)
   return (
-    <div onClick={onClick} className="pipeline-card">
+    <div
+      onClick={onClick}
+      className="pipeline-card"
+      title={
+        flagColor === 'red' ? 'Latest note looks negative (e.g. "not required")'
+        : flagColor === 'orange' ? 'Follow-up due now'
+        : flagColor === 'blue' ? 'Follow-up scheduled'
+        : undefined
+      }
+      style={flagColor ? { borderLeft: LEAD_FLAG_COLOR_STYLES[flagColor].borderLeft } : undefined}
+    >
       <div className="flex items-start justify-between gap-2 mb-2">
         <div>
           <p className="text-sm font-semibold text-gray-100">{lead.name}</p>
@@ -637,7 +653,7 @@ function LeadKanbanCard({ lead, onClick }: { lead: Lead; onClick: () => void }) 
       </div>
 
       {lead.nextFollowUp && (
-        <div className="flex items-center gap-1 mt-2 text-xs text-yellow-400">
+        <div className={`flex items-center gap-1 mt-2 text-xs ${flagColor === 'orange' ? 'text-orange-400' : flagColor === 'blue' ? 'text-blue-400' : 'text-yellow-400'}`}>
           <Calendar className="w-3 h-3" />
           {formatRelative(lead.nextFollowUp)}
         </div>

@@ -11,7 +11,7 @@ import {
 import { describeUploadError, logStage } from '../../lib/uploadDiagnostics'
 import { useAuth } from '../../contexts/AuthContext'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
-import { LEAD_STATUS_CONFIG, getScoreColor, formatDate, formatDateTime, cn, calculateLeadScore, detectNegativeNote } from '../../lib/utils'
+import { LEAD_STATUS_CONFIG, getScoreColor, formatDate, formatDateTime, cn, calculateLeadScore, detectNegativeNote, getLeadFlagColor, LEAD_FLAG_COLOR_STYLES } from '../../lib/utils'
 import { nextLeadCode } from '../../lib/counters'
 import { recalcLeadScore, registerLeadCall, adjustLeadCallCount } from '../../lib/leadScore'
 import { Timestamp } from 'firebase/firestore'
@@ -653,11 +653,16 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
   return (
     <tr
       className="border-b border-gray-800 hover:bg-gray-800/30 transition-colors"
-      title={lead.flaggedNegative ? 'Latest note looks negative (e.g. "not required")' : undefined}
-      style={lead.flaggedNegative ? {
-        borderLeft: '3px solid #ef4444',
-        background: 'rgba(239,68,68,0.06)',
-      } : undefined}
+      title={
+        getLeadFlagColor(lead) === 'red' ? 'Latest note looks negative (e.g. "not required")'
+        : getLeadFlagColor(lead) === 'orange' ? 'Follow-up due now'
+        : getLeadFlagColor(lead) === 'blue' ? 'Follow-up scheduled'
+        : undefined
+      }
+      style={(() => {
+        const c = getLeadFlagColor(lead)
+        return c ? LEAD_FLAG_COLOR_STYLES[c] : undefined
+      })()}
     >
       {/* Name */}
       <td className="px-2 py-2 min-w-[140px]">

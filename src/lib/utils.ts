@@ -2,7 +2,7 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { format, formatDistanceToNow, isToday, isYesterday } from 'date-fns'
 import { Timestamp } from 'firebase/firestore'
-import type { LeadStatus, QuotationStatus, ProjectStatus, MilestoneStatus, InvoiceStatus, UserRole, RiskLevel } from '../types'
+import type { Lead, LeadStatus, QuotationStatus, ProjectStatus, MilestoneStatus, InvoiceStatus, UserRole, RiskLevel } from '../types'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -356,4 +356,34 @@ export function detectNegativeNote(text?: string | null): boolean {
   if (!text) return false
   const lower = text.toLowerCase()
   return NEGATIVE_NOTE_PHRASES.some(phrase => lower.includes(phrase))
+}
+
+export type LeadFlagColor = 'red' | 'orange' | 'blue'
+
+export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string; background: string }> = {
+  red:    { borderLeft: '3px solid #ef4444', background: 'rgba(239,68,68,0.06)' },
+  orange: { borderLeft: '3px solid #f59e0b', background: 'rgba(245,158,11,0.06)' },
+  blue:   { borderLeft: '3px solid #3b82f6', background: 'rgba(59,130,246,0.06)' },
+}
+
+/**
+ * The single color a lead's row should show across every list view:
+ * - red: latest note reads negative (see detectNegativeNote) — always wins,
+ *   regardless of what the follow-up date says.
+ * - orange: a follow-up is due now (today or overdue).
+ * - blue: a follow-up is scheduled for a later day.
+ * - null: nothing to flag (no follow-up, or the deal is already won/lost).
+ */
+export function getLeadFlagColor(lead: Pick<Lead, 'flaggedNegative' | 'nextFollowUp' | 'status'>): LeadFlagColor | null {
+  if (lead.flaggedNegative) return 'red'
+  if (!lead.nextFollowUp || ['won', 'lost'].includes(lead.status)) return null
+
+  const ts = lead.nextFollowUp as any
+  const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : new Date(ts).getTime()
+  if (isNaN(ms)) return null
+
+  const endOfToday = new Date()
+  endOfToday.setHours(23, 59, 59, 999)
+
+  return ms <= endOfToday.getTime() ? 'orange' : 'blue'
 }
