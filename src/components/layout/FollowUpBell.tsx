@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell } from 'lucide-react'
 import { useFollowUpDue } from '../../hooks/useFollowUpDue'
@@ -7,20 +8,44 @@ function formatTime(ts: any): string {
   return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
 }
 
+// How long the banner stays visible each time it pops, and how often it
+// pops — shows for 10s, then hides, then shows again every 2 minutes.
+const SHOW_DURATION_MS = 10_000
+const CYCLE_INTERVAL_MS = 2 * 60_000
+
 // A bright banner that sits in normal document flow, between the app
 // header and the page content — not a floating/fixed overlay. That's on
 // purpose: a fixed-position toast always risks landing on top of whatever
 // a given page has near the top (Leads page's Demo Done / Follow-up / New
 // Lead buttons, filter row, table header, …), and there's no single offset
 // that clears every page. Being in-flow instead pushes that content down
-// by its own height, so nothing is ever covered, on any page. It stays
-// visible — not a timed pop-up — for as long as today's list isn't empty,
-// which reads as "won't stop nagging" without needing a repeat interval.
+// by its own height, so nothing is ever covered, on any page.
+//
+// It cycles on/off (visible 10s, hidden ~110s) for as long as today's list
+// isn't empty, rather than sitting up permanently — that's what "keeps
+// popping" actually asked for, without it being glued to the page forever.
 export function FollowUpBell() {
   const { enabled, dueToday } = useFollowUpDue()
   const navigate = useNavigate()
+  const [visible, setVisible] = useState(true)
+  // dueToday is a fresh array every render — key the cycle effect on its
+  // actual contents so it restarts (and shows immediately) only when
+  // who/when is due today actually changes, not on every unrelated render.
+  const dueTodayKey = dueToday.map(l => `${l.id}:${formatTime(l.nextFollowUp)}`).join('|')
 
-  if (!enabled || dueToday.length === 0) return null
+  useEffect(() => {
+    if (!enabled || dueToday.length === 0) return
+    setVisible(true)
+    const hide = setTimeout(() => setVisible(false), SHOW_DURATION_MS)
+    const cycle = setInterval(() => {
+      setVisible(true)
+      setTimeout(() => setVisible(false), SHOW_DURATION_MS)
+    }, CYCLE_INTERVAL_MS)
+    return () => { clearTimeout(hide); clearInterval(cycle) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, dueTodayKey])
+
+  if (!enabled || dueToday.length === 0 || !visible) return null
 
   return (
     <div
