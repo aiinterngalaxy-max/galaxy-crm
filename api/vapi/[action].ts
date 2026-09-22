@@ -501,6 +501,88 @@ async function handlePushFollowUps(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ dueToday: dueToday.length, sent, removed, errors })
 }
 
+// ── /api/vapi/check-stale-locations — GitHub Actions cron, every 15 min ────
+// Alerts managers (via the same push subscriptions used for follow-up
+// reminders) when an employee who was being tracked goes quiet — the app
+// killed by a swipe-away, permission revoked, phone off, etc. Only fires on
+// the *transition* into staleness (staleAlertSentAt tracks that), so it's
+// one notification per outage, not one every 15 minutes for as long as
+// someone's phone stays off.
+
+const STALE_THRESHOLD_MS = 15 * 60 * 1000
+
+async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse) {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ error: 'unauthorized' })
+  }
+
+  try {
+    ensureVapidConfigured()
+  } catch (err: any) {
+    return res.status(200).json({ skipped: true, reason: err.message })
+  }
+
+  const db = getAdminDb()
+  const now = Date.now()
+
+  const employeesSnap = await db.collection('employees').get()
+  const newlyStale: { id: string; name: string }[] = []
+
+  for (const empDoc of employeesSnap.docs) {
+    const emp = empDoc.data() as {
+      name?: string
+      lastLocation?: unknown
+      lastLocationAt?: FirebaseFirestore.Timestamp
+      staleAlertSentAt?: FirebaseFirestore.Timestamp
+    }
+    if (!emp.lastLocation || !emp.lastLocationAt) continue // never tracked — nothing to go stale from
+
+    const lastMs = emp.lastLocationAt.toMillis()
+    const isStale = now - lastMs > STALE_THRESHOLD_MS
+    if (!isStale) continue
+
+    // Already alerted for this specific outage (i.e. since the last time a
+    // location actually came in) — don't repeat every 15 minutes.
+    const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs
+    if (alreadyAlerted) continue
+
+    newlyStale.push({ id: empDoc.id, name: emp.name || 'An employee' })
+    await empDoc.ref.set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
+  }
+
+  if (newlyStale.length === 0) {
+    return res.status(200).json({ sent: 0, reason: 'no newly-stale employees' })
+  }
+
+  const title = newlyStale.length > 1 ? `${newlyStale.length} employees' locations lost` : 'Employee location lost'
+  const names = newlyStale.map(e => e.name).join(', ')
+  const body = `Haven't heard from ${names} in over 15 minutes.`
+  const payload = JSON.stringify({ title, body, url: '/projects/team-map' })
+
+  const subsSnap = await db.collection('pushSubscriptions').get()
+  let sent = 0
+  let removed = 0
+  const errors: string[] = []
+
+  await Promise.all(subsSnap.docs.map(async subDoc => {
+    const sub = subDoc.data() as { endpoint: string; keys: { p256dh: string; auth: string } }
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload)
+      sent++
+    } catch (err: any) {
+      if (err?.statusCode === 404 || err?.statusCode === 410) {
+        await subDoc.ref.delete()
+        removed++
+      } else {
+        errors.push(`${subDoc.id}: ${err?.message || 'unknown error'}`)
+      }
+    }
+  }))
+
+  return res.status(200).json({ newlyStale: newlyStale.map(e => e.name), sent, removed, errors })
+}
+
 // ── /api/vapi/backfill-flagged-negative — one-off, remove after running ────
 // Sets flaggedNegative=true on any lead (not already status 'lost', which
 // getLeadFlagColor() already covers directly) whose most recent note/activity
@@ -566,6 +648,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'daily-calls': return handleDailyCalls(req, res)
     case 'delete-call': return handleDeleteCall(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
+    case 'check-stale-locations': return handleCheckStaleLocations(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
   }
