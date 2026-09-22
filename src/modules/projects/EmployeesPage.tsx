@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle } from 'lucide-react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -25,6 +25,20 @@ interface EmployeeCall {
   recordingUrl: string
   summary: string
   analysis: Record<string, unknown> | null
+}
+
+// Inbound calls from a number that doesn't match any employee's contact —
+// written by api/vapi/webhook.ts into the top-level 'unmatchedCalls'
+// collection instead of being silently dropped.
+interface UnmatchedCall {
+  id: string
+  callerNumber: string | null
+  startedAt: string | null
+  endedAt: string | null
+  endedReason: string
+  transcript: string
+  recordingUrl: string
+  summary: string
 }
 
 // A manually-maintained roster (name, contact) — separate from the 'users'
@@ -80,6 +94,9 @@ export function EmployeesPage() {
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null)
   const [callHistory, setCallHistory] = useState<Record<string, EmployeeCall[]>>({})
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
+  const [unmatchedOpen, setUnmatchedOpen] = useState(false)
+  const [unmatchedCalls, setUnmatchedCalls] = useState<UnmatchedCall[] | null>(null)
+  const [loadingUnmatched, setLoadingUnmatched] = useState(false)
 
   useEffect(() => {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
@@ -238,6 +255,24 @@ export function EmployeesPage() {
     }
   }
 
+  async function toggleUnmatched() {
+    const next = !unmatchedOpen
+    setUnmatchedOpen(next)
+    if (next && unmatchedCalls === null) {
+      setLoadingUnmatched(true)
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'unmatchedCalls'), orderBy('createdAt', 'desc'), limit(20)),
+        )
+        setUnmatchedCalls(snap.docs.map(d => ({ id: d.id, ...d.data() }) as UnmatchedCall))
+      } catch {
+        toast.error("Couldn't load unmatched calls")
+      } finally {
+        setLoadingUnmatched(false)
+      }
+    }
+  }
+
   function copyCheckInLink(e: Employee) {
     const link = `${window.location.origin}/checkin/${e.id}`
     navigator.clipboard.writeText(link)
@@ -265,6 +300,46 @@ export function EmployeesPage() {
           </Button>
         )}
       </div>
+
+      {canManage && (
+        <Card>
+          <button onClick={toggleUnmatched} className="w-full flex items-center justify-between gap-2 text-left">
+            <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-100">
+              <PhoneIncoming className="w-4 h-4 text-gray-500" /> Unrecognized inbound calls
+            </span>
+            {unmatchedOpen ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
+          </button>
+          <p className="text-xs text-gray-500 mt-1">Calls to the AI line from a number that doesn't match any employee's contact.</p>
+          {unmatchedOpen && (
+            <div className="mt-3 space-y-2">
+              {loadingUnmatched ? (
+                <p className="text-xs text-gray-600 text-center py-3">Loading…</p>
+              ) : (unmatchedCalls ?? []).length === 0 ? (
+                <p className="text-xs text-gray-600 text-center py-3">None yet.</p>
+              ) : (
+                (unmatchedCalls ?? []).map(call => (
+                  <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between text-gray-500">
+                      <span>{call.callerNumber ?? 'Unknown number'}</span>
+                      <span>{call.startedAt ? new Date(call.startedAt).toLocaleString() : 'Unknown time'}</span>
+                    </div>
+                    {call.summary && <p className="text-gray-300">{call.summary}</p>}
+                    {call.transcript && (
+                      <p className="text-gray-500 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                    )}
+                    {call.recordingUrl && (
+                      <a href={call.recordingUrl} target="_blank" rel="noreferrer"
+                        className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
+                        <PlayCircle className="w-3.5 h-3.5" /> Play recording
+                      </a>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       {employees.length === 0 ? (
         <Card>

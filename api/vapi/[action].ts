@@ -72,6 +72,21 @@ async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employ
   return data as { id: string; status: string }
 }
 
+// Compares by last 10 digits so "+919082173075", "919082173075" and
+// "9082173075" all match regardless of how the number was typed/stored.
+function normalizePhone(raw: string | null | undefined): string {
+  if (!raw) return ''
+  return raw.replace(/\D/g, '').slice(-10)
+}
+
+async function findEmployeeIdByPhone(db: FirebaseFirestore.Firestore, phone: string | null | undefined): Promise<string | null> {
+  const target = normalizePhone(phone)
+  if (!target) return null
+  const snap = await db.collection('employees').get()
+  const match = snap.docs.find((doc) => normalizePhone(doc.data()?.contact) === target)
+  return match?.id ?? null
+}
+
 async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<boolean> {
   try {
     const r = await fetch(
@@ -168,13 +183,18 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ ignored: true })
   }
 
-  const employeeId: string | undefined = message.call?.metadata?.employeeId
-  if (!employeeId) {
-    return res.status(200).json({ ignored: true, reason: 'no employeeId in call metadata' })
-  }
-
   try {
     const db = getAdminDb()
+
+    // Outbound calls we placed carry employeeId in metadata. Inbound calls
+    // (someone calling the Vapi number directly) carry none, so fall back to
+    // matching the caller's number against employees.contact.
+    let employeeId: string | undefined = message.call?.metadata?.employeeId
+    const isInbound = message.call?.type === 'inboundPhoneCall' || !employeeId
+    if (!employeeId) {
+      employeeId = (await findEmployeeIdByPhone(db, message.call?.customer?.number)) ?? undefined
+    }
+
     const callRecord = {
       startedAt: message.call?.startedAt ?? null,
       endedAt: message.call?.endedAt ?? null,
@@ -183,7 +203,19 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       recordingUrl: message.recordingUrl ?? message.artifact?.recordingUrl ?? '',
       summary: message.summary ?? '',
       analysis: message.analysis ?? null,
+      direction: isInbound ? 'inbound' : 'outbound',
       createdAt: FieldValue.serverTimestamp(),
+    }
+
+    if (!employeeId) {
+      // No employee matches this number — still keep the transcript instead
+      // of dropping it, so an inbound call from an unrecognized number isn't
+      // silently lost.
+      await db.collection('unmatchedCalls').add({
+        ...callRecord,
+        callerNumber: message.call?.customer?.number ?? null,
+      })
+      return res.status(200).json({ ok: true, matched: false })
     }
 
     await db.collection('employees').doc(employeeId).collection('calls').add(callRecord)
