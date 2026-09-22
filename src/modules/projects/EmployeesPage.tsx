@@ -327,11 +327,11 @@ export function EmployeesPage() {
                           weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
                         }) : 'Unknown time'}
                       </span>
-                      <span className="text-gray-300">{call.callerNumber ?? 'Unknown number'}</span>
+                      <span className="text-white">{call.callerNumber ?? 'Unknown number'}</span>
                     </div>
-                    {call.summary && <p className="text-gray-100">{call.summary}</p>}
+                    {call.summary && <p className="text-white">{call.summary}</p>}
                     {call.transcript && (
-                      <p className="text-gray-300 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                      <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
                     )}
                     {call.recordingUrl && (
                       <a href={call.recordingUrl} target="_blank" rel="noreferrer"
@@ -385,7 +385,7 @@ export function EmployeesPage() {
                   className="mt-3 w-full flex items-center gap-1.5 text-xs rounded-lg border border-gray-800 px-3 py-2 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors"
                 >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
-                  <span className="text-gray-200 flex-1 text-left">
+                  <span className="text-white flex-1 text-left">
                     {ms === null
                       ? 'No location shared yet'
                       : isLive
@@ -437,7 +437,7 @@ export function EmployeesPage() {
                       </button>
                     </div>
                     {!liveStatus[emp.id] && emp.lastCallStatus && (
-                      <p className="text-[10px] text-gray-200 mt-1.5">
+                      <p className="text-[10px] text-white mt-1.5">
                         Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}
                       </p>
                     )}
@@ -457,11 +457,11 @@ export function EmployeesPage() {
                                     weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
                                   }) : 'Unknown time'}
                                 </span>
-                                <span className="capitalize text-gray-300">{call.endedReason.replace(/-/g, ' ')}</span>
+                                <span className="capitalize text-white">{call.endedReason.replace(/-/g, ' ')}</span>
                               </div>
-                              {call.summary && <p className="text-gray-100">{call.summary}</p>}
+                              {call.summary && <p className="text-white">{call.summary}</p>}
                               {call.transcript && (
-                                <p className="text-gray-300 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                                <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
                               )}
                               {call.recordingUrl && (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"

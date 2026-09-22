@@ -196,8 +196,11 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     }
 
     const callRecord = {
-      startedAt: message.call?.startedAt ?? null,
-      endedAt: message.call?.endedAt ?? null,
+      // Vapi sends these at the top level of `message`, not under
+      // `message.call` — the call object only carries them in some webhook
+      // versions, which is why this was showing as "Unknown time".
+      startedAt: message.startedAt ?? message.call?.startedAt ?? null,
+      endedAt: message.endedAt ?? message.call?.endedAt ?? null,
       endedReason: message.endedReason ?? message.call?.endedReason ?? 'unknown',
       transcript: message.transcript ?? '',
       recordingUrl: message.recordingUrl ?? message.artifact?.recordingUrl ?? '',
