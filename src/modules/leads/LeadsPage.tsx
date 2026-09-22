@@ -491,7 +491,12 @@ export function LeadsPage() {
                         key={lead.id}
                         data-tour={idx === 0 ? 'lead-row' : undefined}
                         onClick={() => navigate(`/leads/${lead.id}`)}
+                        title={lead.flaggedNegative ? 'Latest note looks negative (e.g. "not required")' : undefined}
                         className="hover:bg-gray-800/50 cursor-pointer transition-colors"
+                        style={lead.flaggedNegative ? {
+                          borderLeft: '3px solid #ef4444',
+                          background: 'rgba(239,68,68,0.06)',
+                        } : undefined}
                       >
                         <td className="px-4 py-3">
                           <div className="font-medium text-gray-200">{lead.name}</div>

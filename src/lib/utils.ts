@@ -336,3 +336,24 @@ export function initial(name?: string | null): string {
   const first = (name ?? '').trim().charAt(0)
   return first ? first.toUpperCase() : '?'
 }
+
+// Phrases that mean "this lead is dead," typed into a free-text activity/note
+// rather than picked from the Call Outcome dropdown. Deliberately a plain
+// substring match, not real sentiment analysis — it's meant to catch the
+// exact phrasing the team actually types ("not required", "not interested"),
+// not to infer intent from arbitrary text. Checked against the most recent
+// note each time one is saved, so a later positive note un-flags it again.
+const NEGATIVE_NOTE_PHRASES = [
+  'not required', 'not needed', "don't need", 'dont need', 'no need',
+  'not interested', 'not intrested', 'no longer interested',
+  'not looking', 'no longer looking',
+  'cancel', 'cancelled', 'canceled',
+  'reject', 'rejected', 'declined', 'decline',
+  'dead lead', 'drop this', 'dropped',
+]
+
+export function detectNegativeNote(text?: string | null): boolean {
+  if (!text) return false
+  const lower = text.toLowerCase()
+  return NEGATIVE_NOTE_PHRASES.some(phrase => lower.includes(phrase))
+}

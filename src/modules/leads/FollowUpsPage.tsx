@@ -8,7 +8,7 @@ import {
   db, collection, query, where, getDocs, orderBy, limit,
   addDoc, updateDoc, doc, serverTimestamp,
 } from '../../lib/firebase'
-import { LEAD_STATUS_CONFIG } from '../../lib/utils'
+import { LEAD_STATUS_CONFIG, detectNegativeNote } from '../../lib/utils'
 import { registerLeadCall } from '../../lib/leadScore'
 import type { Lead } from '../../types'
 import toast from 'react-hot-toast'
@@ -108,6 +108,7 @@ function DoneModal({ lead, onClose, onDone }: DoneModalProps) {
       })
       await updateDoc(doc(db, 'leads', lead.id), {
         nextFollowUp: nextFollowUp ? new Date(nextFollowUp) : null,
+        flaggedNegative: detectNegativeNote(notes),
         updatedAt: serverTimestamp(),
       })
       // Only calls count as a "connect" for scoring.

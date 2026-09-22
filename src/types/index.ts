@@ -132,6 +132,9 @@ export interface Lead {
   callCount?: number
   notes?: string
   nextFollowUp?: Timestamp
+  /** Set from the latest activity/note's text (see detectNegativeNote) — flags
+   *  the lead red in list views without anyone having to open it to find out. */
+  flaggedNegative?: boolean
   createdBy: string
   createdAt: Timestamp
   updatedAt: Timestamp

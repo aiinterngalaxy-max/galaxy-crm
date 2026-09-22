@@ -24,7 +24,7 @@ import {
 import { describeUploadError } from '../../lib/uploadDiagnostics'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
-  formatCurrency, canManageLeads, nudgeRepaint
+  formatCurrency, canManageLeads, nudgeRepaint, detectNegativeNote
 } from '../../lib/utils'
 import { recalcLeadScore, registerLeadCall } from '../../lib/leadScore'
 import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation } from '../../types'
@@ -261,11 +261,15 @@ export function LeadDetail() {
       // banner/badge/push instead of leaving the old date (and its popups)
       // sitting there. Picking a new date reschedules it as before.
       const newFollowUp = actFollowUp ? Timestamp.fromDate(new Date(actFollowUp)) : null
+      // Re-checked against THIS note's text every time, so a later positive
+      // update un-flags a lead that was previously marked "not required".
+      const flaggedNegative = detectNegativeNote(actNote)
       await updateDoc(doc(db, 'leads', id), {
         nextFollowUp: newFollowUp,
+        flaggedNegative,
         updatedAt: serverTimestamp(),
       })
-      setLead(prev => prev ? { ...prev, nextFollowUp: newFollowUp as any } : null)
+      setLead(prev => prev ? { ...prev, nextFollowUp: newFollowUp as any, flaggedNegative } : null)
 
       setActivities(prev => [optimistic, ...prev])
 
