@@ -434,9 +434,9 @@ export function EmployeesPage() {
                             {reports.map((cr, i) => (
                               <div key={i} className="rounded border border-gray-700 p-2 space-y-1">
                                 <p className="text-white font-semibold">{cr.clientName || 'Unnamed client'}</p>
-                                {cr.tasksCompleted && <p className="text-white"><span className="text-gray-300">Tasks Completed: </span>{cr.tasksCompleted}</p>}
-                                {cr.tasksPending && <p className="text-white"><span className="text-gray-300">Tasks Pending: </span>{cr.tasksPending}</p>}
+                                {cr.tasksPending && <p className="text-white"><span className="text-gray-300">Task Pending: </span>{cr.tasksPending}</p>}
                                 {cr.problemsFaced && <p className="text-white"><span className="text-gray-300">Problems Faced: </span>{cr.problemsFaced}</p>}
+                                {cr.tasksCompleted && <p className="text-white"><span className="text-gray-300">Tasks Completed: </span>{cr.tasksCompleted}</p>}
                                 {cr.clientComplaint && <p className="text-white"><span className="text-gray-300">Client Complaint: </span>{cr.clientComplaint}</p>}
                               </div>
                             ))}
@@ -592,9 +592,9 @@ export function EmployeesPage() {
                                       {reports.map((cr, i) => (
                                         <div key={i} className="rounded border border-gray-700 p-2 space-y-1">
                                           <p className="text-white font-semibold">{cr.clientName || 'Unnamed client'}</p>
-                                          {cr.tasksCompleted && <p className="text-white"><span className="text-gray-300">Tasks Completed: </span>{cr.tasksCompleted}</p>}
-                                          {cr.tasksPending && <p className="text-white"><span className="text-gray-300">Tasks Pending: </span>{cr.tasksPending}</p>}
+                                          {cr.tasksPending && <p className="text-white"><span className="text-gray-300">Task Pending: </span>{cr.tasksPending}</p>}
                                           {cr.problemsFaced && <p className="text-white"><span className="text-gray-300">Problems Faced: </span>{cr.problemsFaced}</p>}
+                                          {cr.tasksCompleted && <p className="text-white"><span className="text-gray-300">Tasks Completed: </span>{cr.tasksCompleted}</p>}
                                           {cr.clientComplaint && <p className="text-white"><span className="text-gray-300">Client Complaint: </span>{cr.clientComplaint}</p>}
                                         </div>
                                       ))}
