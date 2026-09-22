@@ -25,6 +25,7 @@ interface EmployeeCall {
   recordingUrl: string
   summary: string
   analysis: Record<string, unknown> | null
+  createdAt?: unknown
 }
 
 // Inbound calls from a number that doesn't match any employee's contact —
@@ -39,6 +40,23 @@ interface UnmatchedCall {
   transcript: string
   recordingUrl: string
   summary: string
+  createdAt?: unknown
+}
+
+// Vapi's webhook doesn't always carry startedAt (older records saved before
+// that field was mapped correctly have it as null forever) — fall back to
+// the Firestore write time so a call still shows *some* date instead of
+// "Unknown time".
+function formatCallTime(startedAt: string | null, createdAt: unknown): string {
+  let date: Date | null = startedAt ? new Date(startedAt) : null
+  if ((!date || isNaN(date.getTime())) && createdAt) {
+    const ts = createdAt as any
+    date = ts?.toDate ? ts.toDate() : ts?.toMillis ? new Date(ts.toMillis()) : null
+  }
+  if (!date || isNaN(date.getTime())) return 'Unknown time'
+  return date.toLocaleString(undefined, {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
 }
 
 // A manually-maintained roster (name, contact) — separate from the 'users'
@@ -323,9 +341,7 @@ export function EmployeesPage() {
                   <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-white font-medium">
-                        {call.startedAt ? new Date(call.startedAt).toLocaleString(undefined, {
-                          weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-                        }) : 'Unknown time'}
+                        {formatCallTime(call.startedAt, call.createdAt)}
                       </span>
                       <span className="text-white">{call.callerNumber ?? 'Unknown number'}</span>
                     </div>
@@ -453,9 +469,7 @@ export function EmployeesPage() {
                             <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <span className="text-white font-medium">
-                                  {call.startedAt ? new Date(call.startedAt).toLocaleString(undefined, {
-                                    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-                                  }) : 'Unknown time'}
+                                  {formatCallTime(call.startedAt, call.createdAt)}
                                 </span>
                                 <span className="capitalize text-white">{call.endedReason.replace(/-/g, ' ')}</span>
                               </div>
