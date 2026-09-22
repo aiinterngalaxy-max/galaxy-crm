@@ -527,6 +527,16 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   const db = getAdminDb()
   const now = Date.now()
 
+  // Checked before marking anyone as "alerted" — if nobody's subscribed
+  // yet, there's no point spending the write, and more importantly no
+  // point suppressing future alerts for an outage nobody was ever told
+  // about. Someone subscribing later will then correctly catch it on the
+  // very next run instead of having to wait for a brand new outage.
+  const subsSnap = await db.collection('pushSubscriptions').get()
+  if (subsSnap.empty) {
+    return res.status(200).json({ sent: 0, reason: 'no push subscribers yet — nobody marked as alerted' })
+  }
+
   const employeesSnap = await db.collection('employees').get()
   const newlyStale: { id: string; name: string }[] = []
   const debugStatus: any[] = []
@@ -574,7 +584,6 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   const body = `Haven't heard from ${names} in over 15 minutes.`
   const payload = JSON.stringify({ title, body, url: '/projects/team-map' })
 
-  const subsSnap = await db.collection('pushSubscriptions').get()
   if (isDebug) debugStatus.push({ pushSubscriptionCount: subsSnap.size })
   let sent = 0
   let removed = 0
