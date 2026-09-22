@@ -70,8 +70,10 @@ export function CustomerDetail() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Contact */}
-        <div data-tour="contact-info" className="space-y-4">
+        {/* Contact — pinned on desktop so it can't end before the Projects
+            column and leave blank grid space next to it (see LeadDetail,
+            which had the same 1-col/2-col grid and hit exactly this). */}
+        <div data-tour="contact-info" className="space-y-4 lg:sticky lg:top-5 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
           <Card>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Contact Info</h3>
             <div className="space-y-2.5 text-sm">

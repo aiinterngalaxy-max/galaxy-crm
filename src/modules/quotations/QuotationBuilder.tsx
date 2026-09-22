@@ -480,7 +480,10 @@ function BOQStep({ quote, onChange, products, pricing }: {
           </div>
         </div>
 
-        {/* Pricing summary with editable discounts */}
+        {/* Pricing summary with editable discounts — pinned on desktop so it
+            can't end before the BOQ table and leave blank grid space next
+            to it (see LeadDetail, which had the same 1-col/2-col grid). */}
+        <div className="lg:sticky lg:top-5 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
         <PricingSummary
           pricing={pricing}
           sectionDiscounts={sectionDiscounts}
@@ -492,6 +495,7 @@ function BOQStep({ quote, onChange, products, pricing }: {
             onChange({ ...quote, sectionDiscounts: updated })
           }}
         />
+        </div>
       </div>
     </div>
   )

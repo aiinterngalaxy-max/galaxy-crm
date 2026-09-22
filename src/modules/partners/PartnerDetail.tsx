@@ -181,8 +181,10 @@ export function PartnerDetail() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left: profile */}
-        <div className="space-y-4">
+        {/* Left: profile — pinned on desktop so it can't end before the
+            stats+leads column and leave blank grid space next to it (see
+            LeadDetail, which had the same 1-col/2-col grid and hit this). */}
+        <div className="space-y-4 lg:sticky lg:top-5 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
           <div className="glass-card p-5">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-12 h-12 rounded-xl flex items-center justify-center text-lg font-bold shrink-0"
