@@ -445,12 +445,6 @@ export function EmployeesPage() {
                       }
                       return call.summary ? <p className="text-white">{call.summary}</p> : null
                     })()}
-                    {call.transcript && (
-                      <details>
-                        <summary className="text-gray-400 hover:text-gray-200 cursor-pointer select-none">Show raw transcript</summary>
-                        <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto mt-1">{call.transcript}</p>
-                      </details>
-                    )}
                     {call.recordingUrl && (
                       <a href={call.recordingUrl} target="_blank" rel="noreferrer"
                         className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
@@ -603,12 +597,6 @@ export function EmployeesPage() {
                                 }
                                 return call.summary ? <p className="text-white">{call.summary}</p> : null
                               })()}
-                              {call.transcript && (
-                                <details>
-                                  <summary className="text-gray-400 hover:text-gray-200 cursor-pointer select-none">Show raw transcript</summary>
-                                  <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto mt-1">{call.transcript}</p>
-                                </details>
-                              )}
                               {call.recordingUrl && (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"
                                   className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
