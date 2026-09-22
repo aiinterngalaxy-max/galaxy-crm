@@ -87,6 +87,49 @@ async function findEmployeeIdByPhone(db: FirebaseFirestore.Firestore, phone: str
   return match?.id ?? null
 }
 
+// Vapi's Structured Outputs results live at message.artifact.structuredOutputs
+// (an object keyed by random field IDs, not by name) — not in message.analysis,
+// which only ever has summary/successEvaluation. Found by fetching a call
+// directly from Vapi's API and inspecting its artifact field.
+//
+// Reads the "Work report 2.0" field specifically rather than the "clientReports"
+// field this project's own custom Array-type field produces — the custom field
+// only extracted the first client even when the employee described several
+// (confirmed on a 2-client test call), while "Work report 2.0"'s fixed
+// Client 1/Client 2/Client 3 slots correctly captured all of them. If that
+// field is ever renamed or removed in the Vapi dashboard, this will need
+// updating to match.
+interface ClientReport {
+  clientName: string
+  tasksCompleted: string
+  tasksPending: string
+  problemsFaced: string
+  clientComplaint: string
+}
+
+function extractClientReports(artifact: any): ClientReport[] {
+  const outputs = artifact?.structuredOutputs
+  if (!outputs || typeof outputs !== 'object') return []
+  const entry = Object.values(outputs).find((o: any) => o?.name === 'Work report 2.0') as any
+  const result = entry?.result
+  if (!result || typeof result !== 'object') return []
+
+  const reports: ClientReport[] = []
+  for (const key of Object.keys(result)) {
+    if (!/^Client \d+$/.test(key)) continue
+    const c = result[key]
+    if (!c || typeof c !== 'object' || !c['Client Name']) continue // skip unused slots
+    reports.push({
+      clientName: c['Client Name'] ?? '',
+      tasksCompleted: c['Tasks Completed'] ?? '',
+      tasksPending: c['Tasks Pending'] ?? '',
+      problemsFaced: c['Problems faced'] ?? '',
+      clientComplaint: c['Client complaint'] ?? '',
+    })
+  }
+  return reports
+}
+
 async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<boolean> {
   try {
     const r = await fetch(
@@ -205,7 +248,7 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       transcript: message.transcript ?? '',
       recordingUrl: message.recordingUrl ?? message.artifact?.recordingUrl ?? '',
       summary: message.summary ?? '',
-      analysis: message.analysis ?? null,
+      analysis: { ...(message.analysis ?? {}), clientReports: extractClientReports(message.artifact) },
       direction: isInbound ? 'inbound' : 'outbound',
       createdAt: FieldValue.serverTimestamp(),
     }
@@ -239,29 +282,6 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     console.error('vapi webhook error', err)
     return res.status(500).json({ error: err?.message || 'internal error' })
   }
-}
-
-// ── /api/vapi/debug-call — TEMPORARY, remove after finding structuredData ──
-// Lets us inspect a specific call's raw analysis/artifact fields from
-// Vapi's own API without placing (and paying for) a new test call.
-
-async function handleDebugCall(req: VercelRequest, res: VercelResponse) {
-  if (req.headers['x-debug-secret'] !== 'temp-galaxy-debug-2026') {
-    return res.status(401).json({ error: 'no' })
-  }
-  const callId = req.query.callId
-  if (!callId || typeof callId !== 'string') return res.status(400).json({ error: 'callId required' })
-
-  const r = await fetch(`https://api.vapi.ai/call/${callId}`, {
-    headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
-  })
-  const data = await r.json().catch(() => ({}))
-  return res.status(200).json({
-    topLevelKeys: Object.keys(data),
-    analysis: data.analysis ?? null,
-    artifactKeys: data.artifact ? Object.keys(data.artifact) : null,
-    artifact: data.artifact ?? null,
-  })
 }
 
 // ── /api/vapi/delete-call — remove a call record (e.g. a trial/test call) ──
@@ -506,7 +526,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
     case 'delete-call': return handleDeleteCall(req, res)
-    case 'debug-call': return handleDebugCall(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
