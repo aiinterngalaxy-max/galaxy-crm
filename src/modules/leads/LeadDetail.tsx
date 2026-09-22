@@ -599,8 +599,11 @@ export function LeadDetail() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Left: Details */}
-        <div className="space-y-4">
+        {/* Left: Details — pinned in place on desktop (own scroll if it's ever
+            taller than the screen) so it never "runs out" while the Activity
+            Timeline is still scrolling, which used to leave a long stretch of
+            blank grid track next to whichever column ended first. */}
+        <div className="space-y-4 lg:sticky lg:top-5 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
           {/* Contact Info */}
           <Card>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Contact</h3>
