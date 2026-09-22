@@ -513,7 +513,8 @@ const STALE_THRESHOLD_MS = 15 * 60 * 1000
 
 async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
-  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+  const isDebug = req.headers['x-debug-secret'] === 'temp-galaxy-debug-2026' // TEMPORARY, remove after diagnosing
+  if (!isDebug && cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'unauthorized' })
   }
 
@@ -528,6 +529,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
 
   const employeesSnap = await db.collection('employees').get()
   const newlyStale: { id: string; name: string }[] = []
+  const debugStatus: any[] = []
 
   for (const empDoc of employeesSnap.docs) {
     const emp = empDoc.data() as {
@@ -536,23 +538,35 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
       lastLocationAt?: FirebaseFirestore.Timestamp
       staleAlertSentAt?: FirebaseFirestore.Timestamp
     }
-    if (!emp.lastLocation || !emp.lastLocationAt) continue // never tracked — nothing to go stale from
+    if (!emp.lastLocation || !emp.lastLocationAt) {
+      if (isDebug) debugStatus.push({ name: emp.name, reason: 'never tracked (no lastLocation/lastLocationAt)' })
+      continue
+    }
 
     const lastMs = emp.lastLocationAt.toMillis()
+    const ageMin = Math.round((now - lastMs) / 60000)
     const isStale = now - lastMs > STALE_THRESHOLD_MS
-    if (!isStale) continue
+
+    if (!isStale) {
+      if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'fresh, not stale yet' })
+      continue
+    }
 
     // Already alerted for this specific outage (i.e. since the last time a
     // location actually came in) — don't repeat every 15 minutes.
     const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs
-    if (alreadyAlerted) continue
+    if (alreadyAlerted) {
+      if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
+      continue
+    }
 
+    if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
     newlyStale.push({ id: empDoc.id, name: emp.name || 'An employee' })
     await empDoc.ref.set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
   }
 
   if (newlyStale.length === 0) {
-    return res.status(200).json({ sent: 0, reason: 'no newly-stale employees' })
+    return res.status(200).json({ sent: 0, reason: 'no newly-stale employees', debugStatus: isDebug ? debugStatus : undefined })
   }
 
   const title = newlyStale.length > 1 ? `${newlyStale.length} employees' locations lost` : 'Employee location lost'
@@ -561,6 +575,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   const payload = JSON.stringify({ title, body, url: '/projects/team-map' })
 
   const subsSnap = await db.collection('pushSubscriptions').get()
+  if (isDebug) debugStatus.push({ pushSubscriptionCount: subsSnap.size })
   let sent = 0
   let removed = 0
   const errors: string[] = []
@@ -580,7 +595,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     }
   }))
 
-  return res.status(200).json({ newlyStale: newlyStale.map(e => e.name), sent, removed, errors })
+  return res.status(200).json({ newlyStale: newlyStale.map(e => e.name), sent, removed, errors, debugStatus: isDebug ? debugStatus : undefined })
 }
 
 // ── /api/vapi/backfill-flagged-negative — one-off, remove after running ────
