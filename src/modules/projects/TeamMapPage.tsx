@@ -93,21 +93,28 @@ export function TeamMapPage() {
     )
   }, [])
 
-  // Map init — once.
+  // Creates the map (lazily, the first time the container div actually
+  // exists in the DOM) and redraws markers whenever employee locations
+  // change. These can't be two separate effects: `loading` gates whether
+  // the container div renders at all, so an init-only effect with a `[]`
+  // dependency array would run on the very first commit — while the page
+  // is still showing PageLoader and the div doesn't exist yet — find
+  // containerRef.current null, bail out, and (because its deps never
+  // change) never run again. The map would silently never get created.
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return
-    mapRef.current = L.map(containerRef.current, { zoomControl: true, attributionControl: false })
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(mapRef.current)
-    L.control.attribution({ prefix: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapRef.current)
-    mapRef.current.setView([19.076, 72.877], 6) // Mumbai-centered default until real markers arrive
-    return () => { mapRef.current?.remove(); mapRef.current = null }
-  }, [])
+    if (!containerRef.current) return
+    if (!mapRef.current) {
+      mapRef.current = L.map(containerRef.current, { zoomControl: true, attributionControl: false })
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(mapRef.current)
+      L.control.attribution({ prefix: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapRef.current)
+      mapRef.current.setView([19.076, 72.877], 6) // Mumbai-centered default until real markers arrive
+    }
+    // The container's size may not have been final at the exact moment
+    // L.map() was called (e.g. right after the loading->loaded transition);
+    // without this, Leaflet can cache a 0-size canvas and render nothing.
+    mapRef.current.invalidateSize()
 
-  // Redraw markers whenever employee locations change.
-  useEffect(() => {
     const map = mapRef.current
-    if (!map) return
-
     markersRef.current.forEach(m => m.remove())
     markersRef.current = []
 
@@ -135,6 +142,10 @@ export function TeamMapPage() {
       }
     }
   }, [employees])
+
+  useEffect(() => {
+    return () => { mapRef.current?.remove(); mapRef.current = null }
+  }, [])
 
   if (loading) return <PageLoader />
 
