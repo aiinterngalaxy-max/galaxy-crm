@@ -183,6 +183,11 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ ignored: true })
   }
 
+  // TEMPORARY: logging the raw analysis object to figure out the exact
+  // shape Vapi's Structured Data output actually comes back in — remove
+  // once the clientReports parsing in EmployeesPage.tsx is confirmed working.
+  console.log('vapi webhook analysis debug:', JSON.stringify(message.analysis))
+
   try {
     const db = getAdminDb()
 
