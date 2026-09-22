@@ -28,6 +28,27 @@ interface EmployeeCall {
   createdAt?: unknown
 }
 
+// One entry per client site the employee mentioned during the call —
+// extracted by Vapi's Structured Data plan on the Kavya assistant (see
+// vapi_structured_data_schema.json). Older calls saved before that schema
+// was configured won't have this, so callers fall back to summary/transcript.
+interface ClientReport {
+  clientName: string
+  tasksCompleted: string
+  tasksPending: string
+  problemsFaced: string
+  clientComplaint: string
+}
+
+function getClientReports(analysis: Record<string, unknown> | null): ClientReport[] {
+  if (!analysis) return []
+  // Vapi nests extracted fields under analysis.structuredData; be
+  // permissive in case a future/older payload puts them at the top level.
+  const structured = (analysis as any).structuredData ?? analysis
+  const reports = structured?.clientReports
+  return Array.isArray(reports) ? reports : []
+}
+
 // Inbound calls from a number that doesn't match any employee's contact —
 // written by api/vapi/webhook.ts into the top-level 'unmatchedCalls'
 // collection instead of being silently dropped.
@@ -40,6 +61,7 @@ interface UnmatchedCall {
   transcript: string
   recordingUrl: string
   summary: string
+  analysis: Record<string, unknown> | null
   createdAt?: unknown
 }
 
@@ -404,9 +426,30 @@ export function EmployeesPage() {
                         </button>
                       </div>
                     </div>
-                    {call.summary && <p className="text-white">{call.summary}</p>}
+                    {(() => {
+                      const reports = getClientReports(call.analysis)
+                      if (reports.length > 0) {
+                        return (
+                          <div className="space-y-2">
+                            {reports.map((cr, i) => (
+                              <div key={i} className="rounded border border-gray-700 p-2 space-y-1">
+                                <p className="text-white font-semibold">{cr.clientName || 'Unnamed client'}</p>
+                                {cr.tasksCompleted && <p className="text-white"><span className="text-gray-300">Tasks Completed: </span>{cr.tasksCompleted}</p>}
+                                {cr.tasksPending && <p className="text-white"><span className="text-gray-300">Tasks Pending: </span>{cr.tasksPending}</p>}
+                                {cr.problemsFaced && <p className="text-white"><span className="text-gray-300">Problems Faced: </span>{cr.problemsFaced}</p>}
+                                {cr.clientComplaint && <p className="text-white"><span className="text-gray-300">Client Complaint: </span>{cr.clientComplaint}</p>}
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      }
+                      return call.summary ? <p className="text-white">{call.summary}</p> : null
+                    })()}
                     {call.transcript && (
-                      <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                      <details>
+                        <summary className="text-gray-400 hover:text-gray-200 cursor-pointer select-none">Show raw transcript</summary>
+                        <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto mt-1">{call.transcript}</p>
+                      </details>
                     )}
                     {call.recordingUrl && (
                       <a href={call.recordingUrl} target="_blank" rel="noreferrer"
@@ -541,9 +584,30 @@ export function EmployeesPage() {
                                   </button>
                                 </div>
                               </div>
-                              {call.summary && <p className="text-white">{call.summary}</p>}
+                              {(() => {
+                                const reports = getClientReports(call.analysis)
+                                if (reports.length > 0) {
+                                  return (
+                                    <div className="space-y-2">
+                                      {reports.map((cr, i) => (
+                                        <div key={i} className="rounded border border-gray-700 p-2 space-y-1">
+                                          <p className="text-white font-semibold">{cr.clientName || 'Unnamed client'}</p>
+                                          {cr.tasksCompleted && <p className="text-white"><span className="text-gray-300">Tasks Completed: </span>{cr.tasksCompleted}</p>}
+                                          {cr.tasksPending && <p className="text-white"><span className="text-gray-300">Tasks Pending: </span>{cr.tasksPending}</p>}
+                                          {cr.problemsFaced && <p className="text-white"><span className="text-gray-300">Problems Faced: </span>{cr.problemsFaced}</p>}
+                                          {cr.clientComplaint && <p className="text-white"><span className="text-gray-300">Client Complaint: </span>{cr.clientComplaint}</p>}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )
+                                }
+                                return call.summary ? <p className="text-white">{call.summary}</p> : null
+                              })()}
                               {call.transcript && (
-                                <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                                <details>
+                                  <summary className="text-gray-400 hover:text-gray-200 cursor-pointer select-none">Show raw transcript</summary>
+                                  <p className="text-white whitespace-pre-wrap max-h-24 overflow-y-auto mt-1">{call.transcript}</p>
+                                </details>
                               )}
                               {call.recordingUrl && (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"
