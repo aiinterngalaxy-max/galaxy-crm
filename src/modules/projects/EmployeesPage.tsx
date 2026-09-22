@@ -293,6 +293,56 @@ export function EmployeesPage() {
     }
   }
 
+  async function deleteCall(employeeId: string, callId: string) {
+    if (!window.confirm('Delete this call record? This cannot be undone.')) return
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) {
+      toast.error('You must be signed in')
+      return
+    }
+    try {
+      const res = await fetch('/api/vapi/delete-call', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ employeeId, callId }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        toast.error(data?.error || 'Failed to delete call')
+        return
+      }
+      setCallHistory(prev => ({ ...prev, [employeeId]: (prev[employeeId] ?? []).filter(c => c.id !== callId) }))
+      toast.success('Call record deleted')
+    } catch {
+      toast.error('Failed to delete call')
+    }
+  }
+
+  async function deleteUnmatchedCall(callId: string) {
+    if (!window.confirm('Delete this call record? This cannot be undone.')) return
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) {
+      toast.error('You must be signed in')
+      return
+    }
+    try {
+      const res = await fetch('/api/vapi/delete-call', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ callId }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        toast.error(data?.error || 'Failed to delete call')
+        return
+      }
+      setUnmatchedCalls(prev => (prev ?? []).filter(c => c.id !== callId))
+      toast.success('Call record deleted')
+    } catch {
+      toast.error('Failed to delete call')
+    }
+  }
+
   function copyCheckInLink(e: Employee) {
     const link = `${window.location.origin}/checkin/${e.id}`
     navigator.clipboard.writeText(link)
@@ -339,11 +389,20 @@ export function EmployeesPage() {
               ) : (
                 (unmatchedCalls ?? []).map(call => (
                   <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-white font-medium">
                         {formatCallTime(call.startedAt, call.createdAt)}
                       </span>
-                      <span className="text-white">{call.callerNumber ?? 'Unknown number'}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-white">{call.callerNumber ?? 'Unknown number'}</span>
+                        <button
+                          onClick={() => deleteUnmatchedCall(call.id)}
+                          className="text-gray-500 hover:text-red-400"
+                          title="Delete this call record"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     {call.summary && <p className="text-white">{call.summary}</p>}
                     {call.transcript && (
@@ -467,11 +526,20 @@ export function EmployeesPage() {
                         ) : (
                           (callHistory[emp.id] ?? []).map(call => (
                             <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
-                              <div className="flex items-center justify-between">
+                              <div className="flex items-center justify-between gap-2">
                                 <span className="text-white font-medium">
                                   {formatCallTime(call.startedAt, call.createdAt)}
                                 </span>
-                                <span className="capitalize text-white">{call.endedReason.replace(/-/g, ' ')}</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="capitalize text-white">{call.endedReason.replace(/-/g, ' ')}</span>
+                                  <button
+                                    onClick={() => deleteCall(emp.id, call.id)}
+                                    className="text-gray-500 hover:text-red-400"
+                                    title="Delete this call record"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                               {call.summary && <p className="text-white">{call.summary}</p>}
                               {call.transcript && (

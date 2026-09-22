@@ -241,6 +241,40 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
   }
 }
 
+// ── /api/vapi/delete-call — remove a call record (e.g. a trial/test call) ──
+// The calls subcollection and unmatchedCalls have `allow write: if false` in
+// firestore.rules — only the Admin SDK can touch them, so client code can't
+// forge a transcript. Deleting still needs to go through here for the same
+// reason, just gated by "signed in" like the rest of this file rather than
+// opening client writes back up.
+
+async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'DELETE') return res.status(405).json({ error: 'DELETE only' })
+
+  const idToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  if (!idToken) return res.status(401).json({ error: 'missing auth' })
+  const firebaseApiKey = process.env.FIREBASE_API_KEY || 'AIzaSyDkf5CBWbAtISfbo5bWIRJvi9qX88DyogU'
+  if (!(await verifyFirebaseUser(idToken, firebaseApiKey))) {
+    return res.status(403).json({ error: 'not signed in' })
+  }
+
+  const { employeeId, callId } = req.body ?? {}
+  if (!callId || typeof callId !== 'string') {
+    return res.status(400).json({ error: 'callId required' })
+  }
+
+  try {
+    const db = getAdminDb()
+    const ref = employeeId
+      ? db.collection('employees').doc(employeeId).collection('calls').doc(callId)
+      : db.collection('unmatchedCalls').doc(callId)
+    await ref.delete()
+    return res.status(200).json({ ok: true })
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to delete call' })
+  }
+}
+
 // ── /api/vapi/daily-calls — Vercel Cron, 6:00 PM IST ────────────────────────
 
 function todayKey(): string {
@@ -448,6 +482,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'status': return handleStatus(req, res)
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
+    case 'delete-call': return handleDeleteCall(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
