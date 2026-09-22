@@ -240,7 +240,9 @@ export function EmployeesPage() {
   async function toggleHistory(e: Employee) {
     const next = historyOpenId === e.id ? null : e.id
     setHistoryOpenId(next)
-    if (next && !callHistory[e.id]) {
+    if (next) {
+      // Always refetch on open (not just the first time) so a call that
+      // just landed shows up without needing a full page refresh.
       setLoadingHistoryId(e.id)
       try {
         const snap = await getDocs(
@@ -258,7 +260,7 @@ export function EmployeesPage() {
   async function toggleUnmatched() {
     const next = !unmatchedOpen
     setUnmatchedOpen(next)
-    if (next && unmatchedCalls === null) {
+    if (next) {
       setLoadingUnmatched(true)
       try {
         const snap = await getDocs(
@@ -313,19 +315,23 @@ export function EmployeesPage() {
           {unmatchedOpen && (
             <div className="mt-3 space-y-2">
               {loadingUnmatched ? (
-                <p className="text-xs text-gray-600 text-center py-3">Loading…</p>
+                <p className="text-xs text-gray-400 text-center py-3">Loading…</p>
               ) : (unmatchedCalls ?? []).length === 0 ? (
-                <p className="text-xs text-gray-600 text-center py-3">None yet.</p>
+                <p className="text-xs text-gray-400 text-center py-3">None yet.</p>
               ) : (
                 (unmatchedCalls ?? []).map(call => (
                   <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between text-gray-500">
-                      <span>{call.callerNumber ?? 'Unknown number'}</span>
-                      <span>{call.startedAt ? new Date(call.startedAt).toLocaleString() : 'Unknown time'}</span>
+                    <div className="flex items-center justify-between">
+                      <span className="text-white font-medium">
+                        {call.startedAt ? new Date(call.startedAt).toLocaleString(undefined, {
+                          weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+                        }) : 'Unknown time'}
+                      </span>
+                      <span className="text-gray-300">{call.callerNumber ?? 'Unknown number'}</span>
                     </div>
-                    {call.summary && <p className="text-gray-300">{call.summary}</p>}
+                    {call.summary && <p className="text-gray-100">{call.summary}</p>}
                     {call.transcript && (
-                      <p className="text-gray-500 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                      <p className="text-gray-300 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
                     )}
                     {call.recordingUrl && (
                       <a href={call.recordingUrl} target="_blank" rel="noreferrer"
@@ -379,7 +385,7 @@ export function EmployeesPage() {
                   className="mt-3 w-full flex items-center gap-1.5 text-xs rounded-lg border border-gray-800 px-3 py-2 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors"
                 >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
-                  <span className="text-gray-500 flex-1 text-left">
+                  <span className="text-gray-200 flex-1 text-left">
                     {ms === null
                       ? 'No location shared yet'
                       : isLive
@@ -431,7 +437,7 @@ export function EmployeesPage() {
                       </button>
                     </div>
                     {!liveStatus[emp.id] && emp.lastCallStatus && (
-                      <p className="text-[10px] text-gray-600 mt-1.5">
+                      <p className="text-[10px] text-gray-200 mt-1.5">
                         Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}
                       </p>
                     )}
@@ -439,19 +445,23 @@ export function EmployeesPage() {
                     {historyOpenId === emp.id && (
                       <div className="mt-2 space-y-2">
                         {loadingHistoryId === emp.id ? (
-                          <p className="text-xs text-gray-600 text-center py-3">Loading…</p>
+                          <p className="text-xs text-gray-400 text-center py-3">Loading…</p>
                         ) : (callHistory[emp.id] ?? []).length === 0 ? (
-                          <p className="text-xs text-gray-600 text-center py-3">No calls yet.</p>
+                          <p className="text-xs text-gray-400 text-center py-3">No calls yet.</p>
                         ) : (
                           (callHistory[emp.id] ?? []).map(call => (
                             <div key={call.id} className="rounded-lg border border-gray-800 p-2.5 text-xs space-y-1.5">
-                              <div className="flex items-center justify-between text-gray-500">
-                                <span>{call.startedAt ? new Date(call.startedAt).toLocaleString() : 'Unknown time'}</span>
-                                <span className="capitalize">{call.endedReason.replace(/-/g, ' ')}</span>
+                              <div className="flex items-center justify-between">
+                                <span className="text-white font-medium">
+                                  {call.startedAt ? new Date(call.startedAt).toLocaleString(undefined, {
+                                    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+                                  }) : 'Unknown time'}
+                                </span>
+                                <span className="capitalize text-gray-300">{call.endedReason.replace(/-/g, ' ')}</span>
                               </div>
-                              {call.summary && <p className="text-gray-300">{call.summary}</p>}
+                              {call.summary && <p className="text-gray-100">{call.summary}</p>}
                               {call.transcript && (
-                                <p className="text-gray-500 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
+                                <p className="text-gray-300 whitespace-pre-wrap max-h-24 overflow-y-auto">{call.transcript}</p>
                               )}
                               {call.recordingUrl && (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"
