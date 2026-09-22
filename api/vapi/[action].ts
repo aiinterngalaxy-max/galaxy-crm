@@ -183,27 +183,6 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ ignored: true })
   }
 
-  // TEMPORARY: figuring out where Vapi's org-level "Structured Outputs"
-  // feature (configured in the dashboard, separate from the older
-  // analysisPlan.structuredData) actually delivers its results — it's not
-  // in message.analysis, so check the rest of the webhook payload and the
-  // call object fetched fresh from Vapi's API. Remove once confirmed.
-  console.log('vapi webhook message keys debug:', JSON.stringify(Object.keys(message)))
-  console.log('vapi webhook analysis debug:', JSON.stringify(message.analysis))
-  console.log('vapi webhook call keys debug:', JSON.stringify(Object.keys(message.call ?? {})))
-  if (message.call?.id && process.env.VAPI_PRIVATE_KEY) {
-    try {
-      const callRes = await fetch(`https://api.vapi.ai/call/${message.call.id}`, {
-        headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
-      })
-      const callData = await callRes.json().catch(() => ({}))
-      console.log('vapi call API keys debug:', JSON.stringify(Object.keys(callData)))
-      console.log('vapi call API full debug:', JSON.stringify(callData).slice(0, 3000))
-    } catch (e: any) {
-      console.log('vapi call API fetch failed debug:', e?.message)
-    }
-  }
-
   try {
     const db = getAdminDb()
 
@@ -260,6 +239,29 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     console.error('vapi webhook error', err)
     return res.status(500).json({ error: err?.message || 'internal error' })
   }
+}
+
+// ── /api/vapi/debug-call — TEMPORARY, remove after finding structuredData ──
+// Lets us inspect a specific call's raw analysis/artifact fields from
+// Vapi's own API without placing (and paying for) a new test call.
+
+async function handleDebugCall(req: VercelRequest, res: VercelResponse) {
+  if (req.headers['x-debug-secret'] !== 'temp-galaxy-debug-2026') {
+    return res.status(401).json({ error: 'no' })
+  }
+  const callId = req.query.callId
+  if (!callId || typeof callId !== 'string') return res.status(400).json({ error: 'callId required' })
+
+  const r = await fetch(`https://api.vapi.ai/call/${callId}`, {
+    headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
+  })
+  const data = await r.json().catch(() => ({}))
+  return res.status(200).json({
+    topLevelKeys: Object.keys(data),
+    analysis: data.analysis ?? null,
+    artifactKeys: data.artifact ? Object.keys(data.artifact) : null,
+    artifact: data.artifact ?? null,
+  })
 }
 
 // ── /api/vapi/delete-call — remove a call record (e.g. a trial/test call) ──
@@ -504,6 +506,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
     case 'delete-call': return handleDeleteCall(req, res)
+    case 'debug-call': return handleDebugCall(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
