@@ -301,6 +301,14 @@ export function LeadsPage() {
         </div>
       </div>
 
+      {/* Row-color key — same colors LeadsSpreadsheetView / Kanban use */}
+      <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 -mt-3">
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#ef4444' }} />Not required</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#f59e0b' }} />Follow-up due now</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#3b82f6' }} />Follow-up scheduled</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#22c55e' }} />Demo given</span>
+      </div>
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
         {/* Search */}
