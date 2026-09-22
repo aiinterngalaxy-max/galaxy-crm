@@ -122,6 +122,11 @@ export function TeamMapPage() {
 
     employees.forEach(emp => {
       const marker = L.marker([emp.lat, emp.lng], { icon: pinIcon(emp.name, emp.isLive) }).addTo(map)
+      // Full name always visible above the pin — the pin itself only fits a
+      // 2-letter initial, and with several employees close together
+      // (a common case here) nobody wants to click each one just to tell
+      // who's who.
+      marker.bindTooltip(emp.name, { permanent: true, direction: 'top', offset: [0, -28], className: 'team-map-label' })
       marker.bindPopup(
         `<div style="font-family:inherit;">
            <strong>${emp.name}</strong><br/>

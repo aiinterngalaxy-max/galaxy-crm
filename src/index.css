@@ -3,6 +3,23 @@
 @tailwind utilities;
 @import 'leaflet/dist/leaflet.css';
 
+/* Permanent name label on each Team Map pin (src/modules/projects/TeamMapPage.tsx)
+   — overrides Leaflet's default white tooltip box to match the app's dark theme. */
+.team-map-label {
+  background: #1a1a2e;
+  border: 1px solid #C9A840;
+  color: #f3f4f6;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+}
+.team-map-label::before {
+  border-top-color: #C9A840;
+}
+
 /* ── Theme variables ── */
 :root, [data-theme="dark-cosmos"] {
   --app-bg: #08080d;
