@@ -1,12 +1,45 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Bell, BellRing } from 'lucide-react'
 import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
 import { useGoBack } from '../../hooks/useGoBack'
 import { describeFirestoreError } from '../../lib/errorMessage'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
+import { usePushSubscription } from '../../hooks/usePushSubscription'
 import toast from 'react-hot-toast'
+
+// Same push-notification opt-in as FollowUpsPage.tsx's DesktopAlertsButton —
+// this powers both the lead follow-up reminders and the stale-location
+// alerts (api/vapi/[action].ts's check-stale-locations), since both read
+// from the same pushSubscriptions collection. Kept here too since the
+// "Follow-ups" nav item now points at a different, static page
+// (DemoFollowUpsPage) and no longer links to the one with this toggle.
+function DesktopAlertsButton() {
+  const { status, subscribe } = usePushSubscription()
+
+  if (status === 'unsupported' || status === 'denied') return null
+
+  if (status === 'granted') {
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-green-400 px-3 py-1.5">
+        <BellRing className="w-3.5 h-3.5" />
+        Location alerts on
+      </span>
+    )
+  }
+
+  return (
+    <button
+      onClick={subscribe}
+      disabled={status === 'subscribing'}
+      className="flex items-center gap-1.5 text-xs text-gray-300 border border-gray-700 rounded-lg px-3 py-1.5 hover:border-indigo-500 hover:text-indigo-300 transition-colors disabled:opacity-50"
+    >
+      <Bell className="w-3.5 h-3.5" />
+      {status === 'subscribing' ? 'Enabling…' : 'Enable Location Alerts'}
+    </button>
+  )
+}
 
 // Fix default marker icons broken by bundlers — same fix RouteMap.tsx uses.
 delete (L.Icon.Default.prototype as any)._getIconUrl
@@ -158,17 +191,20 @@ export function TeamMapPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <div>
-          <h1 className="page-title">Team Map</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            {employees.length} employee{employees.length === 1 ? '' : 's'} with a location
-            {liveCount > 0 && ` · ${liveCount} live`}
-          </p>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button onClick={goBack} className="text-gray-500 hover:text-gray-300">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div>
+            <h1 className="page-title">Team Map</h1>
+            <p className="text-sm text-gray-500 mt-0.5">
+              {employees.length} employee{employees.length === 1 ? '' : 's'} with a location
+              {liveCount > 0 && ` · ${liveCount} live`}
+            </p>
+          </div>
         </div>
+        <DesktopAlertsButton />
       </div>
 
       {employees.length === 0 ? (
