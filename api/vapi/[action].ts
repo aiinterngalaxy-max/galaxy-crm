@@ -183,10 +183,26 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ ignored: true })
   }
 
-  // TEMPORARY: logging the raw analysis object to figure out the exact
-  // shape Vapi's Structured Data output actually comes back in — remove
-  // once the clientReports parsing in EmployeesPage.tsx is confirmed working.
+  // TEMPORARY: figuring out where Vapi's org-level "Structured Outputs"
+  // feature (configured in the dashboard, separate from the older
+  // analysisPlan.structuredData) actually delivers its results — it's not
+  // in message.analysis, so check the rest of the webhook payload and the
+  // call object fetched fresh from Vapi's API. Remove once confirmed.
+  console.log('vapi webhook message keys debug:', JSON.stringify(Object.keys(message)))
   console.log('vapi webhook analysis debug:', JSON.stringify(message.analysis))
+  console.log('vapi webhook call keys debug:', JSON.stringify(Object.keys(message.call ?? {})))
+  if (message.call?.id && process.env.VAPI_PRIVATE_KEY) {
+    try {
+      const callRes = await fetch(`https://api.vapi.ai/call/${message.call.id}`, {
+        headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
+      })
+      const callData = await callRes.json().catch(() => ({}))
+      console.log('vapi call API keys debug:', JSON.stringify(Object.keys(callData)))
+      console.log('vapi call API full debug:', JSON.stringify(callData).slice(0, 3000))
+    } catch (e: any) {
+      console.log('vapi call API fetch failed debug:', e?.message)
+    }
+  }
 
   try {
     const db = getAdminDb()
