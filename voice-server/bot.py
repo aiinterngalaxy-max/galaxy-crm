@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -19,10 +20,15 @@ from openai import AsyncOpenAI
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
     EndTaskFrame,
     Frame,
     FunctionCallResultProperties,
+    LLMContextFrame,
+    LLMMessagesAppendFrame,
     STTUpdateSettingsFrame,
     TranscriptionFrame,
     TTSSpeakFrame,
@@ -40,7 +46,7 @@ from pipecat.transcriptions.language import Language
 from pipecat.transports.base_transport import TransportParams
 from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import SpeechTimeoutUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
-from pipecat.turns.user_mute import FunctionCallUserMuteStrategy, MuteUntilFirstBotCompleteUserMuteStrategy
+from pipecat.turns.user_mute import MuteUntilFirstBotCompleteUserMuteStrategy
 from pipecat.workers.runner import WorkerRunner
 
 from edge_tts_service import EdgeTTSService
@@ -68,14 +74,92 @@ class DropNoiseTranscripts(FrameProcessor):
     call). Drop transcripts with fewer than 2 real letters so noise never
     becomes a turn."""
 
+    # Pure acknowledgements. Said while Karishma is talking or about to reply,
+    # they are backchannel, not a turn — as a turn they cancelled her reply
+    # mid-sentence. "हाँ"/"नहीं" are deliberately absent: those are answers.
+    BACKCHANNEL = {
+        "okay", "ok", "okey", "noted", "understood", "got it", "alright", "right", "hmm", "hm", "mm",
+        "हम्म", "जी", "अच्छा", "ठीक है", "ठीक", "theek hai", "achha", "ji", "सही", "बढ़िया",
+    }
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._language_set = False
+        self.language = "hindi"
+        self.bot_speaking = False
+        self.reply_pending_until = 0.0  # set by InstantAck
+        self.last_employee_speech = 0.0  # monotonic time of the last real transcript
+
+    def _is_backchannel(self, text: str) -> bool:
+        t = "".join(ch for ch in text.lower() if ch.isalnum() or ch.isspace() or "ऀ" <= ch <= "ॿ").strip()
+        if not t:
+            return False
+        if t in self.BACKCHANNEL:
+            return True
+        words = t.split()
+        # "okay okay", "जी जी", "ok noted" — every word an acknowledgement, and short.
+        return len(words) <= 3 and all(w in self.BACKCHANNEL or w in ("है",) for w in words)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, BotStartedSpeakingFrame):
+            self.bot_speaking = True
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self.bot_speaking = False
         if isinstance(frame, TranscriptionFrame):
             letters = sum(1 for ch in frame.text if (ch.isascii() and ch.isalpha()) or "ऀ" <= ch <= "ॿ")
             if letters < 2:
                 logger.info(f"Dropped noise transcript: {frame.text!r}")
                 return
+            busy = self.bot_speaking or time.monotonic() < self.reply_pending_until
+            if self._language_set and busy and self._is_backchannel(frame.text):
+                logger.info(f"Ignored backchannel while Karishma is talking: {frame.text!r}")
+                return
             logger.info(f"Employee said: {frame.text!r}")
+            self.last_employee_speech = time.monotonic()
+            if not self._language_set:
+                # The first real answer is the reply to "Hindi या English?".
+                # Decided here, not by an LLM tool call — that cost a whole
+                # extra LLM round-trip (~1 s) on the first turn.
+                self._language_set = True
+                t = frame.text.lower()
+                if "english" in t or "इंग्लिश" in t or "अंग्रेज" in t:
+                    self.language = "english"
+                    logger.info("Employee chose English — speech recognition now en-IN")
+                    await self.push_frame(
+                        STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.EN_IN)),
+                        FrameDirection.UPSTREAM,
+                    )
+        await self.push_frame(frame, direction)
+
+
+class InstantAck(FrameProcessor):
+    """Sits between the user aggregator and the LLM. The moment a user turn is
+    handed to the LLM, speak a short pre-rendered acknowledgement ("जी।",
+    "Okay.") so the employee hears Karishma ~0.8 s after they stop talking;
+    the real reply (~1-2 s: Whisper + LLM + TTS) follows behind it. Done here
+    rather than by asking the LLM to start with an ack — it merged the ack
+    into its sentence ("Two sites, got it.") and lost the head start."""
+
+    HINDI = ["जी।", "ठीक है।", "अच्छा।", "जी, समझ गई।"]
+    ENGLISH = ["Okay.", "Got it.", "Alright.", "Noted."]
+
+    def __init__(self, turn_state: "DropNoiseTranscripts", **kwargs):
+        super().__init__(**kwargs)
+        self._state = turn_state
+        self._n = 0
+        self.enabled = True
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if self.enabled and direction == FrameDirection.DOWNSTREAM and isinstance(frame, LLMContextFrame):
+            last = (frame.context.get_messages() or [{}])[-1]
+            if isinstance(last, dict) and last.get("role") == "user":
+                # Until her real reply starts (~1-2 s), a lone "okay" is backchannel.
+                self._state.reply_pending_until = time.monotonic() + 2.5
+                pool = self.ENGLISH if self._state.language == "english" else self.HINDI
+                self._n += 1
+                await self.push_frame(TTSSpeakFrame(pool[self._n % len(pool)]))
         await self.push_frame(frame, direction)
 
 
@@ -122,8 +206,8 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         api_key=load_keys()[0],  # replaced per request by the rotating transport
         http_client=groq_http_client(),
         # Start in Hindi: on auto-detect, Whisper turned "Hindi" into "Indeed."
-        # and "दो" into "no" on a real call. set_language switches it once the
-        # employee picks a language.
+        # and "दो" into "no" on a real call. The first answer (the language choice) switches it — see
+        # DropNoiseTranscripts.
         settings=GroqSTTService.Settings(
             model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3"), prompt=stt_prompt, language=Language.HI
         ),
@@ -155,55 +239,69 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         required=["goodbye", "reason"],
     )
     greeting = opening_line(employee_name)
-    # The greeting is spoken with TTSSpeakFrame (no LLM round-trip), which
-    # doesn't enter the context on its own — seed it so the LLM and the saved
-    # transcript both know what was already said.
-    set_language_fn = FunctionSchema(
-        name="set_language",
-        description="Call once, right after the employee chooses Hindi or English, before asking anything else.",
-        properties={"language": {"type": "string", "enum": ["hindi", "english"]}},
-        required=["language"],
-    )
     # The greeting enters the context by itself once spoken (TTSSpeakFrame).
-    context = LLMContext(tools=ToolsSchema(standard_tools=[set_language_fn, end_call_fn]))
+    context = LLMContext(tools=ToolsSchema(standard_tools=[end_call_fn]))
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
             # End of turn = 0.55 s of silence. The default (Smart Turn, a local
             # ML model run at every pause) was slow on the loaded server PC
             # and can hold a turn open for up to 5 s when unsure.
+            # Default start strategies (barge-in on). Tried and rejected, both
+            # stalled the call in agent-to-agent tests: a min-words start rule
+            # (ignored one-word answers like "दो") and enable_interruptions=False
+            # (Karishma stopped processing caller audio after her question).
+            # Short "हाँ/okay" cut-offs are handled by VAD start_secs below and
+            # the backchannel filter in DropNoiseTranscripts.
             user_turn_strategies=UserTurnStrategies(
-                stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=float(os.getenv("TURN_SILENCE_SECONDS", "0.55")))]
+                stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=float(os.getenv("TURN_SILENCE_SECONDS", "0.55")))],
             ),
-            user_mute_strategies=[
-                # People answer with "Hello?" — don't let that cut off the
-                # greeting; the language question needs to be heard in full.
-                MuteUntilFirstBotCompleteUserMuteStrategy(),
-                # Nor let speech interrupt the goodbye once end_call fired.
-                FunctionCallUserMuteStrategy(),
-            ],
+            # People answer with "Hello?" — don't let that cut off the greeting;
+            # the language question needs to be heard in full. (No mute during
+            # tool calls: the hang-up audit is one, and muting there threw
+            # away whatever the employee said meanwhile.)
+            user_mute_strategies=[MuteUntilFirstBotCompleteUserMuteStrategy()],
+            # If both sides go quiet (she only acknowledged, or the employee
+            # missed the question), don't sit in silence: re-ask after 7 s.
+            user_idle_timeout=7.0,
         ),
     )
 
+    noise_filter = DropNoiseTranscripts()
     pipeline = Pipeline(
-        [transport.input(), vad, stt, DropNoiseTranscripts(), user_agg, llm, tts, transport.output(), assistant_agg]
+        [transport.input(), vad, stt, noise_filter, user_agg, InstantAck(noise_filter), llm, tts,
+         transport.output(), assistant_agg]
     )
     worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
 
     gate = {"refusals": 0}
+    idle = {"n": 0}
 
-    async def set_language(params: FunctionCallParams):
-        lang = (params.arguments or {}).get("language", "hindi")
-        code = Language.EN_IN if lang == "english" else Language.HI
-        logger.info(f"Employee chose {lang} — speech recognition now {code}")
-        await params.llm.push_frame(
-            STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=code)), FrameDirection.UPSTREAM
+    @user_agg.event_handler("on_user_turn_idle")
+    async def _on_idle(_agg):
+        idle["n"] += 1
+        if idle["n"] > 4:
+            # ~35 s of silence after four nudges: the employee has put the
+            # phone down or lost signal. End it ourselves — don't rely on the LLM.
+            logger.warning("No response after 4 nudges — ending the call")
+            hangup_requested.set()
+            await worker.queue_frames([TTSSpeakFrame("लगता है आवाज़ नहीं आ रही, मैं बाद में call करती हूँ।"), EndTaskFrame()])
+            return
+        note = (
+            "(The employee has been silent for 7 seconds. Ask your next report question now in one short "
+            "sentence — or if you just asked it, repeat it simply.)"
+            if idle["n"] <= 3
+            else "(The employee has not responded for a long time. Call end_call with reason no_response.)"
         )
-        await params.result_callback({"ok": True, "language": lang})
+        logger.info(f"Line silent — nudging Karishma ({idle['n']})")
+        await worker.queue_frames([LLMMessagesAppendFrame([{"role": "system", "content": note}], run_llm=True)])
 
-    llm.register_function("set_language", set_language)
+    @user_agg.event_handler("on_user_turn_started")
+    async def _on_user_spoke(_agg, *args):
+        idle["n"] = 0
+
 
     async def end_call(params: FunctionCallParams):
         args = params.arguments or {}
@@ -214,8 +312,22 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         # silent line is checked against the transcript. Three refusals max, so
         # a confused call can still end.
         transcript = _transcript(context)
+        # "no_response" is a fact check, not the model's opinion: if the
+        # employee spoke in the last 20 s they ARE responding. (Seen in tests:
+        # the model picked no_response mid-conversation to escape the gate.)
+        # Doesn't use up the refusal budget.
+        if reason == "no_response" and time.monotonic() - noise_filter.last_employee_speech < 20:
+            logger.info("Hang-up refused: employee is responding (spoke < 20 s ago)")
+            await params.result_callback(
+                {
+                    "ok": False,
+                    "error": "Do NOT hang up — the employee IS responding. Continue the report: "
+                    "ask the next missing question in one short sentence.",
+                }
+            )
+            return
         employee_spoke = sum(1 for t in transcript if t["role"] == "user") >= 2
-        if gate["refusals"] < 3 and (reason != "no_response" or employee_spoke):
+        if gate["refusals"] < 5 and (reason != "no_response" or employee_spoke):
             audit = await audit_report(transcript, employee_name)
             logger.info(f"end_call reason={reason} audit={audit}")
             problem = None
@@ -228,7 +340,7 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             if problem:
                 gate["refusals"] += 1
                 missing = "; ".join(audit["missing"]) or "nothing"
-                logger.info(f"Hang-up refused ({gate['refusals']}/3): {problem} Missing: {missing}")
+                logger.info(f"Hang-up refused ({gate['refusals']}/5): {problem} Missing: {missing}")
                 await params.result_callback(
                     {
                         "ok": False,

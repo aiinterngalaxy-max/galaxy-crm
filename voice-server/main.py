@@ -308,10 +308,14 @@ async def amain():
     t0 = time.monotonic()
     await asyncio.to_thread(warm_deferred_imports)
     logger.info(f"Pipeline imports warmed in {time.monotonic() - t0:.1f}s")
+    if os.getenv("TTS_PROVIDER", "edge").lower() == "edge":
+        from edge_tts_service import warm_phrase_cache
+
+        n = await warm_phrase_cache(os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
+        logger.info(f"{n} acknowledgement phrases pre-rendered")
 
     phone = SipPhone(sip_cfg)
-    phone.start()
-    phone.register_current_thread()
+    await phone.start()
 
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):

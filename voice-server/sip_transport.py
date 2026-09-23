@@ -9,6 +9,9 @@ interrupts, Pipecat stops sending and at most 80 ms of stale audio plays out.
 from __future__ import annotations
 
 import asyncio
+import os
+
+from loguru import logger
 
 from pipecat.frames.frames import (
     Frame,
@@ -40,8 +43,15 @@ class SipInputTransport(BaseInputTransport):
         await self.set_transport_ready(frame)
 
     async def _read_loop(self):
+        import audioop, time as _t
+        n, peak, t0 = 0, 0, _t.monotonic()
         while True:
             data = await self._audio.rx_queue.get()
+            n += 1
+            peak = max(peak, audioop.rms(data, 2))
+            if n % 250 == 0 and os.getenv("AUDIO_DEBUG"):
+                logger.info(f"{self}: {n} frames in, peak rms {peak}, {_t.monotonic() - t0:.1f}s")
+                peak = 0
             await self.push_audio_frame(
                 InputAudioRawFrame(audio=data, sample_rate=SAMPLE_RATE, num_channels=1)
             )
