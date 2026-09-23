@@ -13,11 +13,13 @@ TTS_PROVIDER=sarvam (paid, Indian voices) in .env; bot.py switches over.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
 import edge_tts
 import miniaudio
+import numpy as np
 from loguru import logger
 from pipecat.frames.frames import ErrorFrame, Frame, TTSAudioRawFrame
 from pipecat.services.settings import TTSSettings
@@ -60,6 +62,11 @@ class EdgeTTSService(TTSService):
         )
         self._rate = rate
         self._out_rate = sample_rate
+        self._cache: dict[str, bytes] = {}
+
+    def preload(self, text: str, pcm: bytes) -> None:
+        """Serve `text` from already-synthesized audio (the greeting, rendered while ringing)."""
+        self._cache[text.strip()] = pcm
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -77,28 +84,95 @@ class EdgeTTSService(TTSService):
         logger.info(f"Karishma says: {text!r}")
         if not text:
             return
-        mp3 = b""
-        for attempt in range(3):
-            try:
-                mp3 = await self._synthesize_mp3(text)
-                if mp3:
-                    break
-            except Exception as exc:
-                logger.warning(f"Edge TTS attempt {attempt + 1} failed: {exc}")
-                await asyncio.sleep(0.3 * (attempt + 1))
-        if not mp3:
-            yield ErrorFrame(error="Edge TTS produced no audio")
+        cached = self._cache.pop(text, None)
+        if cached:
+            await self.stop_ttfb_metrics()
+            for i in range(0, len(cached), CHUNK_BYTES):
+                yield TTSAudioRawFrame(cached[i : i + CHUNK_BYTES], self._out_rate, 1, context_id=context_id)
             return
+        t0 = time.monotonic()
+        # Stream: Edge sends MP3 in chunks (first after ~0.6 s, whole sentence
+        # after ~1-1.7 s). Decode what has arrived so far and play it, instead
+        # of waiting for the complete sentence.
+        for attempt in range(3):
+            emitted_any = False
+            try:
+                async for pcm in self._stream_pcm(text):
+                    if not emitted_any:
+                        emitted_any = True
+                        await self.start_tts_usage_metrics(text)
+                        await self.stop_ttfb_metrics()
+                        logger.info(f"TTS first audio in {(time.monotonic() - t0) * 1000:.0f} ms")
+                    for i in range(0, len(pcm), CHUNK_BYTES):
+                        yield TTSAudioRawFrame(pcm[i : i + CHUNK_BYTES], self._out_rate, 1, context_id=context_id)
+                if emitted_any:
+                    return
+            except Exception as exc:
+                if emitted_any:
+                    logger.warning(f"Edge TTS stream broke mid-sentence: {exc}")
+                    return
+                logger.warning(f"Edge TTS attempt {attempt + 1} failed: {exc}")
+            await asyncio.sleep(0.3 * (attempt + 1))
+        yield ErrorFrame(error="Edge TTS produced no audio")
 
-        await self.start_tts_usage_metrics(text)
-        decoded = await asyncio.to_thread(
-            miniaudio.decode,
-            mp3,
-            output_format=miniaudio.SampleFormat.SIGNED16,
-            nchannels=1,
-            sample_rate=self._out_rate,
-        )
-        pcm = decoded.samples.tobytes()
-        await self.stop_ttfb_metrics()
-        for i in range(0, len(pcm), CHUNK_BYTES):
-            yield TTSAudioRawFrame(pcm[i : i + CHUNK_BYTES], self._out_rate, 1, context_id=context_id)
+    async def _stream_pcm(self, text: str) -> AsyncGenerator[bytes, None]:
+        """Yield 8 kHz PCM as the MP3 arrives.
+
+        Each time a few KB more MP3 has arrived, the whole prefix is decoded at
+        its native 24 kHz (cheap: a sentence is ~50 KB) and only the new samples
+        are passed on. The last MP3 frame of a prefix is held back, since
+        a frame cut off mid-download decodes differently once it's complete.
+        """
+        mp3 = bytearray()
+        sent = 0  # 24 kHz samples already passed on
+        hold = 1152
+        down = _Downsample3()
+        last_decode_len = 0
+        comm = edge_tts.Communicate(text, self._settings.voice, rate=self._rate)
+        async for chunk in comm.stream():
+            if chunk["type"] != "audio":
+                continue
+            mp3.extend(chunk["data"])
+            if len(mp3) - last_decode_len < 1200:
+                continue
+            last_decode_len = len(mp3)
+            samples = await asyncio.to_thread(_decode24k, bytes(mp3))
+            ready = len(samples) - hold
+            if ready > sent:
+                yield down.process(samples[sent:ready])
+                sent = ready
+        if mp3:
+            samples = await asyncio.to_thread(_decode24k, bytes(mp3))
+            if len(samples) > sent:
+                yield down.process(samples[sent:], final=True)
+
+
+def _decode24k(mp3: bytes) -> np.ndarray:
+    try:
+        d = miniaudio.decode(mp3, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=24000)
+    except miniaudio.DecodeError:
+        return np.zeros(0, dtype=np.int16)
+    return np.frombuffer(d.samples.tobytes(), dtype=np.int16)
+
+
+class _Downsample3:
+    """24 kHz → 8 kHz, streaming: low-pass FIR (cutoff 3.4 kHz, the phone
+    band) then keep every 3rd sample. Carries filter history between chunks so
+    chunk boundaries don't click."""
+
+    TAPS = 63
+
+    def __init__(self):
+        n = np.arange(self.TAPS) - (self.TAPS - 1) / 2
+        h = np.sinc(2 * 3400 / 24000 * n) * np.hamming(self.TAPS)
+        self.h = (h / h.sum()).astype(np.float32)
+        self.hist = np.zeros(self.TAPS - 1, dtype=np.float32)
+        self.phase = 0
+
+    def process(self, x: np.ndarray, final: bool = False) -> bytes:
+        buf = np.concatenate([self.hist, x.astype(np.float32)])
+        y = np.convolve(buf, self.h, mode="valid")  # one output per input sample
+        self.hist = buf[-(self.TAPS - 1):]
+        out = y[self.phase :: 3]
+        self.phase = (self.phase - len(y)) % 3
+        return np.clip(np.round(out), -32768, 32767).astype(np.int16).tobytes()

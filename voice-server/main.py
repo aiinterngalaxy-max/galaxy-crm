@@ -55,8 +55,35 @@ class CallResult:
         self.audio: CallAudio | None = None
 
 
+CALL_FLAG = DATA_DIR / "call-active"
+
+
+async def _touch_call_flag():
+    """Tells the host's WSL memory-cap task (wsl-dynamic-cap.ps1) not to
+    restart WSL — which would kill this container — mid-call."""
+    try:
+        while True:
+            try:
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                CALL_FLAG.write_text(str(time.time()))
+            except OSError:
+                pass
+            await asyncio.sleep(5)
+    finally:
+        CALL_FLAG.unlink(missing_ok=True)
+
+
 async def place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None) -> CallResult:
     """Dial, talk, hang up. Never raises for call-level failures — they end up in endedReason."""
+    flag = asyncio.create_task(_touch_call_flag())
+    try:
+        return await _place_call(phone, number, employee_name, on_status)
+    finally:
+        flag.cancel()
+        await asyncio.gather(flag, return_exceptions=True)
+
+
+async def _place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None) -> CallResult:
     loop = asyncio.get_running_loop()
     audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
     answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -86,8 +113,9 @@ async def place_call(phone: SipPhone, number: str, employee_name: str, on_status
         res.ended_at = datetime.now(timezone.utc)
         return res
 
-    # Pre-render the greeting while it rings (Edge TTS only; other providers
-    # fall back to speaking it through the pipeline).
+    # Everything that can happen before pickup does: pre-render the greeting
+    # and build/start the pipeline while it rings, so the greeting plays the
+    # instant they answer.
     greeting_task = None
     if os.getenv("TTS_PROVIDER", "edge").lower() == "edge":
         from edge_tts_service import synthesize_pcm
@@ -96,11 +124,14 @@ async def place_call(phone: SipPhone, number: str, employee_name: str, on_status
         greeting_task = asyncio.create_task(
             synthesize_pcm(opening_line(employee_name), os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
         )
+    convo = asyncio.create_task(
+        run_conversation(audio, employee_name, hangup_requested, ended_evt, answered_evt, greeting_task)
+    )
 
     # Wait for pickup (or failure / no answer).
     waiter = asyncio.create_task(answered_evt.wait())
     ender = asyncio.create_task(ended_evt.wait())
-    done, _ = await asyncio.wait({waiter, ender}, timeout=RING_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
+    await asyncio.wait({waiter, ender}, timeout=RING_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
     waiter.cancel(); ender.cancel()
 
     if not res.answered:
@@ -113,18 +144,17 @@ async def place_call(phone: SipPhone, number: str, employee_name: str, on_status
             res.ended_reason = "customer-did-not-answer"
         else:
             res.ended_reason = sip_end.get("reason", "unknown")
+        ended_evt.set()  # stops the pipeline via its watchdog
+        try:
+            await asyncio.wait_for(convo, 15)
+        except Exception:
+            convo.cancel()
         res.ended_at = datetime.now(timezone.utc)
         return res
 
-    # Answered — run the conversation until someone ends it.
+    # Answered — the conversation is already running; wait for it to finish.
     try:
-        greeting_pcm = b""
-        if greeting_task:
-            try:
-                greeting_pcm = await asyncio.wait_for(greeting_task, 3)
-            except Exception as exc:
-                logger.warning(f"greeting pre-render failed, speaking it live instead: {exc}")
-        res.transcript = await run_conversation(audio, employee_name, hangup_requested, ended_evt, greeting_pcm)
+        res.transcript = await convo
     except Exception as exc:
         logger.exception(f"conversation crashed: {exc}")
         hangup_requested.set()
@@ -266,6 +296,14 @@ async def amain():
         domain=os.getenv("SIP_DOMAIN", "vivap1.vivphone.com"),
         local_port=int(os.getenv("SIP_LOCAL_PORT", "5062")),
     )
+    # Load Pipecat's deferred imports (NLTK sentence splitter etc.) now, not
+    # on the first call — otherwise the first call after every restart stalls.
+    from pipecat.utils.prewarm import warm_deferred_imports
+
+    t0 = time.monotonic()
+    await asyncio.to_thread(warm_deferred_imports)
+    logger.info(f"Pipeline imports warmed in {time.monotonic() - t0:.1f}s")
+
     phone = SipPhone(sip_cfg)
     phone.start()
     phone.register_current_thread()
