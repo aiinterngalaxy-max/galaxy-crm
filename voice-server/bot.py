@@ -159,7 +159,10 @@ class InstantAck(FrameProcessor):
                 self._state.reply_pending_until = time.monotonic() + 2.5
                 pool = self.ENGLISH if self._state.language == "english" else self.HINDI
                 self._n += 1
-                await self.push_frame(TTSSpeakFrame(pool[self._n % len(pool)]))
+                # append_to_context=False: when the acks were saved into the
+                # history, the LLM started imitating them and replied with just
+                # "जी" and no question — the call then sat in silence.
+                await self.push_frame(TTSSpeakFrame(pool[self._n % len(pool)], append_to_context=False))
         await self.push_frame(frame, direction)
 
 
@@ -200,7 +203,14 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     vad = VADProcessor(
         # End-of-turn is decided by Pipecat's turn analyzer on top of VAD, so
         # keep VAD's own stop_secs at the recommended 0.2s.
-        vad_analyzer=SileroVADAnalyzer(sample_rate=SAMPLE_RATE)
+        # Tuned on 8 kHz phone audio: the defaults (start 0.2 s, confidence
+        # 0.7, min_volume 0.6) never detected one-word answers — "Two.",
+        # "दो", "हाँ", "एक" — so they were silently lost and the employee had
+        # to repeat. These catch all of them (see a2a/VAD probe in N11).
+        vad_analyzer=SileroVADAnalyzer(
+            sample_rate=SAMPLE_RATE,
+            params=VADParams(confidence=0.6, start_secs=0.1, stop_secs=0.2, min_volume=0.4),
+        )
     )
     stt = GroqSTTService(
         api_key=load_keys()[0],  # replaced per request by the rotating transport
