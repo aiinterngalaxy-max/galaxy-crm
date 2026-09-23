@@ -56,3 +56,8 @@
 - **Pipecat traps:** passing `VADParams(...)` or `enable_interruptions=False` / min-words start rules each broke turn-taking in tests; 3 TTS contexts with no audio permanently disable the TTS service (emit 20 ms silence for empty text); a mute strategy on function calls dropped caller speech during the hang-up audit.
 - **Latency:** a pre-rendered acknowledgement at turn end ("जी।") gets first audio to ~1.0 s; asking the LLM to start with one doesn't (it merges it into the sentence).
 - Open: one late-call LLM reply took >10 s in the terse 3-site test (no 429s logged) — watch for it in real calls.
+
+### N11. ⚠ Silero VAD defaults miss one-word Hindi/English answers on 8 kHz phone audio
+- **What:** with Pipecat's Silero defaults (start 0.2 s, confidence 0.7, min_volume 0.6) a probe on Edge-TTS speech at 8 kHz never detected "Two.", "दो", "हाँ", "एक" — the most common answers on a site-report call, silently lost ("I have to say it 2-3 times"). confidence 0.6 / start 0.1 / min_volume 0.4 detects all of them; in 5 agent-to-agent scenarios it produced zero noise false-positives.
+- **Also:** the instant acknowledgement ("जी।") must be spoken with `TTSSpeakFrame(..., append_to_context=False)` — saved into the history, the LLM imitated it and replied with just "जी", leaving the call silent.
+- **Rule:** before trusting a VAD setting for phone calls, run short single-word answers through it at 8 kHz; set every VADParams field explicitly.
