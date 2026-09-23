@@ -49,3 +49,10 @@
 - **Groq free tier = 8,000 tokens/min per key per model.** One Karishma turn sends 2-3k tokens, so a single key dies ~3 turns into a call. `voice-server/groq_keys.py` rotates across `GROQ_API_KEYS` and parks 429'd keys.
 - **LLM wraps up early:** told about 2 sites, she ended after the first. A prompt checklist wasn't enough — `end_call` now runs a transcript coverage check and refuses to hang up while items are missing.
 - Also: the WSL memory-cap task flips 4↔6 GB several times a day and each flip restarts Docker; it now defers while `voice-server/data/call-active` is fresh. A second test container next to the live agent pushed the PC into low memory — test via the CRM's Call Now instead.
+
+### N10. ⚠ Voice agent: PJSIP-from-Python deadlocks; test voice bots in separate processes
+- **PJSIP (pjsua2) + Python froze a live call:** the media thread calls into Python 50x/s; under load those callbacks queue (caller audio late → "I had to repeat") and it deadlocked mid-call, never seeing the hang-up. Replaced by an asyncio SIP/RTP stack in `voice-server/sip_phone.py` — one thread, nothing to deadlock.
+- **Agent-to-agent tests must run the two bots in separate processes.** Two Pipecat pipelines in one event loop stalled intermittently (the caller-side VAD went deaf); split into processes over a UDP audio line, the stalls vanished. `a2a_test.py` does this.
+- **Pipecat traps:** passing `VADParams(...)` or `enable_interruptions=False` / min-words start rules each broke turn-taking in tests; 3 TTS contexts with no audio permanently disable the TTS service (emit 20 ms silence for empty text); a mute strategy on function calls dropped caller speech during the hang-up audit.
+- **Latency:** a pre-rendered acknowledgement at turn end ("जी।") gets first audio to ~1.0 s; asking the LLM to start with one doesn't (it merges it into the sentence).
+- Open: one late-call LLM reply took >10 s in the terse 3-site test (no 429s logged) — watch for it in real calls.
