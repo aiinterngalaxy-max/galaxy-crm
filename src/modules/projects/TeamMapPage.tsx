@@ -137,8 +137,8 @@ export function TeamMapPage() {
   useEffect(() => {
     if (!containerRef.current) return
     if (!mapRef.current) {
-      mapRef.current = L.map(containerRef.current, { zoomControl: true, attributionControl: false })
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(mapRef.current)
+      mapRef.current = L.map(containerRef.current, { zoomControl: true, attributionControl: false, maxZoom: 19 })
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(mapRef.current)
       L.control.attribution({ prefix: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapRef.current)
       mapRef.current.setView([19.076, 72.877], 6) // Mumbai-centered default until real markers arrive
     }
