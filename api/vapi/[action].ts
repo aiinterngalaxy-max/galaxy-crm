@@ -74,6 +74,39 @@ async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employ
 
 // Compares by last 10 digits so "+919082173075", "919082173075" and
 // "9082173075" all match regardless of how the number was typed/stored.
+// ── Galaxy voice agent (self-hosted, voice-server/) ──────────────────────
+// The alternative to Vapi: Karishma running on the office server PC, dialing
+// through the Viva SIP number. This function never talks to that server
+// directly — it queues a voiceCalls/{id} doc, the server (listening on
+// Firestore) dials it and writes status/results back. settings/voiceAgent
+// holds which provider is active and the server's heartbeat.
+
+type VoiceProvider = 'galaxy' | 'vapi'
+const VOICE_SERVER_STALE_MS = 5 * 60 * 1000 // server heartbeats every 2 min
+
+async function getVoiceAgentSettings(db: FirebaseFirestore.Firestore) {
+  const snap = await db.collection('settings').doc('voiceAgent').get()
+  const data = snap.data() ?? {}
+  const beat = data.serverHeartbeatAt?.toMillis?.() ?? 0
+  return {
+    // Default to our own agent; Vapi stays one click away in the Employees page.
+    provider: (data.provider === 'vapi' ? 'vapi' : 'galaxy') as VoiceProvider,
+    serverOnline: beat > 0 && Date.now() - beat < VOICE_SERVER_STALE_MS,
+  }
+}
+
+async function queueGalaxyCall(
+  db: FirebaseFirestore.Firestore,
+  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' },
+): Promise<string> {
+  const ref = await db.collection('voiceCalls').add({
+    ...job,
+    status: 'queued',
+    createdAt: FieldValue.serverTimestamp(),
+  })
+  return ref.id
+}
+
 function normalizePhone(raw: string | null | undefined): string {
   if (!raw) return ''
   return raw.replace(/\D/g, '').slice(-10)
@@ -147,7 +180,10 @@ async function translateReportsToEnglish(reports: ClientReport[]): Promise<Clien
       method: 'POST',
       headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
+        // llama-3.3-70b-versatile was retired from Groq — every call to it
+        // failed, so translation silently fell back to the untranslated text.
+        model: 'openai/gpt-oss-120b',
+        reasoning_effort: 'low',
         temperature: 0,
         messages: [
           {
@@ -187,13 +223,6 @@ async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<bool
 async function handleCall(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
 
-  if (!isVapiConfigured()) {
-    return res.status(501).json({
-      error: 'not-configured',
-      message: 'Vapi is not set up yet — add VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID and VAPI_PHONE_NUMBER_ID in Vercel.',
-    })
-  }
-
   const idToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
   if (!idToken) return res.status(401).json({ error: 'missing auth' })
 
@@ -207,9 +236,34 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: 'employeeId, employeeName and phoneNumber are required' })
   }
 
+  const db = getAdminDb()
+  const agent = await getVoiceAgentSettings(db)
+
+  if (agent.provider === 'galaxy') {
+    if (!agent.serverOnline) {
+      return res.status(503).json({
+        error: 'voice-server-offline',
+        message: 'The Galaxy voice agent is offline — check that Docker is running on the office server PC (see DEPLOYMENT.md), or switch AI calling to Vapi.',
+      })
+    }
+    try {
+      const callId = await queueGalaxyCall(db, { employeeId, employeeName, phoneNumber, source: 'manual' })
+      return res.status(200).json({ callId, status: 'queued', provider: 'galaxy' })
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to queue call' })
+    }
+  }
+
+  if (!isVapiConfigured()) {
+    return res.status(501).json({
+      error: 'not-configured',
+      message: 'Vapi is not set up yet — add VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID and VAPI_PHONE_NUMBER_ID in Vercel.',
+    })
+  }
+
   try {
     const call = await startVapiCall({ employeeId, employeeName, phoneNumber })
-    return res.status(200).json({ callId: call.id, status: call.status })
+    return res.status(200).json({ callId: call.id, status: call.status, provider: 'vapi' })
   } catch (err: any) {
     return res.status(502).json({ error: err?.message || 'Failed to start call' })
   }
@@ -232,6 +286,17 @@ async function handleStatus(req: VercelRequest, res: VercelResponse) {
 
   const callId = req.query.callId
   if (!callId || typeof callId !== 'string') return res.status(400).json({ error: 'callId required' })
+
+  if (req.query.provider === 'galaxy') {
+    try {
+      const snap = await getAdminDb().collection('voiceCalls').doc(callId).get()
+      if (!snap.exists) return res.status(404).json({ error: 'call not found' })
+      const d = snap.data() ?? {}
+      return res.status(200).json({ status: d.status ?? 'queued', endedReason: d.endedReason ?? null })
+    } catch (err: any) {
+      return res.status(502).json({ error: err?.message || 'Failed to check call status' })
+    }
+  }
 
   try {
     const r = await fetch(`https://api.vapi.ai/call/${callId}`, {
@@ -369,11 +434,15 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'unauthorized' })
   }
 
-  if (!isVapiConfigured()) {
+  const db = getAdminDb()
+  const { provider } = await getVoiceAgentSettings(db)
+  if (provider === 'vapi' && !isVapiConfigured()) {
     return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
   }
+  // Galaxy calls are queued even if the voice server is briefly offline (e.g.
+  // a WSL restart); it dials them when it comes back, and drops any that are
+  // more than 2 hours old so nobody gets a check-in call late at night.
 
-  const db = getAdminDb()
   const today = todayKey()
   const snap = await db.collection('employees').get()
 
@@ -403,7 +472,11 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     }
 
     try {
-      await startVapiCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
+      if (provider === 'galaxy') {
+        await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily' })
+      } else {
+        await startVapiCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
+      }
       await doc.ref.set({ dailyCallDate: today, dailyCallAttempts: attemptsSoFar + 1 }, { merge: true })
       results.push({ employeeId: doc.id, name, result: 'call-triggered' })
     } catch (err: any) {
@@ -411,7 +484,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  return res.status(200).json({ date: today, results })
+  return res.status(200).json({ date: today, provider, results })
 }
 
 // ── /api/vapi/push-follow-ups — GitHub Actions cron, every 1-2 hours ───────

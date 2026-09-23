@@ -1,0 +1,58 @@
+"""Post-call: turn the transcript into a structured daily site report (English)."""
+
+from __future__ import annotations
+
+import json
+import os
+
+import httpx
+from loguru import logger
+
+from prompts import REPORT_SYSTEM_PROMPT
+
+
+def transcript_text(transcript: list[dict], employee_name: str) -> str:
+    """Same "Speaker: line" layout the Vapi transcripts use, so the CRM renders both alike."""
+    who = {"assistant": "Karishma", "user": employee_name}
+    return "\n".join(f"{who.get(t['role'], t['role'])}: {t['text']}" for t in transcript)
+
+
+async def build_report(transcript: list[dict], employee_name: str) -> dict | None:
+    if not any(t["role"] == "user" for t in transcript):
+        return None  # employee never spoke — nothing to report
+    body = {
+        "model": os.getenv("GROQ_REPORT_MODEL", "openai/gpt-oss-120b"),
+        "messages": [
+            {"role": "system", "content": REPORT_SYSTEM_PROMPT},
+            {"role": "user", "content": f"Employee: {employee_name}\n\nTranscript:\n{transcript_text(transcript, employee_name)}"},
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.1,
+        "max_completion_tokens": 1500,
+    }
+    if "gpt-oss" in body["model"]:
+        body["reasoning_effort"] = "low"
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=45) as client:
+                r = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
+                    json=body,
+                )
+            r.raise_for_status()
+            return json.loads(r.json()["choices"][0]["message"]["content"])
+        except Exception as exc:
+            logger.warning(f"report attempt {attempt + 1} failed: {exc}")
+    return None
+
+
+def encode_mp3(pcm: bytes, sample_rate: int = 8000) -> bytes:
+    import lameenc
+
+    enc = lameenc.Encoder()
+    enc.set_bit_rate(32)
+    enc.set_in_sample_rate(sample_rate)
+    enc.set_channels(1)
+    enc.set_quality(5)
+    return bytes(enc.encode(pcm) + enc.flush())
