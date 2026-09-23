@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map } from 'lucide-react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map, Bot } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -9,7 +9,7 @@ import { Textarea } from '../../components/ui/Textarea'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
 import {
-  db, collection, query, orderBy, limit, getDocs, onSnapshot, addDoc, updateDoc, doc, serverTimestamp, auth,
+  db, collection, query, orderBy, limit, getDocs, onSnapshot, addDoc, updateDoc, setDoc, doc, serverTimestamp, auth,
 } from '../../lib/firebase'
 import { canManageProjects } from '../../lib/utils'
 import { trashItem } from '../../lib/trash'
@@ -100,6 +100,16 @@ interface Employee {
 
 const emptyForm = { name: '', contact: '', notes: '' }
 
+// settings/voiceAgent — written by voice-server/ (heartbeat every 2 min) and
+// by the provider switch below. 'galaxy' = our own agent on the office server
+// PC dialing through the Viva number; 'vapi' = the hosted Vapi assistant.
+interface VoiceAgentSettings {
+  provider?: 'galaxy' | 'vapi'
+  serverHeartbeatAt?: { toMillis?: () => number } | null
+  activeCallId?: string | null
+}
+const VOICE_SERVER_STALE_MS = 5 * 60 * 1000
+
 // Position pings arrive at most every 30s (see EmployeeCheckIn.tsx), so this
 // needs to be comfortably above that or a live connection would flicker to
 // "Not connected" between pings — 90s gives one full missed ping of slack
@@ -134,6 +144,7 @@ export function EmployeesPage() {
   // end-of-call webhook, which can take a while to land.
   const [liveStatus, setLiveStatus] = useState<Record<string, string>>({})
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null)
+  const [voiceAgent, setVoiceAgent] = useState<VoiceAgentSettings | null>(null)
   const [callHistory, setCallHistory] = useState<Record<string, EmployeeCall[]>>({})
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
   const [unmatchedOpen, setUnmatchedOpen] = useState(false)
@@ -155,6 +166,27 @@ export function EmployeesPage() {
       },
     )
   }, [])
+
+  useEffect(() => {
+    return onSnapshot(
+      doc(db, 'settings', 'voiceAgent'),
+      snap => setVoiceAgent((snap.data() as VoiceAgentSettings) ?? {}),
+      err => toast.error(describeFirestoreError(err, "Couldn't load AI calling status")),
+    )
+  }, [])
+
+  const voiceProvider = voiceAgent?.provider === 'vapi' ? 'vapi' : 'galaxy'
+  const heartbeatMs = voiceAgent?.serverHeartbeatAt?.toMillis?.() ?? null
+  const voiceServerOnline = heartbeatMs !== null && Date.now() - heartbeatMs < VOICE_SERVER_STALE_MS
+
+  async function setVoiceProvider(provider: 'galaxy' | 'vapi') {
+    try {
+      await setDoc(doc(db, 'settings', 'voiceAgent'), { provider }, { merge: true })
+      toast.success(provider === 'galaxy' ? 'AI calls now use the Galaxy voice agent' : 'AI calls now use Vapi')
+    } catch (err) {
+      toast.error(describeFirestoreError(err, "Couldn't switch AI calling"))
+    }
+  }
 
   const openAdd = () => {
     setEditing(null)
@@ -234,13 +266,17 @@ export function EmployeesPage() {
         toast.error('AI calling is not set up yet — Vapi credentials are missing.')
         return
       }
+      if (res.status === 503) {
+        toast.error(data?.message || 'The Galaxy voice agent is offline.')
+        return
+      }
       if (!res.ok) {
         toast.error(data?.error || 'Failed to start call')
         return
       }
       toast.success(`Calling ${e.name}…`)
       setLiveStatus(prev => ({ ...prev, [e.id]: 'queued' }))
-      if (data.callId) pollCallStatus(e.id, data.callId, idToken)
+      if (data.callId) pollCallStatus(e.id, data.callId, idToken, data.provider)
     } catch {
       toast.error('Failed to start call')
     } finally {
@@ -251,13 +287,16 @@ export function EmployeesPage() {
   // Polls every 3s for up to 2 minutes, or until Vapi reports the call has
   // ended — whichever comes first. Stops on its own either way so a stuck
   // call can't poll forever.
-  function pollCallStatus(employeeId: string, callId: string, idToken: string) {
+  function pollCallStatus(employeeId: string, callId: string, idToken: string, provider?: string) {
     let attempts = 0
-    const maxAttempts = 40
+    // Galaxy calls can wait behind another call in the server's queue, so
+    // they get a longer window (8 min) than Vapi's (2 min).
+    const maxAttempts = provider === 'galaxy' ? 160 : 40
     const interval = setInterval(async () => {
       attempts++
       try {
-        const res = await fetch(`/api/vapi/status?callId=${encodeURIComponent(callId)}`, {
+        const providerParam = provider === 'galaxy' ? '&provider=galaxy' : ''
+        const res = await fetch(`/api/vapi/status?callId=${encodeURIComponent(callId)}${providerParam}`, {
           headers: { Authorization: `Bearer ${idToken}` },
         })
         const data = await res.json()
@@ -402,6 +441,43 @@ export function EmployeesPage() {
 
       {canManage && (
         <Card>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bot className="w-4 h-4 text-gray-500 shrink-0" />
+              <span className="text-sm font-semibold text-gray-100">AI calling</span>
+              {voiceProvider === 'galaxy' ? (
+                <span className="flex items-center gap-1.5 text-xs text-gray-400">
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${voiceServerOnline ? 'bg-green-500' : 'bg-red-500'}`} />
+                  {voiceServerOnline
+                    ? voiceAgent?.activeCallId ? 'Galaxy voice agent · on a call' : 'Galaxy voice agent · online'
+                    : heartbeatMs ? `Galaxy voice agent · offline since ${timeAgo(heartbeatMs)}` : 'Galaxy voice agent · offline'}
+                </span>
+              ) : (
+                <span className="text-xs text-gray-400">Vapi</span>
+              )}
+            </div>
+            <div className="flex rounded-lg border border-gray-800 overflow-hidden text-xs">
+              {(['galaxy', 'vapi'] as const).map(p => (
+                <button
+                  key={p}
+                  onClick={() => voiceProvider !== p && setVoiceProvider(p)}
+                  className={`px-3 py-1.5 ${voiceProvider === p ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:bg-gray-800'}`}
+                >
+                  {p === 'galaxy' ? 'Galaxy agent' : 'Vapi'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {voiceProvider === 'galaxy' && (
+            <p className="text-xs text-gray-500 mt-1.5">
+              Call Now and the 6 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below.
+            </p>
+          )}
+        </Card>
+      )}
+
+      {canManage && (
+        <Card>
           <button onClick={toggleUnmatched} className="w-full flex items-center justify-between gap-2 text-left">
             <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-100">
               <PhoneIncoming className="w-4 h-4 text-gray-500" /> Unrecognized inbound calls
@@ -530,6 +606,7 @@ export function EmployeesPage() {
                         <span className="text-yellow-400 font-medium">
                           {{
                             queued: 'Queued…',
+                            dialing: 'Dialing…',
                             ringing: 'Ringing…',
                             'in-progress': 'Call in progress…',
                             forwarding: 'Connecting…',

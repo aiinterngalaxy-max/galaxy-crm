@@ -274,6 +274,15 @@ service cloud.firestore {
       }
     }
 
+    // Inbound AI-line calls from a number that matches no employee — shown in
+    // the Employees page's "Unrecognized inbound calls" panel. Same shape and
+    // same reasoning as employees/{id}/calls above: written (and deleted) only
+    // by api/vapi/[action].ts through the Admin SDK.
+    match /unmatchedCalls/{callId} {
+      allow read: if isAuth() && isNotPending();
+      allow write: if false;
+    }
+
     match /stockTransactions/{txId} {
       allow read: if isAuth() && isNotPending();
       allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'];

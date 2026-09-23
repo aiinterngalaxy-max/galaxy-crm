@@ -1,23 +1,15 @@
-# voice-server
+# voice-server — Galaxy voice agent
 
-Self-hosted Vapi fallback. See `../DEPLOYMENT.md` for the full setup guide
-(VPS, TLS, env vars, testing steps). This directory is the code only.
+Karishma's Hindi/English daily site-report calls, self-hosted. Setup, operation
+and architecture: [`../DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ```
-main.py        FastAPI server: /health, /call, /status/{id}, /twiml, /call-status, /ws
-bot.py         Pipecat pipeline: Twilio <-> Deepgram (STT) -> Groq (LLM) -> Cartesia (TTS)
-call_store.py  In-memory call status + reports finished calls to the CRM webhook
-prompts.py     Karishma's system prompt
+main.py              orchestrator: Firestore queue → dial → talk → save (or --test-call)
+sip_phone.py         PJSIP (pjsua2) outbound calls through the Viva SIP account
+sip_transport.py     Pipecat transport over a SIP call's 8 kHz audio
+bot.py               pipeline: Silero VAD → Groq Whisper → Groq LLM → Edge TTS
+edge_tts_service.py  free hi-IN/en-IN neural voice (Pipecat TTS service)
+prompts.py           greeting, Karishma's script, report schema
+report.py            transcript → English report (clientReports) + MP3 encode
+crm.py               Firestore: queue listener, live status, results, heartbeat; Cloudinary upload
 ```
-
-Local dev:
-
-```bash
-cp .env.example .env   # fill in every value
-pip install -r requirements.txt
-python main.py
-```
-
-Twilio needs a public HTTPS URL to reach `/twiml`, `/call-status` and `/ws`
-even for local testing — use `ngrok http 8765` and set `PUBLIC_BASE_URL` to
-the ngrok URL while iterating.
