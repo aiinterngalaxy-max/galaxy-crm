@@ -71,6 +71,7 @@ export function LeadDetail() {
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [uploadingFloorPlan, setUploadingFloorPlan] = useState(false)
+  const [removingFloorPlan, setRemovingFloorPlan] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
   const [editData, setEditData] = useState<Partial<Lead>>({})
   const [editSaving, setEditSaving] = useState(false)
@@ -332,6 +333,32 @@ export function LeadDetail() {
       setUploadingFloorPlan(false)
       nudgeRepaint()
       e.target.value = ''
+    }
+  }
+
+  const handleFloorPlanRemove = async () => {
+    if (!id || !window.confirm('Remove the floor plan? This cannot be undone.')) return
+
+    setRemovingFloorPlan(true)
+    try {
+      await updateDoc(doc(db, 'leads', id), { floorPlanUrl: null, updatedAt: serverTimestamp() })
+      const newScore = await recalcLeadScore(id, { floorPlanUrl: undefined })
+      setLead(prev => prev ? { ...prev, floorPlanUrl: undefined, ...(newScore != null ? { aiScore: newScore } : {}) } : null)
+      await addDoc(collection(db, 'leads', id, 'activities'), {
+        leadId: id,
+        type: 'floor_plan_upload',
+        description: 'Floor plan removed',
+        performedBy: user?.id,
+        performedByName: user?.name,
+        createdAt: serverTimestamp(),
+      })
+      toast.success('Floor plan removed')
+    } catch (err) {
+      console.error('Floor plan remove error:', err)
+      toast.error('Failed to remove floor plan')
+    } finally {
+      setRemovingFloorPlan(false)
+      nudgeRepaint()
     }
   }
 
@@ -786,11 +813,21 @@ export function LeadDetail() {
                   <FileText className="w-4 h-4" />Floor Plan ↗
                 </a>
                 {canEdit && (
-                  <label className="cursor-pointer text-xs text-gray-500 hover:text-gray-300 transition-colors">
-                    <Upload className="w-3.5 h-3.5 inline mr-1" />Replace
-                    <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only"
-                      onChange={handleFloorPlanUpload} disabled={uploadingFloorPlan} />
-                  </label>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label className={`cursor-pointer text-xs text-gray-500 hover:text-gray-300 transition-colors ${uploadingFloorPlan || removingFloorPlan ? 'opacity-50 pointer-events-none' : ''}`}>
+                      <Upload className="w-3.5 h-3.5 inline mr-1" />Replace
+                      <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only"
+                        onChange={handleFloorPlanUpload} disabled={uploadingFloorPlan || removingFloorPlan} />
+                    </label>
+                    <button
+                      onClick={handleFloorPlanRemove}
+                      disabled={uploadingFloorPlan || removingFloorPlan}
+                      className="p-1 text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
+                      title="Remove"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (
