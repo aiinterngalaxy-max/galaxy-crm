@@ -540,6 +540,27 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     return res.status(200).json({ cleared })
   }
 
+  // TEMPORARY read-only diagnostic: shows every employee's actual staleness
+  // status without sending anything or writing anything, so it works
+  // regardless of subscriber count.
+  if (isDebug && req.query.diag === '1') {
+    const snap = await db.collection('employees').get()
+    const report = snap.docs.map(d => {
+      const emp = d.data() as any
+      if (!emp.lastLocation || !emp.lastLocationAt) return { name: emp.name, status: 'never tracked' }
+      const lastMs = emp.lastLocationAt.toMillis()
+      const ageMin = Math.round((now - lastMs) / 60000)
+      const isStale = now - lastMs > STALE_THRESHOLD_MS
+      return {
+        name: emp.name,
+        ageMin,
+        isStale,
+        staleAlertSentAt: emp.staleAlertSentAt ? emp.staleAlertSentAt.toDate().toISOString() : null,
+      }
+    })
+    return res.status(200).json({ now: new Date(now).toISOString(), report })
+  }
+
   // Checked before marking anyone as "alerted" — if nobody's subscribed
   // yet, there's no point spending the write, and more importantly no
   // point suppressing future alerts for an outage nobody was ever told
