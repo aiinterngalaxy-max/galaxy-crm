@@ -47,6 +47,29 @@ async def synthesize_pcm(text: str, voice: str = "hi-IN-SwaraNeural", rate: str 
     return decoded.samples.tobytes()
 
 
+# voice → {text: pcm}. Shared across calls for the life of the process.
+_PHRASE_CACHE: dict[str, dict[str, bytes]] = {}
+
+# Karishma opens every reply with one of these (see prompts.py) so the first
+# audio of each turn is already rendered — the ~1 s Edge synthesis delay then
+# only applies to the rest of the sentence, which is generated while the
+# acknowledgement plays.
+ACKS = {
+    "hi-IN-SwaraNeural": ["जी।", "ठीक है।", "अच्छा।", "समझ गई।", "नोट कर लिया।", "बहुत बढ़िया।", "जी, बताइए।", "जी, समझ गई।",
+                          "Okay.", "Got it.", "Noted.", "Great.", "Alright."],
+}
+
+
+async def warm_phrase_cache(voice: str = "hi-IN-SwaraNeural", sample_rate: int = 8000) -> int:
+    cache = _PHRASE_CACHE.setdefault(voice, {})
+    todo = [p for p in ACKS.get(voice, []) if p not in cache]
+    results = await asyncio.gather(*(synthesize_pcm(p, voice, sample_rate=sample_rate) for p in todo), return_exceptions=True)
+    for p, r in zip(todo, results):
+        if isinstance(r, bytes) and r:
+            cache[p] = r
+    return len(cache)
+
+
 class EdgeTTSService(TTSService):
     Settings = EdgeTTSSettings
     _settings: Settings
@@ -62,7 +85,7 @@ class EdgeTTSService(TTSService):
         )
         self._rate = rate
         self._out_rate = sample_rate
-        self._cache: dict[str, bytes] = {}
+        self._cache = _PHRASE_CACHE.setdefault(voice, {})
 
     def preload(self, text: str, pcm: bytes) -> None:
         """Serve `text` from already-synthesized audio (the greeting, rendered while ringing)."""
@@ -81,16 +104,21 @@ class EdgeTTSService(TTSService):
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
         text = text.strip()
-        logger.info(f"Karishma says: {text!r}")
-        if not text:
+        if not any(ch.isalpha() for ch in text):
+            # "...", "।" — nothing to say, but emit 20 ms of silence: Pipecat
+            # permanently disables a TTS service after 3 contexts in a row with
+            # no audio, which would leave Karishma mute for the rest of the call.
+            yield TTSAudioRawFrame(bytes(320), self._out_rate, 1, context_id=context_id)
             return
-        cached = self._cache.pop(text, None)
+        logger.info(f"Karishma says: {text!r}")
+        cached = self._cache.get(text)
         if cached:
             await self.stop_ttfb_metrics()
             for i in range(0, len(cached), CHUNK_BYTES):
                 yield TTSAudioRawFrame(cached[i : i + CHUNK_BYTES], self._out_rate, 1, context_id=context_id)
             return
         t0 = time.monotonic()
+        spoken = bytearray()
         # Stream: Edge sends MP3 in chunks (first after ~0.6 s, whole sentence
         # after ~1-1.7 s). Decode what has arrived so far and play it, instead
         # of waiting for the complete sentence.
@@ -103,9 +131,14 @@ class EdgeTTSService(TTSService):
                         await self.start_tts_usage_metrics(text)
                         await self.stop_ttfb_metrics()
                         logger.info(f"TTS first audio in {(time.monotonic() - t0) * 1000:.0f} ms")
+                    spoken.extend(pcm)
                     for i in range(0, len(pcm), CHUNK_BYTES):
                         yield TTSAudioRawFrame(pcm[i : i + CHUNK_BYTES], self._out_rate, 1, context_id=context_id)
                 if emitted_any:
+                    # Short phrases recur constantly ("ठीक है।", "नोट कर लिया।") —
+                    # keep them so the next time they play instantly.
+                    if len(text) <= 40 and len(self._cache) < 500:
+                        self._cache[text] = bytes(spoken)
                     return
             except Exception as exc:
                 if emitted_any:

@@ -1,34 +1,41 @@
-"""SIP phone: places outbound calls through the Viva SIP account and exposes
-each call's audio as plain 8 kHz / 16-bit mono PCM.
+"""SIP phone: outbound calls through the Viva SIP account, 100% asyncio.
 
-Why PJSIP (pjsua2) and not Twilio: Viva gives us a SIP account (the same
-credentials the Viva desktop softphone uses), so the server can dial through
-Viva directly — no Twilio, no public HTTPS endpoint, no port forwarding. Viva
-runs PortaSIP, which latches RTP to wherever our packets come from, so this
-works from behind home/office NAT and from inside Docker.
+Why not PJSIP any more: pjsua2 runs call audio on its own C thread and calls
+into Python 50 times a second per direction. Under load those callbacks queued
+behind the event loop (employee audio arriving late — they had to repeat
+themselves), and on a live call the media thread and the SIP thread
+deadlocked, freezing the call mid-sentence without ever seeing the hang-up.
+This module does the same job on the event loop itself: no threads, no locks.
 
-Threading: pjsua2 is not thread-safe, so every pjsua2 API call runs on one
-dedicated "pj" thread (a command queue drained between libHandleEvents
-calls). Audio callbacks arrive on PJSIP's media-clock thread; they only touch
-a lock-protected byte buffer (outgoing) and hand incoming frames to asyncio
-via call_soon_threadsafe.
+Scope (all an outbound G.711 call needs):
+  SIP  INVITE (+ digest auth, retransmits), CANCEL, ACK, BYE both ways,
+       answers in-dialog re-INVITE / UPDATE / OPTIONS / INFO with 200.
+  RTP  PCMA/PCMU 8 kHz, 20 ms frames, paced sender, symmetric (we send from
+       the port we receive on, so PortaSIP latches through NAT/Docker).
+
+Audio comes out of / goes into a CallAudio as 16-bit mono PCM, same as before.
 """
 
 from __future__ import annotations
 
 import asyncio
-import queue
-import threading
+import audioop  # stdlib on 3.12 (G.711 codecs)
+import hashlib
+import random
+import re
+import socket
+import struct
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
-import pjsua2 as pj
 from loguru import logger
 
 SAMPLE_RATE = 8000
 FRAME_BYTES = 320  # 20 ms of 16-bit mono at 8 kHz
 SILENCE = bytes(FRAME_BYTES)
+T1 = 0.5  # SIP retransmit base
 
 
 @dataclass
@@ -37,18 +44,16 @@ class SipConfig:
     password: str
     domain: str
     local_port: int = 5062
-    stun_server: str = "stun.l.google.com:19302"
-    log_level: int = 2
+    port: int = 5060
 
 
 @dataclass
 class CallAudio:
-    """Audio plumbing for one call, shared between the pj media thread and asyncio."""
+    """Audio plumbing for one call (all on the event loop)."""
 
     loop: asyncio.AbstractEventLoop
     rx_queue: asyncio.Queue  # bytes frames from the far end
     tx_buffer: bytearray = field(default_factory=bytearray)
-    tx_lock: threading.Lock = field(default_factory=threading.Lock)
     # Recording: one entry per 20 ms tick in each direction.
     rec_rx: list[bytes] = field(default_factory=list)
     rec_tx: list[bytes] = field(default_factory=list)
@@ -57,63 +62,41 @@ class CallAudio:
     live: bool = False
 
     def push_tx(self, pcm: bytes) -> None:
-        with self.tx_lock:
-            self.tx_buffer.extend(pcm)
+        self.tx_buffer.extend(pcm)
 
     def clear_tx(self) -> None:
-        with self.tx_lock:
-            self.tx_buffer.clear()
+        self.tx_buffer.clear()
 
     def tx_buffered_ms(self) -> float:
-        with self.tx_lock:
-            return len(self.tx_buffer) / (SAMPLE_RATE * 2) * 1000
+        return len(self.tx_buffer) / (SAMPLE_RATE * 2) * 1000
+
+    def next_tx_frame(self) -> bytes:
+        if len(self.tx_buffer) >= FRAME_BYTES:
+            chunk = bytes(self.tx_buffer[:FRAME_BYTES])
+            del self.tx_buffer[:FRAME_BYTES]
+        elif self.tx_buffer:
+            chunk = bytes(self.tx_buffer) + bytes(FRAME_BYTES - len(self.tx_buffer))
+            self.tx_buffer.clear()
+        else:
+            chunk = SILENCE
+        self.rec_tx.append(chunk)
+        return chunk
+
+    def receive_frame(self, pcm: bytes) -> None:
+        if len(pcm) != FRAME_BYTES:
+            pcm = (pcm + SILENCE)[:FRAME_BYTES]
+        self.rec_rx.append(pcm)
+        if self.live:
+            self.rx_queue.put_nowait(pcm)
 
     def mixed_recording(self) -> bytes:
         """Both sides mixed into one mono track (for the CRM's Play recording)."""
-        import array
-
         n = min(len(self.rec_rx), len(self.rec_tx))
-        out = array.array("h")
-        for i in range(n):
-            a = array.array("h", self.rec_rx[i])
-            b = array.array("h", self.rec_tx[i])
-            out.extend(max(-32768, min(32767, x + y)) for x, y in zip(a, b))
-        return out.tobytes()
+        return audioop.add(b"".join(self.rec_rx[:n]), b"".join(self.rec_tx[:n]), 2)
 
 
-class _BridgePort(pj.AudioMediaPort):
-    def __init__(self, audio: CallAudio):
-        super().__init__()
-        self.audio = audio
-
-    def onFrameRequested(self, frame):  # pj media thread → far end
-        a = self.audio
-        with a.tx_lock:
-            if len(a.tx_buffer) >= FRAME_BYTES:
-                chunk = bytes(a.tx_buffer[:FRAME_BYTES])
-                del a.tx_buffer[:FRAME_BYTES]
-            elif a.tx_buffer:
-                chunk = bytes(a.tx_buffer) + bytes(FRAME_BYTES - len(a.tx_buffer))
-                a.tx_buffer.clear()
-            else:
-                chunk = SILENCE
-        a.rec_tx.append(chunk)
-        frame.type = pj.PJMEDIA_FRAME_TYPE_AUDIO
-        frame.buf = pj.ByteVector(chunk)
-
-    def onFrameReceived(self, frame):  # far end → pj media thread
-        data = bytes(frame.buf)
-        if len(data) != FRAME_BYTES:
-            data = (data + SILENCE)[:FRAME_BYTES]
-        a = self.audio
-        a.rec_rx.append(data)
-        if a.live:
-            a.loop.call_soon_threadsafe(a.rx_queue.put_nowait, data)
-
-
-# Map the final SIP status of an unanswered call to the endedReason strings
-# the CRM (and the old Vapi webhook) already understands.
 def _ended_reason(code: int, answered: bool) -> str:
+    """Map an unanswered call's final SIP status to the CRM's endedReason strings."""
     if answered:
         return "completed"
     if code in (486, 600):
@@ -129,202 +112,512 @@ def _ended_reason(code: int, answered: bool) -> str:
     return f"sip-error-{code}"
 
 
-class SipCall(pj.Call):
-    """One outbound call. State changes are forwarded to asyncio callbacks."""
+# ── SIP message helpers ────────────────────────────────────────────────────
 
-    def __init__(self, phone: "SipPhone", acc: pj.Account, audio: CallAudio, on_event: Callable[[str, dict], None]):
-        super().__init__(acc)
+_COMPACT = {"v": "via", "f": "from", "t": "to", "i": "call-id", "m": "contact", "l": "content-length", "c": "content-type"}
+
+
+class SipMessage:
+    def __init__(self, raw: bytes):
+        head, _, body = raw.partition(b"\r\n\r\n")
+        lines = head.decode(errors="replace").split("\r\n")
+        self.start = lines[0]
+        self.headers: list[tuple[str, str]] = []
+        for line in lines[1:]:
+            if line[:1] in (" ", "\t") and self.headers:  # folded header
+                k, v = self.headers[-1]
+                self.headers[-1] = (k, v + " " + line.strip())
+                continue
+            k, _, v = line.partition(":")
+            k = k.strip().lower()
+            self.headers.append((_COMPACT.get(k, k), v.strip()))
+        self.body = body
+        self.is_response = self.start.startswith("SIP/2.0")
+        self.status = int(self.start.split(" ", 2)[1]) if self.is_response else 0
+        self.method = None if self.is_response else self.start.split(" ", 1)[0]
+
+    def get(self, name: str) -> str:
+        for k, v in self.headers:
+            if k == name:
+                return v
+        return ""
+
+    def get_all(self, name: str) -> list[str]:
+        out: list[str] = []
+        for k, v in self.headers:
+            if k == name:
+                # Via / Record-Route may carry several values comma-separated.
+                out.extend(p.strip() for p in re.split(r",(?=\s*(?:SIP/|<))", v))
+        return out
+
+    @property
+    def cseq(self) -> tuple[int, str]:
+        n, _, m = self.get("cseq").partition(" ")
+        return int(n or 0), m.strip()
+
+
+def _tag(value: str) -> str:
+    m = re.search(r";\s*tag=([^;>\s]+)", value)
+    return m.group(1) if m else ""
+
+
+def _uri(value: str) -> str:
+    m = re.search(r"<([^>]+)>", value)
+    return m.group(1) if m else value.split(";")[0].strip()
+
+
+def _digest(user: str, password: str, method: str, uri: str, challenge: str) -> str:
+    params = dict(re.findall(r'(\w+)="?([^",]*)"?', challenge))
+    realm, nonce = params.get("realm", ""), params.get("nonce", "")
+    ha1 = hashlib.md5(f"{user}:{realm}:{password}".encode()).hexdigest()
+    ha2 = hashlib.md5(f"{method}:{uri}".encode()).hexdigest()
+    if "auth" in params.get("qop", "").split(","):
+        nc, cnonce = "00000001", uuid.uuid4().hex[:16]
+        resp = hashlib.md5(f"{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}".encode()).hexdigest()
+        extra = f', qop=auth, nc={nc}, cnonce="{cnonce}"'
+    else:
+        resp = hashlib.md5(f"{ha1}:{nonce}:{ha2}".encode()).hexdigest()
+        extra = ""
+    opaque = f', opaque="{params["opaque"]}"' if "opaque" in params else ""
+    return (
+        f'Digest username="{user}", realm="{realm}", nonce="{nonce}", uri="{uri}", '
+        f'response="{resp}", algorithm=MD5{extra}{opaque}'
+    )
+
+
+# ── RTP ────────────────────────────────────────────────────────────────────
+
+PT_PCMU, PT_PCMA = 0, 8
+
+
+class _RtpProtocol(asyncio.DatagramProtocol):
+    def __init__(self, call: "SipCall"):
+        self.call = call
+
+    def datagram_received(self, data: bytes, addr):
+        self.call._on_rtp(data)
+
+
+# ── Call ───────────────────────────────────────────────────────────────────
+
+
+class SipCall:
+    def __init__(self, phone: "SipPhone", number: str, audio: CallAudio, on_event: Callable[[str, dict], None]):
         self.phone = phone
         self.audio = audio
         self.on_event = on_event
-        self.port: _BridgePort | None = None
+        self.cfg = phone.cfg
+        self.target = f"sip:{number}@{self.cfg.domain}"
+        self.call_id = f"{uuid.uuid4().hex}@galaxy"
+        self.local_tag = uuid.uuid4().hex[:10]
+        self.remote_tag = ""
+        self.cseq = random.randint(1, 5000)
+        self.invite_branch = ""
+        self.invite_cseq = 0
+        self.route_set: list[str] = []
+        self.remote_target = ""
+        self.state = "init"  # init → calling → early → confirmed → ending → ended
         self.answered = False
-        self.connected_at: float | None = None
+        self.remote_media: tuple[str, int] | None = None
+        self.pt = PT_PCMA
+        self.rtp_transport: asyncio.DatagramTransport | None = None
+        self.rtp_port = 0
+        self.seq = random.randint(0, 65535)
+        self.ts = random.randint(0, 2**31)
+        self.ssrc = random.randint(0, 2**32 - 1)
+        self.sender: asyncio.Task | None = None
+        self.last_rx = 0.0
+        self.auth_tries = 0
 
-    def onCallState(self, prm):
-        ci = self.getInfo()
-        logger.info(f"SIP call state: {ci.stateText} {ci.lastStatusCode} {ci.lastReason}")
-        if ci.state == pj.PJSIP_INV_STATE_EARLY:
-            self.on_event("ringing", {})
-        elif ci.state == pj.PJSIP_INV_STATE_CONFIRMED:
-            self.answered = True
-            self.audio.live = True
-            self.connected_at = time.time()
-            self.on_event("answered", {})
-        elif ci.state == pj.PJSIP_INV_STATE_DISCONNECTED:
-            self.on_event(
-                "ended",
-                {"reason": _ended_reason(ci.lastStatusCode, self.answered), "sip_code": ci.lastStatusCode},
-            )
-            self.phone._forget(self)
+    # ── SDP ────────────────────────────────────────────────────────────────
+    def _sdp(self) -> bytes:
+        ip = self.phone.public_ip or self.phone.local_ip
+        sid = int(time.time())
+        return (
+            f"v=0\r\no=- {sid} {sid} IN IP4 {ip}\r\ns=galaxy\r\nc=IN IP4 {ip}\r\nt=0 0\r\n"
+            f"m=audio {self.rtp_port} RTP/AVP 8 0 101\r\n"
+            "a=rtpmap:8 PCMA/8000\r\na=rtpmap:0 PCMU/8000\r\n"
+            "a=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-15\r\na=ptime:20\r\na=sendrecv\r\n"
+        ).encode()
 
-    def onCallMediaState(self, prm):
-        ci = self.getInfo()
-        for i, mi in enumerate(ci.media):
-            if mi.type == pj.PJMEDIA_TYPE_AUDIO and mi.status == pj.PJSUA_CALL_MEDIA_ACTIVE and self.port is None:
-                am = self.getAudioMedia(i)
-                fmt = pj.MediaFormatAudio()
-                fmt.type = pj.PJMEDIA_TYPE_AUDIO
-                fmt.clockRate = SAMPLE_RATE
-                fmt.channelCount = 1
-                fmt.bitsPerSample = 16
-                fmt.frameTimeUsec = 20000
-                self.port = _BridgePort(self.audio)
-                self.port.createPort(f"bridge-{id(self)}", fmt)
-                am.startTransmit(self.port)
-                self.port.startTransmit(am)
-                logger.info("SIP media bridged")
+    def _apply_answer_sdp(self, body: bytes) -> None:
+        if not body:
+            return
+        sdp = body.decode(errors="replace")
+        c = re.search(r"^c=IN IP4 (\S+)", sdp, re.M)
+        m = re.search(r"^m=audio (\d+) RTP/AVP ([\d ]+)", sdp, re.M)
+        if c and m:
+            self.remote_media = (c.group(1), int(m.group(1)))
+            pts = [int(p) for p in m.group(2).split()]
+            self.pt = next((p for p in pts if p in (PT_PCMA, PT_PCMU)), PT_PCMA)
+            self._start_media()
 
+    # ── media ──────────────────────────────────────────────────────────────
+    async def _open_rtp(self) -> None:
+        loop = asyncio.get_running_loop()
+        self.rtp_transport, _ = await loop.create_datagram_endpoint(
+            lambda: _RtpProtocol(self), local_addr=("0.0.0.0", 0)
+        )
+        self.rtp_port = self.rtp_transport.get_extra_info("sockname")[1]
 
-class SipPhone:
-    """Owns the pjsua2 endpoint and its thread."""
+    def _start_media(self) -> None:
+        if self.sender is None and self.remote_media:
+            logger.info(f"RTP → {self.remote_media[0]}:{self.remote_media[1]} ({'PCMA' if self.pt == PT_PCMA else 'PCMU'})")
+            self.sender = asyncio.create_task(self._send_loop())
 
-    def __init__(self, cfg: SipConfig):
-        self.cfg = cfg
-        self._cmds: "queue.Queue[Callable[[], None]]" = queue.Queue()
-        self._thread = threading.Thread(target=self._run, name="pj", daemon=True)
-        self._ready = threading.Event()
-        self._stop = threading.Event()
-        self._calls: set[SipCall] = set()
-        self._start_error: Exception | None = None
+    async def _send_loop(self) -> None:
+        # Paced to the wall clock (not sleep-after-send) so it never drifts.
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        n = 0
+        while self.state != "ended":
+            frame = self.audio.next_tx_frame()
+            payload = audioop.lin2alaw(frame, 2) if self.pt == PT_PCMA else audioop.lin2ulaw(frame, 2)
+            marker = 0x80 if n == 0 else 0
+            hdr = struct.pack("!BBHII", 0x80, marker | self.pt, self.seq & 0xFFFF, self.ts & 0xFFFFFFFF, self.ssrc)
+            if self.rtp_transport and self.remote_media:
+                self.rtp_transport.sendto(hdr + payload, self.remote_media)
+            self.seq += 1
+            self.ts += 160
+            n += 1
+            delay = start + n * 0.02 - loop.time()
+            if delay < -0.2:  # fell far behind (loop was blocked) — resync, don't burst
+                start = loop.time() - n * 0.02
+                delay = 0
+            await asyncio.sleep(max(delay, 0))
 
-    # ── lifecycle ──────────────────────────────────────────────────────────
-    def start(self) -> None:
-        self._thread.start()
-        self._ready.wait(15)
-        if self._start_error:
-            raise self._start_error
-        if not self._ready.is_set():
-            raise RuntimeError("SIP endpoint did not start")
+    def _on_rtp(self, data: bytes) -> None:
+        if len(data) < 12:
+            return
+        b0, b1 = data[0], data[1]
+        pt = b1 & 0x7F
+        off = 12 + (b0 & 0x0F) * 4
+        if b0 & 0x10 and len(data) >= off + 4:  # header extension
+            off += 4 + struct.unpack("!H", data[off + 2 : off + 4])[0] * 4
+        payload = data[off:]
+        if b0 & 0x20 and payload:  # padding
+            payload = payload[: -payload[-1]]
+        if pt == PT_PCMA:
+            pcm = audioop.alaw2lin(payload, 2)
+        elif pt == PT_PCMU:
+            pcm = audioop.ulaw2lin(payload, 2)
+        else:
+            return  # DTMF, comfort noise
+        self.last_rx = time.monotonic()
+        for i in range(0, len(pcm), FRAME_BYTES):
+            self.audio.receive_frame(pcm[i : i + FRAME_BYTES])
 
-    def stop(self) -> None:
-        self._stop.set()
-        self._thread.join(5)
+    # ── SIP ────────────────────────────────────────────────────────────────
+    def _via(self, branch: str) -> str:
+        return f"SIP/2.0/UDP {self.phone.local_ip}:{self.phone.local_port};rport;branch={branch}"
 
-    def _run(self) -> None:
+    def _contact(self) -> str:
+        p = self.phone
+        return f"<sip:{self.cfg.user}@{p.public_ip or p.local_ip}:{p.public_port or p.local_port}>"
+
+    def _from(self) -> str:
+        return f"<sip:{self.cfg.user}@{self.cfg.domain}>;tag={self.local_tag}"
+
+    def _to(self) -> str:
+        return f"<{self.target}>" + (f";tag={self.remote_tag}" if self.remote_tag else "")
+
+    def _request(self, method: str, uri: str, branch: str, cseq: int, extra: list[str] | None = None,
+                 body: bytes = b"", routes: bool = False) -> bytes:
+        lines = [
+            f"{method} {uri} SIP/2.0",
+            f"Via: {self._via(branch)}",
+            "Max-Forwards: 70",
+            f"From: {self._from()}",
+            f"To: {self._to()}",
+            f"Call-ID: {self.call_id}",
+            f"CSeq: {cseq} {method}",
+            f"Contact: {self._contact()}",
+            "User-Agent: GalaxyVoiceAgent/2",
+        ]
+        if routes:
+            lines += [f"Route: {r}" for r in self.route_set]
+        lines += extra or []
+        if body:
+            lines.append("Content-Type: application/sdp")
+        lines.append(f"Content-Length: {len(body)}")
+        return ("\r\n".join(lines) + "\r\n\r\n").encode() + body
+
+    async def _transact(self, msg: bytes, branch: str, invite: bool = False, timeout: float = 32.0) -> SipMessage | None:
+        """Send, retransmit until answered, return the final response (None on timeout).
+        For INVITE, provisionals stop retransmission and are handled as they come."""
+        q: asyncio.Queue[SipMessage] = asyncio.Queue()
+        self.phone.transactions[branch] = q
         try:
-            self.ep = pj.Endpoint()
-            self.ep.libCreate()
-            ep_cfg = pj.EpConfig()
-            ep_cfg.logConfig.level = self.cfg.log_level
-            ep_cfg.logConfig.consoleLevel = self.cfg.log_level
-            ep_cfg.uaConfig.threadCnt = 0
-            ep_cfg.uaConfig.mainThreadOnly = True
-            if self.cfg.stun_server:
-                ep_cfg.uaConfig.stunServer.append(self.cfg.stun_server)
-            ep_cfg.medConfig.noVad = True
-            ep_cfg.medConfig.ecTailLen = 0  # far end is a phone line, no local speaker
-            self.ep.libInit(ep_cfg)
-            tc = pj.TransportConfig()
-            tc.port = self.cfg.local_port
-            self.ep.transportCreate(pj.PJSIP_TRANSPORT_UDP, tc)
-            self.ep.libStart()
-            self.ep.audDevManager().setNullDev()
-            # Indian PSTN termination speaks G.711; keep everything else off so
-            # the SDP answer never picks a codec we'd have to transcode.
-            for c in self.ep.codecEnum2():
-                prio = 255 if c.codecId.startswith("PCMA") else 254 if c.codecId.startswith("PCMU") else 0
-                self.ep.codecSetPriority(c.codecId, prio)
+            interval, deadline = T1, time.monotonic() + timeout
+            self.phone.send(msg)
+            retransmit = True
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                try:
+                    resp = await asyncio.wait_for(q.get(), min(interval, remaining) if retransmit else remaining)
+                except asyncio.TimeoutError:
+                    if retransmit:
+                        self.phone.send(msg)
+                        interval = min(interval * 2, 4.0)
+                    continue
+                if resp.status >= 200:
+                    return resp
+                if invite:
+                    retransmit = False
+                    deadline = time.monotonic() + 180  # ringing can last; the caller cancels on its own timeout
+                    self._on_provisional(resp)
+        finally:
+            self.phone.transactions.pop(branch, None)
 
-            acfg = pj.AccountConfig()
-            acfg.idUri = f"sip:{self.cfg.user}@{self.cfg.domain}"
-            # No REGISTER: outbound-only. Registering would add a second
-            # contact on the Viva account and could steal inbound calls from
-            # whatever currently answers the DID (Vapi / the softphone).
-            acfg.regConfig.registrarUri = ""
-            acfg.sipConfig.proxies.append(f"sip:{self.cfg.domain};lr")
-            acfg.sipConfig.authCreds.append(pj.AuthCredInfo("digest", "*", self.cfg.user, 0, self.cfg.password))
-            acfg.natConfig.sdpNatRewriteUse = 1
-            acfg.natConfig.contactRewriteUse = 1
-            acfg.natConfig.viaRewriteUse = 1
-            self.acc = pj.Account()
-            self.acc.create(acfg)
-        except Exception as exc:  # surfaced to start()
-            self._start_error = exc
-            self._ready.set()
+    def _on_provisional(self, resp: SipMessage) -> None:
+        if resp.status in (180, 183) and self.state == "calling":
+            self.state = "early"
+            self.on_event("ringing", {})
+        if resp.status == 183 and resp.body:
+            self._apply_answer_sdp(resp.body)
+
+    def _ack(self, resp: SipMessage) -> None:
+        cseq_n = resp.cseq[0]
+        if resp.status >= 300:
+            # ACK for a non-2xx final response: same transaction branch, To-tag from the response.
+            to = resp.get("to")
+            msg = (
+                f"ACK {self.target} SIP/2.0\r\nVia: {self._via(self.invite_branch)}\r\nMax-Forwards: 70\r\n"
+                f"From: {self._from()}\r\nTo: {to}\r\nCall-ID: {self.call_id}\r\nCSeq: {cseq_n} ACK\r\n"
+                "Content-Length: 0\r\n\r\n"
+            ).encode()
+        else:
+            msg = self._request("ACK", self.remote_target or self.target, "z9hG4bK" + uuid.uuid4().hex[:16],
+                                cseq_n, routes=True)
+        self.phone.send(msg)
+
+    async def run(self) -> None:
+        await self._open_rtp()
+        self.state = "calling"
+        extra: list[str] = []
+        while True:
+            self.cseq += 1
+            self.invite_cseq = self.cseq
+            self.invite_branch = "z9hG4bK" + uuid.uuid4().hex[:16]
+            msg = self._request("INVITE", self.target, self.invite_branch, self.cseq,
+                                extra=["Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, UPDATE, INFO"] + extra,
+                                body=self._sdp())
+            resp = await self._transact(msg, self.invite_branch, invite=True)
+            if resp is None:
+                self._finish(408)
+                return
+            if resp.status in (401, 407) and self.auth_tries < 2:
+                self.auth_tries += 1
+                self._ack(resp)
+                self.phone.learn_public_address(resp)
+                hdr = "proxy-authenticate" if resp.status == 407 else "www-authenticate"
+                name = "Proxy-Authorization" if resp.status == 407 else "Authorization"
+                extra = [f"{name}: {_digest(self.cfg.user, self.cfg.password, 'INVITE', self.target, resp.get(hdr))}"]
+                continue
+            if 200 <= resp.status < 300:
+                self.remote_tag = _tag(resp.get("to"))
+                self.remote_target = _uri(resp.get("contact")) or self.target
+                self.route_set = list(reversed(resp.get_all("record-route")))
+                self.phone.dialogs[self.call_id] = self
+                self._apply_answer_sdp(resp.body)
+                self._ack(resp)
+                if self.state == "ending":  # we were cancelled but the answer crossed it
+                    self.state = "confirmed"
+                    await self.hangup()
+                    return
+                self.state = "confirmed"
+                self.answered = True
+                self.audio.live = True
+                logger.info("Call answered")
+                self.on_event("answered", {})
+                asyncio.create_task(self._media_watchdog())
+                return
+            self._ack(resp)
+            self._finish(resp.status)
             return
 
-        self._ready.set()
-        logger.info(f"SIP endpoint ready (account {self.cfg.user}@{self.cfg.domain})")
-        while not self._stop.is_set():
-            # Only what's queued right now — a command may re-queue itself
-            # (deferred release), and must not spin this loop.
-            for _ in range(self._cmds.qsize()):
-                try:
-                    self._cmds.get_nowait()()
-                except queue.Empty:
-                    break
-                except Exception as exc:
-                    logger.exception(f"pj command failed: {exc}")
-            self.ep.libHandleEvents(10)
-        try:
-            self.ep.hangupAllCalls()
-            for _ in range(50):
-                self.ep.libHandleEvents(10)
-            # Free call objects while pjsua still exists — freeing them after
-            # libDestroy trips a pjsua assertion (max_calls is 0 by then).
-            self._calls.clear()
-            import gc
-            gc.collect()
-            self.ep.libDestroy()
-        except Exception:
-            pass
-
-    def _on_pj(self, fn: Callable[[], None]) -> None:
-        self._cmds.put(fn)
-
-    def _forget(self, call: SipCall) -> None:
-        # pjsua2 objects must be destroyed on the pj thread. Drop our reference
-        # here (we are on the pj thread) a few seconds after disconnect, once
-        # PJSIP has finished with the call; callers only ever hold a CallHandle.
-        release_at = time.time() + 5
-        def _release():
-            if time.time() < release_at:
-                self._cmds.put(_release)
+    async def _media_watchdog(self) -> None:
+        """No audio from the far end for 20 s = dead call (network drop, lost BYE).
+        End it rather than leave it — and the CRM status — stuck "in progress"."""
+        self.last_rx = time.monotonic()
+        while self.state == "confirmed":
+            await asyncio.sleep(2)
+            if time.monotonic() - self.last_rx > 20:
+                logger.warning("No audio from the far end for 20 s — ending the call")
+                await self.hangup()
                 return
-            self._calls.discard(call)
-        self._cmds.put(_release)
 
-    # ── public API (asyncio side) ──────────────────────────────────────────
-    def register_current_thread(self, name: str = "asyncio") -> None:
-        """Let this (non-pj) thread touch pjlib safely if it ever has to."""
-        if not self.ep.libIsThreadRegistered():
-            self.ep.libRegisterThread(name)
+    async def _cancel(self) -> None:
+        msg = (
+            f"CANCEL {self.target} SIP/2.0\r\nVia: {self._via(self.invite_branch)}\r\nMax-Forwards: 70\r\n"
+            f"From: {self._from()}\r\nTo: <{self.target}>\r\nCall-ID: {self.call_id}\r\n"
+            f"CSeq: {self.invite_cseq} CANCEL\r\nContent-Length: 0\r\n\r\n"
+        ).encode()
+        key = self.invite_branch + ":cancel"
+        q: asyncio.Queue = asyncio.Queue()
+        self.phone.transactions[key] = q
+        self.phone.send(msg)
+        try:
+            await asyncio.wait_for(q.get(), 4)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            self.phone.transactions.pop(key, None)
 
-    async def dial(self, number: str, audio: CallAudio, on_event: Callable[[str, dict], None]) -> "CallHandle":
-        """Start an outbound call. `number` must be in Viva's format: 91XXXXXXXXXX."""
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future = loop.create_future()
+    async def hangup(self) -> None:
+        if self.state == "confirmed":
+            self.state = "ending"
+            self.cseq += 1
+            branch = "z9hG4bK" + uuid.uuid4().hex[:16]
+            await self._transact(self._request("BYE", self.remote_target, branch, self.cseq, routes=True), branch, timeout=8)
+            self._finish(200)
+        elif self.state in ("calling", "early"):
+            self.state = "ending"
+            await self._cancel()  # the 487 arrives on the INVITE transaction → run() finishes
+            await asyncio.sleep(5)
+            self._finish(487)  # in case the 487 never came
 
-        def _do():
-            try:
-                call = SipCall(self, self.acc, audio, on_event)
-                self._calls.add(call)
-                call.makeCall(f"sip:{number}@{self.cfg.domain}", pj.CallOpParam(True))
-                loop.call_soon_threadsafe(fut.set_result, CallHandle(call))
-            except Exception as exc:
-                loop.call_soon_threadsafe(fut.set_exception, exc)
+    def on_request(self, req: SipMessage) -> None:
+        """In-dialog request from the far end."""
+        if req.method == "BYE":
+            self.phone.respond(req, 200)
+            logger.info("Far end hung up")
+            self._finish(200)
+        elif req.method in ("INVITE", "UPDATE"):
+            self.phone.respond(req, 200, body=self._sdp(), contact=self._contact())
+        elif req.method != "ACK":
+            self.phone.respond(req, 200)
 
-        self._on_pj(_do)
-        return await fut
+    def _finish(self, code: int) -> None:
+        if self.state == "ended":
+            return
+        self.state = "ended"
+        if self.sender:
+            self.sender.cancel()
+        if self.rtp_transport:
+            self.rtp_transport.close()
+        self.phone.dialogs.pop(self.call_id, None)
+        logger.info(f"Call ended (SIP {code})")
+        self.on_event("ended", {"reason": _ended_reason(code, self.answered), "sip_code": code})
 
-    def hangup(self, handle: "CallHandle") -> None:
-        def _do():
-            call = handle._call
-            try:
-                if call.isActive():
-                    call.hangup(pj.CallOpParam(True))
-            except Exception as exc:
-                logger.warning(f"hangup failed (call probably already ended): {exc}")
 
-        self._on_pj(_do)
+class _SipProtocol(asyncio.DatagramProtocol):
+    def __init__(self, phone: "SipPhone"):
+        self.phone = phone
+
+    def datagram_received(self, data: bytes, addr):
+        if not data.strip():
+            return  # keep-alive
+        try:
+            self.phone._on_sip(SipMessage(data))
+        except Exception as exc:
+            logger.warning(f"bad SIP message ignored: {exc}")
 
 
 class CallHandle:
-    """What the asyncio side holds instead of the pjsua2 object itself."""
+    """What callers hold."""
 
     def __init__(self, call: SipCall):
         self._call = call
+
+
+class SipPhone:
+    def __init__(self, cfg: SipConfig):
+        self.cfg = cfg
+        self.transactions: dict[str, asyncio.Queue] = {}
+        self.dialogs: dict[str, SipCall] = {}
+        self.transport: asyncio.DatagramTransport | None = None
+        self.server: tuple[str, int] | None = None
+        self.local_ip = "0.0.0.0"
+        self.local_port = cfg.local_port
+        self.public_ip = ""
+        self.public_port = 0
+
+    async def start(self) -> None:
+        loop = asyncio.get_running_loop()
+        ip = socket.gethostbyname(self.cfg.domain)
+        self.server = (ip, self.cfg.port)
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(self.server)
+        self.local_ip = s.getsockname()[0]
+        s.close()
+        self.transport, _ = await loop.create_datagram_endpoint(
+            lambda: _SipProtocol(self), local_addr=("0.0.0.0", self.cfg.local_port)
+        )
+        logger.info(f"SIP ready: {self.cfg.user}@{self.cfg.domain} ({ip}) from {self.local_ip}:{self.local_port}")
+
+    def stop(self) -> None:
+        if self.transport:
+            self.transport.close()
+
+    def send(self, msg: bytes) -> None:
+        if self.transport and self.server:
+            self.transport.sendto(msg, self.server)
+
+    def learn_public_address(self, resp: SipMessage) -> None:
+        via = (resp.get_all("via") or [""])[0]
+        rec = re.search(r"received=([\d.]+)", via)
+        rport = re.search(r"rport=(\d+)", via)
+        if rec:
+            self.public_ip = rec.group(1)
+        if rport:
+            self.public_port = int(rport.group(1))
+
+    def respond(self, req: SipMessage, code: int, body: bytes = b"", contact: str = "") -> None:
+        reason = {200: "OK", 481: "Call/Transaction Does Not Exist"}.get(code, "OK")
+        lines = [f"SIP/2.0 {code} {reason}"]
+        lines += [f"Via: {v}" for v in req.get_all("via")]
+        to = req.get("to")
+        if code == 200 and ";tag=" not in to:
+            to += f";tag={uuid.uuid4().hex[:8]}"
+        lines += [f"From: {req.get('from')}", f"To: {to}", f"Call-ID: {req.get('call-id')}", f"CSeq: {req.get('cseq')}"]
+        if contact:
+            lines.append(f"Contact: {contact}")
+        if body:
+            lines.append("Content-Type: application/sdp")
+        lines.append(f"Content-Length: {len(body)}")
+        self.send(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
+
+    def _on_sip(self, msg: SipMessage) -> None:
+        if msg.is_response:
+            via = (msg.get_all("via") or [""])[0]
+            m = re.search(r"branch=([^;\s]+)", via)
+            key = (m.group(1) if m else "") + (":cancel" if msg.cseq[1] == "CANCEL" else "")
+            q = self.transactions.get(key)
+            if q:
+                q.put_nowait(msg)
+            elif 200 <= msg.status < 300 and msg.cseq[1] == "INVITE":
+                call = self.dialogs.get(msg.get("call-id"))
+                if call:
+                    call._ack(msg)  # retransmitted 200 OK: our ACK was lost, send it again
+            return
+        call = self.dialogs.get(msg.get("call-id"))
+        if call:
+            call.on_request(msg)
+        elif msg.method == "OPTIONS":
+            self.respond(msg, 200)
+        elif msg.method != "ACK":
+            self.respond(msg, 481)
+
+    # ── public API ─────────────────────────────────────────────────────────
+    async def dial(self, number: str, audio: CallAudio, on_event: Callable[[str, dict], None]) -> CallHandle:
+        """Start an outbound call. `number` must be in Viva's format: 91XXXXXXXXXX."""
+        call = SipCall(self, number, audio, on_event)
+
+        async def _run():
+            try:
+                await call.run()
+            except Exception as exc:
+                logger.exception(f"call setup failed: {exc}")
+                call._finish(500)
+
+        asyncio.create_task(_run())
+        return CallHandle(call)
+
+    def hangup(self, handle: CallHandle) -> None:
+        asyncio.create_task(handle._call.hangup())
 
 
 def to_viva_number(raw: str) -> str | None:
