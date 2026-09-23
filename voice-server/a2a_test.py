@@ -74,6 +74,12 @@ SCENARIOS = {
         "Speak Hinglish (Hindi in Devanagari mixed with English words). When asked the language say 'Hindi chalega'. "
         "Facts: 1 site, Andheri West Office: CCTV aur 3 panels install kiye; network cable 50 meter kam pada; "
         "client ne kal 10 baje ka time fix kiya. Tomorrow: Andheri cable laying. Management: cable order kar do."),
+    "hindi_dontknow": dict(name="Krish", voice="hi-IN-MadhurNeural", persona=STYLE +
+        "Reply only in Hindi (Devanagari), short. When asked the language say 'हिंदी'. Facts: 2 sites. "
+        "Himmat Raka: wiring done; programming pending; no problem; no complaint. "
+        "Andheri West Office: wiring and programming done; installation pending; no problem; no complaint. "
+        "Tomorrow's plan: you DON'T KNOW yet — always answer exactly 'नहीं पता।', even if asked again. "
+        "Management: 'नहीं।'"),
     "busy_driving": dict(name="Suresh", voice="hi-IN-MadhurNeural", persona=STYLE +
         "You are driving a bike right now. In Hindi (Devanagari), after the greeting say you're driving and ask "
         "her to call back in an hour. If she asks anything, repeat that you are driving."),

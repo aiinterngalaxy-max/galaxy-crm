@@ -337,7 +337,7 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             )
             return
         employee_spoke = sum(1 for t in transcript if t["role"] == "user") >= 2
-        if gate["refusals"] < 5 and (reason != "no_response" or employee_spoke):
+        if gate["refusals"] < 2 and (reason != "no_response" or employee_spoke):
             audit = await audit_report(transcript, employee_name)
             logger.info(f"end_call reason={reason} audit={audit}")
             problem = None
@@ -350,7 +350,7 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             if problem:
                 gate["refusals"] += 1
                 missing = "; ".join(audit["missing"]) or "nothing"
-                logger.info(f"Hang-up refused ({gate['refusals']}/5): {problem} Missing: {missing}")
+                logger.info(f"Hang-up refused ({gate["refusals"]}/2): {problem} Missing: {missing}")
                 await params.result_callback(
                     {
                         "ok": False,
