@@ -119,6 +119,7 @@ export interface Lead {
   partnerName?: string
   convertedToCustomerId?: string
   floorPlanUrl?: string
+  floorPlanDocuments?: QuoteDoc[]
   quoteDocuments?: QuoteDoc[]
   tier?: 'T1' | 'T2' | 'T3' | 'T4' | 'T5'
   demoGiven?: boolean

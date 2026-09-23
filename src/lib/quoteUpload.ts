@@ -49,6 +49,10 @@ export function isPdf(file: File): boolean {
   return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 }
 
+export function isImage(file: File): boolean {
+  return /^image\/(jpeg|png)$/.test(file.type) || /\.(jpe?g|png)$/i.test(file.name)
+}
+
 export class QuoteUploadError extends Error {}
 
 /** Set once per tab so a genuinely broken chunk cannot reload the page forever. */
@@ -163,13 +167,16 @@ export async function uploadQuotePdf(opts: {
   /** Quotes already on the record, used to skip re-uploading the same file. */
   existingDocs?: QuoteDoc[]
   onProgress?: (p: QuoteUploadProgress) => void
+  /** Also accept JPG/PNG alongside PDF — used for floor plans, which are often photos. */
+  allowImages?: boolean
 }): Promise<QuoteDoc> {
-  const { file, collectionName, docId, uploadedByName, existingDocs = [], onProgress } = opts
+  const { file, collectionName, docId, uploadedByName, existingDocs = [], onProgress, allowImages = false } = opts
 
   logStage('file-selected', { name: file.name, bytes: file.size, type: file.type })
 
-  if (!isPdf(file)) {
-    throw new QuoteUploadError('Please upload a PDF file')
+  const pdf = isPdf(file)
+  if (!pdf && !(allowImages && isImage(file))) {
+    throw new QuoteUploadError(allowImages ? 'Please upload a PDF or image (JPG/PNG) file' : 'Please upload a PDF file')
   }
   if (file.size > MAX_QUOTE_BYTES) {
     throw new QuoteUploadError(
@@ -199,7 +206,7 @@ export async function uploadQuotePdf(opts: {
   let body: Blob = file
   const mustShrink = file.size > CLOUDINARY_MAX_BYTES
 
-  if (COMPRESSION_ENABLED && (mustShrink || file.size > 2 * 1024 * 1024)) {
+  if (pdf && COMPRESSION_ENABLED && (mustShrink || file.size > 2 * 1024 * 1024)) {
     const { compressPdf } = await loadCompressor()
     // Aim well below the 10 MB hard limit rather than merely under it. Stopping
     // at the limit leaves quotes 5-10x larger than they need to be and burns the

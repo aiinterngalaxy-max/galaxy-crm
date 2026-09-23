@@ -26,13 +26,21 @@ interface Props {
   onChange?: (docs: QuoteDoc[]) => void
   /** Optional heading override. */
   title?: string
+  /** Firestore field the array is stored under. Defaults to 'quoteDocuments'. */
+  field?: 'quoteDocuments' | 'floorPlanDocuments'
+  /** Also accept JPG/PNG, not just PDF. */
+  allowImages?: boolean
+  /** What to call one file in copy ("Quote", "Floor plan"). Defaults to 'Quote'. */
+  noun?: string
 }
 
-// Upload, list, view and remove PDF quotes attached to a lead or partner.
-// Files go to Firebase Storage; the metadata is saved as a `quoteDocuments`
-// array on the parent doc — no subcollection, so it needs no extra rules.
+// Upload, list, view and remove document files (quotes or floor plans) attached
+// to a lead or partner. Files go to Cloudinary; the metadata is saved as an
+// array on the parent doc, under `field` — no subcollection, so it needs no
+// extra rules.
 export function QuoteDocuments({
   collectionName, docId, documents, canEdit, uploadedByName, onChange, title = 'Quote Documents',
+  field = 'quoteDocuments', allowImages = false, noun = 'Quote',
 }: Props) {
   const [uploading, setUploading] = useState(false)
   const [progress, setProgress] = useState<QuoteUploadProgress | null>(null)
@@ -41,14 +49,19 @@ export function QuoteDocuments({
   const docs = documents ?? []
 
   async function persist(next: QuoteDoc[]) {
-    await updateDoc(doc(db, collectionName, docId), {
-      quoteDocuments: next,
-      updatedAt: serverTimestamp(),
-    })
-    // Quote count feeds the lead score. Partners are not scored, so guard on the
-    // collection this instance is attached to.
+    const patch: Record<string, unknown> = { [field]: next, updatedAt: serverTimestamp() }
+    // Floor plans also keep the legacy single-URL field in sync, since the lead
+    // score and a few list views still read `floorPlanUrl` as a presence check.
+    if (field === 'floorPlanDocuments') {
+      patch.floorPlanUrl = next.length ? next[next.length - 1].url : null
+    }
+    await updateDoc(doc(db, collectionName, docId), patch)
+    // Quote/floor-plan counts feed the lead score. Partners are not scored, so
+    // guard on the collection this instance is attached to.
     if (collectionName === 'leads') {
-      await recalcLeadScore(docId, { quoteDocuments: next })
+      await recalcLeadScore(docId, field === 'floorPlanDocuments'
+        ? { floorPlanUrl: next.length ? next[next.length - 1].url : undefined }
+        : { quoteDocuments: next })
     }
     onChange?.(next)
   }
@@ -68,10 +81,11 @@ export function QuoteDocuments({
         uploadedByName,
         existingDocs: docs,
         onProgress: setProgress,
+        allowImages,
       })
       await persist([...docs, newDoc])
       logStage('firestore-saved', { collectionName, docId, quotes: docs.length + 1 })
-      toast.success(`Quote uploaded — ${formatBytes(newDoc.size ?? file.size)}`)
+      toast.success(`${noun} uploaded — ${formatBytes(newDoc.size ?? file.size)}`)
     } catch (err: unknown) {
       // A duplicate is a normal outcome, not a failure: the file is already here.
       if (err instanceof DuplicateQuoteError) {
@@ -92,10 +106,10 @@ export function QuoteDocuments({
     setRemoving(target.url)
     try {
       await persist(docs.filter(d => d.url !== target.url))
-      toast.success('Quote removed')
+      toast.success(`${noun} removed`)
     } catch (err) {
       console.error(err)
-      toast.error('Failed to remove quote')
+      toast.error(`Failed to remove ${noun.toLowerCase()}`)
     } finally {
       setRemoving(null)
     }
@@ -110,22 +124,22 @@ export function QuoteDocuments({
             {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
             {uploading
               ? `${progress?.phase === 'compressing' ? 'Compressing' : 'Uploading'} ${Math.round((progress?.fraction ?? 0) * 100)}%`
-              : 'Upload PDF'}
-            <input type="file" accept="application/pdf,.pdf" className="sr-only"
+              : `Upload ${allowImages ? 'File' : 'PDF'}`}
+            <input type="file" accept={allowImages ? 'application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png' : 'application/pdf,.pdf'} className="sr-only"
               onChange={handleUpload} disabled={uploading} />
           </label>
         )}
       </div>
       {canEdit && !uploading && (
         <p className="text-[10px] text-gray-600 mb-2">
-          PDF up to {formatBytes(MAX_QUOTE_BYTES)}. Large files may take a minute or two to upload.
+          {allowImages ? 'PDF or image' : 'PDF'} up to {formatBytes(MAX_QUOTE_BYTES)}. Large files may take a minute or two to upload. You can add more than one.
         </p>
       )}
 
       {docs.length === 0 ? (
         <div className="text-center py-4">
           <FileText className="w-6 h-6 text-gray-700 mx-auto mb-2" />
-          <p className="text-xs text-gray-600">No quotes uploaded yet</p>
+          <p className="text-xs text-gray-600">No {noun.toLowerCase()}s uploaded yet</p>
         </div>
       ) : (
         <ul className="space-y-2">

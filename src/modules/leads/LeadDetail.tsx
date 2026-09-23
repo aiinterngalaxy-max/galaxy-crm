@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react'
 import { trashItem } from '../../lib/trash'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, Phone, Mail, MapPin, Edit2, Calendar, FileText,
-  CheckCircle2, XCircle, Upload, Plus, Clock, UserCheck, ExternalLink,
+  ArrowLeft, Phone, Mail, MapPin, Edit2, Calendar,
+  CheckCircle2, XCircle, Plus, Clock, UserCheck, ExternalLink,
   FileText as QuoteIcon, FolderOpen, Trash2, MessageSquare, Star, MessageCircle
 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
@@ -21,15 +21,12 @@ import {
   db, doc, getDoc, updateDoc, addDoc, collection, getDocs, query, where,
   serverTimestamp, Timestamp, deleteDoc, orderBy, setDoc, onSnapshot,
 } from '../../lib/firebase'
-import { describeUploadError } from '../../lib/uploadDiagnostics'
-import { uploadToCloudinary, CLOUDINARY_MAX_BYTES } from '../../lib/cloudinaryUpload'
-import { formatBytes } from '../../lib/quoteUpload'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
-  formatCurrency, canManageLeads, nudgeRepaint, detectNegativeNote
+  formatCurrency, canManageLeads, detectNegativeNote
 } from '../../lib/utils'
 import { recalcLeadScore, registerLeadCall } from '../../lib/leadScore'
-import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation } from '../../types'
+import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation, QuoteDoc } from '../../types'
 import toast from 'react-hot-toast'
 
 const STATUS_OPTIONS = Object.entries(LEAD_STATUS_CONFIG).map(([v, c]) => ({
@@ -70,8 +67,6 @@ export function LeadDetail() {
   const [updating, setUpdating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [uploadingFloorPlan, setUploadingFloorPlan] = useState(false)
-  const [removingFloorPlan, setRemovingFloorPlan] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
   const [editData, setEditData] = useState<Partial<Lead>>({})
   const [editSaving, setEditSaving] = useState(false)
@@ -300,67 +295,6 @@ export function LeadDetail() {
     }
   }
 
-  const handleFloorPlanUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file || !id) return
-
-    if (file.size > CLOUDINARY_MAX_BYTES) {
-      toast.error(`That file is ${formatBytes(file.size)} — the limit is ${formatBytes(CLOUDINARY_MAX_BYTES)}. Compress it and try again.`)
-      e.target.value = ''
-      return
-    }
-
-    setUploadingFloorPlan(true)
-    try {
-      const safeName = file.name.replace(/[^\w.-]+/g, '_')
-      const { url } = await uploadToCloudinary(file, `leads-${id}-floor-plan-${Date.now()}-${safeName}`)
-      await updateDoc(doc(db, 'leads', id), { floorPlanUrl: url, updatedAt: serverTimestamp() })
-      const newScore = await recalcLeadScore(id, { floorPlanUrl: url })
-      setLead(prev => prev ? { ...prev, floorPlanUrl: url, ...(newScore != null ? { aiScore: newScore } : {}) } : null)
-      await addDoc(collection(db, 'leads', id, 'activities'), {
-        leadId: id,
-        type: 'floor_plan_upload',
-        description: `Floor plan uploaded: ${file.name}`,
-        performedBy: user?.id,
-        performedByName: user?.name,
-        createdAt: serverTimestamp(),
-      })
-      toast.success('Floor plan uploaded!')
-    } catch (err: unknown) {
-      console.error('Floor plan upload error:', err)
-      toast.error(describeUploadError(err))
-    } finally {
-      setUploadingFloorPlan(false)
-      nudgeRepaint()
-      e.target.value = ''
-    }
-  }
-
-  const handleFloorPlanRemove = async () => {
-    if (!id || !window.confirm('Remove the floor plan? This cannot be undone.')) return
-
-    setRemovingFloorPlan(true)
-    try {
-      await updateDoc(doc(db, 'leads', id), { floorPlanUrl: null, updatedAt: serverTimestamp() })
-      const newScore = await recalcLeadScore(id, { floorPlanUrl: undefined })
-      setLead(prev => prev ? { ...prev, floorPlanUrl: undefined, ...(newScore != null ? { aiScore: newScore } : {}) } : null)
-      await addDoc(collection(db, 'leads', id, 'activities'), {
-        leadId: id,
-        type: 'floor_plan_upload',
-        description: 'Floor plan removed',
-        performedBy: user?.id,
-        performedByName: user?.name,
-        createdAt: serverTimestamp(),
-      })
-      toast.success('Floor plan removed')
-    } catch (err) {
-      console.error('Floor plan remove error:', err)
-      toast.error('Failed to remove floor plan')
-    } finally {
-      setRemovingFloorPlan(false)
-      nudgeRepaint()
-    }
-  }
 
   const openEditModal = () => {
     setEditData({
@@ -507,6 +441,14 @@ export function LeadDetail() {
       </div>
     )
   }
+
+  // Older leads have a single `floorPlanUrl` instead of the `floorPlanDocuments`
+  // array; show that as one entry until it's replaced or removed.
+  const floorPlanDocs: QuoteDoc[] = lead.floorPlanDocuments?.length
+    ? lead.floorPlanDocuments
+    : lead.floorPlanUrl
+      ? [{ name: 'Floor Plan', url: lead.floorPlanUrl, uploadedAt: Date.now() }]
+      : []
 
   const statusCfg = LEAD_STATUS_CONFIG[lead.status]
 
@@ -803,48 +745,23 @@ export function LeadDetail() {
             </Card>
           )}
 
-          {/* Floor Plan */}
-          <Card>
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Documents</h3>
-            {lead.floorPlanUrl ? (
-              <div className="flex items-center justify-between gap-2">
-                <a href={lead.floorPlanUrl} target="_blank" rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-sm text-indigo-400 hover:text-indigo-300">
-                  <FileText className="w-4 h-4" />Floor Plan ↗
-                </a>
-                {canEdit && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <label className={`cursor-pointer text-xs text-gray-500 hover:text-gray-300 transition-colors ${uploadingFloorPlan || removingFloorPlan ? 'opacity-50 pointer-events-none' : ''}`}>
-                      <Upload className="w-3.5 h-3.5 inline mr-1" />Replace
-                      <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only"
-                        onChange={handleFloorPlanUpload} disabled={uploadingFloorPlan || removingFloorPlan} />
-                    </label>
-                    <button
-                      onClick={handleFloorPlanRemove}
-                      disabled={uploadingFloorPlan || removingFloorPlan}
-                      className="p-1 text-gray-600 hover:text-red-400 transition-colors disabled:opacity-40"
-                      title="Remove"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-center py-4">
-                <Upload className="w-6 h-6 text-gray-700 mx-auto mb-2" />
-                <p className="text-xs text-gray-600">No floor plan uploaded</p>
-                {canEdit && (
-                  <label className={`mt-2 inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-gray-700 text-gray-400 hover:text-gray-200 hover:border-gray-500 cursor-pointer transition-colors ${uploadingFloorPlan ? 'opacity-50 pointer-events-none' : ''}`}>
-                    <Upload className="w-3.5 h-3.5" />
-                    {uploadingFloorPlan ? 'Uploading…' : 'Upload Floor Plan'}
-                    <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only"
-                      onChange={handleFloorPlanUpload} disabled={uploadingFloorPlan} />
-                  </label>
-                )}
-              </div>
-            )}
-          </Card>
+          {/* Floor Plan(s) */}
+          <QuoteDocuments
+            collectionName="leads"
+            docId={id!}
+            documents={floorPlanDocs}
+            canEdit={canEdit}
+            uploadedByName={user?.name}
+            onChange={docs => setLead(prev => prev ? {
+              ...prev,
+              floorPlanDocuments: docs,
+              floorPlanUrl: docs.length ? docs[docs.length - 1].url : undefined,
+            } : prev)}
+            title="Floor Plan"
+            field="floorPlanDocuments"
+            allowImages
+            noun="Floor plan"
+          />
 
           {/* Quote PDFs */}
           <QuoteDocuments
