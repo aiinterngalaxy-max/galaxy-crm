@@ -4,12 +4,16 @@ import { useAuth } from '../contexts/AuthContext'
 import { canManageProjects } from '../lib/utils'
 
 // Mirrors STALE_THRESHOLD_MS in api/vapi/[action].ts's check-stale-locations
-// — both need to agree on what "stale" means, since that endpoint is the
-// one sending the (separate, OS-level) push notification while this hook
-// drives the in-app banner. Keeping the same 15-minute bar means "why does
-// the banner say stale but I didn't get a push" never happens the other
-// way around either.
-const STALE_THRESHOLD_MS = 15 * 60 * 1000
+// — both need to agree on what "stale" means. 90s = 3x the tracking app's
+// own 30-second reporting interval (see the battery-efficiency patch in
+// patches/@capacitor-community+background-geolocation+*.patch): enough
+// buffer that a single normal reporting gap never falsely triggers this,
+// but still close to real-time. This hook is what actually delivers on
+// "fast" — it's pure client-side/live (Firestore onSnapshot + a frequent
+// recheck below), unlike the push-notification path in
+// check-stale-locations, which is bottlenecked by its GitHub Actions cron
+// interval and can't get anywhere near 90 seconds.
+const STALE_THRESHOLD_MS = 90 * 1000
 
 export interface StaleEmployee {
   id: string
@@ -40,12 +44,15 @@ export function useStaleEmployees() {
     )
   }, [enabled])
 
-  // Staleness is purely time-based — an employee can cross the 15-minute
+  // Staleness is purely time-based — an employee can cross the 90-second
   // line with no Firestore write happening at all, so recheck periodically
-  // rather than only reacting to onSnapshot.
+  // rather than only reacting to onSnapshot. 5s keeps the banner's actual
+  // appearance close to the moment the threshold is crossed, matching a
+  // 90s threshold — the old 30s recheck was fine at 15 minutes but would be
+  // a third of the whole budget here.
   useEffect(() => {
     if (!enabled) return
-    const t = setInterval(() => setNow(Date.now()), 30_000)
+    const t = setInterval(() => setNow(Date.now()), 5_000)
     return () => clearInterval(t)
   }, [enabled])
 

@@ -501,15 +501,21 @@ async function handlePushFollowUps(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ dueToday: dueToday.length, sent, removed, errors })
 }
 
-// ── /api/vapi/check-stale-locations — GitHub Actions cron, every 15 min ────
+// ── /api/vapi/check-stale-locations — GitHub Actions cron, every 5 min ─────
 // Alerts managers (via the same push subscriptions used for follow-up
 // reminders) when an employee who was being tracked goes quiet — the app
 // killed by a swipe-away, permission revoked, phone off, etc. Only fires on
 // the *transition* into staleness (staleAlertSentAt tracks that), so it's
-// one notification per outage, not one every 15 minutes for as long as
-// someone's phone stays off.
+// one notification per outage, not one every run for as long as someone's
+// phone stays off.
+//
+// This push path can't get close to real-time no matter how low
+// STALE_THRESHOLD_MS goes — it's bottlenecked by the cron's own interval
+// (GitHub Actions' practical floor is ~5 minutes). The in-app banner
+// (useStaleEmployees.ts, same threshold) is the one that's actually
+// near-instant, since it's pure client-side/live.
 
-const STALE_THRESHOLD_MS = 15 * 60 * 1000
+const STALE_THRESHOLD_MS = 90 * 1000
 
 async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
@@ -598,7 +604,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
 
     if (isStale) {
       // Already alerted for this specific outage (i.e. since the last time
-      // a location actually came in) — don't repeat every 15 minutes.
+      // a location actually came in) — don't repeat every cron run.
       const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs
       if (alreadyAlerted) {
         if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
