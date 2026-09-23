@@ -61,3 +61,8 @@
 - **What:** with Pipecat's Silero defaults (start 0.2 s, confidence 0.7, min_volume 0.6) a probe on Edge-TTS speech at 8 kHz never detected "Two.", "दो", "हाँ", "एक" — the most common answers on a site-report call, silently lost ("I have to say it 2-3 times"). confidence 0.6 / start 0.1 / min_volume 0.4 detects all of them; in 5 agent-to-agent scenarios it produced zero noise false-positives.
 - **Also:** the instant acknowledgement ("जी।") must be spoken with `TTSSpeakFrame(..., append_to_context=False)` — saved into the history, the LLM imitated it and replied with just "जी", leaving the call silent.
 - **Rule:** before trusting a VAD setting for phone calls, run short single-word answers through it at 8 kHz; set every VADParams field explicitly.
+
+### N12. ⚠ Hang-up gate looped a real call: "नहीं पता" was treated as a missing answer
+- **What:** on a live test call every question was answered, but the transcript audit kept flagging "tomorrow plan" because the employee said "नहीं पता" (don't know). Karishma re-asked it 4 times until the employee hung up.
+- **Fix:** the audit now lists only items Karishma NEVER asked — any reply (don't know / no / nothing / unclear) counts as answered; refusals capped at 2. Verified on the real call's transcript (3/3 pass) and that a transcript cut before site 2 is still flagged.
+- **Rule:** a completeness gate must never make the bot re-ask something the person already answered — test it with "don't know" answers, not just clean ones.
