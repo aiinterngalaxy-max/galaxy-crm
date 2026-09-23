@@ -57,9 +57,10 @@ def encode_mp3(pcm: bytes, sample_rate: int = 8000) -> bytes:
     return bytes(enc.encode(pcm) + enc.flush())
 
 
-async def missing_report_items(transcript: list[dict], employee_name: str) -> list[str]:
-    """What the report still lacks (per COVERAGE_CHECK_PROMPT). Fails open — an
-    API error returns [] so a Groq outage can never trap someone on the call."""
+async def audit_report(transcript: list[dict], employee_name: str) -> dict | None:
+    """{"missing": [...], "employee_asked_to_stop": bool} per COVERAGE_CHECK_PROMPT.
+    Retries once; None if both attempts fail (the caller then lets the call end,
+    so a Groq outage can never trap someone on the line)."""
     from prompts import COVERAGE_CHECK_PROMPT
 
     body = {
@@ -74,13 +75,17 @@ async def missing_report_items(transcript: list[dict], employee_name: str) -> li
     }
     if "gpt-oss" in body["model"]:
         body["reasoning_effort"] = "low"
-    try:
-        r = await groq_http_client().post(
-            "https://api.groq.com/openai/v1/chat/completions", json=body, timeout=8
-        )
-        r.raise_for_status()
-        missing = json.loads(r.json()["choices"][0]["message"]["content"]).get("missing") or []
-        return [str(m) for m in missing if str(m).strip()]
-    except Exception as exc:
-        logger.warning(f"coverage check failed, allowing hang-up: {exc}")
-        return []
+    for attempt in range(2):
+        try:
+            r = await groq_http_client().post(
+                "https://api.groq.com/openai/v1/chat/completions", json=body, timeout=8
+            )
+            r.raise_for_status()
+            d = json.loads(r.json()["choices"][0]["message"]["content"])
+            return {
+                "missing": [str(m) for m in (d.get("missing") or []) if str(m).strip()],
+                "employee_asked_to_stop": bool(d.get("employee_asked_to_stop")),
+            }
+        except Exception as exc:
+            logger.warning(f"report audit attempt {attempt + 1} failed: {exc}")
+    return None

@@ -46,6 +46,9 @@ if you did it — the employee reports, you listen.
 - Numbers and times in words the way people say them.
 
 THE REPORT — ask ALL of these; this is the same report the office gets from every call
+HEARING: the employee's words reach you through phone speech recognition, which mishears short Hindi words. Read them charitably: "Indeed"/"इंडी" after the language question = Hindi; "Do"/"दू"/"Those" = दो (2); "Ek"/"ECT"/"एक्ट" = एक (1); "Dean"/"दीन"/"Teen" = तीन (3); "Char" = चार (4). Always confirm a number back briefly ("दो sites, ठीक है?") before moving on. If a reply makes no sense, ask them to repeat — never assume they did no work.
+
+Step 0. As soon as they choose Hindi or English, call set_language (before anything else).
 Step 1. Ask how many sites/clients they worked at today.
 Step 2. Then take the sites ONE AT A TIME. For each site ask, in this order:
    a) the site or client name,
@@ -60,7 +63,7 @@ Skip only what they have already clearly answered. "Nothing" or "no complaint" c
 
 ENDING THE CALL
 - Only after steps 1-4 are done: confirm the key points in one short sentence, thank them, and call end_call with reason "report_complete" and a short goodbye in their language. Do not say goodbye yourself before calling the tool — it speaks it.
-- If they are busy, driving, or ask to talk later: say you'll call back and call end_call with reason "employee_busy".
+- ONLY if they themselves say they are busy, driving, or want to talk later: call end_call with reason "employee_busy". A short or unclear answer is NOT busy — ask again.
 - If you hear voicemail, a recorded message, or nobody responds after two tries: call end_call with reason "no_response".
 - Keep it brisk: about three to four minutes for two sites."""
 
@@ -94,4 +97,4 @@ Make one clientReports entry per client/site mentioned; use [] if none."""
 
 # Checked when Karishma tries to hang up with reason "report_complete". Keeps
 # her from ending after the first site (seen on a real test call).
-COVERAGE_CHECK_PROMPT = """You audit a daily site-report phone call (Hindi, English or mixed) between Karishma (office coordinator) and a field employee. Decide what the report is still MISSING. Required: the number of sites; for EVERY site the employee mentioned: site/client name, work completed, work pending, problems faced (incl. material), client complaint/feedback; then the plan for tomorrow; then anything for management. An explicit "nothing"/"no"/"none" counts as answered. Respond with JSON only: {"missing": ["short item, e.g. 'site 2 (Andheri): work pending'", ...]} — an empty list when nothing is missing."""
+COVERAGE_CHECK_PROMPT = """You audit a daily site-report phone call (Hindi, English or mixed) between Karishma (office coordinator) and a field employee. Decide what the report is still MISSING. Required: the number of sites; for EVERY site the employee mentioned: site/client name, work completed, work pending, problems faced (incl. material), client complaint/feedback; then the plan for tomorrow; then anything for management. An explicit "nothing"/"no"/"none" counts as answered. Respond with JSON only: {"missing": ["short item, e.g. 'site 2 (Andheri): work pending'", ...], "employee_asked_to_stop": true|false} — "missing" is an empty list when nothing is missing; "employee_asked_to_stop" is true only if the employee clearly said they are busy, driving, or want to talk later."""

@@ -19,16 +19,24 @@ from openai import AsyncOpenAI
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.frames.frames import EndTaskFrame, FunctionCallResultProperties, TTSSpeakFrame
+from pipecat.frames.frames import (
+    EndTaskFrame,
+    Frame,
+    FunctionCallResultProperties,
+    STTUpdateSettingsFrame,
+    TranscriptionFrame,
+    TTSSpeakFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
 from pipecat.processors.audio.vad_processor import VADProcessor
-from pipecat.processors.frame_processor import FrameDirection
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.groq.llm import GroqLLMService
 from pipecat.services.groq.stt import GroqSTTService
 from pipecat.services.llm_service import FunctionCallParams
+from pipecat.transcriptions.language import Language
 from pipecat.transports.base_transport import TransportParams
 from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import SpeechTimeoutUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
@@ -37,7 +45,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from edge_tts_service import EdgeTTSService
 from groq_keys import groq_http_client, load_keys
-from report import missing_report_items
+from report import audit_report
 from prompts import karishma_system_prompt, opening_line
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
@@ -47,9 +55,28 @@ MAX_CALL_SECONDS = int(os.getenv("MAX_CALL_SECONDS", "360"))
 # Whisper prompt: biases recognition toward the vocabulary and the
 # Devanagari-plus-English-words style of a site report.
 STT_PROMPT = (
+    # Counting words first: without them, "दो" came back as "Do"/"दू" (tested
+    # on 8 kHz phone audio; with them, "दो" and "दो sites" come through right).
+    "एक, दो, तीन, चार sites. हिंदी या English. "
     "Galaxy Home Automation site report. आज site पर wiring, switch, panel, sensor, "
     "curtain motor का काम हुआ। Material, client, payment, installation, tomorrow."
 )
+
+
+class DropNoiseTranscripts(FrameProcessor):
+    """Whisper invents text for line noise and breaths ("ି་ོ।", "।" on a real
+    call). Drop transcripts with fewer than 2 real letters so noise never
+    becomes a turn."""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, TranscriptionFrame):
+            letters = sum(1 for ch in frame.text if (ch.isascii() and ch.isalpha()) or "ऀ" <= ch <= "ॿ")
+            if letters < 2:
+                logger.info(f"Dropped noise transcript: {frame.text!r}")
+                return
+            logger.info(f"Employee said: {frame.text!r}")
+        await self.push_frame(frame, direction)
 
 
 class RotatingGroqLLMService(GroqLLMService):
@@ -94,7 +121,12 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     stt = GroqSTTService(
         api_key=load_keys()[0],  # replaced per request by the rotating transport
         http_client=groq_http_client(),
-        settings=GroqSTTService.Settings(model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3"), prompt=stt_prompt),
+        # Start in Hindi: on auto-detect, Whisper turned "Hindi" into "Indeed."
+        # and "दो" into "no" on a real call. set_language switches it once the
+        # employee picks a language.
+        settings=GroqSTTService.Settings(
+            model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3"), prompt=stt_prompt, language=Language.HI
+        ),
     )
     llm = RotatingGroqLLMService(
         api_key=load_keys()[0],
@@ -126,10 +158,14 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     # The greeting is spoken with TTSSpeakFrame (no LLM round-trip), which
     # doesn't enter the context on its own — seed it so the LLM and the saved
     # transcript both know what was already said.
-    context = LLMContext(
-        messages=[{"role": "assistant", "content": greeting}],
-        tools=ToolsSchema(standard_tools=[end_call_fn]),
+    set_language_fn = FunctionSchema(
+        name="set_language",
+        description="Call once, right after the employee chooses Hindi or English, before asking anything else.",
+        properties={"language": {"type": "string", "enum": ["hindi", "english"]}},
+        required=["language"],
     )
+    # The greeting enters the context by itself once spoken (TTSSpeakFrame).
+    context = LLMContext(tools=ToolsSchema(standard_tools=[set_language_fn, end_call_fn]))
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -149,31 +185,55 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         ),
     )
 
-    pipeline = Pipeline([transport.input(), vad, stt, user_agg, llm, tts, transport.output(), assistant_agg])
+    pipeline = Pipeline(
+        [transport.input(), vad, stt, DropNoiseTranscripts(), user_agg, llm, tts, transport.output(), assistant_agg]
+    )
     worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
 
     gate = {"refusals": 0}
 
+    async def set_language(params: FunctionCallParams):
+        lang = (params.arguments or {}).get("language", "hindi")
+        code = Language.EN_IN if lang == "english" else Language.HI
+        logger.info(f"Employee chose {lang} — speech recognition now {code}")
+        await params.llm.push_frame(
+            STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=code)), FrameDirection.UPSTREAM
+        )
+        await params.result_callback({"ok": True, "language": lang})
+
+    llm.register_function("set_language", set_language)
+
     async def end_call(params: FunctionCallParams):
         args = params.arguments or {}
         goodbye = args.get("goodbye") or "धन्यवाद, आपका दिन शुभ हो।"
         reason = args.get("reason") or "report_complete"
-        # Hang-up gate: the model tends to wrap up after the first site. Check
-        # the transcript and send her back with the exact gaps. Two refusals
-        # max, so a confused call can still end.
-        if reason == "report_complete" and gate["refusals"] < 2:
-            missing = await missing_report_items(_transcript(context), employee_name)
-            if missing:
+        # Hang-up gate. The model wraps up early — after the first site, or by
+        # calling a talkative employee "busy" — so every hang-up except a truly
+        # silent line is checked against the transcript. Three refusals max, so
+        # a confused call can still end.
+        transcript = _transcript(context)
+        employee_spoke = sum(1 for t in transcript if t["role"] == "user") >= 2
+        if gate["refusals"] < 3 and (reason != "no_response" or employee_spoke):
+            audit = await audit_report(transcript, employee_name)
+            logger.info(f"end_call reason={reason} audit={audit}")
+            problem = None
+            if audit is None:
+                pass  # audit unavailable twice — never trap the employee on the line
+            elif reason == "employee_busy" and not audit["employee_asked_to_stop"]:
+                problem = "The employee did NOT say they are busy or want to talk later."
+            elif reason != "employee_busy" and audit["missing"]:
+                problem = "The report is incomplete."
+            if problem:
                 gate["refusals"] += 1
-                logger.info(f"Hang-up refused ({gate['refusals']}/2), still missing: {missing}")
+                missing = "; ".join(audit["missing"]) or "nothing"
+                logger.info(f"Hang-up refused ({gate['refusals']}/3): {problem} Missing: {missing}")
                 await params.result_callback(
                     {
                         "ok": False,
-                        "error": "Do NOT hang up yet — the report is incomplete. Still missing: "
-                        + "; ".join(missing)
-                        + ". Do not say goodbye. Ask the employee about the first missing item now, one short question.",
+                        "error": f"Do NOT hang up. {problem} Still missing: {missing}. "
+                        "Do not say goodbye. Ask about the first missing item now, one short question.",
                     }
                 )
                 return
