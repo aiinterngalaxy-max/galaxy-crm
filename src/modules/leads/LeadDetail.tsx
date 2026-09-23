@@ -19,9 +19,11 @@ import { QuoteDocuments } from '../../components/QuoteDocuments'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   db, doc, getDoc, updateDoc, addDoc, collection, getDocs, query, where,
-  serverTimestamp, Timestamp, uploadFileResumable, deleteDoc, orderBy, setDoc, onSnapshot,
+  serverTimestamp, Timestamp, deleteDoc, orderBy, setDoc, onSnapshot,
 } from '../../lib/firebase'
 import { describeUploadError } from '../../lib/uploadDiagnostics'
+import { uploadToCloudinary, CLOUDINARY_MAX_BYTES } from '../../lib/cloudinaryUpload'
+import { formatBytes } from '../../lib/quoteUpload'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
   formatCurrency, canManageLeads, nudgeRepaint, detectNegativeNote
@@ -301,10 +303,16 @@ export function LeadDetail() {
     const file = e.target.files?.[0]
     if (!file || !id) return
 
+    if (file.size > CLOUDINARY_MAX_BYTES) {
+      toast.error(`That file is ${formatBytes(file.size)} — the limit is ${formatBytes(CLOUDINARY_MAX_BYTES)}. Compress it and try again.`)
+      e.target.value = ''
+      return
+    }
+
     setUploadingFloorPlan(true)
     try {
-      const ext = file.name.split('.').pop() ?? 'file'
-      const url = await uploadFileResumable(`leads/${id}/floor-plan-${Date.now()}.${ext}`, file, undefined, file.type)
+      const safeName = file.name.replace(/[^\w.-]+/g, '_')
+      const { url } = await uploadToCloudinary(file, `leads-${id}-floor-plan-${Date.now()}-${safeName}`)
       await updateDoc(doc(db, 'leads', id), { floorPlanUrl: url, updatedAt: serverTimestamp() })
       const newScore = await recalcLeadScore(id, { floorPlanUrl: url })
       setLead(prev => prev ? { ...prev, floorPlanUrl: url, ...(newScore != null ? { aiScore: newScore } : {}) } : null)
