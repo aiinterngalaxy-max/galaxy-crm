@@ -551,7 +551,12 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   }
 
   const employeesSnap = await db.collection('employees').get()
-  const newlyStale: { id: string; name: string }[] = []
+  // Each gets its own tag (location-{employeeId}) so the notification can be
+  // individually replaced (renotify) while still stale, and individually
+  // closed the moment they reconnect — instead of one combined notification
+  // for everyone that can't distinguish "still down" from "back up".
+  const newlyStale: { id: string; name: string; lastMs: number }[] = []
+  const recovered: { id: string; name: string }[] = []
   const debugStatus: any[] = []
 
   for (const empDoc of employeesSnap.docs) {
@@ -570,54 +575,79 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     const ageMin = Math.round((now - lastMs) / 60000)
     const isStale = now - lastMs > STALE_THRESHOLD_MS
 
-    if (!isStale) {
+    if (isStale) {
+      // Already alerted for this specific outage (i.e. since the last time
+      // a location actually came in) — don't repeat every 15 minutes.
+      const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs
+      if (alreadyAlerted) {
+        if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
+        continue
+      }
+      if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
+      newlyStale.push({ id: empDoc.id, name: emp.name || 'An employee', lastMs })
+    } else if (emp.staleAlertSentAt) {
+      // Fresh again, and there's a pinned notification out there for them
+      // from before — clear it.
+      if (isDebug) debugStatus.push({ name: emp.name, reason: 'RECOVERED — will clear alert' })
+      recovered.push({ id: empDoc.id, name: emp.name || 'An employee' })
+    } else {
       if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'fresh, not stale yet' })
-      continue
     }
-
-    // Already alerted for this specific outage (i.e. since the last time a
-    // location actually came in) — don't repeat every 15 minutes.
-    const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs
-    if (alreadyAlerted) {
-      if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
-      continue
-    }
-
-    if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
-    newlyStale.push({ id: empDoc.id, name: emp.name || 'An employee' })
-    await empDoc.ref.set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
   }
-
-  if (newlyStale.length === 0) {
-    return res.status(200).json({ sent: 0, reason: 'no newly-stale employees', debugStatus: isDebug ? debugStatus : undefined })
-  }
-
-  const title = newlyStale.length > 1 ? `${newlyStale.length} employees' locations lost` : 'Employee location lost'
-  const names = newlyStale.map(e => e.name).join(', ')
-  const body = `Haven't heard from ${names} in over 15 minutes.`
-  const payload = JSON.stringify({ title, body, url: '/projects/team-map' })
 
   if (isDebug) debugStatus.push({ pushSubscriptionCount: subsSnap.size })
+
   let sent = 0
   let removed = 0
   const errors: string[] = []
+  const removedIds = new Set<string>()
 
-  await Promise.all(subsSnap.docs.map(async subDoc => {
-    const sub = subDoc.data() as { endpoint: string; keys: { p256dh: string; auth: string } }
-    try {
-      await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload)
-      sent++
-    } catch (err: any) {
-      if (err?.statusCode === 404 || err?.statusCode === 410) {
-        await subDoc.ref.delete()
-        removed++
-      } else {
-        errors.push(`${subDoc.id}: ${err?.message || 'unknown error'}`)
+  async function pushToAllSubscribers(payload: string) {
+    await Promise.all(subsSnap.docs.map(async subDoc => {
+      if (removedIds.has(subDoc.id)) return // already dead from an earlier send this run
+      const sub = subDoc.data() as { endpoint: string; keys: { p256dh: string; auth: string } }
+      try {
+        await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload)
+        sent++
+      } catch (err: any) {
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          await subDoc.ref.delete()
+          removedIds.add(subDoc.id)
+          removed++
+        } else {
+          errors.push(`${subDoc.id}: ${err?.message || 'unknown error'}`)
+        }
       }
-    }
-  }))
+    }))
+  }
 
-  return res.status(200).json({ newlyStale: newlyStale.map(e => e.name), sent, removed, errors, debugStatus: isDebug ? debugStatus : undefined })
+  for (const emp of newlyStale) {
+    const time = new Date(emp.lastMs).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+    const payload = JSON.stringify({
+      title: `${emp.name} — location lost`,
+      body: `Disconnected since ${time}. Will clear automatically once they're back.`,
+      tag: `location-${emp.id}`,
+      requireInteraction: true,
+      url: '/projects/team-map',
+    })
+    await pushToAllSubscribers(payload)
+    await db.collection('employees').doc(emp.id).set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
+  }
+
+  for (const emp of recovered) {
+    const payload = JSON.stringify({ type: 'clear', tag: `location-${emp.id}` })
+    await pushToAllSubscribers(payload)
+    await db.collection('employees').doc(emp.id).update({ staleAlertSentAt: FieldValue.delete() })
+  }
+
+  return res.status(200).json({
+    newlyStale: newlyStale.map(e => e.name),
+    recovered: recovered.map(e => e.name),
+    sent,
+    removed,
+    errors,
+    debugStatus: isDebug ? debugStatus : undefined,
+  })
 }
 
 // ── /api/vapi/backfill-flagged-negative — one-off, remove after running ────
