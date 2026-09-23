@@ -527,6 +527,19 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   const db = getAdminDb()
   const now = Date.now()
 
+  // TEMPORARY one-time cleanup: a debug run before the "don't mark alerted
+  // with zero subscribers" fix incorrectly set staleAlertSentAt on several
+  // employees, which would otherwise silently suppress their real alerts
+  // forever (until their location happens to update and go stale again).
+  if (isDebug && req.query.clearStale === '1') {
+    const snap = await db.collection('employees').get()
+    let cleared = 0
+    for (const d of snap.docs) {
+      if (d.data().staleAlertSentAt) { await d.ref.update({ staleAlertSentAt: FieldValue.delete() }); cleared++ }
+    }
+    return res.status(200).json({ cleared })
+  }
+
   // Checked before marking anyone as "alerted" — if nobody's subscribed
   // yet, there's no point spending the write, and more importantly no
   // point suppressing future alerts for an outage nobody was ever told
