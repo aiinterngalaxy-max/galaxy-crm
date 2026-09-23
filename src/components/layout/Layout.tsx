@@ -12,6 +12,7 @@ import { useLocationTracking } from '../../hooks/useLocationTracking'
 import { HelpTour } from '../ui/HelpTour'
 import { CRMChatbot } from '../../modules/chatbot/CRMChatbot'
 import { FollowUpBell } from './FollowUpBell'
+import { StaleLocationBanner } from './StaleLocationBanner'
 
 export function Layout() {
   const [collapsed, setCollapsed] = useState(false)
@@ -65,6 +66,7 @@ export function Layout() {
             }}
           />
           <FollowUpBell />
+          <StaleLocationBanner />
           <main ref={mainRef} className="flex-1 overflow-y-auto">
             <div className="p-5 md:p-6 max-w-screen-2xl mx-auto animate-fade-in">
               <Outlet />
