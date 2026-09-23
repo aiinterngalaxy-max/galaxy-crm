@@ -52,6 +52,9 @@ class CallAudio:
     # Recording: one entry per 20 ms tick in each direction.
     rec_rx: list[bytes] = field(default_factory=list)
     rec_tx: list[bytes] = field(default_factory=list)
+    # False while ringing: early media (ringback) is recorded but not handed
+    # to the pipeline, so the AI never "hears" the ringtone.
+    live: bool = False
 
     def push_tx(self, pcm: bytes) -> None:
         with self.tx_lock:
@@ -104,7 +107,8 @@ class _BridgePort(pj.AudioMediaPort):
             data = (data + SILENCE)[:FRAME_BYTES]
         a = self.audio
         a.rec_rx.append(data)
-        a.loop.call_soon_threadsafe(a.rx_queue.put_nowait, data)
+        if a.live:
+            a.loop.call_soon_threadsafe(a.rx_queue.put_nowait, data)
 
 
 # Map the final SIP status of an unanswered call to the endedReason strings
@@ -144,6 +148,7 @@ class SipCall(pj.Call):
             self.on_event("ringing", {})
         elif ci.state == pj.PJSIP_INV_STATE_CONFIRMED:
             self.answered = True
+            self.audio.live = True
             self.connected_at = time.time()
             self.on_event("answered", {})
         elif ci.state == pj.PJSIP_INV_STATE_DISCONNECTED:

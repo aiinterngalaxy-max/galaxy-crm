@@ -18,7 +18,7 @@ from loguru import logger
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.frames.frames import EndTaskFrame, FunctionCallResultProperties, OutputAudioRawFrame, TTSSpeakFrame
+from pipecat.frames.frames import EndTaskFrame, FunctionCallResultProperties, TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -29,6 +29,8 @@ from pipecat.services.groq.llm import GroqLLMService
 from pipecat.services.groq.stt import GroqSTTService
 from pipecat.services.llm_service import FunctionCallParams
 from pipecat.transports.base_transport import TransportParams
+from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import SpeechTimeoutUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.turns.user_mute import FunctionCallUserMuteStrategy, MuteUntilFirstBotCompleteUserMuteStrategy
 from pipecat.workers.runner import WorkerRunner
 
@@ -56,7 +58,7 @@ def _build_tts():
     return EdgeTTSService(voice=os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"), sample_rate=SAMPLE_RATE)
 
 
-async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, greeting_pcm: bytes = b"") -> list[dict]:
+async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None) -> list[dict]:
     """Run Karishma until she ends the call, the employee hangs up, or time runs out.
 
     Returns the transcript as [{"role": "assistant"|"user", "text": str}].
@@ -113,6 +115,12 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
+            # End of turn = 0.55 s of silence. The default (Smart Turn, a local
+            # ML model run at every pause) was slow on the loaded server PC
+            # and can hold a turn open for up to 5 s when unsure.
+            user_turn_strategies=UserTurnStrategies(
+                stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=float(os.getenv("TURN_SILENCE_SECONDS", "0.55")))]
+            ),
             user_mute_strategies=[
                 # People answer with "Hello?" — don't let that cut off the
                 # greeting; the language question needs to be heard in full.
@@ -141,17 +149,21 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
 
     llm.register_function("end_call", end_call)
 
+    # The pipeline is built and started while the phone is still ringing (the
+    # VAD model load and service setup took ~5 s when done after pickup);
+    # the greeting goes out the moment they answer.
+    async def _greet_on_answer():
+        await answered.wait()
+        if greeting_pcm_task and isinstance(tts, EdgeTTSService):
+            try:
+                tts.preload(greeting, await asyncio.wait_for(greeting_pcm_task, 3))
+            except Exception as exc:
+                logger.warning(f"greeting pre-render unavailable, synthesizing live: {exc}")
+        await worker.queue_frames([TTSSpeakFrame(greeting)])
+
     @worker.event_handler("on_pipeline_started")
     async def _greet(_worker, _frame):
-        if greeting_pcm:
-            # Pre-rendered while the phone rang: plays the instant they answer,
-            # with no synthesis gaps between sentences.
-            step = 3200
-            await worker.queue_frames(
-                [OutputAudioRawFrame(greeting_pcm[i : i + step], SAMPLE_RATE, 1) for i in range(0, len(greeting_pcm), step)]
-            )
-        else:
-            await worker.queue_frames([TTSSpeakFrame(greeting)])
+        asyncio.create_task(_greet_on_answer())
 
     async def _watchdog():
         done = asyncio.create_task(remote_ended.wait())
