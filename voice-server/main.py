@@ -73,17 +73,17 @@ async def _touch_call_flag():
         CALL_FLAG.unlink(missing_ok=True)
 
 
-async def place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None) -> CallResult:
+async def place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None, known_sites: list[str] | None = None) -> CallResult:
     """Dial, talk, hang up. Never raises for call-level failures — they end up in endedReason."""
     flag = asyncio.create_task(_touch_call_flag())
     try:
-        return await _place_call(phone, number, employee_name, on_status)
+        return await _place_call(phone, number, employee_name, on_status, known_sites)
     finally:
         flag.cancel()
         await asyncio.gather(flag, return_exceptions=True)
 
 
-async def _place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None) -> CallResult:
+async def _place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None, known_sites: list[str] | None = None) -> CallResult:
     loop = asyncio.get_running_loop()
     audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
     answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -125,7 +125,7 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
             synthesize_pcm(opening_line(employee_name), os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
         )
     convo = asyncio.create_task(
-        run_conversation(audio, employee_name, hangup_requested, ended_evt, answered_evt, greeting_task)
+        run_conversation(audio, employee_name, hangup_requested, ended_evt, answered_evt, greeting_task, known_sites)
     )
 
     # Wait for pickup (or failure / no answer).
@@ -256,7 +256,12 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         # One writer thread keeps live-status updates in order (ringing before in-progress).
         asyncio.get_running_loop().run_in_executor(STATUS_WRITER, lambda: crm.set_status(call_id, s))
 
-    res = await place_call(phone, number, name, on_status)
+    try:
+        sites = await asyncio.to_thread(crm.site_vocabulary)
+    except Exception as exc:
+        logger.warning(f"couldn't load site names: {exc}")
+        sites = []
+    res = await place_call(phone, number, name, on_status, sites)
 
     rec_url = ""
     if res.mp3:
@@ -320,7 +325,14 @@ async def amain():
             number = to_viva_number(args.test_call)
             if not number:
                 sys.exit(f"Can't turn {args.test_call!r} into a 91XXXXXXXXXX number")
-            res = await place_call(phone, number, args.name, lambda s: logger.info(f"status → {s}"))
+            sites: list[str] = []
+            sa = os.environ.get("FIREBASE_SERVICE_ACCOUNT_FILE", "/run/secrets/firebase.json")
+            if os.path.exists(sa):
+                from crm import Crm
+
+                sites = await asyncio.to_thread(Crm(sa).site_vocabulary)
+                logger.info(f"{len(sites)} site names loaded from the CRM")
+            res = await place_call(phone, number, args.name, lambda s: logger.info(f"status → {s}"), sites)
             DATA_DIR.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             if res.mp3:
