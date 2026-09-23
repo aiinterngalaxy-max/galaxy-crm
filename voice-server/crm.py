@@ -111,6 +111,30 @@ class Crm:
             merge=True,
         )
 
+    # ── site vocabulary ──────────────────────────────────────────────────
+    _sites_cache: tuple[float, list[str]] = (0.0, [])
+
+    def site_vocabulary(self) -> list[str]:
+        """Project titles / customers / landmarks, so Whisper and Karishma spell
+        site names right ("Himmat Raka", not "Timmat raka"). ~55 reads, cached 6 h."""
+        import time
+
+        fetched_at, names = self._sites_cache
+        if names and time.time() - fetched_at < 6 * 3600:
+            return names
+        seen: dict[str, None] = {}
+        for d in self.db.collection("projects").select(["title", "customerName", "landmark", "status"]).stream():
+            x = d.to_dict() or {}
+            if x.get("status") in ("completed", "cancelled"):
+                continue
+            for k in ("title", "customerName", "landmark"):
+                v = str(x.get(k) or "").strip()
+                if 2 < len(v) < 60:
+                    seen.setdefault(v, None)
+        names = list(seen)
+        self._sites_cache = (time.time(), names)
+        return names
+
     # ── heartbeat ────────────────────────────────────────────────────────
     def heartbeat(self, *, sip_account: str, active_call_id: str | None, version: str) -> None:
         self.db.collection("settings").document("voiceAgent").set(

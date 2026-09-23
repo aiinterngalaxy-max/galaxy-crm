@@ -15,6 +15,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from loguru import logger
+from openai import AsyncOpenAI
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -35,6 +36,8 @@ from pipecat.turns.user_mute import FunctionCallUserMuteStrategy, MuteUntilFirst
 from pipecat.workers.runner import WorkerRunner
 
 from edge_tts_service import EdgeTTSService
+from groq_keys import groq_http_client, load_keys
+from report import missing_report_items
 from prompts import karishma_system_prompt, opening_line
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
@@ -49,6 +52,13 @@ STT_PROMPT = (
 )
 
 
+class RotatingGroqLLMService(GroqLLMService):
+    """GroqLLMService whose requests go through the key-rotating transport."""
+
+    def create_client(self, api_key=None, base_url=None, **kwargs):
+        return AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=groq_http_client())
+
+
 def _build_tts():
     provider = os.getenv("TTS_PROVIDER", "edge").lower()
     if provider == "sarvam":
@@ -58,12 +68,15 @@ def _build_tts():
     return EdgeTTSService(voice=os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"), sample_rate=SAMPLE_RATE)
 
 
-async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None) -> list[dict]:
+async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None) -> list[dict]:
     """Run Karishma until she ends the call, the employee hangs up, or time runs out.
 
     Returns the transcript as [{"role": "assistant"|"user", "text": str}].
     """
     today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y")
+    sites_text = ", ".join(known_sites or [])
+    # Whisper's prompt is capped (~224 tokens): site names first, they matter most.
+    stt_prompt = (f"Sites: {sites_text[:500]}. " if sites_text else "") + STT_PROMPT
 
     params = TransportParams(
         audio_in_enabled=True,
@@ -79,14 +92,15 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         vad_analyzer=SileroVADAnalyzer(sample_rate=SAMPLE_RATE)
     )
     stt = GroqSTTService(
-        api_key=os.environ["GROQ_API_KEY"],
-        settings=GroqSTTService.Settings(model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3"), prompt=STT_PROMPT),
+        api_key=load_keys()[0],  # replaced per request by the rotating transport
+        http_client=groq_http_client(),
+        settings=GroqSTTService.Settings(model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3"), prompt=stt_prompt),
     )
-    llm = GroqLLMService(
-        api_key=os.environ["GROQ_API_KEY"],
+    llm = RotatingGroqLLMService(
+        api_key=load_keys()[0],
         settings=GroqLLMService.Settings(
             model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
-            system_instruction=karishma_system_prompt(employee_name, today),
+            system_instruction=karishma_system_prompt(employee_name, today, sites_text[:1500]),
             temperature=0.4,
             max_completion_tokens=200,
         ),
@@ -95,14 +109,18 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
 
     end_call_fn = FunctionSchema(
         name="end_call",
-        description="Say a short goodbye and hang up. Call this when the report is complete, the employee wants to talk later, or nobody is responding.",
+        description="Say a short goodbye and hang up. Only once every report question is answered (reason report_complete), or when the employee is busy, or nobody responds.",
         properties={
             "goodbye": {
                 "type": "string",
                 "description": "One short goodbye sentence in the employee's language (Devanagari for Hindi).",
-            }
+            },
+            "reason": {
+                "type": "string",
+                "enum": ["report_complete", "employee_busy", "no_response"],
+            },
         },
-        required=["goodbye"],
+        required=["goodbye", "reason"],
     )
     greeting = opening_line(employee_name)
     # The greeting is spoken with TTSSpeakFrame (no LLM round-trip), which
@@ -136,8 +154,29 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
 
+    gate = {"refusals": 0}
+
     async def end_call(params: FunctionCallParams):
-        goodbye = (params.arguments or {}).get("goodbye") or "धन्यवाद, आपका दिन शुभ हो।"
+        args = params.arguments or {}
+        goodbye = args.get("goodbye") or "धन्यवाद, आपका दिन शुभ हो।"
+        reason = args.get("reason") or "report_complete"
+        # Hang-up gate: the model tends to wrap up after the first site. Check
+        # the transcript and send her back with the exact gaps. Two refusals
+        # max, so a confused call can still end.
+        if reason == "report_complete" and gate["refusals"] < 2:
+            missing = await missing_report_items(_transcript(context), employee_name)
+            if missing:
+                gate["refusals"] += 1
+                logger.info(f"Hang-up refused ({gate['refusals']}/2), still missing: {missing}")
+                await params.result_callback(
+                    {
+                        "ok": False,
+                        "error": "Do NOT hang up yet — the report is incomplete. Still missing: "
+                        + "; ".join(missing)
+                        + ". Do not say goodbye. Ask the employee about the first missing item now, one short question.",
+                    }
+                )
+                return
         logger.info(f"Karishma ending call: {goodbye}")
         await params.result_callback({"ok": True}, properties=FunctionCallResultProperties(run_llm=False))
         await params.llm.push_frame(TTSSpeakFrame(goodbye))
@@ -183,6 +222,10 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     finally:
         watchdog.cancel()
 
+    return _transcript(context)
+
+
+def _transcript(context: LLMContext) -> list[dict]:
     transcript: list[dict] = []
     for m in context.get_messages():
         role = m.get("role") if isinstance(m, dict) else None

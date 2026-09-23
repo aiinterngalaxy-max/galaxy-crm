@@ -6,6 +6,8 @@ import json
 import os
 
 import httpx
+
+from groq_keys import groq_http_client
 from loguru import logger
 
 from prompts import REPORT_SYSTEM_PROMPT
@@ -34,12 +36,9 @@ async def build_report(transcript: list[dict], employee_name: str) -> dict | Non
         body["reasoning_effort"] = "low"
     for attempt in range(3):
         try:
-            async with httpx.AsyncClient(timeout=45) as client:
-                r = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
-                    json=body,
-                )
+            r = await groq_http_client().post(
+                "https://api.groq.com/openai/v1/chat/completions", json=body, timeout=45
+            )
             r.raise_for_status()
             return json.loads(r.json()["choices"][0]["message"]["content"])
         except Exception as exc:
@@ -56,3 +55,32 @@ def encode_mp3(pcm: bytes, sample_rate: int = 8000) -> bytes:
     enc.set_channels(1)
     enc.set_quality(5)
     return bytes(enc.encode(pcm) + enc.flush())
+
+
+async def missing_report_items(transcript: list[dict], employee_name: str) -> list[str]:
+    """What the report still lacks (per COVERAGE_CHECK_PROMPT). Fails open — an
+    API error returns [] so a Groq outage can never trap someone on the call."""
+    from prompts import COVERAGE_CHECK_PROMPT
+
+    body = {
+        "model": os.getenv("GROQ_REPORT_MODEL", "openai/gpt-oss-120b"),
+        "messages": [
+            {"role": "system", "content": COVERAGE_CHECK_PROMPT},
+            {"role": "user", "content": transcript_text(transcript, employee_name)},
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0,
+        "max_completion_tokens": 800,
+    }
+    if "gpt-oss" in body["model"]:
+        body["reasoning_effort"] = "low"
+    try:
+        r = await groq_http_client().post(
+            "https://api.groq.com/openai/v1/chat/completions", json=body, timeout=8
+        )
+        r.raise_for_status()
+        missing = json.loads(r.json()["choices"][0]["message"]["content"]).get("missing") or []
+        return [str(m) for m in missing if str(m).strip()]
+    except Exception as exc:
+        logger.warning(f"coverage check failed, allowing hang-up: {exc}")
+        return []
