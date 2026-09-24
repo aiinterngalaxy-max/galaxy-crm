@@ -406,15 +406,6 @@ export function LeadsPage() {
         </div>
       </div>
 
-      {/* Total leads for the selected month (or overall, when "All Months" is picked) */}
-      <p className="text-xs text-gray-500 -mt-2">
-        <span className="font-semibold text-gray-300">{filtered.length}</span>{' '}
-        {filtered.length === 1 ? 'lead' : 'leads'}
-        {filterMonth === 'all'
-          ? ' total'
-          : ` in ${monthOptions.find(([key]) => key === filterMonth)?.[1] ?? 'this month'}`}
-      </p>
-
       {/* Kanban View */}
       {viewMode === 'kanban' && (
         <div className="flex gap-4 overflow-x-auto pb-4">
@@ -571,6 +562,15 @@ export function LeadsPage() {
         />
       )}
 
+      {/* Total leads for the selected month (or overall, when "All Months" is picked) */}
+      <div className="flex gap-4">
+        <span className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-green-900/30 text-green-400">
+          {filtered.length} {filtered.length === 1 ? 'lead' : 'leads'}
+          {filterMonth === 'all'
+            ? ' total'
+            : ` in ${monthOptions.find(([key]) => key === filterMonth)?.[1] ?? 'this month'}`}
+        </span>
+      </div>
 
       {/* New Lead Modal */}
       <Modal
