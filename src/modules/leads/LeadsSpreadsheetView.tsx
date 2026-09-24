@@ -582,7 +582,12 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
     ? followUpTs.toDate()
     : (lead.nextFollowUp as any)?.toDate
       ? (lead.nextFollowUp as any).toDate()
-      : activityDate
+      // No activity logged at all yet (Type/Date & Time both show "—" too,
+      // e.g. a lead whose only "note" is the old lead-level notes field) —
+      // fall back one more step to the lead's own Date Added, so this
+      // column still shows something instead of "—" for every lead that
+      // hasn't had a Log Activity entry yet.
+      : activityDate ?? ((lead.createdAt as any)?.toDate?.() ?? (lead.createdAt ? new Date(lead.createdAt as any) : null))
   const followUpDateStr = followUpDate ? formatDate(followUpDate) : '—'
 
   /**
