@@ -159,10 +159,12 @@ export function EmployeesPage() {
   // call is active — polled from Vapi rather than waiting for the
   // end-of-call webhook, which can take a while to land.
   const [liveStatus, setLiveStatus] = useState<Record<string, string>>({})
-  const [historyOpenId, setHistoryOpenId] = useState<string | null>(null)
+  // Each employee's history opens independently — a Set of ids rather than a
+  // single id, so looking at one card's recording doesn't collapse another's.
+  const [openHistoryIds, setOpenHistoryIds] = useState<Set<string>>(new Set())
   const [voiceAgent, setVoiceAgent] = useState<VoiceAgentSettings | null>(null)
   const [callHistory, setCallHistory] = useState<Record<string, EmployeeCall[]>>({})
-  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
+  const [loadingHistoryIds, setLoadingHistoryIds] = useState<Set<string>>(new Set())
   const [unmatchedOpen, setUnmatchedOpen] = useState(false)
   const [unmatchedCalls, setUnmatchedCalls] = useState<UnmatchedCall[] | null>(null)
   const [loadingUnmatched, setLoadingUnmatched] = useState(false)
@@ -335,12 +337,16 @@ export function EmployeesPage() {
   }
 
   async function toggleHistory(e: Employee) {
-    const next = historyOpenId === e.id ? null : e.id
-    setHistoryOpenId(next)
-    if (next) {
+    const isOpen = openHistoryIds.has(e.id)
+    setOpenHistoryIds(prev => {
+      const next = new Set(prev)
+      if (isOpen) next.delete(e.id); else next.add(e.id)
+      return next
+    })
+    if (!isOpen) {
       // Always refetch on open (not just the first time) so a call that
       // just landed shows up without needing a full page refresh.
-      setLoadingHistoryId(e.id)
+      setLoadingHistoryIds(prev => new Set(prev).add(e.id))
       try {
         const snap = await getDocs(
           query(collection(db, 'employees', e.id, 'calls'), orderBy('createdAt', 'desc'), limit(10)),
@@ -349,7 +355,11 @@ export function EmployeesPage() {
       } catch {
         toast.error("Couldn't load call history")
       } finally {
-        setLoadingHistoryId(null)
+        setLoadingHistoryIds(prev => {
+          const next = new Set(prev)
+          next.delete(e.id)
+          return next
+        })
       }
     }
   }
@@ -646,7 +656,7 @@ export function EmployeesPage() {
                         className="p-2 rounded-lg border border-gray-800 text-gray-500 hover:text-gray-300 hover:border-gray-700"
                         title="Call history"
                       >
-                        {historyOpenId === emp.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {openHistoryIds.has(emp.id) ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                     {!liveStatus[emp.id] && emp.lastCallStatus && (
@@ -655,9 +665,9 @@ export function EmployeesPage() {
                       </p>
                     )}
 
-                    {historyOpenId === emp.id && (
+                    {openHistoryIds.has(emp.id) && (
                       <div className="mt-2 space-y-2">
-                        {loadingHistoryId === emp.id ? (
+                        {loadingHistoryIds.has(emp.id) ? (
                           <p className="text-xs text-gray-400 text-center py-3">Loading…</p>
                         ) : (callHistory[emp.id] ?? []).length === 0 ? (
                           <p className="text-xs text-gray-400 text-center py-3">No calls yet.</p>
