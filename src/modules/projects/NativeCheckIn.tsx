@@ -13,6 +13,15 @@ type PageState = 'loading' | 'needsLink' | 'invalid' | 'ready' | 'sharing' | 'de
 
 const PREF_KEY = 'galaxy_employee_id'
 const MIN_WRITE_INTERVAL_MS = 15_000 // background-geolocation's distanceFilter already throttles by movement; this is a second floor on writes specifically
+// distanceFilter only calls back when the phone has actually moved, so a
+// stationary employee (parked at a site, or asleep) would otherwise never
+// refresh lastLocationAt and the CRM would show them as increasingly "stale"
+// despite the app tracking correctly. This resends the last known fix on a
+// timer, independent of movement, so "last seen" reflects the app being
+// alive rather than the phone being in motion. Kept well under the 90s
+// "stale"/"live" thresholds elsewhere (STALE_THRESHOLD_MS, LIVE_WINDOW_MS) so
+// one missed heartbeat doesn't flip an actively-tracking employee to "lost".
+const HEARTBEAT_MS = 45_000
 
 // Accepts either a full check-in link (https://.../checkin/abc123) or a bare
 // employee id pasted directly, since it's easy to copy just the id by
@@ -46,6 +55,8 @@ export function NativeCheckIn() {
   const [lastSentAt, setLastSentAt] = useState<Date | null>(null)
   const watcherIdRef = useRef<string | null>(null)
   const lastWriteRef = useRef(0)
+  const lastPositionRef = useRef<{ lat: number; lng: number } | null>(null)
+  const heartbeatIdRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
     Preferences.get({ key: PREF_KEY }).then(({ value }) => {
@@ -83,7 +94,17 @@ export function NativeCheckIn() {
 
   useEffect(() => () => {
     if (watcherIdRef.current) BackgroundGeolocation.removeWatcher({ id: watcherIdRef.current }).catch(() => {})
+    if (heartbeatIdRef.current) clearInterval(heartbeatIdRef.current)
   }, [])
+
+  function sendLocation(employeeId: string, lat: number, lng: number) {
+    lastWriteRef.current = Date.now()
+    lastPositionRef.current = { lat, lng }
+    return updateDoc(doc(db, 'employees', employeeId), {
+      lastLocation: { lat, lng },
+      lastLocationAt: serverTimestamp(),
+    }).then(() => setLastSentAt(new Date())).catch(() => { /* best-effort */ })
+  }
 
   async function startSharing() {
     if (!employeeId) return
@@ -101,15 +122,18 @@ export function NativeCheckIn() {
           if (error || !position) return
           const now = Date.now()
           if (now - lastWriteRef.current < MIN_WRITE_INTERVAL_MS) return
-          lastWriteRef.current = now
-          const location = position
-          updateDoc(doc(db, 'employees', employeeId), {
-            lastLocation: { lat: location.latitude, lng: location.longitude },
-            lastLocationAt: serverTimestamp(),
-          }).then(() => setLastSentAt(new Date())).catch(() => { /* best-effort */ })
+          sendLocation(employeeId, position.latitude, position.longitude)
         },
       )
       watcherIdRef.current = watcherId
+
+      // Movement-triggered updates alone leave a stationary employee looking
+      // "lost" — resend the last known fix on a timer so staying still
+      // doesn't get mistaken for the app having stopped.
+      heartbeatIdRef.current = setInterval(() => {
+        const last = lastPositionRef.current
+        if (last) sendLocation(employeeId, last.lat, last.lng)
+      }, HEARTBEAT_MS)
     } catch {
       setState('denied')
     }
