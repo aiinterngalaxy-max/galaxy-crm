@@ -239,13 +239,7 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
   const db = getAdminDb()
   const agent = await getVoiceAgentSettings(db)
 
-  if (agent.provider === 'galaxy') {
-    if (!agent.serverOnline) {
-      return res.status(503).json({
-        error: 'voice-server-offline',
-        message: 'The Galaxy voice agent is offline — check that Docker is running on the office server PC (see DEPLOYMENT.md), or switch AI calling to Vapi.',
-      })
-    }
+  if (agent.provider === 'galaxy' && agent.serverOnline) {
     try {
       const callId = await queueGalaxyCall(db, { employeeId, employeeName, phoneNumber, source: 'manual' })
       return res.status(200).json({ callId, status: 'queued', provider: 'galaxy' })
@@ -254,16 +248,25 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  // Either Vapi is the chosen provider, or Galaxy is chosen but its office-PC
+  // container is offline — fall back to Vapi automatically so a dead Galaxy
+  // agent doesn't stop calling altogether. The `settings/voiceAgent.provider`
+  // preference is left untouched, so calls go back to Galaxy on their own
+  // the moment its heartbeat is fresh again.
+  const fellBackFromGalaxy = agent.provider === 'galaxy' && !agent.serverOnline
+
   if (!isVapiConfigured()) {
-    return res.status(501).json({
-      error: 'not-configured',
-      message: 'Vapi is not set up yet — add VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID and VAPI_PHONE_NUMBER_ID in Vercel.',
+    return res.status(fellBackFromGalaxy ? 503 : 501).json({
+      error: fellBackFromGalaxy ? 'voice-server-offline' : 'not-configured',
+      message: fellBackFromGalaxy
+        ? 'The Galaxy voice agent is offline and Vapi has no fallback configured — check that Docker is running on the office server PC (see DEPLOYMENT.md), or set up Vapi credentials in Vercel.'
+        : 'Vapi is not set up yet — add VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID and VAPI_PHONE_NUMBER_ID in Vercel.',
     })
   }
 
   try {
     const call = await startVapiCall({ employeeId, employeeName, phoneNumber })
-    return res.status(200).json({ callId: call.id, status: call.status, provider: 'vapi' })
+    return res.status(200).json({ callId: call.id, status: call.status, provider: 'vapi', fellBackFromGalaxy })
   } catch (err: any) {
     return res.status(502).json({ error: err?.message || 'Failed to start call' })
   }
@@ -436,13 +439,20 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   }
 
   const db = getAdminDb()
-  const { provider } = await getVoiceAgentSettings(db)
-  if (provider === 'vapi' && !isVapiConfigured()) {
-    return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
+  const agent = await getVoiceAgentSettings(db)
+  // Prefer Galaxy only while it's actually reachable. A momentary blip that
+  // clears before this cron even runs still goes through Galaxy as normal;
+  // if it's genuinely down, falling back to Vapi means the 6 PM check-in
+  // still happens instead of sitting queued and expiring after 2 hours.
+  const useGalaxy = agent.provider === 'galaxy' && agent.serverOnline
+  if (!useGalaxy && !isVapiConfigured()) {
+    return res.status(200).json({
+      skipped: true,
+      reason: agent.provider === 'galaxy'
+        ? 'Galaxy voice agent is offline and Vapi has no fallback configured'
+        : 'Vapi not configured yet',
+    })
   }
-  // Galaxy calls are queued even if the voice server is briefly offline (e.g.
-  // a WSL restart); it dials them when it comes back, and drops any that are
-  // more than 2 hours old so nobody gets a check-in call late at night.
 
   const today = todayKey()
   const snap = await db.collection('employees').get()
@@ -473,19 +483,20 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     }
 
     try {
-      if (provider === 'galaxy') {
+      if (useGalaxy) {
         await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily' })
       } else {
         await startVapiCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
       }
       await doc.ref.set({ dailyCallDate: today, dailyCallAttempts: attemptsSoFar + 1 }, { merge: true })
-      results.push({ employeeId: doc.id, name, result: 'call-triggered' })
+      const fellBack = !useGalaxy && agent.provider === 'galaxy'
+      results.push({ employeeId: doc.id, name, result: fellBack ? 'call-triggered-via-vapi-fallback' : 'call-triggered' })
     } catch (err: any) {
       results.push({ employeeId: doc.id, name, result: `error: ${err?.message || 'unknown'}` })
     }
   }
 
-  return res.status(200).json({ date: today, provider, results })
+  return res.status(200).json({ date: today, provider: agent.provider, usedProvider: useGalaxy ? 'galaxy' : 'vapi', results })
 }
 
 // ── /api/vapi/push-follow-ups — GitHub Actions cron, every 1-2 hours ───────
