@@ -111,6 +111,31 @@ class Crm:
             merge=True,
         )
 
+    # ── inbound (replaces the Vapi webhook's matching, 2026-09-25) ──────
+    @staticmethod
+    def _last10(raw) -> str:
+        d = "".join(ch for ch in str(raw or "") if ch.isdigit())
+        return d[-10:] if len(d) >= 10 else ""
+
+    def find_employee_by_phone(self, number: str) -> tuple[str, str] | None:
+        """(employee_id, name) whose `contact` matches the caller's last 10 digits, else None."""
+        target = self._last10(number)
+        if not target:
+            return None
+        for doc in self.db.collection("employees").stream():
+            d = doc.to_dict() or {}
+            if self._last10(d.get("contact")) == target:
+                return doc.id, (d.get("name") or "").strip() or "there"
+        return None
+
+    def add_unmatched_call(self, *, caller_number: str, started_at, ended_at, ended_reason: str, transcript: str = "") -> None:
+        self.db.collection("unmatchedCalls").add({
+            "callerNumber": caller_number, "startedAt": started_at.isoformat() if started_at else None,
+            "endedAt": ended_at.isoformat() if ended_at else None, "endedReason": ended_reason,
+            "transcript": transcript, "provider": "galaxy-voice", "source": "inbound",
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        })
+
     # ── site vocabulary ──────────────────────────────────────────────────
     _sites_cache: tuple[float, list[str]] = (0.0, [])
 

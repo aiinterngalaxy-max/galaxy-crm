@@ -8,6 +8,12 @@ Runs as one always-on container on the office server PC:
 Usage:
   python main.py                                   # serve: watch Firestore, dial queued calls
   python main.py --test-call 91XXXXXXXXXX --name Rahul   # one call, no Firestore; prints results
+
+Incoming calls (INBOUND_ENABLED=1, replaces Vapi): the agent REGISTERs on the Viva account and answers
+every call on the DID itself. TWIN_CALLER (Krish's mobile) -> his voice twin (twin_call.py, passphrase
+first); a known employee -> Karishma's report conversation, saved exactly like an outbound call
+(source "inbound"); anyone else -> a short message, logged in unmatchedCalls. One call at a time: a
+call arriving mid-call gets "busy", and queued outbound jobs wait until an incoming call ends.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ load_dotenv()
 
 from bot import run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text  # noqa: E402
-from sip_phone import CallAudio, SipConfig, SipPhone, to_viva_number  # noqa: E402
+from sip_phone import CallAudio, SipCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
 VERSION = "1.0.0"
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
@@ -182,6 +188,140 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
     return res
 
 
+# ── incoming calls ─────────────────────────────────────────────────────────
+
+INBOUND = os.getenv("INBOUND_ENABLED", "0") == "1"
+TWIN_CALLER = "".join(ch for ch in os.getenv("TWIN_CALLER", "9082648901") if ch.isdigit())[-10:]
+UNKNOWN_MESSAGE = os.getenv("INBOUND_UNKNOWN_MESSAGE",
+                            "नमस्ते, यह Galaxy Home Automation की field team line है। कृपया office number पर call करें। धन्यवाद।")
+
+
+async def answer_and_talk(phone: SipPhone, call: SipCall, conversation) -> CallResult:
+    """Pick up an incoming call and run `conversation(audio, hangup_requested, ended_evt, answered_evt)`.
+    Mirrors _place_call's ending logic so recordings and end reasons match outbound calls."""
+    flag = asyncio.create_task(_touch_call_flag())
+    loop = asyncio.get_running_loop()
+    audio = call.audio
+    answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    res = CallResult()
+    res.audio = audio
+    sip_end: dict = {}
+
+    def on_event(kind: str, info: dict):
+        def _apply():
+            if kind == "answered":
+                res.answered = True
+                res.started_at = datetime.now(timezone.utc)
+                answered_evt.set()
+            elif kind == "ended":
+                sip_end.update(info)
+                ended_evt.set()
+        loop.call_soon_threadsafe(_apply)
+
+    try:
+        convo = asyncio.create_task(conversation(audio, hangup_requested, ended_evt, answered_evt))
+        handle = phone.accept(call, on_event)
+        waiter, ender = asyncio.create_task(answered_evt.wait()), asyncio.create_task(ended_evt.wait())
+        await asyncio.wait({waiter, ender}, timeout=40, return_when=asyncio.FIRST_COMPLETED)
+        waiter.cancel(); ender.cancel()
+        if not res.answered:
+            res.ended_reason = sip_end.get("reason", "caller-hung-up")
+            ended_evt.set()
+            try:
+                await asyncio.wait_for(convo, 15)
+            except Exception:
+                convo.cancel()
+            res.ended_at = datetime.now(timezone.utc)
+            return res
+        try:
+            res.transcript = await convo
+        except Exception as exc:
+            logger.exception(f"incoming conversation crashed: {exc}")
+            res.ended_reason = "bot-error"
+        if ended_evt.is_set():
+            if res.ended_reason == "unknown":
+                res.ended_reason = "customer-ended-call"
+        else:
+            await asyncio.sleep(0.3)
+            phone.hangup(handle)
+            try:
+                await asyncio.wait_for(ended_evt.wait(), 10)
+            except asyncio.TimeoutError:
+                logger.warning("no BYE confirmation within 10s")
+            if res.ended_reason == "unknown":
+                res.ended_reason = "completed"
+        res.ended_at = datetime.now(timezone.utc)
+        try:
+            res.mp3 = await asyncio.to_thread(encode_mp3, audio.mixed_recording())
+        except Exception as exc:
+            logger.warning(f"recording encode failed: {exc}")
+        return res
+    finally:
+        flag.cancel()
+        await asyncio.gather(flag, return_exceptions=True)
+
+
+async def _say_and_hang_up(audio: CallAudio, hangup_requested, ended_evt, answered_evt, text: str) -> list[dict]:
+    from edge_tts_service import synthesize_pcm
+
+    pcm = await synthesize_pcm(text, os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
+    await answered_evt.wait()
+    audio.push_tx(pcm)
+    try:
+        await asyncio.wait_for(ended_evt.wait(), len(pcm) / 16000 + 1.0)
+    except asyncio.TimeoutError:
+        pass
+    return [{"role": "assistant", "text": text}]
+
+
+async def handle_incoming(crm, phone: SipPhone, call: SipCall, active: dict):
+    caller = call.caller[-10:]
+    if active["id"]:
+        logger.info(f"Incoming from {caller or '?'} while busy — 486")
+        call.reject(486, "Busy Here")
+        return
+    active["id"] = f"inbound-{int(time.time())}"
+    try:
+        if caller and caller == TWIN_CALLER:
+            from twin_call import run_twin_conversation
+
+            logger.info("Incoming: Krish -> voice twin")
+            res = await answer_and_talk(phone, call, run_twin_conversation)
+            return
+        match = await asyncio.to_thread(crm.find_employee_by_phone, caller) if caller else None
+        if match:
+            employee_id, name = match
+            logger.info(f"Incoming: employee {name} -> report conversation")
+            try:
+                sites = await asyncio.to_thread(crm.site_vocabulary)
+            except Exception:
+                sites = []
+            res = await answer_and_talk(
+                phone, call, lambda a, h, e, an: run_conversation(a, name, h, e, an, None, sites))
+            res.report = await build_report(res.transcript, name) if res.transcript else None
+            call_id = active["id"]
+            rec_url = ""
+            if res.mp3:
+                try:
+                    rec_url = await asyncio.to_thread(crm.upload_recording, employee_id, call_id, res.mp3)
+                except Exception as exc:
+                    logger.warning(f"recording upload failed: {exc}")
+            await asyncio.to_thread(
+                crm.save_call, call_id=call_id, employee_id=employee_id, started_at=res.started_at,
+                ended_at=res.ended_at or datetime.now(timezone.utc), ended_reason=res.ended_reason,
+                answered=res.answered, transcript=transcript_text(res.transcript, name), recording_url=rec_url,
+                report=res.report, source="inbound")
+            return
+        logger.info(f"Incoming: unknown caller {caller or '?'} -> message + unmatchedCalls")
+        res = await answer_and_talk(phone, call, lambda a, h, e, an: _say_and_hang_up(a, h, e, an, UNKNOWN_MESSAGE))
+        await asyncio.to_thread(crm.add_unmatched_call, caller_number=call.caller, started_at=res.started_at,
+                                ended_at=res.ended_at, ended_reason=res.ended_reason)
+    except Exception as exc:
+        logger.exception(f"incoming call failed: {exc}")
+    finally:
+        active["id"] = None
+
+
 # ── serve mode ─────────────────────────────────────────────────────────────
 
 async def serve(phone: SipPhone, sip_account: str):
@@ -210,12 +350,19 @@ async def serve(phone: SipPhone, sip_account: str):
             await asyncio.sleep(HEARTBEAT_S)
 
     hb = asyncio.create_task(heartbeat_loop())
+    reg = None
+    if INBOUND:
+        phone.on_incoming = lambda call: asyncio.create_task(handle_incoming(crm, phone, call, active))
+        reg = asyncio.create_task(phone.register_forever())
+        logger.info(f"Inbound ON: answering calls on {sip_account} (twin caller ...{TWIN_CALLER[-4:]})")
 
     # One call at a time: the Viva account's channel count is small, and a
     # queue of daily calls finishing a few minutes apart is fine.
     try:
         while True:
             call_id = await jobs.get()
+            while active["id"]:            # an incoming call is live: the outbound job waits its turn
+                await asyncio.sleep(2)
             data = await asyncio.to_thread(crm.claim, call_id)
             if not data:
                 continue
@@ -230,6 +377,12 @@ async def serve(phone: SipPhone, sip_account: str):
                 seen.discard(call_id)
     finally:
         hb.cancel()
+        if reg:
+            reg.cancel()
+            try:
+                await asyncio.wait_for(phone.unregister(), 5)
+            except Exception:
+                pass
         await asyncio.to_thread(crm.mark_offline)
 
 

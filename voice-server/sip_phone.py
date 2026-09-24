@@ -10,6 +10,10 @@ This module does the same job on the event loop itself: no threads, no locks.
 Scope (all an outbound G.711 call needs):
   SIP  INVITE (+ digest auth, retransmits), CANCEL, ACK, BYE both ways,
        answers in-dialog re-INVITE / UPDATE / OPTIONS / INFO with 200.
+  Inbound (2026-09-25, replaces Vapi for incoming calls; OFF unless SipConfig.register):
+       REGISTER (+ digest, refresh, CRLF keep-alive for the NAT pinhole),
+       answers an out-of-dialog INVITE (100/180/200, retransmit 200 until ACK),
+       rejects with 486 when busy, handles the caller's CANCEL.
   RTP  PCMA/PCMU 8 kHz, 20 ms frames, paced sender, symmetric (we send from
        the port we receive on, so PortaSIP latches through NAT/Docker).
 
@@ -45,6 +49,8 @@ class SipConfig:
     domain: str
     local_port: int = 5062
     port: int = 5060
+    register: bool = False        # True = receive incoming calls on this account
+    register_expires: int = 300
 
 
 @dataclass
@@ -166,6 +172,21 @@ def _uri(value: str) -> str:
     return m.group(1) if m else value.split(";")[0].strip()
 
 
+def _strip_tag(value: str) -> str:
+    return re.sub(r";\s*tag=[^;>\s]+", "", value or "")
+
+
+def caller_number(req: "SipMessage") -> str:
+    """Digits of who is calling: P-Asserted-Identity, then Remote-Party-ID, then From."""
+    for h in ("p-asserted-identity", "remote-party-id", "from"):
+        v = req.get(h)
+        if v:
+            m = re.search(r"(?:sip|tel):\+?(\d{6,15})", v)
+            if m:
+                return m.group(1)
+    return ""
+
+
 def _digest(user: str, password: str, method: str, uri: str, challenge: str) -> str:
     params = dict(re.findall(r'(\w+)="?([^",]*)"?', challenge))
     realm, nonce = params.get("realm", ""), params.get("nonce", "")
@@ -228,6 +249,85 @@ class SipCall:
         self.sender: asyncio.Task | None = None
         self.last_rx = 0.0
         self.auth_tries = 0
+        # inbound (we are the called party)
+        self.inbound = False
+        self.invite_req: SipMessage | None = None
+        self.local_to = ""
+        self.acked: asyncio.Event | None = None
+        self.caller = ""
+        self.last_final: bytes = b""
+
+    @classmethod
+    def incoming(cls, phone: "SipPhone", req: SipMessage, audio: CallAudio, on_event: Callable[[str, dict], None]) -> "SipCall":
+        c = cls(phone, "", audio, on_event)
+        c.inbound = True
+        c.invite_req = req
+        c.call_id = req.get("call-id")
+        c.remote_tag = _tag(req.get("from"))
+        c.target = _uri(req.get("from")) or f"sip:unknown@{phone.cfg.domain}"
+        c.remote_target = _uri(req.get("contact")) or c.target
+        c.route_set = list(req.get_all("record-route"))       # UAS keeps Record-Route order
+        c.local_to = _strip_tag(req.get("to"))
+        c.caller = caller_number(req)
+        c.state = "early"
+        return c
+
+    def _reply_invite(self, code: int, reason: str, body: bytes = b"") -> bytes:
+        req = self.invite_req
+        lines = [f"SIP/2.0 {code} {reason}"] + [f"Via: {v}" for v in req.get_all("via")]
+        lines += [f"Record-Route: {r}" for r in req.get_all("record-route")]
+        to = req.get("to") if code == 100 else f"{self.local_to};tag={self.local_tag}"
+        lines += [f"From: {req.get('from')}", f"To: {to}", f"Call-ID: {self.call_id}", f"CSeq: {req.get('cseq')}"]
+        if 180 <= code < 300:
+            lines.append(f"Contact: {self._contact()}")
+        if code == 200:
+            lines.append("Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, UPDATE, INFO")
+        lines.append("User-Agent: GalaxyVoiceAgent/2")
+        if body:
+            lines.append("Content-Type: application/sdp")
+        lines.append(f"Content-Length: {len(body)}")
+        msg = ("\r\n".join(lines) + "\r\n\r\n").encode() + body
+        self.phone.send(msg)
+        if code >= 200:
+            self.last_final = msg
+        return msg
+
+    async def answer(self, ring_seconds: float = 0.6) -> None:
+        """Pick up an incoming call: 180, then 200 + SDP until the caller ACKs."""
+        await self._open_rtp()
+        self._apply_answer_sdp(self.invite_req.body)      # the caller's offer: where to send RTP, which codec
+        self._reply_invite(180, "Ringing")
+        self.on_event("ringing", {})
+        await asyncio.sleep(ring_seconds)
+        if self.state == "ended":
+            return
+        self.phone.pending_in.pop(self.call_id, None)
+        self.phone.dialogs[self.call_id] = self
+        self.acked = asyncio.Event()
+        msg = self._reply_invite(200, "OK", self._sdp())
+        interval, deadline = T1, time.monotonic() + 32
+        while not self.acked.is_set() and self.state != "ended" and time.monotonic() < deadline:
+            try:
+                await asyncio.wait_for(self.acked.wait(), interval)
+            except asyncio.TimeoutError:
+                self.phone.send(msg)
+                interval = min(interval * 2, 4.0)
+        if not self.acked.is_set():
+            if self.state != "ended":
+                logger.warning("Incoming call: no ACK for our 200 OK — ending")
+                self._finish(408)
+            return
+        self.state = "confirmed"
+        self.answered = True
+        self.audio.live = True
+        logger.info(f"Incoming call answered (caller {self.caller or '?'})")
+        self.on_event("answered", {})
+        asyncio.create_task(self._media_watchdog())
+
+    def reject(self, code: int = 486, reason: str = "Busy Here") -> None:
+        self._reply_invite(code, reason)
+        self.phone.pending_in.pop(self.call_id, None)
+        self.state = "ended"
 
     # ── SDP ────────────────────────────────────────────────────────────────
     def _sdp(self) -> bytes:
@@ -316,6 +416,8 @@ class SipCall:
         return f"<sip:{self.cfg.user}@{p.public_ip or p.local_ip}:{p.public_port or p.local_port}>"
 
     def _from(self) -> str:
+        if self.inbound:   # in-dialog requests we send on an incoming call: we are the To party
+            return f"{self.local_to};tag={self.local_tag}"
         return f"<sip:{self.cfg.user}@{self.cfg.domain}>;tag={self.local_tag}"
 
     def _to(self) -> str:
@@ -485,9 +587,15 @@ class SipCall:
             self.phone.respond(req, 200)
             logger.info("Far end hung up")
             self._finish(200)
+        elif req.method == "ACK":
+            if self.acked is not None:
+                self.acked.set()
+        elif self.inbound and req.method == "INVITE" and self.invite_req and req.get("cseq") == self.invite_req.get("cseq"):
+            if self.last_final:
+                self.phone.send(self.last_final)      # retransmitted initial INVITE: repeat our 200, same tag
         elif req.method in ("INVITE", "UPDATE"):
             self.phone.respond(req, 200, body=self._sdp(), contact=self._contact())
-        elif req.method != "ACK":
+        else:
             self.phone.respond(req, 200)
 
     def _finish(self, code: int) -> None:
@@ -534,6 +642,9 @@ class SipPhone:
         self.local_port = cfg.local_port
         self.public_ip = ""
         self.public_port = 0
+        self.pending_in: dict[str, SipCall] = {}
+        self.on_incoming: Callable[[SipCall], None] | None = None   # set by main.py when inbound is enabled
+        self.registered = False
 
     async def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -566,7 +677,7 @@ class SipPhone:
             self.public_port = int(rport.group(1))
 
     def respond(self, req: SipMessage, code: int, body: bytes = b"", contact: str = "") -> None:
-        reason = {200: "OK", 481: "Call/Transaction Does Not Exist"}.get(code, "OK")
+        reason = {200: "OK", 481: "Call/Transaction Does Not Exist", 486: "Busy Here"}.get(code, "OK")
         lines = [f"SIP/2.0 {code} {reason}"]
         lines += [f"Via: {v}" for v in req.get_all("via")]
         to = req.get("to")
@@ -596,10 +707,118 @@ class SipPhone:
         call = self.dialogs.get(msg.get("call-id"))
         if call:
             call.on_request(msg)
+            return
+        pending = self.pending_in.get(msg.get("call-id"))
+        if pending:
+            if msg.method == "CANCEL":                 # caller hung up while it was ringing
+                self.respond(msg, 200)
+                pending._reply_invite(487, "Request Terminated")
+                self.pending_in.pop(pending.call_id, None)
+                pending._finish(487)
+            elif msg.method == "INVITE" and pending.last_final:
+                self.send(pending.last_final)
+            return
+        if msg.method == "INVITE" and self.on_incoming is not None:
+            audio = CallAudio(loop=asyncio.get_running_loop(), rx_queue=asyncio.Queue())
+            new = SipCall.incoming(self, msg, audio, lambda *_: None)
+            self.pending_in[new.call_id] = new
+            new._reply_invite(100, "Trying")
+            self.on_incoming(new)
+        elif msg.method == "INVITE":
+            self.respond(msg, 486)
         elif msg.method == "OPTIONS":
             self.respond(msg, 200)
         elif msg.method != "ACK":
             self.respond(msg, 481)
+
+    # ── registration (inbound) ──────────────────────────────────────────────
+    async def _request_once(self, msg: bytes, branch: str, timeout: float = 8.0) -> SipMessage | None:
+        q: asyncio.Queue[SipMessage] = asyncio.Queue()
+        self.transactions[branch] = q
+        try:
+            interval, deadline = T1, time.monotonic() + timeout
+            self.send(msg)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                try:
+                    resp = await asyncio.wait_for(q.get(), min(interval, remaining))
+                except asyncio.TimeoutError:
+                    self.send(msg)
+                    interval = min(interval * 2, 4.0)
+                    continue
+                if resp.status >= 200:
+                    return resp
+        finally:
+            self.transactions.pop(branch, None)
+
+    async def _register(self, expires: int) -> int:
+        """One REGISTER (with digest retry). Returns the granted expiry in seconds, 0 on failure."""
+        uri = f"sip:{self.cfg.domain}"
+        if not hasattr(self, "_reg_ids"):
+            self._reg_ids = (f"{uuid.uuid4().hex}@galaxy-reg", uuid.uuid4().hex[:10], random.randint(1, 1000))
+        call_id, tag, _ = self._reg_ids
+        extra: list[str] = []
+        for _attempt in range(3):
+            cseq = self._reg_ids[2] + 1
+            self._reg_ids = (call_id, tag, cseq)
+            branch = "z9hG4bK" + uuid.uuid4().hex[:16]
+            contact = f"<sip:{self.cfg.user}@{self.public_ip or self.local_ip}:{self.public_port or self.local_port}>"
+            lines = [f"REGISTER {uri} SIP/2.0",
+                     f"Via: SIP/2.0/UDP {self.local_ip}:{self.local_port};rport;branch={branch}", "Max-Forwards: 70",
+                     f"From: <sip:{self.cfg.user}@{self.cfg.domain}>;tag={tag}", f"To: <sip:{self.cfg.user}@{self.cfg.domain}>",
+                     f"Call-ID: {call_id}", f"CSeq: {cseq} REGISTER", f"Contact: {contact}", f"Expires: {expires}",
+                     "User-Agent: GalaxyVoiceAgent/2"] + extra + ["Content-Length: 0"]
+            resp = await self._request_once(("\r\n".join(lines) + "\r\n\r\n").encode(), branch)
+            if resp is None:
+                return 0
+            self.learn_public_address(resp)
+            if resp.status in (401, 407):
+                hdr = "proxy-authenticate" if resp.status == 407 else "www-authenticate"
+                name = "Proxy-Authorization" if resp.status == 407 else "Authorization"
+                extra = [f"{name}: {_digest(self.cfg.user, self.cfg.password, 'REGISTER', uri, resp.get(hdr))}"]
+                continue
+            if 200 <= resp.status < 300:
+                m = re.search(r"expires=(\d+)", resp.get("contact") or "") or re.search(r"(\d+)", resp.get("expires") or "")
+                return int(m.group(1)) if m else expires
+            logger.warning(f"REGISTER refused: {resp.status}")
+            return 0
+        return 0
+
+    async def register_forever(self) -> None:
+        """Stay registered so Viva can deliver incoming calls; keep the NAT pinhole open between refreshes."""
+        while True:
+            granted = await self._register(self.cfg.register_expires)
+            if granted and not self.registered:
+                logger.info(f"Registered for incoming calls ({granted}s) as {self.cfg.user}@{self.cfg.domain}")
+            elif not granted:
+                logger.warning("REGISTER failed — retrying in 30 s")
+            self.registered = bool(granted)
+            wait = max(60, int(granted * 0.8)) if granted else 30
+            end = time.monotonic() + wait
+            while time.monotonic() < end:
+                self.send(b"\r\n\r\n")                 # CRLF keep-alive (RFC 5626) for NAT/Docker
+                await asyncio.sleep(min(25, max(1, end - time.monotonic())))
+
+    async def unregister(self) -> None:
+        if self.registered:
+            await self._register(0)
+            self.registered = False
+
+    def accept(self, call: SipCall, on_event: Callable[[str, dict], None]) -> CallHandle:
+        """Answer a pending incoming call (main.py decides who gets answered)."""
+        call.on_event = on_event
+
+        async def _run():
+            try:
+                await call.answer()
+            except Exception as exc:
+                logger.exception(f"incoming answer failed: {exc}")
+                call._finish(500)
+
+        asyncio.create_task(_run())
+        return CallHandle(call)
 
     # ── public API ─────────────────────────────────────────────────────────
     async def dial(self, number: str, audio: CallAudio, on_event: Callable[[str, dict], None]) -> CallHandle:

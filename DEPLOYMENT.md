@@ -74,7 +74,7 @@ answered by the Vapi assistant, so two bots talk.
 Employees page → **AI calling** → `Galaxy agent` / `Vapi`. Stored in
 Firestore `settings/voiceAgent.provider`; default is the Galaxy agent. Both
 Call Now and the 6 PM daily calls follow it. Inbound calls to the Viva number
-still go to Vapi (unchanged).
+still go to Vapi until the switch-over below (feat/inbound-no-vapi).
 
 ## Swapping parts
 
@@ -89,3 +89,21 @@ still go to Vapi (unchanged).
   batch is dialed back-to-back.
 - Edge TTS is the endpoint Edge's Read Aloud uses — free and long-stable, but
   not a contracted API. If it ever breaks, switch `TTS_PROVIDER`.
+
+## Incoming calls without Vapi (feat/inbound-no-vapi, 2026-09-25)
+
+Krish decided to remove Vapi entirely. The Galaxy agent now answers incoming calls itself when
+`INBOUND_ENABLED=1` (default 0 = behaves exactly as before, outbound only):
+
+- `sip_phone.py` REGISTERs account `SIP_USER` (refresh + CRLF keep-alive), answers INVITEs, 486 when busy.
+- `main.py` routes by caller: `TWIN_CALLER` (Krish, default 9082648901) -> `twin_call.py` (his voice twin:
+  passphrase `TWIN_PASSPHRASE`, 3 tries; brain = Galaxy HQ via `HQ_URL` + `HQ_SERVICE_KEY`); a known employee
+  -> Karishma's report conversation saved like an outbound call (`source: inbound`); anyone else -> a short
+  message + `unmatchedCalls`. One call at a time; queued outbound jobs wait for a live incoming call.
+- Env to add to voice-server/.env at switch-over: `INBOUND_ENABLED=1`, `HQ_URL=http://host.docker.internal:8095`,
+  `HQ_SERVICE_KEY=<galaxy-hq/core/.env>`; optional `TWIN_CALLER`, `TWIN_VOICE` (default en-US-AvaMultilingualNeural),
+  `TWIN_MODEL` (default openai/gpt-oss-120b).
+
+Switch-over order (field-team calls must never break): rebuild with INBOUND_ENABLED=1 -> Krish calls ->
+if Viva still sends it to Vapi, Viva re-routes the DID to our registration -> test Krish + one employee ->
+then delete Vapi (api/vapi call/daily fallbacks, the Vapi choice on EmployeesPage, VAPI_* env, subscription).
