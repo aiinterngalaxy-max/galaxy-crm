@@ -27,6 +27,21 @@ interface EmployeeCall {
   summary: string
   analysis: Record<string, unknown> | null
   createdAt?: unknown
+  /** 'galaxy-voice' from voice-server/crm.py; absent (older records, or the
+   *  Vapi webhook) means it went through Vapi. */
+  provider?: string
+}
+
+/** Small badge naming which engine placed a call — Galaxy's own agent or Vapi. */
+function CallProviderBadge({ provider }: { provider?: string }) {
+  const isGalaxy = provider === 'galaxy-voice' || provider === 'galaxy'
+  return (
+    <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+      isGalaxy ? 'bg-amber-500/15 text-amber-400' : 'bg-indigo-500/15 text-indigo-400'
+    }`}>
+      {isGalaxy ? 'Galaxy' : 'Vapi'}
+    </span>
+  )
 }
 
 // One entry per client site the employee mentioned during the call —
@@ -64,6 +79,7 @@ interface UnmatchedCall {
   summary: string
   analysis: Record<string, unknown> | null
   createdAt?: unknown
+  provider?: string
 }
 
 // Vapi's webhook doesn't always carry startedAt (older records saved before
@@ -499,6 +515,7 @@ export function EmployeesPage() {
                         {formatCallTime(call.startedAt, call.createdAt)}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
+                        <CallProviderBadge provider={call.provider} />
                         <span className="text-white">{call.callerNumber ?? 'Unknown number'}</span>
                         <button
                           onClick={() => deleteUnmatchedCall(call.id)}
@@ -652,6 +669,7 @@ export function EmployeesPage() {
                                   {formatCallTime(call.startedAt, call.createdAt)}
                                 </span>
                                 <div className="flex items-center gap-2 shrink-0">
+                                  <CallProviderBadge provider={call.provider} />
                                   <span className="capitalize text-white">{call.endedReason.replace(/-/g, ' ')}</span>
                                   <button
                                     onClick={() => deleteCall(emp.id, call.id)}

@@ -354,6 +354,7 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       summary: message.summary ?? '',
       analysis: { ...(message.analysis ?? {}), clientReports },
       direction: isInbound ? 'inbound' : 'outbound',
+      provider: 'vapi',
       createdAt: FieldValue.serverTimestamp(),
     }
 
