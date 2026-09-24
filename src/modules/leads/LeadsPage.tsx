@@ -249,11 +249,6 @@ export function LeadsPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="page-title">Lead Management</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            {leads.filter(l => !['won', 'lost'].includes(l.status)).length} active ·{' '}
-            {leads.filter(l => l.status === 'won').length} {LEAD_STATUS_CONFIG.won.label.toLowerCase()} ·{' '}
-            {leads.filter(l => l.status === 'lost').length} {LEAD_STATUS_CONFIG.lost.label.toLowerCase()}
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" data-tour="follow-ups" icon={<Clock className="w-4 h-4" />} onClick={() => navigate('/follow-ups')}>
