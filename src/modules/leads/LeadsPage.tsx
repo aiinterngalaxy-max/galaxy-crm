@@ -243,25 +243,6 @@ export function LeadsPage() {
     return list
   }, [leads, searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore])
 
-  // Group filtered leads by month for list view (skip in kanban — not rendered)
-  const groupedByMonth = useMemo(() => {
-    if (viewMode === 'kanban') return []
-    const map = new Map<string, { label: string; leads: Lead[] }>()
-    filtered.forEach(l => {
-      const key = getLeadMonth(l)
-      if (!map.has(key)) {
-        const ts = l.createdAt as any
-        const d: Date = ts?.toDate ? ts.toDate() : new Date(ts)
-        const label = d.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
-        map.set(key, { label, leads: [] })
-      }
-      map.get(key)!.leads.push(l)
-    })
-    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]))
-  }, [filtered, viewMode])
-
-  const wonLost = leads.filter(l => ['won', 'lost'].includes(l.status))
-
   return (
     <div className="space-y-5">
       {/* Page Header */}
@@ -425,6 +406,15 @@ export function LeadsPage() {
         </div>
       </div>
 
+      {/* Total leads for the selected month (or overall, when "All Months" is picked) */}
+      <p className="text-xs text-gray-500 -mt-2">
+        <span className="font-semibold text-gray-300">{filtered.length}</span>{' '}
+        {filtered.length === 1 ? 'lead' : 'leads'}
+        {filterMonth === 'all'
+          ? ' total'
+          : ` in ${monthOptions.find(([key]) => key === filterMonth)?.[1] ?? 'this month'}`}
+      </p>
+
       {/* Kanban View */}
       {viewMode === 'kanban' && (
         <div className="flex gap-4 overflow-x-auto pb-4">
@@ -581,25 +571,6 @@ export function LeadsPage() {
         />
       )}
 
-      {/* Won/Lost summary */}
-      {wonLost.length > 0 && (
-        <div className="flex gap-4">
-          {(['won', 'lost'] as const).map(s => {
-            const count = wonLost.filter(l => l.status === s).length
-            const cfg = LEAD_STATUS_CONFIG[s]
-            return (
-              <button
-                key={s}
-                onClick={() => setFilterStage(s)}
-                className={cn('flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border transition-colors',
-                  cfg.bg, cfg.color, 'border-transparent hover:opacity-80')}
-              >
-                {cfg.label}: {count}
-              </button>
-            )
-          })}
-        </div>
-      )}
 
       {/* New Lead Modal */}
       <Modal
