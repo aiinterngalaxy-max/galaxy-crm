@@ -292,11 +292,7 @@ export function EmployeesPage() {
         toast.error(data?.error || 'Failed to start call')
         return
       }
-      toast.success(
-        data.fellBackFromGalaxy
-          ? `Galaxy is offline — calling ${e.name} via Vapi instead…`
-          : `Calling ${e.name}…`,
-      )
+      toast.success(`Calling ${e.name}…`)
       setLiveStatus(prev => ({ ...prev, [e.id]: 'queued' }))
       if (data.callId) pollCallStatus(e.id, data.callId, idToken, data.provider)
     } catch {
@@ -500,9 +496,7 @@ export function EmployeesPage() {
           </div>
           {voiceProvider === 'galaxy' && (
             <p className="text-xs text-gray-500 mt-1.5">
-              {voiceServerOnline
-                ? 'Call Now and the 6 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below.'
-                : 'Offline right now — Call Now and the 6 PM daily calls automatically go through Vapi instead until it comes back, so calling never stops.'}
+              Call Now and the 6 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below.
             </p>
           )}
         </Card>
