@@ -568,10 +568,21 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
   const activityDate: Date | null = activityTs?.toDate ? activityTs.toDate() : null
   const activityDateTimeStr = activityDate ? formatDateTime(activityDate) : '—'
 
+  // Falls back to the last activity's own date when no follow-up was
+  // explicitly scheduled, so this column shows something automatic instead
+  // of a bare "—" every time an activity is logged without picking a date.
+  // Display-only: this does NOT touch lead.nextFollowUp itself, which stays
+  // genuinely null — the Follow-ups reminder page/banner/push notifications
+  // still correctly treat "no date chosen" as resolved/not-due. Saving this
+  // cell unchanged is a no-op (EditableCell only writes on an actual diff),
+  // so just viewing a fallback date here can't accidentally create a
+  // phantom scheduled follow-up.
   const followUpTs = latestActivity?.followUpDate as any
   const followUpDate: Date | null = followUpTs?.toDate
     ? followUpTs.toDate()
-    : (lead.nextFollowUp as any)?.toDate ? (lead.nextFollowUp as any).toDate() : null
+    : (lead.nextFollowUp as any)?.toDate
+      ? (lead.nextFollowUp as any).toDate()
+      : activityDate
   const followUpDateStr = followUpDate ? formatDate(followUpDate) : '—'
 
   /**
