@@ -583,7 +583,7 @@ function Section({ title, icon, color, leads, now, navigate, showDate, onDone, o
       <div className={`flex items-center gap-2 mb-2 text-sm font-semibold ${color}`}>
         {icon}
         {title}
-        <span className="text-xs bg-gray-800 text-gray-400 px-2 py-0.5 rounded-full font-normal">{leads.length}</span>
+        <span className="text-xs bg-gray-800 text-gray-100 px-2 py-0.5 rounded-full font-normal">{leads.length}</span>
       </div>
       <div className="glass-card divide-y divide-gray-800 overflow-hidden">
         {leads.map(lead => {
@@ -616,28 +616,28 @@ function Section({ title, icon, color, leads, now, navigate, showDate, onDone, o
                 <p className="text-sm font-medium text-gray-200 truncate">{lead.name}</p>
                 <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                   {lead.phone && (
-                    <span className="flex items-center gap-1 text-xs text-gray-500">
+                    <span className="flex items-center gap-1 text-xs text-gray-200">
                       <Phone className="w-3 h-3" />{lead.phone}
                     </span>
                   )}
                   {lead.assignedToName && (
-                    <span className="text-xs text-gray-600">· {lead.assignedToName}</span>
+                    <span className="text-xs text-gray-200">· {lead.assignedToName}</span>
                   )}
                 </div>
                 {/* Last activity note */}
                 {lastAct && (
                   <div className="flex items-start gap-1.5 mt-1.5 bg-gray-800/50 rounded-lg px-2.5 py-1.5">
                     <MessageSquare className="w-3 h-3 text-indigo-400 mt-0.5 shrink-0" />
-                    <p className="text-xs text-gray-300 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-gray-100 line-clamp-2 leading-relaxed">
                       <span className="text-indigo-400 capitalize font-medium">{lastAct.type}</span>
-                      {lastAct.performedByName && <span className="text-gray-400"> · {lastAct.performedByName}</span>}
-                      <span className="text-gray-500"> — </span>
+                      {lastAct.performedByName && <span className="text-gray-200"> · {lastAct.performedByName}</span>}
+                      <span className="text-gray-200"> — </span>
                       {lastAct.description}
                     </p>
                   </div>
                 )}
                 {!lastAct && (
-                  <p className="text-xs text-gray-600 mt-1.5 italic">No activity logged yet</p>
+                  <p className="text-xs text-gray-200 mt-1.5 italic">No activity logged yet</p>
                 )}
               </div>
 
