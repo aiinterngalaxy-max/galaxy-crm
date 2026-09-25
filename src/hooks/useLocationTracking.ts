@@ -1,38 +1,99 @@
 import { useEffect, useRef } from 'react'
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import type { BackgroundGeolocationPlugin, Location, CallbackError } from '@capacitor-community/background-geolocation'
 import { db } from '../lib/firebase'
+
+const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
 
 // How often a moved position is allowed to hit Firestore — watchPosition can
 // fire many times a minute on a moving phone; without this every twitch of
 // GPS accuracy would spend a write.
 const MIN_WRITE_INTERVAL_MS = 30_000
 
+// distanceFilter (native path) only calls back when the phone has actually
+// moved, so a stationary user would otherwise never refresh lastLocationAt
+// and the "Team Location" widget would show them as increasingly stale
+// despite tracking correctly. Resend the last known fix on a timer,
+// independent of movement — same pattern NativeCheckIn.tsx uses.
+const HEARTBEAT_MS = 45_000
+
 /**
- * Shares this user's live position onto their `users/{uid}` doc while they
- * have the CRM open and have granted location permission — powers the "Team
- * Location" widget on the Management dashboard.
+ * Shares this user's live position onto their `users/{uid}` doc while
+ * they've granted location permission — powers the "Team Location" widget
+ * on the Management dashboard.
  *
- * This only ever runs while the tab is open: the browser Geolocation API has
- * no access once the tab is closed or the phone is locked, so this is NOT
- * background/always-on tracking — see the dashboard widget's copy, which
- * says so explicitly to avoid the false impression this is unconditional.
+ * Two different mechanisms depending on where this runs:
+ * - Inside the native Android app (the APK): uses
+ *   @capacitor-community/background-geolocation, the same plugin
+ *   NativeCheckIn.tsx already uses for employee check-ins. This is what
+ *   actually survives the screen locking / app being minimized, at the
+ *   cost of Android requiring a persistent "tracking active" notification
+ *   the whole time it runs — that trade isn't optional, it's how Android
+ *   keeps background location tracking honest.
+ * - In a normal web browser (the Vercel-hosted site, not the APK): falls
+ *   back to the browser's plain Geolocation API, which has no access once
+ *   the tab is closed or the phone is locked — foreground-only there, same
+ *   as before.
  */
 export function useLocationTracking(userId: string | undefined, enabled: boolean) {
   const lastWriteRef = useRef(0)
+  const lastPositionRef = useRef<{ lat: number; lng: number } | null>(null)
 
   useEffect(() => {
     if (!enabled || !userId) return
+
+    function send(lat: number, lng: number) {
+      lastWriteRef.current = Date.now()
+      lastPositionRef.current = { lat, lng }
+      updateDoc(doc(db, 'users', userId!), {
+        lastLocation: { lat, lng },
+        lastLocationAt: serverTimestamp(),
+      }).catch(() => { /* best-effort; a missed ping isn't worth surfacing */ })
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      let watcherId: string | null = null
+      let heartbeat: ReturnType<typeof setInterval> | null = null
+      let cancelled = false
+
+      BackgroundGeolocation.addWatcher(
+        {
+          backgroundTitle: 'Galaxy CRM is sharing your location',
+          backgroundMessage: 'Your location is visible to your team while the app is running.',
+          requestPermissions: true,
+          stale: false,
+          distanceFilter: 30,
+        },
+        (position?: Location, error?: CallbackError) => {
+          if (error || !position) return
+          const now = Date.now()
+          if (now - lastWriteRef.current < MIN_WRITE_INTERVAL_MS) return
+          send(position.latitude, position.longitude)
+        },
+      ).then(id => {
+        if (cancelled) { BackgroundGeolocation.removeWatcher({ id }).catch(() => {}); return }
+        watcherId = id
+        heartbeat = setInterval(() => {
+          const last = lastPositionRef.current
+          if (last) send(last.lat, last.lng)
+        }, HEARTBEAT_MS)
+      }).catch(() => { /* permission denied or unavailable — silently do nothing */ })
+
+      return () => {
+        cancelled = true
+        if (watcherId) BackgroundGeolocation.removeWatcher({ id: watcherId }).catch(() => {})
+        if (heartbeat) clearInterval(heartbeat)
+      }
+    }
+
     if (!('geolocation' in navigator)) return
 
     const watchId = navigator.geolocation.watchPosition(
       pos => {
         const now = Date.now()
         if (now - lastWriteRef.current < MIN_WRITE_INTERVAL_MS) return
-        lastWriteRef.current = now
-        updateDoc(doc(db, 'users', userId), {
-          lastLocation: { lat: pos.coords.latitude, lng: pos.coords.longitude },
-          lastLocationAt: serverTimestamp(),
-        }).catch(() => { /* best-effort; a missed ping isn't worth surfacing */ })
+        send(pos.coords.latitude, pos.coords.longitude)
       },
       () => { /* permission denied or unavailable — silently do nothing */ },
       { enableHighAccuracy: false, maximumAge: 60_000, timeout: 20_000 },

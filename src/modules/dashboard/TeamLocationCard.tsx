@@ -7,8 +7,10 @@ import type { User } from '../../types'
 // Position pings arrive at most every 30s (see useLocationTracking.ts), so
 // this needs to be comfortably above that or a live connection would flicker
 // between pings — 90s gives one full missed ping of slack before actually
-// calling it disconnected. Matches the browser-tab-must-be-open reality:
-// someone who closed the CRM should read as stale, not still-live.
+// calling it disconnected. In the Android app this keeps updating in the
+// background (a real foreground-service location watcher, with its own
+// persistent "tracking active" notification); in a plain browser tab it's
+// still foreground-only — closing/locking there should read as stale.
 const LIVE_WINDOW_MS = 90_000
 
 function timeAgo(ms: number): string {
@@ -53,7 +55,7 @@ export function TeamLocationCard() {
           <Navigation className="w-4 h-4 text-indigo-400" /> Team Location
         </h2>
         <p className="text-xs text-gray-600 mt-0.5">
-          Live only while a team member has the CRM open in their browser — not background tracking.
+          Live from the Galaxy CRM app in the background; from a browser tab only while it's open.
         </p>
       </div>
       {loading ? (
@@ -81,7 +83,7 @@ export function TeamLocationCard() {
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-medium text-gray-200 truncate">{u.name}</p>
                   <p className="text-xs text-gray-500">
-                    {isLive ? 'Live' : `Not connected (screen locked or closed) · last seen ${timeAgo(u.ms)}`}
+                    {isLive ? 'Live' : `Not connected · last seen ${timeAgo(u.ms)}`}
                   </p>
                 </div>
                 <MapPin className="w-3.5 h-3.5 text-gray-700 shrink-0" />
