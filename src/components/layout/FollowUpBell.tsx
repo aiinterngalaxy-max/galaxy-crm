@@ -66,11 +66,16 @@ export function FollowUpBell() {
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 13 }}>
         {dueToday.slice(0, 6).map(l => (
-          <div key={l.id} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-            <span style={{ fontWeight: 600 }}>{l.name}</span>
+          <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {l.assignedToName && (
-              <span style={{ color: '#fef3c7', fontSize: 11 }}>({l.assignedToName})</span>
+              <span style={{
+                background: 'rgba(0,0,0,0.25)', color: '#fff', fontWeight: 700, fontSize: 11,
+                padding: '1px 7px', borderRadius: 999, whiteSpace: 'nowrap',
+              }}>
+                {l.assignedToName}
+              </span>
             )}
+            <span style={{ fontWeight: 600 }}>{l.name}</span>
             <span style={{ color: '#fffbeb', fontWeight: 700 }}>{formatTime(l.nextFollowUp)}</span>
           </div>
         ))}
