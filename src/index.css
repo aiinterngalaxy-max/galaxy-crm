@@ -332,7 +332,11 @@
   }
 
   .sidebar-item-inactive {
-    color: var(--text-muted);
+    /* Was var(--text-muted) — too dim to read on the dark sidebar. Fixed to
+       a bright, near-white value here instead of raising --text-muted
+       itself, since that variable is also used elsewhere (subtitles, etc.)
+       where the dimmer tone is intentional. */
+    color: #e5e7eb;
     transition: all 0.15s ease;
   }
 
