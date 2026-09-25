@@ -410,7 +410,7 @@ export function FollowUpsPage() {
             <Clock className="w-6 h-6 text-yellow-400" />
             Follow-ups
           </h1>
-          <p className="text-sm text-gray-500 mt-1">
+          <p className="text-sm text-gray-200 mt-1">
             {todayList.length > 0
               ? `${todayList.length} follow-up${todayList.length > 1 ? 's' : ''} due today`
               : 'No follow-ups due today'}
@@ -435,12 +435,12 @@ export function FollowUpsPage() {
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               tab === t.key
                 ? 'bg-gray-700 text-white shadow'
-                : 'text-gray-400 hover:text-gray-200'
+                : 'text-gray-200 hover:text-white'
             }`}
           >
             {t.label}
             <span className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${
-              tab === t.key ? 'bg-gold-500/20 text-gold-400' : 'bg-gray-700 text-gray-500'
+              tab === t.key ? 'bg-gold-500/20 text-gold-400' : 'bg-gray-700 text-gray-200'
             }`}>
               {t.count}
             </span>
@@ -539,7 +539,7 @@ function DemoListSection({ leads, navigate }: { leads: Lead[]; navigate: (path: 
           />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-gray-200 truncate">{lead.name}</p>
-            <div className="flex items-center gap-2 mt-0.5 flex-wrap text-xs text-gray-500">
+            <div className="flex items-center gap-2 mt-0.5 flex-wrap text-xs text-gray-200">
               {lead.phone && (
                 <span className="flex items-center gap-1"><Phone className="w-3 h-3" />{lead.phone}</span>
               )}
@@ -547,7 +547,7 @@ function DemoListSection({ leads, navigate }: { leads: Lead[]; navigate: (path: 
               {lead.assignedToName && <span>· {lead.assignedToName}</span>}
             </div>
             {lead.notes && (
-              <p className="text-xs text-gray-600 mt-1 line-clamp-2">{lead.notes}</p>
+              <p className="text-xs text-gray-200 mt-1 line-clamp-2">{lead.notes}</p>
             )}
           </div>
           <ChevronRight className="w-4 h-4 text-gray-700 shrink-0 mt-1" />
