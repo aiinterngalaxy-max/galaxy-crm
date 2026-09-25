@@ -1,0 +1,310 @@
+package com.galaxyhomeautomation.crm;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.location.Location;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.Log;
+
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationCallback;
+import com.google.android.gms.location.LocationRequest;
+import com.google.android.gms.location.LocationResult;
+import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.Priority;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Captures location AND writes it to Firestore entirely in native code —
+ * deliberately never round-tripping through the app's WebView/JS layer.
+ *
+ * The previous design (@capacitor-community/background-geolocation) captured
+ * location natively but delivered it back into JS to actually perform the
+ * Firestore write via the Firebase JS SDK. That works fine with the screen
+ * on, but Android's WebView renders in its own process, separate from this
+ * app's main process — and many phones (aggressive OEM battery managers
+ * especially, but not only those) suspend that renderer process the moment
+ * the screen locks, even though this Service and its foreground notification
+ * stay alive the whole time. The result: location kept being *found*, but
+ * never *reported*, and the CRM correctly showed the employee as stale.
+ *
+ * Writing straight to Firestore's REST API from here sidesteps that
+ * entirely — nothing here depends on the WebView being awake.
+ *
+ * Uses the same public Firebase Web API key the CRM's own website already
+ * ships in its JS bundle (Firebase API keys identify a project, they don't
+ * grant access on their own — firestore.rules is what actually authorizes
+ * this write, restricted to only the lastLocation/lastLocationAt fields on
+ * employees/{id}, same as the web check-in page).
+ */
+public class NativeLocationService extends Service {
+
+    private static final String TAG = "NativeLocationService";
+
+    private static final String TRACKING_CHANNEL_ID = "galaxy_location_tracking";
+    private static final int TRACKING_NOTIFICATION_ID = 8721;
+
+    private static final String ALERT_CHANNEL_ID = "galaxy_location_lost";
+    private static final int ALERT_NOTIFICATION_ID = 8722;
+
+    private static final String PROJECT_ID = "galaxy-crm-7d4dc";
+    private static final String API_KEY = "AIzaSyDkf5CBWbAtISfbo5bWIRJvi9qX88DyogU";
+
+    // Balanced power (network/cell-based positioning, not raw GPS polling) —
+    // a home-automation field app doesn't need meter-level precision, and
+    // this draws noticeably less battery than PRIORITY_HIGH_ACCURACY.
+    private static final long INTERVAL_MS = 45_000;
+
+    // How long with no successful write before this phone starts nagging —
+    // comfortably above the CRM's own 90s staleness threshold, so a single
+    // slow request never triggers it.
+    private static final long ALERT_AFTER_MS = 3 * 60_000;
+    private static final long ALERT_REPEAT_MS = 15_000;
+    private static final long WATCHDOG_INTERVAL_MS = 20_000;
+
+    private FusedLocationProviderClient fusedClient;
+    private LocationCallback locationCallback;
+    private ExecutorService writeExecutor;
+    private String employeeId;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private volatile long lastSuccessMillis = 0;
+    private volatile boolean alerting = false;
+
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (lastSuccessMillis > 0 && System.currentTimeMillis() - lastSuccessMillis > ALERT_AFTER_MS) {
+                startAlert();
+            }
+            handler.postDelayed(this, WATCHDOG_INTERVAL_MS);
+        }
+    };
+
+    private final Runnable alertPoster = new Runnable() {
+        @Override
+        public void run() {
+            if (!alerting) return;
+            postAlertNotification();
+            handler.postDelayed(this, ALERT_REPEAT_MS);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        fusedClient = LocationServices.getFusedLocationProviderClient(this);
+        writeExecutor = Executors.newSingleThreadExecutor();
+        createChannels();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.hasExtra("employeeId")) {
+            employeeId = intent.getStringExtra("employeeId");
+        }
+        // Treat "just started" as a fresh grace period rather than instantly
+        // stale, so the watchdog doesn't fire before the first fix even
+        // has a chance to arrive.
+        lastSuccessMillis = System.currentTimeMillis();
+
+        Notification notification = new NotificationCompat.Builder(this, TRACKING_CHANNEL_ID)
+                .setContentTitle("Galaxy CRM is tracking your location")
+                .setContentText("Your location is being shared with your team.")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setOngoing(true)
+                .build();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(TRACKING_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        } else {
+            startForeground(TRACKING_NOTIFICATION_ID, notification);
+        }
+
+        startLocationUpdates();
+        handler.removeCallbacks(watchdog);
+        handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
+
+        // If the OS kills this process, restart it (without the extras) so
+        // tracking resumes rather than silently staying dead — the employee
+        // id is re-read from Preferences by the JS side on next launch, but
+        // START_STICKY at least brings the service itself back.
+        return START_STICKY;
+    }
+
+    private void createChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+
+        NotificationChannel tracking = new NotificationChannel(
+                TRACKING_CHANNEL_ID, "Location tracking", NotificationManager.IMPORTANCE_LOW);
+        manager.createNotificationChannel(tracking);
+
+        NotificationChannel alert = new NotificationChannel(
+                ALERT_CHANNEL_ID, "Location sharing lost", NotificationManager.IMPORTANCE_HIGH);
+        alert.enableVibration(true);
+        alert.enableLights(true);
+        manager.createNotificationChannel(alert);
+    }
+
+    private void startLocationUpdates() {
+        boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            Log.w(TAG, "Location permission not granted; stopping.");
+            stopSelf();
+            return;
+        }
+
+        LocationRequest request = new LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, INTERVAL_MS)
+                .setMinUpdateIntervalMillis(INTERVAL_MS)
+                .build();
+
+        locationCallback = new LocationCallback() {
+            @Override
+            public void onLocationResult(LocationResult result) {
+                Location loc = result.getLastLocation();
+                if (loc != null && employeeId != null) {
+                    final String id = employeeId;
+                    final double lat = loc.getLatitude();
+                    final double lng = loc.getLongitude();
+                    writeExecutor.execute(() -> writeLocation(id, lat, lng));
+                }
+            }
+        };
+
+        try {
+            fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper());
+        } catch (SecurityException e) {
+            Log.e(TAG, "Location permission revoked", e);
+            stopSelf();
+        }
+    }
+
+    private void startAlert() {
+        if (alerting) return;
+        alerting = true;
+        handler.post(alertPoster);
+    }
+
+    private void stopAlert() {
+        if (!alerting) return;
+        alerting = false;
+        handler.removeCallbacks(alertPoster);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(ALERT_NOTIFICATION_ID);
+    }
+
+    private void postAlertNotification() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        Notification notification = new NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setContentTitle("Location sharing stopped")
+                .setContentText("You're not visible on the CRM right now — reopen Galaxy CRM to reconnect.")
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVibrate(new long[]{0, 400, 200, 400})
+                .setAutoCancel(false)
+                .build();
+        manager.notify(ALERT_NOTIFICATION_ID, notification);
+    }
+
+    /**
+     * Writes lastLocation and a true server timestamp for lastLocationAt in
+     * one atomic commit — the REST equivalent of the JS SDK's
+     * `updateDoc(ref, { lastLocation, lastLocationAt: serverTimestamp() })`.
+     * Using the device's own clock instead of a server timestamp would work
+     * too, but risks false staleness readings on a phone with a wrong clock.
+     */
+    private void writeLocation(String employeeId, double lat, double lng) {
+        try {
+            String urlStr = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID
+                    + "/databases/(default)/documents:commit?key=" + API_KEY;
+            URL url = new URL(urlStr);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(15_000);
+
+            JSONObject locationFields = new JSONObject()
+                    .put("lat", new JSONObject().put("doubleValue", lat))
+                    .put("lng", new JSONObject().put("doubleValue", lng));
+            JSONObject fields = new JSONObject()
+                    .put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)));
+
+            JSONObject update = new JSONObject()
+                    .put("name", "projects/" + PROJECT_ID + "/databases/(default)/documents/employees/" + employeeId)
+                    .put("fields", fields);
+
+            JSONObject fieldTransform = new JSONObject()
+                    .put("fieldPath", "lastLocationAt")
+                    .put("setToServerValue", "REQUEST_TIME");
+
+            JSONObject write = new JSONObject()
+                    .put("update", update)
+                    .put("updateMask", new JSONObject().put("fieldPaths", new JSONArray().put("lastLocation")))
+                    .put("updateTransforms", new JSONArray().put(fieldTransform));
+
+            JSONObject body = new JSONObject().put("writes", new JSONArray().put(write));
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                lastSuccessMillis = System.currentTimeMillis();
+                handler.post(this::stopAlert);
+            } else {
+                Log.w(TAG, "Firestore write failed: HTTP " + code);
+            }
+            conn.disconnect();
+        } catch (Exception e) {
+            Log.w(TAG, "Firestore write error", e);
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        handler.removeCallbacks(watchdog);
+        handler.removeCallbacks(alertPoster);
+        if (fusedClient != null && locationCallback != null) {
+            fusedClient.removeLocationUpdates(locationCallback);
+        }
+        if (writeExecutor != null) writeExecutor.shutdown();
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}
