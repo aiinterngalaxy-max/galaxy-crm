@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
-import { Navigation, CheckCircle2, MapPin } from 'lucide-react'
+import { Navigation, CheckCircle2, MapPin, AlertTriangle } from 'lucide-react'
 import { Preferences } from '@capacitor/preferences'
 import { registerPlugin } from '@capacitor/core'
 import type { BackgroundGeolocationPlugin, Location, CallbackError } from '@capacitor-community/background-geolocation'
+import { LocalNotifications } from '@capacitor/local-notifications'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
 import { db, doc, getDoc, updateDoc, serverTimestamp } from '../../lib/firebase'
@@ -22,6 +23,18 @@ const MIN_WRITE_INTERVAL_MS = 15_000 // background-geolocation's distanceFilter 
 // "stale"/"live" thresholds elsewhere (STALE_THRESHOLD_MS, LIVE_WINDOW_MS) so
 // one missed heartbeat doesn't flip an actively-tracking employee to "lost".
 const HEARTBEAT_MS = 45_000
+
+// How long with no successful write before this phone nags the employee to
+// reconnect. Well above the 90s the CRM itself uses for "stale", so a single
+// slow network call never triggers it — this is for genuine gaps (killed
+// app, permission revoked, airplane mode), not routine jitter.
+const ALERT_AFTER_MS = 3 * 60_000
+// How often the notification is reposted while the gap continues — Android
+// won't keep buzzing a single notification on its own, so this is what
+// gives the "keeps nagging" effect rather than a one-off buzz.
+const ALERT_REPEAT_MS = 15_000
+const ALERT_CHANNEL_ID = 'location-lost'
+const ALERT_NOTIFICATION_ID = 991
 
 // Accepts either a full check-in link (https://.../checkin/abc123) or a bare
 // employee id pasted directly, since it's easy to copy just the id by
@@ -53,10 +66,15 @@ export function NativeCheckIn() {
   const [name, setName] = useState('')
   const [linkInput, setLinkInput] = useState('')
   const [lastSentAt, setLastSentAt] = useState<Date | null>(null)
+  const [connectionLost, setConnectionLost] = useState(false)
   const watcherIdRef = useRef<string | null>(null)
   const lastWriteRef = useRef(0)
+  const lastSuccessRef = useRef(0)
   const lastPositionRef = useRef<{ lat: number; lng: number } | null>(null)
   const heartbeatIdRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const watchdogIdRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const alertIdRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const alertingRef = useRef(false)
 
   useEffect(() => {
     Preferences.get({ key: PREF_KEY }).then(({ value }) => {
@@ -86,6 +104,10 @@ export function NativeCheckIn() {
   }
 
   async function forgetLink() {
+    stopAlert()
+    if (watcherIdRef.current) await BackgroundGeolocation.removeWatcher({ id: watcherIdRef.current }).catch(() => {})
+    if (heartbeatIdRef.current) clearInterval(heartbeatIdRef.current)
+    if (watchdogIdRef.current) clearInterval(watchdogIdRef.current)
     await Preferences.remove({ key: PREF_KEY })
     setEmployeeId(null)
     setLinkInput('')
@@ -95,7 +117,66 @@ export function NativeCheckIn() {
   useEffect(() => () => {
     if (watcherIdRef.current) BackgroundGeolocation.removeWatcher({ id: watcherIdRef.current }).catch(() => {})
     if (heartbeatIdRef.current) clearInterval(heartbeatIdRef.current)
+    if (watchdogIdRef.current) clearInterval(watchdogIdRef.current)
+    if (alertIdRef.current) clearInterval(alertIdRef.current)
+    LocalNotifications.cancel({ notifications: [{ id: ALERT_NOTIFICATION_ID }] }).catch(() => {})
   }, [])
+
+  // A high-importance channel is required on Android 8+ for a notification
+  // to actually buzz/sound rather than sit silently in the shade — the
+  // default channel Capacitor falls back to is typically low-importance.
+  async function ensureAlertChannel() {
+    try {
+      await LocalNotifications.createChannel({
+        id: ALERT_CHANNEL_ID,
+        name: 'Location sharing lost',
+        description: 'Alerts when this phone stops sending its location to the CRM',
+        importance: 5,
+        visibility: 1,
+        vibration: true,
+        lights: true,
+      })
+    } catch {
+      /* channel already exists, or unsupported (iOS) — safe to ignore */
+    }
+  }
+
+  async function fireAlert() {
+    try {
+      await LocalNotifications.schedule({
+        notifications: [{
+          id: ALERT_NOTIFICATION_ID,
+          channelId: ALERT_CHANNEL_ID,
+          title: 'Location sharing stopped',
+          body: "You're not visible on the CRM right now — reopen Galaxy CRM to reconnect.",
+          ongoing: true,
+          autoCancel: false,
+        }],
+      })
+    } catch {
+      /* best-effort — permission may be denied */
+    }
+  }
+
+  function startAlert() {
+    if (alertingRef.current) return
+    alertingRef.current = true
+    setConnectionLost(true)
+    fireAlert()
+    // Reposting is what makes it keep buzzing instead of a single silent
+    // notification sitting in the shade — Android does not re-alert for an
+    // already-visible notification unless it's rescheduled.
+    alertIdRef.current = setInterval(fireAlert, ALERT_REPEAT_MS)
+  }
+
+  function stopAlert() {
+    if (!alertingRef.current) return
+    alertingRef.current = false
+    setConnectionLost(false)
+    if (alertIdRef.current) clearInterval(alertIdRef.current)
+    alertIdRef.current = null
+    LocalNotifications.cancel({ notifications: [{ id: ALERT_NOTIFICATION_ID }] }).catch(() => {})
+  }
 
   function sendLocation(employeeId: string, lat: number, lng: number) {
     lastWriteRef.current = Date.now()
@@ -103,13 +184,20 @@ export function NativeCheckIn() {
     return updateDoc(doc(db, 'employees', employeeId), {
       lastLocation: { lat, lng },
       lastLocationAt: serverTimestamp(),
-    }).then(() => setLastSentAt(new Date())).catch(() => { /* best-effort */ })
+    }).then(() => {
+      lastSuccessRef.current = Date.now()
+      setLastSentAt(new Date())
+      stopAlert()
+    }).catch(() => { /* best-effort */ })
   }
 
   async function startSharing() {
     if (!employeeId) return
     setState('sharing')
     try {
+      await ensureAlertChannel()
+      await LocalNotifications.requestPermissions().catch(() => {})
+
       const watcherId = await BackgroundGeolocation.addWatcher(
         {
           backgroundTitle: 'Galaxy CRM is tracking your location',
@@ -126,6 +214,7 @@ export function NativeCheckIn() {
         },
       )
       watcherIdRef.current = watcherId
+      lastSuccessRef.current = Date.now() // starting point, so the watchdog doesn't fire before the first fix even arrives
 
       // Movement-triggered updates alone leave a stationary employee looking
       // "lost" — resend the last known fix on a timer so staying still
@@ -134,6 +223,13 @@ export function NativeCheckIn() {
         const last = lastPositionRef.current
         if (last) sendLocation(employeeId, last.lat, last.lng)
       }, HEARTBEAT_MS)
+
+      // Independent of whether writes are succeeding: if too long has passed
+      // since the last one actually landed, nag the employee to reopen the
+      // app rather than let them walk around unknowingly invisible on the CRM.
+      watchdogIdRef.current = setInterval(() => {
+        if (Date.now() - lastSuccessRef.current > ALERT_AFTER_MS) startAlert()
+      }, 20_000)
     } catch {
       setState('denied')
     }
@@ -199,13 +295,26 @@ export function NativeCheckIn() {
               </Button>
             )}
 
-            {state === 'sharing' && (
+            {state === 'sharing' && !connectionLost && (
               <div className="flex items-center gap-3 rounded-lg border border-green-800 bg-green-900/20 px-4 py-3">
                 <CheckCircle2 className="w-5 h-5 text-green-400 shrink-0" />
                 <div>
                   <p className="text-sm text-green-300 font-medium">Sharing your location</p>
                   <p className="text-xs text-green-600 mt-0.5">
                     {lastSentAt ? `Last sent ${lastSentAt.toLocaleTimeString()}` : 'Getting your position…'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {state === 'sharing' && connectionLost && (
+              <div className="flex items-center gap-3 rounded-lg border border-red-800 bg-red-900/20 px-4 py-3 animate-pulse">
+                <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+                <div>
+                  <p className="text-sm text-red-300 font-medium">Not reaching the CRM</p>
+                  <p className="text-xs text-red-600 mt-0.5">
+                    Your location hasn't gone through in a few minutes. Check your internet
+                    connection, or reopen this app.
                   </p>
                 </div>
               </div>
