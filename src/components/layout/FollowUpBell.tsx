@@ -68,6 +68,9 @@ export function FollowUpBell() {
         {dueToday.slice(0, 6).map(l => (
           <div key={l.id} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
             <span style={{ fontWeight: 600 }}>{l.name}</span>
+            {l.assignedToName && (
+              <span style={{ color: '#fef3c7', fontSize: 11 }}>({l.assignedToName})</span>
+            )}
             <span style={{ color: '#fffbeb', fontWeight: 700 }}>{formatTime(l.nextFollowUp)}</span>
           </div>
         ))}
