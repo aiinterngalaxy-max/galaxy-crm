@@ -1263,10 +1263,10 @@ function TransactionLog() {
               const d = txnDate(tx)
               return (
                 <tr key={tx.id} className="hover:bg-gray-800/30 transition-colors">
-                  <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
+                  <td className="px-4 py-3 text-xs text-gray-100 whitespace-nowrap">
                     {d ? d.toLocaleDateString('en-IN') : '—'}
                   </td>
-                  <td className="px-4 py-3 text-xs text-gray-600 whitespace-nowrap">
+                  <td className="px-4 py-3 text-xs text-gray-100 whitespace-nowrap">
                     {d ? d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
                   </td>
                   <td className="px-4 py-3">
@@ -1276,9 +1276,9 @@ function TransactionLog() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-xs text-gray-200 font-medium">{tx.itemName}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500">{tx.itemCode}</td>
-                  <td className="px-4 py-3 text-xs text-gray-300 whitespace-nowrap">{tx.customerName || '—'}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{tx.carrier || '—'}</td>
+                  <td className="px-4 py-3 text-xs text-gray-100">{tx.itemCode}</td>
+                  <td className="px-4 py-3 text-xs text-gray-100 whitespace-nowrap">{tx.customerName || '—'}</td>
+                  <td className="px-4 py-3 text-xs text-gray-100 whitespace-nowrap">{tx.carrier || '—'}</td>
                   {/* Sign follows the ledger, not the label, so a wrongly named
                       row can never make the arithmetic look wrong. */}
                   <td className="px-4 py-3 text-xs font-semibold">
@@ -1286,8 +1286,8 @@ function TransactionLog() {
                       {isOutwardKind(kind) ? '-' : '+'}{tx.quantity}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-xs text-gray-500 max-w-[160px] truncate" title={tx.note}>{tx.note || '—'}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{tx.recordedByName || '—'}</td>
+                  <td className="px-4 py-3 text-xs text-gray-100 max-w-[160px] truncate" title={tx.note}>{tx.note || '—'}</td>
+                  <td className="px-4 py-3 text-xs text-gray-100 whitespace-nowrap">{tx.recordedByName || '—'}</td>
                 </tr>
               )
             })}
