@@ -64,7 +64,14 @@ export const storage = getStorage(app, `gs://${import.meta.env.VITE_FIREBASE_STO
 // ─── Auth ───────────────────────────────────────────────────────────────────────
 
 const googleProvider = new GoogleAuthProvider()
-googleProvider.setCustomParameters({ hd: '' }) // allow all domains; restrict to company domain in production
+googleProvider.setCustomParameters({
+  hd: '', // allow all domains; restrict to company domain in production
+  // Without this, Google silently reuses whichever account still has an
+  // active session in the browser instead of asking — so signing out of
+  // the CRM and clicking "Sign in with Google" again just logs back into
+  // the same account. Forces the account picker every time instead.
+  prompt: 'select_account',
+})
 
 // Redirect, not popup — this has flipped twice now (2026-08-29), so the full
 // history matters: it started as popup, got switched to redirect when popup
