@@ -303,7 +303,7 @@ export function ElysiaSpreadsheet({ productLine, ...props }: NewItemRowProps) {
               'text-xs px-3 py-1.5 rounded-lg font-medium transition-colors border',
               view === t.v
                 ? 'border-gold-500 text-gold-400 bg-gold-500/10'
-                : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400',
+                : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white',
             )}
           >
             {t.label}
@@ -502,7 +502,7 @@ function SheetGrid({
                   <td className="px-2 py-2 min-w-[150px]">
                     <Cell value={item.itemCode} readOnly={!canEdit}
                       onSave={v => saveText(item, 'itemCode', v)}
-                      className="font-mono text-[11px] text-gray-500" />
+                      className="font-mono text-[11px] text-gray-100" />
                   </td>
 
                   <td className="px-2 py-2 min-w-[190px]">

@@ -605,7 +605,7 @@ export function ElysiaRegister({
                 'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                 period === p.v
                   ? 'border-gold-500 text-gold-400 bg-gold-500/10'
-                  : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400',
+                  : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white',
               )}
             >
               {p.label}
@@ -641,7 +641,7 @@ export function ElysiaRegister({
       {/* ── Transactions ─────────────────────────────────────────────────────── */}
       <div className="px-4 pt-4 pb-2 flex items-baseline justify-between gap-3 flex-wrap">
         <h3 className="text-sm font-semibold text-gray-200">{periodLabel}</h3>
-        <p className="text-[11px] text-gray-500">
+        <p className="text-[11px] text-gray-200">
           {visible.length} entr{visible.length === 1 ? 'y' : 'ies'}
           {visible.length > 0 && (
             <>
@@ -696,9 +696,9 @@ export function ElysiaRegister({
                   <td className={cn('px-3 py-2 text-xs font-bold tabular-nums', out ? 'text-red-400' : 'text-green-400')}>
                     {out ? '−' : '+'}{t.quantity}
                   </td>
-                  <td className="px-3 py-2 text-xs text-gray-500 max-w-[220px] truncate" title={t.note}>{t.note || '—'}</td>
-                  <td className="px-3 py-2 text-xs text-gray-500 whitespace-nowrap">{t.recordedByName || '—'}</td>
-                  <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">{timeOf(t)}</td>
+                  <td className="px-3 py-2 text-xs text-gray-100 max-w-[220px] truncate" title={t.note}>{t.note || '—'}</td>
+                  <td className="px-3 py-2 text-xs text-gray-100 whitespace-nowrap">{t.recordedByName || '—'}</td>
+                  <td className="px-3 py-2 text-xs text-gray-100 whitespace-nowrap">{timeOf(t)}</td>
                 </tr>
               )
             })}
@@ -736,7 +736,7 @@ export function ElysiaRegister({
                 <tr key={i.id} className="hover:bg-gray-800/30">
                   <td className="px-3 py-2 text-xs text-gray-200">{i.itemName}</td>
                   <td className={cn('px-3 py-2 text-xs font-bold tabular-nums', color)}>{closing}</td>
-                  <td className="px-3 py-2 text-xs text-gray-500">{i.location || '—'}</td>
+                  <td className="px-3 py-2 text-xs text-gray-100">{i.location || '—'}</td>
                   <td className={cn('px-3 py-2 text-xs font-medium whitespace-nowrap', color)}>{label}</td>
                 </tr>
               )

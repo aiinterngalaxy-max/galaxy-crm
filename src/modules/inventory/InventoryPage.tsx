@@ -976,7 +976,7 @@ function EditItemModal({ item, onClose }: EditItemModalProps) {
           <form onSubmit={handleSubmitGeneric} className="space-y-4">
             <div>
               <label className="form-label">Item Code</label>
-              <div className="form-input flex items-center text-gray-500">{item.itemCode}</div>
+              <div className="form-input flex items-center text-gray-100">{item.itemCode}</div>
             </div>
             <div>
               <label className="form-label">Category</label>
@@ -1116,7 +1116,7 @@ function StockModal({ item, type, onClose, userId, userName }: StockModalProps) 
         </div>
         <div className="bg-gray-800/50 rounded-xl p-3 space-y-1">
           <p className="text-xs font-medium text-gray-200">{item.itemName}</p>
-          <p className="text-xs text-gray-500">{item.itemCode} · Current: <span className="text-gray-300 font-medium">{item.closingStock}</span> units</p>
+          <p className="text-xs text-gray-100">{item.itemCode} · Current: <span className="text-gray-100 font-medium">{item.closingStock}</span> units</p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -1226,10 +1226,10 @@ function TransactionLog() {
                 'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                 kindFilter === f.v
                   ? 'border-gold-500 text-gold-400 bg-gold-500/10'
-                  : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400',
+                  : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white',
               )}
             >
-              {f.label} <span className="text-gray-600">{counts[f.v]}</span>
+              {f.label} <span className="text-gray-300">{counts[f.v]}</span>
             </button>
           ))}
         </div>
@@ -1758,7 +1758,7 @@ export function InventoryPage() {
           {/* Type chips (Switch / Socket) */}
           {types.length > 1 && (
             <div>
-              <p className="text-[11px] font-medium text-gray-600 uppercase tracking-wider mb-1.5">Type</p>
+              <p className="text-[11px] font-medium text-gray-300 uppercase tracking-wider mb-1.5">Type</p>
               <div className="flex gap-2 flex-wrap">
                 {types.map(t => (
                   <button
@@ -1768,7 +1768,7 @@ export function InventoryPage() {
                       'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                       typeFilter === t
                         ? 'border-pink-500 text-pink-400 bg-pink-900/20'
-                        : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400'
+                        : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white'
                     )}
                   >
                     {t}
@@ -1781,7 +1781,7 @@ export function InventoryPage() {
           {/* Material chips */}
           {materials.length > 1 && (
             <div>
-              <p className="text-[11px] font-medium text-gray-600 uppercase tracking-wider mb-1.5">Material</p>
+              <p className="text-[11px] font-medium text-gray-300 uppercase tracking-wider mb-1.5">Material</p>
               <div className="flex gap-2 flex-wrap">
                 {materials.map(mat => (
                   <button
@@ -1791,7 +1791,7 @@ export function InventoryPage() {
                       'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                       materialFilter === mat
                         ? 'border-purple-500 text-purple-400 bg-purple-900/20'
-                        : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400'
+                        : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white'
                     )}
                   >
                     {mat}
@@ -1804,7 +1804,7 @@ export function InventoryPage() {
           {/* Color chips */}
           {colors.length > 1 && (
             <div>
-              <p className="text-[11px] font-medium text-gray-600 uppercase tracking-wider mb-1.5">Color</p>
+              <p className="text-[11px] font-medium text-gray-300 uppercase tracking-wider mb-1.5">Color</p>
               <div className="flex gap-2 flex-wrap">
                 {colors.map(col => (
                   <button
@@ -1814,7 +1814,7 @@ export function InventoryPage() {
                       'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                       colorFilter === col
                         ? 'border-indigo-500 text-indigo-400 bg-indigo-900/20'
-                        : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400'
+                        : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white'
                     )}
                   >
                     {col}
@@ -1827,7 +1827,7 @@ export function InventoryPage() {
           {/* Module chips (1T, 4T, CITRUM, etc) */}
           {modules.length > 1 && (
             <div>
-              <p className="text-[11px] font-medium text-gray-600 uppercase tracking-wider mb-1.5">Module</p>
+              <p className="text-[11px] font-medium text-gray-300 uppercase tracking-wider mb-1.5">Module</p>
               <div className="flex gap-2 flex-wrap">
                 {modules.map(mod => (
                   <button
@@ -1837,7 +1837,7 @@ export function InventoryPage() {
                       'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                       categoryFilter === mod
                         ? 'border-yellow-500 text-yellow-400 bg-yellow-900/20'
-                        : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400'
+                        : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white'
                     )}
                   >
                     {mod}
@@ -1850,7 +1850,7 @@ export function InventoryPage() {
           {/* Rack chips */}
           {racks.length > 1 && (
             <div>
-              <p className="text-[11px] font-medium text-gray-600 uppercase tracking-wider mb-1.5">Rack</p>
+              <p className="text-[11px] font-medium text-gray-300 uppercase tracking-wider mb-1.5">Rack</p>
               <div className="flex gap-2 flex-wrap">
                 {racks.map(rack => (
                   <button
@@ -1860,7 +1860,7 @@ export function InventoryPage() {
                       'text-xs px-3 py-1 rounded-lg font-medium transition-colors border',
                       rackFilter === rack
                         ? 'border-green-500 text-green-400 bg-green-900/20'
-                        : 'border-gray-800 text-gray-500 hover:border-gray-600 hover:text-gray-400'
+                        : 'border-gray-800 text-gray-200 hover:border-gray-600 hover:text-white'
                     )}
                   >
                     {rack}
@@ -1920,9 +1920,9 @@ export function InventoryPage() {
                             <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-medium">{item.category}</span>
                           </td>
                           <td className="px-4 py-3 text-xs font-medium text-gray-200 max-w-[200px]">{item.itemName}</td>
-                          <td className="px-4 py-3 text-xs text-gray-400">{getItemColor(item) || '—'}</td>
-                          <td className="px-4 py-3 text-xs text-gray-400">{item.material || '—'}</td>
-                          <td className="px-4 py-3 text-xs text-gray-500">
+                          <td className="px-4 py-3 text-xs text-gray-100">{getItemColor(item) || '—'}</td>
+                          <td className="px-4 py-3 text-xs text-gray-100">{item.material || '—'}</td>
+                          <td className="px-4 py-3 text-xs text-gray-100">
                             {editingLocation?.id === item.id ? (
                               <input
                                 autoFocus
@@ -1947,7 +1947,7 @@ export function InventoryPage() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-xs text-gray-400 text-right">{item.openingStock}</td>
+                          <td className="px-4 py-3 text-xs text-gray-100 text-right">{item.openingStock}</td>
                           <td className="px-4 py-3 text-xs text-green-400 font-medium text-right">{item.importedQty}</td>
                           <td className="px-4 py-3 text-xs text-red-400 font-medium text-right">{item.issuedQty}</td>
                           <td className="px-4 py-3 text-right">
@@ -1960,7 +1960,7 @@ export function InventoryPage() {
                               {item.closingStock}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-xs text-gray-500 text-right">{item.reorderLevel}</td>
+                          <td className="px-4 py-3 text-xs text-gray-100 text-right">{item.reorderLevel}</td>
                           <td className="px-4 py-3">
                             <Badge color={cfg.color} bg={cfg.bg}>
                               <span className={cn('w-1.5 h-1.5 rounded-full mr-1.5 inline-block', cfg.dot)} />
