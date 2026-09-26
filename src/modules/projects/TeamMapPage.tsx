@@ -302,7 +302,7 @@ export function TeamMapPage() {
               >
                 <span className={`w-2 h-2 rounded-full shrink-0 ${emp.isLive ? 'bg-green-500' : 'bg-gray-600'}`} />
                 <span className="text-sm text-gray-200 font-medium">{emp.name}</span>
-                <span className="text-xs text-gray-500 truncate max-w-[14rem]">
+                <span className="text-xs text-white truncate max-w-[14rem]">
                   {addresses[emp.id] ?? 'Locating…'}
                 </span>
               </button>
