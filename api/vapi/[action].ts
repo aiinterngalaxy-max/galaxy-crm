@@ -97,7 +97,7 @@ async function getVoiceAgentSettings(db: FirebaseFirestore.Firestore) {
 
 async function queueGalaxyCall(
   db: FirebaseFirestore.Firestore,
-  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' },
+  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' | 'location-reminder' },
 ): Promise<string> {
   const ref = await db.collection('voiceCalls').add({
     ...job,
@@ -656,16 +656,18 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   // individually replaced (renotify) while still stale, and individually
   // closed the moment they reconnect — instead of one combined notification
   // for everyone that can't distinguish "still down" from "back up".
-  const newlyStale: { id: string; name: string; lastMs: number }[] = []
+  const newlyStale: { id: string; name: string; lastMs: number; contact?: string; locationReminderCall?: boolean }[] = []
   const recovered: { id: string; name: string }[] = []
   const debugStatus: any[] = []
 
   for (const empDoc of employeesSnap.docs) {
     const emp = empDoc.data() as {
       name?: string
+      contact?: string
       lastLocation?: unknown
       lastLocationAt?: FirebaseFirestore.Timestamp
       staleAlertSentAt?: FirebaseFirestore.Timestamp
+      locationReminderCall?: boolean
     }
     if (!emp.lastLocation || !emp.lastLocationAt) {
       if (isDebug) debugStatus.push({ name: emp.name, reason: 'never tracked (no lastLocation/lastLocationAt)' })
@@ -685,7 +687,10 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
         continue
       }
       if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
-      newlyStale.push({ id: empDoc.id, name: emp.name || 'An employee', lastMs })
+      newlyStale.push({
+        id: empDoc.id, name: emp.name || 'An employee', lastMs,
+        contact: emp.contact, locationReminderCall: emp.locationReminderCall,
+      })
     } else if (emp.staleAlertSentAt) {
       // Fresh again, and there's a pinned notification out there for them
       // from before — clear it.
@@ -733,6 +738,22 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     })
     await pushToAllSubscribers(payload)
     await db.collection('employees').doc(emp.id).set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
+
+    // Opt-in, per employee (Employees page toggle) — trialling on one phone
+    // before turning it on generally. Queues the same way Call Now/daily
+    // calls do; the voice-server picks it up and plays a one-way reminder
+    // (announcement.py), no report or conversation involved. One call per
+    // outage, same as the push above — not one every 5-minute cron tick for
+    // as long as they stay disconnected.
+    if (emp.locationReminderCall && emp.contact) {
+      try {
+        await queueGalaxyCall(db, {
+          employeeId: emp.id, employeeName: emp.name, phoneNumber: emp.contact, source: 'location-reminder',
+        })
+      } catch (err: any) {
+        errors.push(`location-reminder call to ${emp.name}: ${err?.message || 'unknown error'}`)
+      }
+    }
   }
 
   for (const emp of recovered) {

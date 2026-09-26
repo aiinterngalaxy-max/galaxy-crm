@@ -112,6 +112,10 @@ interface Employee {
   /** Written by api/vapi/webhook.ts after each AI follow-up call. */
   lastCallStatus?: 'answered' | 'missed'
   lastCallAt?: unknown
+  /** Opt-in: check-stale-locations calls this employee with a one-way
+   *  "please turn your location back on" reminder the moment they go stale.
+   *  Being trialled on one phone before enabling more broadly. */
+  locationReminderCall?: boolean
 }
 
 const emptyForm = { name: '', contact: '', notes: '' }
@@ -439,6 +443,18 @@ export function EmployeesPage() {
       .catch(() => toast.error('Could not copy link'))
   }
 
+  async function toggleLocationReminderCall(e: Employee) {
+    const next = !e.locationReminderCall
+    try {
+      await updateDoc(doc(db, 'employees', e.id), { locationReminderCall: next })
+      toast.success(next
+        ? `Galaxy will call ${e.name} if their location disconnects`
+        : `Reminder calls off for ${e.name}`)
+    } catch (err) {
+      toast.error(describeFirestoreError(err, 'Could not update this'))
+    }
+  }
+
   if (loading) return <PageLoader />
 
   return (
@@ -622,6 +638,18 @@ export function EmployeesPage() {
                     className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs text-gray-500 hover:text-indigo-400 py-1"
                   >
                     <LinkIcon className="w-3 h-3 shrink-0" /> Copy check-in link
+                  </button>
+                )}
+                {canManage && (
+                  <button
+                    onClick={() => toggleLocationReminderCall(emp)}
+                    title="When on, Galaxy calls this employee with a one-way voice reminder the moment their location disconnects — currently being trialled on one phone."
+                    className={`mt-1 w-full flex items-center justify-center gap-1.5 text-xs py-1 transition-colors ${
+                      emp.locationReminderCall ? 'text-amber-400 hover:text-amber-300' : 'text-gray-600 hover:text-gray-400'
+                    }`}
+                  >
+                    <Bot className="w-3 h-3 shrink-0" />
+                    {emp.locationReminderCall ? 'Reminder call: ON' : 'Call if disconnected: off'}
                   </button>
                 )}
 

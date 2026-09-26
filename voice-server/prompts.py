@@ -16,6 +16,17 @@ def opening_line(employee_name: str) -> str:
     )
 
 
+def location_reminder_message(employee_name: str) -> str:
+    # A one-way announcement (see announcement.py) — spoken once, then the
+    # call hangs up. No question is asked, so there's nothing for the
+    # employee to answer back to.
+    return (
+        f"नमस्ते {employee_name} जी, Galaxy Home Automation से कॉल है। "
+        "आपकी location sharing बंद हो गई है। कृपया Galaxy CRM app खोलकर "
+        "location sharing फिर से चालू करें। धन्यवाद।"
+    )
+
+
 def karishma_system_prompt(employee_name: str, today: str, known_sites: str = "") -> str:
     sites = (
         f"\nKNOWN SITES / CLIENTS (use these spellings when they mention one): {known_sites}\n"

@@ -73,17 +73,17 @@ async def _touch_call_flag():
         CALL_FLAG.unlink(missing_ok=True)
 
 
-async def place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None, known_sites: list[str] | None = None) -> CallResult:
+async def place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None, known_sites: list[str] | None = None, purpose: str = "daily") -> CallResult:
     """Dial, talk, hang up. Never raises for call-level failures — they end up in endedReason."""
     flag = asyncio.create_task(_touch_call_flag())
     try:
-        return await _place_call(phone, number, employee_name, on_status, known_sites)
+        return await _place_call(phone, number, employee_name, on_status, known_sites, purpose)
     finally:
         flag.cancel()
         await asyncio.gather(flag, return_exceptions=True)
 
 
-async def _place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None, known_sites: list[str] | None = None) -> CallResult:
+async def _place_call(phone: SipPhone, number: str, employee_name: str, on_status=lambda s: None, known_sites: list[str] | None = None, purpose: str = "daily") -> CallResult:
     loop = asyncio.get_running_loop()
     audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
     answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -113,20 +113,30 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
         res.ended_at = datetime.now(timezone.utc)
         return res
 
-    # Everything that can happen before pickup does: pre-render the greeting
-    # and build/start the pipeline while it rings, so the greeting plays the
-    # instant they answer.
+    # Everything that can happen before pickup does: pre-render the opening
+    # line and build/start the pipeline while it rings, so it plays the
+    # instant they answer. location-reminder calls are a single announcement
+    # (no STT/LLM back-and-forth) — see announcement.py for why.
+    is_announcement = purpose == "location-reminder"
+    from prompts import opening_line, location_reminder_message
+    message = location_reminder_message(employee_name) if is_announcement else opening_line(employee_name)
+
     greeting_task = None
     if os.getenv("TTS_PROVIDER", "edge").lower() == "edge":
         from edge_tts_service import synthesize_pcm
-        from prompts import opening_line
 
         greeting_task = asyncio.create_task(
-            synthesize_pcm(opening_line(employee_name), os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
+            synthesize_pcm(message, os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
         )
-    convo = asyncio.create_task(
-        run_conversation(audio, employee_name, hangup_requested, ended_evt, answered_evt, greeting_task, known_sites)
-    )
+    if is_announcement:
+        from announcement import run_announcement
+        convo = asyncio.create_task(
+            run_announcement(audio, message, hangup_requested, ended_evt, answered_evt, greeting_task)
+        )
+    else:
+        convo = asyncio.create_task(
+            run_conversation(audio, employee_name, hangup_requested, ended_evt, answered_evt, greeting_task, known_sites)
+        )
 
     # Wait for pickup (or failure / no answer).
     waiter = asyncio.create_task(answered_evt.wait())
@@ -174,7 +184,10 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
             res.ended_reason = "completed"
     res.ended_at = datetime.now(timezone.utc)
 
-    res.report = await build_report(res.transcript, employee_name)
+    # No transcript to summarize for a one-way announcement — skip the LLM
+    # call entirely rather than asking it to report on an empty exchange.
+    if not is_announcement:
+        res.report = await build_report(res.transcript, employee_name)
     try:
         res.mp3 = await asyncio.to_thread(encode_mp3, audio.mixed_recording())
     except Exception as exc:
@@ -261,7 +274,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     except Exception as exc:
         logger.warning(f"couldn't load site names: {exc}")
         sites = []
-    res = await place_call(phone, number, name, on_status, sites)
+    res = await place_call(phone, number, name, on_status, sites, purpose=data.get("source", "manual"))
 
     rec_url = ""
     if res.mp3:
