@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.Location;
@@ -84,6 +85,14 @@ public class NativeLocationService extends Service {
     private static final long ALERT_REPEAT_MS = 15_000;
     private static final long WATCHDOG_INTERVAL_MS = 20_000;
 
+    // Survives this Service being killed and auto-restarted by the OS
+    // (START_STICKY redelivers with a null Intent, losing any extras) —
+    // without this, a restart on an aggressive OEM (MIUI especially) would
+    // keep the tracking notification showing and keep fetching location,
+    // but silently forget *whose* record to write to, forever.
+    private static final String PREFS_NAME = "native_location_service";
+    private static final String PREF_EMPLOYEE_ID = "employeeId";
+
     private FusedLocationProviderClient fusedClient;
     private LocationCallback locationCallback;
     private ExecutorService writeExecutor;
@@ -122,13 +131,30 @@ public class NativeLocationService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (intent != null && intent.hasExtra("employeeId")) {
             employeeId = intent.getStringExtra("employeeId");
+            prefs.edit().putString(PREF_EMPLOYEE_ID, employeeId).apply();
+            // Genuinely fresh start (the JS side just called start()) — a
+            // clean grace period is correct here, since nothing has had a
+            // chance to write yet.
+            lastSuccessMillis = System.currentTimeMillis();
+        } else if (employeeId == null) {
+            // A restart with no extras: either the OS killed and revived us
+            // (START_STICKY), or something else started this Service without
+            // an id. Recover the last known employee rather than running
+            // blind and never writing again.
+            employeeId = prefs.getString(PREF_EMPLOYEE_ID, null);
+            if (employeeId == null) {
+                Log.w(TAG, "Restarted with no employeeId available; stopping.");
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            // Deliberately NOT resetting lastSuccessMillis here: if writes
+            // were already failing before this restart, the watchdog should
+            // keep counting from when they actually last succeeded, not
+            // forget that on every kill+restart cycle.
         }
-        // Treat "just started" as a fresh grace period rather than instantly
-        // stale, so the watchdog doesn't fire before the first fix even
-        // has a chance to arrive.
-        lastSuccessMillis = System.currentTimeMillis();
 
         Notification notification = new NotificationCompat.Builder(this, TRACKING_CHANNEL_ID)
                 .setContentTitle("Galaxy CRM is tracking your location")
@@ -147,10 +173,11 @@ public class NativeLocationService extends Service {
         handler.removeCallbacks(watchdog);
         handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
 
-        // If the OS kills this process, restart it (without the extras) so
-        // tracking resumes rather than silently staying dead — the employee
-        // id is re-read from Preferences by the JS side on next launch, but
-        // START_STICKY at least brings the service itself back.
+        // If the OS kills this process, restart it — the restart above
+        // recovers employeeId from SharedPreferences (the intent that
+        // originally started us is gone), so tracking actually resumes
+        // instead of running blind with a persistent notification and no
+        // idea whose record to write to.
         return START_STICKY;
     }
 

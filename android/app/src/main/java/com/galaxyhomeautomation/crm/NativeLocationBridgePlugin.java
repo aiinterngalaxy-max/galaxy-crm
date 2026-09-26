@@ -37,6 +37,12 @@ public class NativeLocationBridgePlugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         getContext().stopService(new Intent(getContext(), NativeLocationService.class));
+        // Clears the employee id NativeLocationService persists to survive
+        // OS-triggered restarts — without this, an intentional stop here
+        // could still get "resumed" under the previous employee's identity
+        // if something (e.g. Android) started the service again later.
+        getContext().getSharedPreferences("native_location_service", android.content.Context.MODE_PRIVATE)
+                .edit().remove("employeeId").apply();
         call.resolve();
     }
 }
