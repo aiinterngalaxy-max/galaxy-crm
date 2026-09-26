@@ -60,6 +60,10 @@ interface MappedEmployee {
   lng: number
   isLive: boolean
   lastSeenMs: number
+  // Only ever present for the one test-build phone reporting it — everyone
+  // else's check-in simply never writes this field.
+  onCall?: boolean
+  screenOn?: boolean
 }
 
 function timeAgo(ms: number): string {
@@ -86,10 +90,18 @@ function pinIcon(label: string, isLive: boolean) {
 }
 
 function popupHtml(emp: MappedEmployee, address: string | undefined): string {
+  const status: string[] = []
+  if (emp.onCall) status.push('<span style="color:#dc2626;">📞 On a call</span>')
+  if (emp.screenOn !== undefined) {
+    status.push(emp.screenOn
+      ? '<span style="color:#1a1a1a;">📱 Screen on</span>'
+      : '<span style="color:#666;">🔒 Screen locked</span>')
+  }
   return `<div style="font-family:inherit;">
        <strong>${emp.name}</strong><br/>
        <span style="color:${emp.isLive ? '#22c55e' : '#888'};">${emp.isLive ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
        <span style="color:#1a1a1a;font-size:12px;">${address ?? 'Locating address…'}</span>
+       ${status.length > 0 ? `<br/><span style="font-size:12px;">${status.join(' · ')}</span>` : ''}
      </div>`
 }
 
@@ -158,6 +170,8 @@ export function TeamMapPage() {
             lng: data.lastLocation.lng,
             isLive: Date.now() - ms < LIVE_WINDOW_MS,
             lastSeenMs: ms,
+            onCall: data.deviceStatus?.onCall,
+            screenOn: data.deviceStatus?.screenOn,
           })
         })
         setEmployees(mapped)
@@ -305,6 +319,8 @@ export function TeamMapPage() {
                 <span className="text-xs text-white truncate max-w-[14rem]">
                   {addresses[emp.id] ?? 'Locating…'}
                 </span>
+                {emp.onCall && <span className="text-xs text-red-400 shrink-0">📞</span>}
+                {emp.screenOn === false && <span className="text-xs text-gray-500 shrink-0">🔒</span>}
               </button>
             ))}
           </div>

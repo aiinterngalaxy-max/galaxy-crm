@@ -5,7 +5,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -14,6 +17,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.telephony.PhoneStateListener;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -57,8 +62,8 @@ import java.util.concurrent.Executors;
  * Uses the same public Firebase Web API key the CRM's own website already
  * ships in its JS bundle (Firebase API keys identify a project, they don't
  * grant access on their own — firestore.rules is what actually authorizes
- * this write, restricted to only the lastLocation/lastLocationAt fields on
- * employees/{id}, same as the web check-in page).
+ * this write, restricted to only the lastLocation/lastLocationAt/deviceStatus
+ * fields on employees/{id}, same as the web check-in page).
  */
 public class NativeLocationService extends Service {
 
@@ -101,6 +106,19 @@ public class NativeLocationService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile long lastSuccessMillis = 0;
     private volatile boolean alerting = false;
+
+    // Test-build-only device status (see TeamMapPage.tsx's on-call/screen
+    // badges) — degrades gracefully to "unknown" if READ_PHONE_STATE was
+    // never granted, since call state is a nice-to-have, not a blocker for
+    // location sharing itself.
+    private volatile boolean hasLocation = false;
+    private volatile double lastLat;
+    private volatile double lastLng;
+    private volatile boolean onCall = false;
+    private volatile boolean screenOn = true;
+    private TelephonyManager telephonyManager;
+    private PhoneStateListener phoneStateListener;
+    private BroadcastReceiver screenReceiver;
 
     private final Runnable watchdog = new Runnable() {
         @Override
@@ -170,6 +188,7 @@ public class NativeLocationService extends Service {
         }
 
         startLocationUpdates();
+        startDeviceStatusMonitoring();
         handler.removeCallbacks(watchdog);
         handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
 
@@ -217,10 +236,15 @@ public class NativeLocationService extends Service {
             public void onLocationResult(LocationResult result) {
                 Location loc = result.getLastLocation();
                 if (loc != null && employeeId != null) {
+                    lastLat = loc.getLatitude();
+                    lastLng = loc.getLongitude();
+                    hasLocation = true;
                     final String id = employeeId;
-                    final double lat = loc.getLatitude();
-                    final double lng = loc.getLongitude();
-                    writeExecutor.execute(() -> writeLocation(id, lat, lng));
+                    final double lat = lastLat;
+                    final double lng = lastLng;
+                    final boolean call = onCall;
+                    final boolean screen = screenOn;
+                    writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen));
                 }
             }
         };
@@ -231,6 +255,71 @@ public class NativeLocationService extends Service {
             Log.e(TAG, "Location permission revoked", e);
             stopSelf();
         }
+    }
+
+    /**
+     * Call state and screen state — both optional, test-build-only signals.
+     * A change in either fires an immediate write using the last known fix
+     * rather than waiting for the next 45s location update, since "are they
+     * on a call right now" is far less useful several tens of seconds late.
+     */
+    private void startDeviceStatusMonitoring() {
+        if (telephonyManager == null) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE)
+                    == PackageManager.PERMISSION_GRANTED) {
+                telephonyManager = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+                if (telephonyManager != null) {
+                    phoneStateListener = new PhoneStateListener() {
+                        @Override
+                        public void onCallStateChanged(int state, String phoneNumber) {
+                            boolean nowOnCall = state == TelephonyManager.CALL_STATE_OFFHOOK
+                                    || state == TelephonyManager.CALL_STATE_RINGING;
+                            if (nowOnCall != onCall) {
+                                onCall = nowOnCall;
+                                writeStatusChange();
+                            }
+                        }
+                    };
+                    try {
+                        //noinspection deprecation — TelephonyCallback (API 31+) would need SDK
+                        // branching for no real benefit here; LISTEN_CALL_STATE still functions
+                        // on every current Android version.
+                        telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE);
+                    } catch (SecurityException e) {
+                        Log.w(TAG, "READ_PHONE_STATE denied; on-call status unavailable.", e);
+                    }
+                }
+            } else {
+                Log.i(TAG, "READ_PHONE_STATE not granted; on-call status unavailable.");
+            }
+        }
+
+        if (screenReceiver == null) {
+            screenReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    boolean nowOn = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
+                    if (nowOn != screenOn) {
+                        screenOn = nowOn;
+                        writeStatusChange();
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            registerReceiver(screenReceiver, filter);
+        }
+    }
+
+    private void writeStatusChange() {
+        if (!hasLocation || employeeId == null) return;
+        final String id = employeeId;
+        final double lat = lastLat;
+        final double lng = lastLng;
+        final boolean call = onCall;
+        final boolean screen = screenOn;
+        writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen));
     }
 
     private void startAlert() {
@@ -268,7 +357,7 @@ public class NativeLocationService extends Service {
      * Using the device's own clock instead of a server timestamp would work
      * too, but risks false staleness readings on a phone with a wrong clock.
      */
-    private void writeLocation(String employeeId, double lat, double lng) {
+    private void writeLocation(String employeeId, double lat, double lng, boolean onCall, boolean screenOn) {
         try {
             String urlStr = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID
                     + "/databases/(default)/documents:commit?key=" + API_KEY;
@@ -283,8 +372,12 @@ public class NativeLocationService extends Service {
             JSONObject locationFields = new JSONObject()
                     .put("lat", new JSONObject().put("doubleValue", lat))
                     .put("lng", new JSONObject().put("doubleValue", lng));
+            JSONObject deviceStatusFields = new JSONObject()
+                    .put("onCall", new JSONObject().put("booleanValue", onCall))
+                    .put("screenOn", new JSONObject().put("booleanValue", screenOn));
             JSONObject fields = new JSONObject()
-                    .put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)));
+                    .put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)))
+                    .put("deviceStatus", new JSONObject().put("mapValue", new JSONObject().put("fields", deviceStatusFields)));
 
             JSONObject update = new JSONObject()
                     .put("name", "projects/" + PROJECT_ID + "/databases/(default)/documents/employees/" + employeeId)
@@ -296,7 +389,7 @@ public class NativeLocationService extends Service {
 
             JSONObject write = new JSONObject()
                     .put("update", update)
-                    .put("updateMask", new JSONObject().put("fieldPaths", new JSONArray().put("lastLocation")))
+                    .put("updateMask", new JSONObject().put("fieldPaths", new JSONArray().put("lastLocation").put("deviceStatus")))
                     .put("updateTransforms", new JSONArray().put(fieldTransform));
 
             JSONObject body = new JSONObject().put("writes", new JSONArray().put(write));
@@ -325,6 +418,12 @@ public class NativeLocationService extends Service {
         handler.removeCallbacks(alertPoster);
         if (fusedClient != null && locationCallback != null) {
             fusedClient.removeLocationUpdates(locationCallback);
+        }
+        if (telephonyManager != null && phoneStateListener != null) {
+            telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE);
+        }
+        if (screenReceiver != null) {
+            try { unregisterReceiver(screenReceiver); } catch (IllegalArgumentException ignored) { }
         }
         if (writeExecutor != null) writeExecutor.shutdown();
     }

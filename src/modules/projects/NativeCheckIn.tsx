@@ -9,6 +9,7 @@ const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('Backg
 interface NativeLocationWriterPlugin {
   start(options: { employeeId: string }): Promise<void>
   stop(): Promise<void>
+  requestPhoneStatePermission(): Promise<void>
 }
 const NativeLocationWriter = registerPlugin<NativeLocationWriterPlugin>('NativeLocationWriter')
 
@@ -142,6 +143,9 @@ export function NativeCheckIn() {
       watcherIdRef.current = null
 
       await NativeLocationWriter.start({ employeeId })
+      // Best-effort — call-state reporting just stays "unknown" if this is
+      // ever declined, it never blocks location sharing itself.
+      await NativeLocationWriter.requestPhoneStatePermission().catch(() => {})
     } catch {
       setState('denied')
     }

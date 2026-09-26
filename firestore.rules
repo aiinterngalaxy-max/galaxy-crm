@@ -253,10 +253,13 @@ service cloud.firestore {
       //  - The employee themselves, unauthenticated, from their own
       //    /checkin/{employeeId} link (the doc id doubles as the secret
       //    token — same pattern as demoFeedbackLinks below) — restricted to
-      //    ONLY lastLocation/lastLocationAt so that link can't rename or
-      //    delete anyone, only report a position.
+      //    ONLY lastLocation/lastLocationAt/deviceStatus so that link can't
+      //    rename or delete anyone, only report a position and device state.
+      //    deviceStatus (onCall/screenOn) is currently only ever sent by the
+      //    native check-in app installed on one test phone — everyone else's
+      //    check-in simply never writes that key.
       allow update: if (isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'project_manager'])
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLocation', 'lastLocationAt']);
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLocation', 'lastLocationAt', 'deviceStatus']);
 
       // The check-in page needs to read the employee's name before it knows
       // who's visiting — same public "get by secret id" shape as

@@ -51,4 +51,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Read-only call state (idle/ringing/off-hook) for the on-call badge
+         on the Team Map — test build only, see NativeLocationService.java. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 </manifest>
