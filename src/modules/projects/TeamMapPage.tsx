@@ -85,13 +85,58 @@ function pinIcon(label: string, isLive: boolean) {
   })
 }
 
+function popupHtml(emp: MappedEmployee, address: string | undefined): string {
+  return `<div style="font-family:inherit;">
+       <strong>${emp.name}</strong><br/>
+       <span style="color:${emp.isLive ? '#22c55e' : '#888'};">${emp.isLive ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
+       <span style="color:#aaa;font-size:12px;">${address ?? 'Locating address…'}</span>
+     </div>`
+}
+
+// Reverse-geocodes lat/lng into a human-readable place name via OSM's free
+// Nominatim API — same map provider already used for tiles, no API key.
+// Cached by rounded coordinates (~11m) so a heartbeat write to the same spot
+// never re-fetches, and calls are staggered rather than fired in parallel to
+// stay well under Nominatim's "max 1 request/sec" usage policy.
+const geocodeCache = new Map<string, string>()
+
+function coordKey(lat: number, lng: number): string {
+  return `${lat.toFixed(4)},${lng.toFixed(4)}`
+}
+
+async function reverseGeocode(lat: number, lng: number): Promise<string> {
+  const key = coordKey(lat, lng)
+  const cached = geocodeCache.get(key)
+  if (cached) return cached
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+      { headers: { 'Accept-Language': 'en' } },
+    )
+    const data = await res.json()
+    const addr = data.address ?? {}
+    // Prefer the most specific named place, falling back to broader areas —
+    // a plot/road name reads far better than "Mumbai, Maharashtra, India".
+    const place = addr.road || addr.suburb || addr.neighbourhood || addr.village
+      || addr.town || addr.city_district || addr.city || data.name
+    const locality = addr.city || addr.town || addr.state_district || addr.state
+    const label = [place, locality].filter((p, i, arr) => p && arr.indexOf(p) === i).join(', ')
+      || data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`
+    geocodeCache.set(key, label)
+    return label
+  } catch {
+    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`
+  }
+}
+
 export function TeamMapPage() {
   const goBack = useGoBack('/projects/employees')
   const [loading, setLoading] = useState(true)
   const [employees, setEmployees] = useState<MappedEmployee[]>([])
+  const [addresses, setAddresses] = useState<Record<string, string>>({})
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
-  const markersRef = useRef<L.Marker[]>([])
+  const markersRef = useRef<Record<string, L.Marker>>({})
   const hasFitBoundsRef = useRef(false)
 
   useEffect(() => {
@@ -148,8 +193,8 @@ export function TeamMapPage() {
     mapRef.current.invalidateSize()
 
     const map = mapRef.current
-    markersRef.current.forEach(m => m.remove())
-    markersRef.current = []
+    Object.values(markersRef.current).forEach(m => m.remove())
+    markersRef.current = {}
 
     if (employees.length === 0) return
 
@@ -160,13 +205,8 @@ export function TeamMapPage() {
       // (a common case here) nobody wants to click each one just to tell
       // who's who.
       marker.bindTooltip(emp.name, { permanent: true, direction: 'top', offset: [0, -28], className: 'team-map-label' })
-      marker.bindPopup(
-        `<div style="font-family:inherit;">
-           <strong>${emp.name}</strong><br/>
-           <span style="color:${emp.isLive ? '#22c55e' : '#888'};">${emp.isLive ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span>
-         </div>`,
-      )
-      markersRef.current.push(marker)
+      marker.bindPopup(popupHtml(emp, addresses[emp.id]))
+      markersRef.current[emp.id] = marker
     })
 
     // Only auto-fit the very first time markers appear — otherwise the map
@@ -179,11 +219,47 @@ export function TeamMapPage() {
         map.fitBounds(L.latLngBounds(employees.map(e => [e.lat, e.lng])), { padding: [48, 48] })
       }
     }
+    // addresses deliberately excluded: a separate effect below patches
+    // existing markers' popup content in place once resolved, rather than
+    // rebuilding every marker (which would reset zoom/pan) each time an
+    // address arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employees])
 
   useEffect(() => {
     return () => { mapRef.current?.remove(); mapRef.current = null }
   }, [])
+
+  // Resolves each employee's coordinates to a place name, one at a time with
+  // a pause between (Nominatim's usage policy caps free requests at ~1/sec).
+  // Skips anyone already resolved for their current coordinates, so a
+  // heartbeat write to the same spot never re-fetches.
+  useEffect(() => {
+    let cancelled = false
+    async function run() {
+      for (const emp of employees) {
+        if (cancelled) return
+        const key = coordKey(emp.lat, emp.lng)
+        if (geocodeCache.get(key) && addresses[emp.id] === geocodeCache.get(key)) continue
+        const label = await reverseGeocode(emp.lat, emp.lng)
+        if (cancelled) return
+        setAddresses(prev => (prev[emp.id] === label ? prev : { ...prev, [emp.id]: label }))
+        markersRef.current[emp.id]?.setPopupContent(popupHtml(emp, label))
+        await new Promise(r => setTimeout(r, 1100))
+      }
+    }
+    run()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employees])
+
+  function focusEmployee(emp: MappedEmployee) {
+    const map = mapRef.current
+    const marker = markersRef.current[emp.id]
+    if (!map || !marker) return
+    map.setView([emp.lat, emp.lng], Math.max(map.getZoom(), 17))
+    marker.openPopup()
+  }
 
   if (loading) return <PageLoader />
 
@@ -212,7 +288,28 @@ export function TeamMapPage() {
           No employee locations yet — locations appear here once someone shares via their check-in link or the app.
         </p>
       ) : (
-        <div ref={containerRef} style={{ height: 'calc(100vh - 220px)', minHeight: 400, width: '100%', borderRadius: 12, overflow: 'hidden' }} />
+        <>
+          {/* Clicking a pin directly gets hard once a few employees are at
+              nearly the same spot (one sits under another) — this list is
+              the reliable way to jump to any one of them regardless of
+              how badly their pins overlap on screen. */}
+          <div className="flex flex-wrap gap-2">
+            {employees.map(emp => (
+              <button
+                key={emp.id}
+                onClick={() => focusEmployee(emp)}
+                className="flex items-center gap-2 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-1.5 text-left hover:border-indigo-500 transition-colors"
+              >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${emp.isLive ? 'bg-green-500' : 'bg-gray-600'}`} />
+                <span className="text-sm text-gray-200 font-medium">{emp.name}</span>
+                <span className="text-xs text-gray-500 truncate max-w-[14rem]">
+                  {addresses[emp.id] ?? 'Locating…'}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div ref={containerRef} style={{ height: 'calc(100vh - 280px)', minHeight: 400, width: '100%', borderRadius: 12, overflow: 'hidden' }} />
+        </>
       )}
     </div>
   )
