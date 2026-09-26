@@ -58,7 +58,6 @@ interface MappedEmployee {
   name: string
   lat: number
   lng: number
-  isLive: boolean
   lastSeenMs: number
   // Only ever present for the one test-build phone reporting it — everyone
   // else's check-in simply never writes this field.
@@ -89,7 +88,12 @@ function pinIcon(label: string, isLive: boolean) {
   })
 }
 
-function popupHtml(emp: MappedEmployee, address: string | undefined): string {
+function isLiveNow(lastSeenMs: number, nowMs: number): boolean {
+  return nowMs - lastSeenMs < LIVE_WINDOW_MS
+}
+
+function popupHtml(emp: MappedEmployee, address: string | undefined, nowMs: number): string {
+  const live = isLiveNow(emp.lastSeenMs, nowMs)
   const status: string[] = []
   if (emp.onCall) status.push('<span style="color:#dc2626;">📞 On a call</span>')
   if (emp.screenOn !== undefined) {
@@ -99,7 +103,7 @@ function popupHtml(emp: MappedEmployee, address: string | undefined): string {
   }
   return `<div style="font-family:inherit;">
        <strong>${emp.name}</strong><br/>
-       <span style="color:${emp.isLive ? '#22c55e' : '#888'};">${emp.isLive ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
+       <span style="color:${live ? '#22c55e' : '#888'};">${live ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
        <span style="color:#1a1a1a;font-size:12px;">${address ?? 'Locating address…'}</span>
        ${status.length > 0 ? `<br/><span style="font-size:12px;">${status.join(' · ')}</span>` : ''}
      </div>`
@@ -146,10 +150,22 @@ export function TeamMapPage() {
   const [loading, setLoading] = useState(true)
   const [employees, setEmployees] = useState<MappedEmployee[]>([])
   const [addresses, setAddresses] = useState<Record<string, string>>({})
+  // Firestore's own listener already pushes new positions the instant they
+  // land — but "Live" vs "last seen Xm ago" is a function of the clock, not
+  // the data, so it goes stale on screen the moment someone's phone stops
+  // sending, with no new snapshot ever arriving to prompt a re-render. This
+  // tick forces one anyway, on a period well under the 90s live window.
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markersRef = useRef<Record<string, L.Marker>>({})
   const hasFitBoundsRef = useRef(false)
+  const openPopupEmployeeIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30_000)
+    return () => clearInterval(t)
+  }, [])
 
   useEffect(() => {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
@@ -168,7 +184,6 @@ export function TeamMapPage() {
             name: data.name || 'Unknown',
             lat: data.lastLocation.lat,
             lng: data.lastLocation.lng,
-            isLive: Date.now() - ms < LIVE_WINDOW_MS,
             lastSeenMs: ms,
             onCall: data.deviceStatus?.onCall,
             screenOn: data.deviceStatus?.screenOn,
@@ -207,21 +222,38 @@ export function TeamMapPage() {
     mapRef.current.invalidateSize()
 
     const map = mapRef.current
-    Object.values(markersRef.current).forEach(m => m.remove())
+
+    // The 30s clock tick rebuilds every marker (only way to recolor a pin
+    // that just crossed the live/stale line) — remember which one's popup
+    // was open so re-opening it doesn't depend on the admin re-clicking a
+    // pin every 30 seconds just to keep reading it.
+    for (const [id, m] of Object.entries(markersRef.current)) {
+      if (m.isPopupOpen()) openPopupEmployeeIdRef.current = id
+      m.remove()
+    }
     markersRef.current = {}
 
     if (employees.length === 0) return
 
     employees.forEach(emp => {
-      const marker = L.marker([emp.lat, emp.lng], { icon: pinIcon(emp.name, emp.isLive) }).addTo(map)
+      const live = isLiveNow(emp.lastSeenMs, nowMs)
+      const marker = L.marker([emp.lat, emp.lng], { icon: pinIcon(emp.name, live) }).addTo(map)
       // Full name always visible above the pin — the pin itself only fits a
       // 2-letter initial, and with several employees close together
       // (a common case here) nobody wants to click each one just to tell
       // who's who.
       marker.bindTooltip(emp.name, { permanent: true, direction: 'top', offset: [0, -28], className: 'team-map-label' })
-      marker.bindPopup(popupHtml(emp, addresses[emp.id]))
+      marker.bindPopup(popupHtml(emp, addresses[emp.id], nowMs))
+      marker.on('popupopen', () => { openPopupEmployeeIdRef.current = emp.id })
+      marker.on('popupclose', () => {
+        if (openPopupEmployeeIdRef.current === emp.id) openPopupEmployeeIdRef.current = null
+      })
       markersRef.current[emp.id] = marker
     })
+
+    if (openPopupEmployeeIdRef.current) {
+      markersRef.current[openPopupEmployeeIdRef.current]?.openPopup()
+    }
 
     // Only auto-fit the very first time markers appear — otherwise the map
     // would re-center under the admin's hands every ~30s as positions update.
@@ -238,7 +270,7 @@ export function TeamMapPage() {
     // rebuilding every marker (which would reset zoom/pan) each time an
     // address arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employees])
+  }, [employees, nowMs])
 
   useEffect(() => {
     return () => { mapRef.current?.remove(); mapRef.current = null }
@@ -258,7 +290,7 @@ export function TeamMapPage() {
         const label = await reverseGeocode(emp.lat, emp.lng)
         if (cancelled) return
         setAddresses(prev => (prev[emp.id] === label ? prev : { ...prev, [emp.id]: label }))
-        markersRef.current[emp.id]?.setPopupContent(popupHtml(emp, label))
+        markersRef.current[emp.id]?.setPopupContent(popupHtml(emp, label, nowMs))
         await new Promise(r => setTimeout(r, 1100))
       }
     }
@@ -277,7 +309,7 @@ export function TeamMapPage() {
 
   if (loading) return <PageLoader />
 
-  const liveCount = employees.filter(e => e.isLive).length
+  const liveCount = employees.filter(e => isLiveNow(e.lastSeenMs, nowMs)).length
 
   return (
     <div className="space-y-6">
@@ -314,7 +346,7 @@ export function TeamMapPage() {
                 onClick={() => focusEmployee(emp)}
                 className="flex items-center gap-2 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-1.5 text-left hover:border-indigo-500 transition-colors"
               >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${emp.isLive ? 'bg-green-500' : 'bg-gray-600'}`} />
+                <span className={`w-2 h-2 rounded-full shrink-0 ${isLiveNow(emp.lastSeenMs, nowMs) ? 'bg-green-500' : 'bg-gray-600'}`} />
                 <span className="text-sm text-gray-200 font-medium">{emp.name}</span>
                 <span className="text-xs text-white truncate max-w-[14rem]">
                   {addresses[emp.id] ?? 'Locating…'}
