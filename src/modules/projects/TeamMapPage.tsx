@@ -89,7 +89,7 @@ function popupHtml(emp: MappedEmployee, address: string | undefined): string {
   return `<div style="font-family:inherit;">
        <strong>${emp.name}</strong><br/>
        <span style="color:${emp.isLive ? '#22c55e' : '#888'};">${emp.isLive ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
-       <span style="color:#aaa;font-size:12px;">${address ?? 'Locating address…'}</span>
+       <span style="color:#1a1a1a;font-size:12px;">${address ?? 'Locating address…'}</span>
      </div>`
 }
 
