@@ -106,6 +106,7 @@ function popupHtml(emp: MappedEmployee, address: string | undefined, nowMs: numb
        <span style="color:${live ? '#22c55e' : '#888'};">${live ? 'Live' : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
        <span style="color:#1a1a1a;font-size:12px;">${address ?? 'Locating address…'}</span>
        ${status.length > 0 ? `<br/><span style="font-size:12px;">${status.join(' · ')}</span>` : ''}
+       <br/><a href="https://www.google.com/maps/search/?api=1&query=${emp.lat},${emp.lng}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#4f46e5;">Open exact location in Google Maps ↗</a>
      </div>`
 }
 
