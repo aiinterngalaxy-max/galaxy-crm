@@ -69,6 +69,22 @@ STT_PROMPT = (
 )
 
 
+def _norm(text: str) -> str:
+    return " ".join("".join(ch for ch in text.lower() if ch.isalnum() or ch.isspace() or "ऀ" <= ch <= "ॿ").split())
+
+
+_PROMPT_SENTENCES = [_norm(s) for s in STT_PROMPT.replace("।", ".").split(".") if len(_norm(s)) >= 20]
+
+
+def _echoes_stt_prompt(text: str) -> bool:
+    """True if a transcript is (almost) a sentence of STT_PROMPT — a Whisper
+    hallucination, not something the employee said."""
+    from difflib import SequenceMatcher
+
+    t = _norm(text)
+    return len(t) >= 20 and any(SequenceMatcher(None, t, s).ratio() >= 0.85 for s in _PROMPT_SENTENCES)
+
+
 class DropNoiseTranscripts(FrameProcessor):
     """Whisper invents text for line noise and breaths ("ି་ོ।", "।" on a real
     call). Drop transcripts with fewer than 2 real letters so noise never
@@ -110,6 +126,12 @@ class DropNoiseTranscripts(FrameProcessor):
             letters = sum(1 for ch in frame.text if (ch.isascii() and ch.isalpha()) or "ऀ" <= ch <= "ॿ")
             if letters < 2:
                 logger.info(f"Dropped noise transcript: {frame.text!r}")
+                return
+            if _echoes_stt_prompt(frame.text):
+                # On silence / a dying line Whisper "transcribes" its own prompt
+                # (seen on a real call: "आज site पर wiring, switch, panel, sensor,
+                # curtain motor का काम हुआ।" twice while the audio was dropping).
+                logger.info(f"Dropped STT-prompt echo: {frame.text!r}")
                 return
             busy = self.bot_speaking or time.monotonic() < self.reply_pending_until
             if self._language_set and busy and self._is_backchannel(frame.text):
