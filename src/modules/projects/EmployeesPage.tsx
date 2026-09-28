@@ -30,6 +30,9 @@ interface EmployeeCall {
   /** 'galaxy-voice' from voice-server/crm.py; absent (older records, or the
    *  Vapi webhook) means it went through Vapi. */
   provider?: string
+  /** 'manual' | 'daily' | 'location-reminder' — written by voice-server/crm.py's
+   *  save_call. Absent on older records (before this field existed). */
+  source?: string
 }
 
 /** Small badge naming which engine placed a call — Galaxy's own agent or Vapi. */
@@ -719,6 +722,11 @@ export function EmployeesPage() {
                                 </span>
                                 <div className="flex items-center gap-2 shrink-0">
                                   <CallProviderBadge provider={call.provider} />
+                                  {call.source === 'location-reminder' && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-amber-500/15 text-amber-400">
+                                      Location reminder
+                                    </span>
+                                  )}
                                   <span className="capitalize text-white">{call.endedReason.replace(/-/g, ' ')}</span>
                                   <button
                                     onClick={() => deleteCall(emp.id, call.id)}
