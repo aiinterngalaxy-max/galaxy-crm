@@ -1,2 +1,7 @@
 node_modules
 qwen_retry_logs
+android/build
+android/app/build
+android/.gradle
+backups
+dist

@@ -266,7 +266,7 @@ export function EmployeesPage() {
     window.open(`https://www.google.com/maps?q=${e.lastLocation.lat},${e.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
   }
 
-  async function callNow(e: Employee) {
+  async function callNow(e: Employee, source: 'manual' | 'location-reminder' = 'manual') {
     if (!e.contact.trim()) {
       toast.error(`Add a phone number for ${e.name} first`)
       return
@@ -281,7 +281,7 @@ export function EmployeesPage() {
       const res = await fetch('/api/vapi/call', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({ employeeId: e.id, employeeName: e.name, phoneNumber: e.contact.trim() }),
+        body: JSON.stringify({ employeeId: e.id, employeeName: e.name, phoneNumber: e.contact.trim(), source }),
       })
       const data = await res.json()
       if (res.status === 501) {
@@ -296,7 +296,7 @@ export function EmployeesPage() {
         toast.error(data?.error || 'Failed to start call')
         return
       }
-      toast.success(`Calling ${e.name}…`)
+      toast.success(source === 'location-reminder' ? `Calling ${e.name} with the location reminder…` : `Calling ${e.name}…`)
       setLiveStatus(prev => ({ ...prev, [e.id]: 'queued' }))
       if (data.callId) pollCallStatus(e.id, data.callId, idToken, data.provider)
     } catch {
@@ -687,6 +687,17 @@ export function EmployeesPage() {
                         {openHistoryIds.has(emp.id) ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     </div>
+                    {emp.locationReminderCall && (
+                      <Button
+                        size="sm" variant="secondary" className="w-full mt-2"
+                        icon={<Navigation className="w-3.5 h-3.5" />}
+                        loading={callingId === emp.id}
+                        onClick={() => callNow(emp, 'location-reminder')}
+                        title="Places the exact one-way call the stale-location cron sends automatically, right now, for testing"
+                      >
+                        Test "turn location on" call
+                      </Button>
+                    )}
                     {!liveStatus[emp.id] && emp.lastCallStatus && (
                       <p className="text-[10px] text-white mt-1.5">
                         Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}

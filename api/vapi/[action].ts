@@ -231,10 +231,15 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ error: 'not signed in' })
   }
 
-  const { employeeId, employeeName, phoneNumber } = req.body ?? {}
+  const { employeeId, employeeName, phoneNumber, source: rawSource } = req.body ?? {}
   if (!employeeId || !employeeName || !phoneNumber) {
     return res.status(400).json({ error: 'employeeId, employeeName and phoneNumber are required' })
   }
+  // "Call Now" always sends the normal conversational report call; the
+  // Employees page's "Test location reminder" button sends this instead to
+  // place the same one-way "please turn your location back on" call the
+  // stale-location cron queues automatically, on demand for QA.
+  const source: 'manual' | 'location-reminder' = rawSource === 'location-reminder' ? 'location-reminder' : 'manual'
 
   const db = getAdminDb()
   const agent = await getVoiceAgentSettings(db)
@@ -247,7 +252,7 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
       })
     }
     try {
-      const callId = await queueGalaxyCall(db, { employeeId, employeeName, phoneNumber, source: 'manual' })
+      const callId = await queueGalaxyCall(db, { employeeId, employeeName, phoneNumber, source })
       return res.status(200).json({ callId, status: 'queued', provider: 'galaxy' })
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to queue call' })
@@ -641,15 +646,12 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     return res.status(200).json({ now: new Date(now).toISOString(), report })
   }
 
-  // Checked before marking anyone as "alerted" — if nobody's subscribed
-  // yet, there's no point spending the write, and more importantly no
-  // point suppressing future alerts for an outage nobody was ever told
-  // about. Someone subscribing later will then correctly catch it on the
-  // very next run instead of having to wait for a brand new outage.
+  // No early-return when this is empty: an empty pushSubscriptions
+  // collection only means there's nobody to push a browser notification to
+  // (pushToAllSubscribers below is a no-op over zero docs) — it must not
+  // also block the per-employee location-reminder phone call, which is a
+  // separate opt-in feature with no dependency on push subscribers.
   const subsSnap = await db.collection('pushSubscriptions').get()
-  if (subsSnap.empty) {
-    return res.status(200).json({ sent: 0, reason: 'no push subscribers yet — nobody marked as alerted' })
-  }
 
   const employeesSnap = await db.collection('employees').get()
   // Each gets its own tag (location-{employeeId}) so the notification can be
@@ -826,6 +828,37 @@ async function handleBackfillFlaggedNegative(req: VercelRequest, res: VercelResp
   return res.status(200).json({ totalLeads: leadsSnap.size, checked, flaggedCount: flagged.length, flagged })
 }
 
+// TEMPORARY read-only diagnostic for the location-reminder call trial —
+// remove once the auto-call flow is confirmed working end to end. Shows
+// the voice-server heartbeat and the most recent queued/dialed calls so
+// the pipeline can be checked without a Firestore console.
+async function handleDebugVoiceStatus(req: VercelRequest, res: VercelResponse) {
+  if (req.headers['x-debug-secret'] !== 'temp-galaxy-debug-2026') {
+    return res.status(401).json({ error: 'unauthorized' })
+  }
+  const db = getAdminDb()
+  const agentSnap = await db.collection('settings').doc('voiceAgent').get()
+  const agent = agentSnap.data() ?? {}
+  const beat = (agent as any).serverHeartbeatAt?.toMillis?.() ?? 0
+  const callsSnap = await db.collection('voiceCalls').orderBy('createdAt', 'desc').limit(8).get()
+  return res.status(200).json({
+    voiceAgent: {
+      provider: (agent as any).provider ?? 'galaxy',
+      serverOnline: beat > 0 && Date.now() - beat < 5 * 60 * 1000,
+      lastHeartbeatAgoSec: beat > 0 ? Math.round((Date.now() - beat) / 1000) : null,
+    },
+    recentCalls: callsSnap.docs.map(d => {
+      const c = d.data() as any
+      return {
+        id: d.id, employeeId: c.employeeId, employeeName: c.employeeName,
+        status: c.status, source: c.source, debugSourceSeen: c.debugSourceSeen ?? null,
+        endedReason: c.endedReason ?? null, answered: c.answered ?? null,
+        createdAtAgoSec: c.createdAt?.toMillis ? Math.round((Date.now() - c.createdAt.toMillis()) / 1000) : null,
+      }
+    }),
+  })
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -839,6 +872,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'push-follow-ups': return handlePushFollowUps(req, res)
     case 'check-stale-locations': return handleCheckStaleLocations(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
+    case 'debug-voice-status': return handleDebugVoiceStatus(req, res)
     default: return res.status(404).json({ error: 'unknown action' })
   }
 }
