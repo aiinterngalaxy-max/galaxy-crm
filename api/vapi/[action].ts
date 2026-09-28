@@ -596,6 +596,20 @@ async function handlePushFollowUps(req: VercelRequest, res: VercelResponse) {
 
 const STALE_THRESHOLD_MS = 90 * 1000
 
+// Location-reminder calls only go out Mon-Sat, 10am-7pm IST — nobody wants
+// Karishma ringing them at night or on Sunday just because their phone's
+// GPS glitched. Push notifications to managers aren't restricted, only the
+// phone call. IST has no DST, so a fixed Asia/Kolkata read is exact.
+function isWithinCallWindow(nowMs: number): boolean {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', hourCycle: 'h23',
+  }).formatToParts(new Date(nowMs))
+  const weekday = parts.find(p => p.type === 'weekday')?.value ?? ''
+  const hour = Number(parts.find(p => p.type === 'hour')?.value ?? -1)
+  if (weekday === 'Sun') return false
+  return hour >= 10 && hour < 19
+}
+
 async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
   const isDebug = req.headers['x-debug-secret'] === 'temp-galaxy-debug-2026' // TEMPORARY, remove after diagnosing
@@ -659,8 +673,10 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   // closed the moment they reconnect — instead of one combined notification
   // for everyone that can't distinguish "still down" from "back up".
   const newlyStale: { id: string; name: string; lastMs: number; contact?: string; locationReminderCall?: boolean }[] = []
+  const callCandidates: { id: string; name: string; contact: string }[] = []
   const recovered: { id: string; name: string }[] = []
   const debugStatus: any[] = []
+  const withinWindow = isWithinCallWindow(now)
 
   for (const empDoc of employeesSnap.docs) {
     const emp = empDoc.data() as {
@@ -669,6 +685,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
       lastLocation?: unknown
       lastLocationAt?: FirebaseFirestore.Timestamp
       staleAlertSentAt?: FirebaseFirestore.Timestamp
+      locationReminderCallSentAt?: FirebaseFirestore.Timestamp
       locationReminderCall?: boolean
     }
     if (!emp.lastLocation || !emp.lastLocationAt) {
@@ -684,18 +701,33 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
       // Already alerted for this specific outage (i.e. since the last time
       // a location actually came in) — don't repeat every cron run.
       const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs
-      if (alreadyAlerted) {
-        if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
-        continue
+      if (!alreadyAlerted) {
+        if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
+        newlyStale.push({
+          id: empDoc.id, name: emp.name || 'An employee', lastMs,
+          contact: emp.contact, locationReminderCall: emp.locationReminderCall,
+        })
+      } else if (isDebug) {
+        debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
       }
-      if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
-      newlyStale.push({
-        id: empDoc.id, name: emp.name || 'An employee', lastMs,
-        contact: emp.contact, locationReminderCall: emp.locationReminderCall,
-      })
-    } else if (emp.staleAlertSentAt) {
-      // Fresh again, and there's a pinned notification out there for them
-      // from before — clear it.
+
+      // The call is tracked separately from the push alert above: outside
+      // calling hours (Mon-Sat 10am-7pm IST) it's simply deferred, not
+      // skipped for the whole outage — so someone who goes stale at 8pm
+      // still gets called once 10am rolls around, as long as they're still
+      // disconnected then. locationReminderCallSentAt only gets set once a
+      // call is actually queued, never on a time-window skip.
+      const alreadyCalled = emp.locationReminderCallSentAt && emp.locationReminderCallSentAt.toMillis() > lastMs
+      if (emp.locationReminderCall && emp.contact && !alreadyCalled) {
+        if (withinWindow) {
+          callCandidates.push({ id: empDoc.id, name: emp.name || 'An employee', contact: emp.contact })
+        } else if (isDebug) {
+          debugStatus.push({ name: emp.name, ageMin, reason: 'stale, call due, but outside calling hours (Mon-Sat 10am-7pm IST) — deferred' })
+        }
+      }
+    } else if (emp.staleAlertSentAt || emp.locationReminderCallSentAt) {
+      // Fresh again, and there's a pinned notification/call-sent marker out
+      // there for them from before — clear both.
       if (isDebug) debugStatus.push({ name: emp.name, reason: 'RECOVERED — will clear alert' })
       recovered.push({ id: empDoc.id, name: emp.name || 'An employee' })
     } else {
@@ -740,28 +772,32 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     })
     await pushToAllSubscribers(payload)
     await db.collection('employees').doc(emp.id).set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
+  }
 
-    // Opt-in, per employee (Employees page toggle) — trialling on one phone
-    // before turning it on generally. Queues the same way Call Now/daily
-    // calls do; the voice-server picks it up and plays a one-way reminder
-    // (announcement.py), no report or conversation involved. One call per
-    // outage, same as the push above — not one every 5-minute cron tick for
-    // as long as they stay disconnected.
-    if (emp.locationReminderCall && emp.contact) {
-      try {
-        await queueGalaxyCall(db, {
-          employeeId: emp.id, employeeName: emp.name, phoneNumber: emp.contact, source: 'location-reminder',
-        })
-      } catch (err: any) {
-        errors.push(`location-reminder call to ${emp.name}: ${err?.message || 'unknown error'}`)
-      }
+  // Opt-in, per employee (Employees page toggle) — trialling on one phone
+  // before turning it on generally. Queues the same way Call Now/daily
+  // calls do; the voice-server picks it up and plays a one-way reminder
+  // (announcement.py), no report or conversation involved. One call per
+  // outage — not one every 5-minute cron tick for as long as someone stays
+  // disconnected — and only inside calling hours (see isWithinCallWindow).
+  for (const emp of callCandidates) {
+    try {
+      await queueGalaxyCall(db, {
+        employeeId: emp.id, employeeName: emp.name, phoneNumber: emp.contact, source: 'location-reminder',
+      })
+      await db.collection('employees').doc(emp.id).set({ locationReminderCallSentAt: FieldValue.serverTimestamp() }, { merge: true })
+    } catch (err: any) {
+      errors.push(`location-reminder call to ${emp.name}: ${err?.message || 'unknown error'}`)
     }
   }
 
   for (const emp of recovered) {
     const payload = JSON.stringify({ type: 'clear', tag: `location-${emp.id}` })
     await pushToAllSubscribers(payload)
-    await db.collection('employees').doc(emp.id).update({ staleAlertSentAt: FieldValue.delete() })
+    await db.collection('employees').doc(emp.id).update({
+      staleAlertSentAt: FieldValue.delete(),
+      locationReminderCallSentAt: FieldValue.delete(),
+    })
   }
 
   return res.status(200).json({
