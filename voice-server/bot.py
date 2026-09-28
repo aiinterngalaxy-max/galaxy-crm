@@ -139,19 +139,32 @@ class DropNoiseTranscripts(FrameProcessor):
                 return
             logger.info(f"Employee said: {frame.text!r}")
             self.last_employee_speech = time.monotonic()
-            if not self._language_set:
-                # The first real answer is the reply to "Hindi या English?".
-                # Decided here, not by an LLM tool call — that cost a whole
-                # extra LLM round-trip (~1 s) on the first turn.
-                self._language_set = True
-                t = frame.text.lower()
-                if "english" in t or "इंग्लिश" in t or "अंग्रेज" in t:
-                    self.language = "english"
-                    logger.info("Employee chose English — speech recognition now en-IN")
-                    await self.push_frame(
-                        STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.EN_IN)),
-                        FrameDirection.UPSTREAM,
-                    )
+            # The first real answer is the reply to "Hindi या English?"; after
+            # that, a short "English में बात करो" / "Hindi please" switches too
+            # (on a real call the caller asked for English later, Karishma
+            # switched, but Whisper stayed on Hindi and turned their English
+            # into Devanagari gibberish). Decided here, not by an LLM tool
+            # call — that cost a whole extra LLM round-trip (~1 s).
+            first = not self._language_set
+            self._language_set = True
+            t = frame.text.lower()
+            short = len(t.split()) <= 6
+            wants_en = any(w in t for w in ("english", "इंग्लिश", "इंग्लीश", "अंग्रेज"))
+            wants_hi = any(w in t for w in ("hindi", "हिंदी", "हिन्दी"))
+            if (first or short) and wants_en and not wants_hi and self.language != "english":
+                self.language = "english"
+                logger.info("Caller wants English — speech recognition now en-IN")
+                await self.push_frame(
+                    STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.EN_IN)),
+                    FrameDirection.UPSTREAM,
+                )
+            elif not first and short and wants_hi and not wants_en and self.language != "hindi":
+                self.language = "hindi"
+                logger.info("Caller wants Hindi — speech recognition now hi")
+                await self.push_frame(
+                    STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.HI)),
+                    FrameDirection.UPSTREAM,
+                )
         await self.push_frame(frame, direction)
 
 
