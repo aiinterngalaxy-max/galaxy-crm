@@ -673,6 +673,7 @@ class SipPhone:
         self._reg_tag = uuid.uuid4().hex[:10]
         self._reg_cseq = random.randint(1, 5000)
         self._reg_refused = False
+        self._other_bindings: list[str] = []
 
     async def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -823,8 +824,24 @@ class SipPhone:
             if 200 <= resp.status < 300:
                 if contact != self._reg_contact():
                     continue  # learnt our public address just now: register that instead
-                m = re.search(r"expires=(\d+)", resp.get("contact")) or re.search(r"(\d+)", resp.get("expires"))
-                return int(m.group(1)) if m else expires
+                # The 200 lists EVERY binding on the account (Vapi's and a LAN
+                # softphone's showed up too) — read the expiry of ours, not the
+                # first one: reading Vapi's made us refresh far too late and our
+                # registration lapsed.
+                ours = _uri(contact)
+                granted = None
+                for c in resp.get_all("contact"):
+                    if _uri(c) == ours:
+                        m = re.search(r"expires=(\d+)", c)
+                        granted = int(m.group(1)) if m else None
+                if granted is None:
+                    m = re.search(r"(\d+)", resp.get("expires"))
+                    granted = int(m.group(1)) if m else expires
+                others = [_uri(c) for c in resp.get_all("contact") if _uri(c) != ours]
+                if others and others != self._other_bindings:
+                    logger.warning(f"Other devices are registered on this SIP account too: {others}")
+                self._other_bindings = others
+                return min(granted, expires)
             logger.warning(f"REGISTER rejected: {resp.start} {resp.get('reason') or resp.get('warning')}")
             self._reg_refused = resp.status in (401, 403, 407)
             return 0
