@@ -251,6 +251,10 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     name = (data.get("employeeName") or "").strip() or "there"
     number = to_viva_number(data.get("phoneNumber") or "")
     logger.info(f"Job {call_id}: calling {name} ({data.get('phoneNumber')}) → {number}, source={data.get('source')!r}")
+    # TEMPORARY: mirrors what this process actually saw for `source` onto the
+    # voiceCalls doc itself, so it can be checked via the API/Firestore
+    # instead of needing someone at this machine's terminal every time.
+    await asyncio.to_thread(crm.set_status, call_id, "dialing", debugSourceSeen=data.get("source"))
 
     if not employee_id or not number:
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="invalid-number")
