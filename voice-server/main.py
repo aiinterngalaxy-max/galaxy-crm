@@ -4,6 +4,10 @@ Runs as one always-on container on the office server PC:
   CRM "Call Now" / daily cron → Firestore voiceCalls/{id} (status: queued)
   → this process dials via the Viva SIP account → Karishma talks (Hindi/English)
   → transcript + English report + recording saved on the employee in the CRM.
+Incoming: the same process registers the Viva account, so calls to the DID
+ring here. An employee calling in gets the site-report call; anyone else gets
+Karishma as receptionist, and their message lands in the CRM's
+"Unrecognized inbound calls" panel.
 
 Usage:
   python main.py                                   # serve: watch Firestore, dial queued calls
@@ -29,7 +33,7 @@ load_dotenv()
 
 from bot import run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text  # noqa: E402
-from sip_phone import CallAudio, SipConfig, SipPhone, to_viva_number  # noqa: E402
+from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
 VERSION = "1.0.0"
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
@@ -38,6 +42,14 @@ MAX_QUEUE_AGE_S = 2 * 60 * 60
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 HEALTH_FILE = Path("/tmp/voice-agent-alive")
 STATUS_WRITER = ThreadPoolExecutor(max_workers=1)
+INBOUND_ENABLED = os.getenv("INBOUND_CALLS", "on").lower() != "off"
+# Callers Karishma never picks up for — the owner's own phone (he asked to be
+# left out of incoming handling). Comma-separated; any format.
+INBOUND_IGNORE = {
+    to_viva_number(n) or n.strip()
+    for n in os.getenv("INBOUND_IGNORE_NUMBERS", "919082648901").split(",")
+    if n.strip()
+}
 
 logger.remove()
 logger.add(sys.stderr, level=os.getenv("LOG_LEVEL", "INFO"))
@@ -53,6 +65,7 @@ class CallResult:
         self.report: dict | None = None
         self.mp3 = b""
         self.audio: CallAudio | None = None
+        self.sip_detail = ""  # Viva's rejection line, e.g. "SIP/2.0 403 Forbidden"
 
 
 CALL_FLAG = DATA_DIR / "call-active"
@@ -154,6 +167,7 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
             res.ended_reason = "customer-did-not-answer"
         else:
             res.ended_reason = sip_end.get("reason", "unknown")
+            res.sip_detail = sip_end.get("sip_detail", "")
         ended_evt.set()  # stops the pipeline via its watchdog
         try:
             await asyncio.wait_for(convo, 15)
@@ -163,6 +177,17 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
         return res
 
     # Answered — the conversation is already running; wait for it to finish.
+    # No transcript to summarize for a one-way announcement — skip the LLM
+    # call entirely rather than asking it to report on an empty exchange.
+    await _after_answer(res, convo, ended_evt, hangup_requested, lambda: phone.hangup(call),
+                        employee_name, report=None if is_announcement else "daily")
+    return res
+
+
+async def _after_answer(res: CallResult, convo: asyncio.Task, ended_evt: asyncio.Event,
+                        hangup_requested: asyncio.Event, hang_up, name: str, report: str | None) -> None:
+    """Wait for the conversation to end, hang up if the far end hasn't, then
+    build the report ("daily" / "reception" / None) and the recording."""
     try:
         res.transcript = await convo
     except Exception as exc:
@@ -175,7 +200,7 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
             res.ended_reason = "customer-ended-call"
     else:
         await asyncio.sleep(0.3)  # let the last ~80 ms of goodbye audio leave the buffer
-        phone.hangup(call)
+        hang_up()
         try:
             await asyncio.wait_for(ended_evt.wait(), 10)
         except asyncio.TimeoutError:
@@ -184,14 +209,68 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
             res.ended_reason = "completed"
     res.ended_at = datetime.now(timezone.utc)
 
-    # No transcript to summarize for a one-way announcement — skip the LLM
-    # call entirely rather than asking it to report on an empty exchange.
-    if not is_announcement:
-        res.report = await build_report(res.transcript, employee_name)
+    if report:
+        res.report = await build_report(res.transcript, name, reception=report == "reception")
     try:
-        res.mp3 = await asyncio.to_thread(encode_mp3, audio.mixed_recording())
+        res.mp3 = await asyncio.to_thread(encode_mp3, res.audio.mixed_recording())
     except Exception as exc:
         logger.warning(f"recording encode failed: {exc}")
+
+
+async def answer_call(call: InboundCall, name: str, reception: bool, known_sites: list[str] | None = None) -> CallResult:
+    """Pick up an incoming call (still ringing) and run it to the end."""
+    flag = asyncio.create_task(_touch_call_flag())
+    try:
+        return await _answer_call(call, name, reception, known_sites)
+    finally:
+        flag.cancel()
+        await asyncio.gather(flag, return_exceptions=True)
+
+
+async def _answer_call(call: InboundCall, name: str, reception: bool, known_sites: list[str] | None) -> CallResult:
+    loop = asyncio.get_running_loop()
+    audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
+    answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    res = CallResult()
+    res.audio = audio
+
+    def on_event(kind: str, info: dict):
+        if kind == "answered":
+            res.answered = True
+            res.started_at = datetime.now(timezone.utc)
+            answered_evt.set()
+        elif kind == "ended":
+            ended_evt.set()
+
+    call.on_event = on_event  # a CANCEL while it still rings ends things too
+
+    from prompts import opening_line, reception_opening_line
+
+    greeting = reception_opening_line() if reception else opening_line(name)
+    greeting_task = None
+    if os.getenv("TTS_PROVIDER", "edge").lower() == "edge":
+        from edge_tts_service import synthesize_pcm
+
+        greeting_task = asyncio.create_task(synthesize_pcm(greeting, os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural")))
+    convo = asyncio.create_task(
+        run_conversation(audio, name, hangup_requested, ended_evt, answered_evt, greeting_task, known_sites,
+                         reception=reception, caller_number=call.caller)
+    )
+    # Ring for a moment while the greeting renders and the pipeline starts, so
+    # Karishma speaks the instant the line opens.
+    await asyncio.sleep(float(os.getenv("INBOUND_RING_SECONDS", "2")))
+    if not await call.answer(audio, on_event):
+        ended_evt.set()  # stops the pipeline via its watchdog
+        try:
+            await asyncio.wait_for(convo, 15)
+        except Exception:
+            convo.cancel()
+        res.ended_reason = "customer-ended-call"  # hung up while it rang
+        res.ended_at = datetime.now(timezone.utc)
+        return res
+
+    await _after_answer(res, convo, ended_evt, hangup_requested, lambda: asyncio.create_task(call.hangup()),
+                        name, report="reception" if reception else "daily")
     return res
 
 
@@ -213,10 +292,54 @@ async def serve(phone: SipPhone, sip_account: str):
 
     crm.listen_for_queued(loop, on_job)
 
+    # One call at a time, whichever direction: an incoming call while we're on
+    # another gets "busy", and a queued outbound call waits for the line.
+    line = {"busy": False}
+    line_free = asyncio.Event()
+    line_free.set()
+
+    def take_line():
+        line["busy"] = True
+        line_free.clear()
+
+    def release_line():
+        line["busy"] = False
+        line_free.set()
+
+    def on_incoming(call: InboundCall):
+        if call.caller in INBOUND_IGNORE:
+            logger.info(f"Incoming call from {call.caller} is on INBOUND_IGNORE_NUMBERS — not answering")
+            asyncio.create_task(call.reject(486))
+            return
+        if line["busy"]:
+            logger.info(f"Incoming call from {call.caller} while another call is on — busy")
+            asyncio.create_task(call.reject(486))
+            return
+        take_line()
+
+        async def _run():
+            active["id"] = f"inbound-{call.call_id[:12]}"
+            try:
+                await handle_incoming(crm, call)
+            except Exception as exc:
+                logger.exception(f"incoming call failed: {exc}")
+                await call.hangup()
+            finally:
+                active["id"] = None
+                release_line()
+
+        asyncio.create_task(_run())
+
+    registration = None
+    if INBOUND_ENABLED:
+        phone.on_incoming = on_incoming
+        registration = asyncio.create_task(phone.run_registration())
+
     async def heartbeat_loop():
         while True:
             try:
-                await asyncio.to_thread(crm.heartbeat, sip_account=sip_account, active_call_id=active["id"], version=VERSION)
+                await asyncio.to_thread(crm.heartbeat, sip_account=sip_account, active_call_id=active["id"], version=VERSION,
+                                        inbound_registered=phone.registered if INBOUND_ENABLED else None)
                 HEALTH_FILE.write_text(str(time.time()))
             except Exception as exc:
                 logger.warning(f"heartbeat failed: {exc}")
@@ -229,20 +352,27 @@ async def serve(phone: SipPhone, sip_account: str):
     try:
         while True:
             call_id = await jobs.get()
-            data = await asyncio.to_thread(crm.claim, call_id)
-            if not data:
-                continue
-            active["id"] = call_id
+            while line["busy"]:
+                await line_free.wait()
+            take_line()
             try:
-                await handle_job(crm, phone, call_id, data)
-            except Exception as exc:
-                logger.exception(f"job {call_id} failed: {exc}")
-                await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="server-error", error=str(exc)[:300])
+                data = await asyncio.to_thread(crm.claim, call_id)
+                if not data:
+                    continue
+                active["id"] = call_id
+                try:
+                    await handle_job(crm, phone, call_id, data)
+                except Exception as exc:
+                    logger.exception(f"job {call_id} failed: {exc}")
+                    await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="server-error", error=str(exc)[:300])
             finally:
                 active["id"] = None
                 seen.discard(call_id)
+                release_line()
     finally:
         hb.cancel()
+        if registration:
+            registration.cancel()
         await asyncio.to_thread(crm.mark_offline)
 
 
@@ -300,8 +430,56 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         report=res.report,
         source=data.get("source", "manual"),
     )
-    await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason=res.ended_reason, answered=res.answered)
+    await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason=res.ended_reason, answered=res.answered,
+                            **({"sipDetail": res.sip_detail} if res.sip_detail else {}))
     logger.info(f"Job {call_id} done: {res.ended_reason}, {len(res.transcript)} turns")
+
+
+async def handle_incoming(crm, call: InboundCall):
+    call.ring()
+    try:
+        match = await asyncio.to_thread(crm.find_employee_by_phone, call.caller)
+    except Exception as exc:
+        logger.warning(f"employee lookup failed: {exc}")
+        match = None
+    employee_id, name = match if match else ("", "")
+    name = name.strip() or ("there" if match else "Caller")
+    reception = not match
+    logger.info(f"Incoming call from {call.caller}: {'employee ' + name if match else 'not an employee — reception'}")
+    sites: list[str] = []
+    if not reception:
+        try:
+            sites = await asyncio.to_thread(crm.site_vocabulary)
+        except Exception as exc:
+            logger.warning(f"couldn't load site names: {exc}")
+
+    res = await answer_call(call, name, reception, sites)
+    if not res.answered:
+        logger.info(f"Incoming call from {call.caller} ended before we answered")
+        return
+
+    call_id = f"in-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{call.caller[-4:]}"
+    rec_url = ""
+    if res.mp3:
+        try:
+            rec_url = await asyncio.to_thread(crm.upload_recording, employee_id or "unmatched", call_id, res.mp3)
+        except Exception as exc:
+            logger.warning(f"recording upload failed: {exc}")
+    common = dict(
+        call_id=call_id,
+        started_at=res.started_at,
+        ended_at=res.ended_at or datetime.now(timezone.utc),
+        ended_reason=res.ended_reason,
+        transcript=transcript_text(res.transcript, name),
+        recording_url=rec_url,
+        report=res.report,
+    )
+    if match:
+        await asyncio.to_thread(crm.save_call, employee_id=employee_id, answered=True, source="inbound",
+                                direction="inbound", **common)
+    else:
+        await asyncio.to_thread(crm.save_unmatched_call, caller_number=call.caller, **common)
+    logger.info(f"Incoming call {call_id} saved: {res.ended_reason}, {len(res.transcript)} turns")
 
 
 # ── entrypoint ─────────────────────────────────────────────────────────────

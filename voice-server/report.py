@@ -10,7 +10,7 @@ import httpx
 from groq_keys import groq_http_client
 from loguru import logger
 
-from prompts import REPORT_SYSTEM_PROMPT
+from prompts import RECEPTION_REPORT_PROMPT, REPORT_SYSTEM_PROMPT
 
 
 def transcript_text(transcript: list[dict], employee_name: str) -> str:
@@ -19,14 +19,17 @@ def transcript_text(transcript: list[dict], employee_name: str) -> str:
     return "\n".join(f"{who.get(t['role'], t['role'])}: {t['text']}" for t in transcript)
 
 
-async def build_report(transcript: list[dict], employee_name: str) -> dict | None:
+async def build_report(transcript: list[dict], employee_name: str, reception: bool = False) -> dict | None:
+    """The daily site report — or, for an incoming call from a non-employee
+    (reception=True), the caller's message for the team."""
     if not any(t["role"] == "user" for t in transcript):
         return None  # employee never spoke — nothing to report
+    who = "Caller" if reception else "Employee"
     body = {
         "model": os.getenv("GROQ_REPORT_MODEL", "openai/gpt-oss-120b"),
         "messages": [
-            {"role": "system", "content": REPORT_SYSTEM_PROMPT},
-            {"role": "user", "content": f"Employee: {employee_name}\n\nTranscript:\n{transcript_text(transcript, employee_name)}"},
+            {"role": "system", "content": RECEPTION_REPORT_PROMPT if reception else REPORT_SYSTEM_PROMPT},
+            {"role": "user", "content": f"{who}: {employee_name}\n\nTranscript:\n{transcript_text(transcript, employee_name)}"},
         ],
         "response_format": {"type": "json_object"},
         "temperature": 0.1,

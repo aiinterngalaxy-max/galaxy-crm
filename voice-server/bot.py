@@ -52,7 +52,7 @@ from pipecat.workers.runner import WorkerRunner
 from edge_tts_service import EdgeTTSService
 from groq_keys import groq_http_client, load_keys
 from report import audit_report
-from prompts import karishma_system_prompt, opening_line
+from prompts import karishma_system_prompt, opening_line, reception_opening_line, reception_system_prompt
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
 
@@ -182,8 +182,11 @@ def _build_tts():
     return EdgeTTSService(voice=os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"), sample_rate=SAMPLE_RATE)
 
 
-async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None) -> list[dict]:
+async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None, reception: bool = False, caller_number: str = "") -> list[dict]:
     """Run Karishma until she ends the call, the employee hangs up, or time runs out.
+
+    reception=True: an incoming call from someone who isn't an employee —
+    Karishma takes a message for the team instead of the daily site report.
 
     Returns the transcript as [{"role": "assistant"|"user", "text": str}].
     """
@@ -226,7 +229,11 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         api_key=load_keys()[0],
         settings=GroqLLMService.Settings(
             model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
-            system_instruction=karishma_system_prompt(employee_name, today, sites_text[:1500]),
+            system_instruction=(
+                reception_system_prompt(caller_number, today)
+                if reception
+                else karishma_system_prompt(employee_name, today, sites_text[:1500])
+            ),
             temperature=0.4,
             max_completion_tokens=200,
         ),
@@ -235,7 +242,12 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
 
     end_call_fn = FunctionSchema(
         name="end_call",
-        description="Say a short goodbye and hang up. Only once every report question is answered (reason report_complete), or when the employee is busy, or nobody responds.",
+        description=(
+            "Say a short goodbye and hang up. Only once you have the caller's purpose, name and details "
+            "(reason message_taken), when they are done, or nobody responds."
+            if reception
+            else "Say a short goodbye and hang up. Only once every report question is answered (reason report_complete), or when the employee is busy, or nobody responds."
+        ),
         properties={
             "goodbye": {
                 "type": "string",
@@ -243,12 +255,13 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             },
             "reason": {
                 "type": "string",
-                "enum": ["report_complete", "employee_busy", "no_response"],
+                "enum": ["message_taken", "caller_done", "no_response"] if reception
+                else ["report_complete", "employee_busy", "no_response"],
             },
         },
         required=["goodbye", "reason"],
     )
-    greeting = opening_line(employee_name)
+    greeting = reception_opening_line() if reception else opening_line(employee_name)
     # The greeting enters the context by itself once spoken (TTSSpeakFrame).
     context = LLMContext(tools=ToolsSchema(standard_tools=[end_call_fn]))
     user_agg, assistant_agg = LLMContextAggregatorPair(
@@ -300,8 +313,8 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             await worker.queue_frames([TTSSpeakFrame("लगता है आवाज़ नहीं आ रही, मैं बाद में call करती हूँ।"), EndTaskFrame()])
             return
         note = (
-            "(The employee has been silent for 7 seconds. Ask your next report question now in one short "
-            "sentence — or if you just asked it, repeat it simply.)"
+            f"(The {'caller' if reception else 'employee'} has been silent for 7 seconds. Ask your next "
+            "question now in one short sentence — or if you just asked it, repeat it simply.)"
             if idle["n"] <= 3
             else "(The employee has not responded for a long time. Call end_call with reason no_response.)"
         )
@@ -337,7 +350,9 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             )
             return
         employee_spoke = sum(1 for t in transcript if t["role"] == "user") >= 2
-        if gate["refusals"] < 2 and (reason != "no_response" or employee_spoke):
+        # The completeness audit is for the site report; a caller leaving a
+        # message may end whenever they like.
+        if not reception and gate["refusals"] < 2 and (reason != "no_response" or employee_spoke):
             audit = await audit_report(transcript, employee_name)
             logger.info(f"end_call reason={reason} audit={audit}")
             problem = None

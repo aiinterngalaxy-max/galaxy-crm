@@ -7,6 +7,8 @@ The CRM never talks to this server directly. It queues work by writing a
   - on hang-up, writes the call into `employees/{id}/calls` in the exact shape
     the old Vapi webhook used (so the Employees page history just works),
   - uploads the recording to Cloudinary,
+  - saves incoming calls (someone dialled the DID) the way the old Vapi
+    webhook did: on the matching employee, else in `unmatchedCalls`,
   - heartbeats `settings/voiceAgent` so the CRM can show "Voice agent online".
 No inbound port, tunnel or public URL is needed on this machine.
 """
@@ -84,7 +86,7 @@ class Crm:
 
     def save_call(self, *, call_id: str, employee_id: str, started_at: datetime | None, ended_at: datetime,
                   ended_reason: str, answered: bool, transcript: str, recording_url: str, report: dict | None,
-                  source: str) -> None:
+                  source: str, direction: str = "outbound") -> None:
         record = {
             "startedAt": started_at.isoformat() if started_at else None,
             "endedAt": ended_at.isoformat(),
@@ -96,6 +98,7 @@ class Crm:
             "provider": "galaxy-voice",
             "voiceCallId": call_id,
             "source": source,
+            "direction": direction,
             "createdAt": firestore.SERVER_TIMESTAMP,
         }
         emp = self.db.collection("employees").document(employee_id)
@@ -110,6 +113,52 @@ class Crm:
             },
             merge=True,
         )
+
+    def save_unmatched_call(self, *, call_id: str, caller_number: str, started_at: datetime | None,
+                            ended_at: datetime, ended_reason: str, transcript: str, recording_url: str,
+                            report: dict | None) -> None:
+        """An incoming call from a number that isn't an employee — shown in the
+        Employees page's "Unrecognized inbound calls" panel (same shape the Vapi
+        webhook writes)."""
+        self.db.collection("unmatchedCalls").document(call_id).set(
+            {
+                "callerNumber": caller_number or None,
+                "startedAt": started_at.isoformat() if started_at else None,
+                "endedAt": ended_at.isoformat(),
+                "endedReason": ended_reason,
+                "transcript": transcript,
+                "recordingUrl": recording_url,
+                "summary": (report or {}).get("summary", ""),
+                "analysis": report,
+                "direction": "inbound",
+                "provider": "galaxy-voice",
+                "createdAt": firestore.SERVER_TIMESTAMP,
+            }
+        )
+
+    # ── caller lookup ────────────────────────────────────────────────────
+    _employees_cache: tuple[float, list[tuple[str, str, str]]] = (0.0, [])
+
+    def find_employee_by_phone(self, number: str) -> tuple[str, str] | None:
+        """(employee id, name) whose contact matches `number` on the last 10
+        digits — the same rule as api/vapi's findEmployeeIdByPhone. The roster
+        is small; cached 10 min so repeat callers cost no reads."""
+        import time
+
+        target = "".join(ch for ch in number if ch.isdigit())[-10:]
+        if len(target) < 10:
+            return None
+        fetched_at, rows = self._employees_cache
+        if not rows or time.time() - fetched_at > 600:
+            rows = []
+            for d in self.db.collection("employees").select(["name", "contact"]).stream():
+                x = d.to_dict() or {}
+                rows.append((d.id, str(x.get("name") or ""), "".join(ch for ch in str(x.get("contact") or "") if ch.isdigit())[-10:]))
+            self._employees_cache = (time.time(), rows)
+        for emp_id, name, contact in rows:
+            if contact == target:
+                return emp_id, name
+        return None
 
     # ── site vocabulary ──────────────────────────────────────────────────
     _sites_cache: tuple[float, list[str]] = (0.0, [])
@@ -136,13 +185,16 @@ class Crm:
         return names
 
     # ── heartbeat ────────────────────────────────────────────────────────
-    def heartbeat(self, *, sip_account: str, active_call_id: str | None, version: str) -> None:
+    def heartbeat(self, *, sip_account: str, active_call_id: str | None, version: str,
+                  inbound_registered: bool | None = None) -> None:
         self.db.collection("settings").document("voiceAgent").set(
             {
                 "serverHeartbeatAt": firestore.SERVER_TIMESTAMP,
                 "serverVersion": version,
                 "sipAccount": sip_account,
                 "activeCallId": active_call_id,
+                # True while Viva has our registration (incoming calls can reach us).
+                "inboundRegistered": inbound_registered,
             },
             merge=True,
         )
