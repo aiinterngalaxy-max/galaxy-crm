@@ -256,9 +256,10 @@ async def _answer_call(call: InboundCall, name: str, reception: bool, known_site
         run_conversation(audio, name, hangup_requested, ended_evt, answered_evt, greeting_task, known_sites,
                          reception=reception, caller_number=call.caller)
     )
-    # Ring for a moment while the greeting renders and the pipeline starts, so
-    # Karishma speaks the instant the line opens.
-    await asyncio.sleep(float(os.getenv("INBOUND_RING_SECONDS", "2")))
+    # Pick up almost at once: Viva's test calls were cancelled ~1.3 s after
+    # arriving. The greeting renders during this short ring and the first
+    # second after answer (bot.py waits up to 3 s for the pre-render).
+    await asyncio.sleep(float(os.getenv("INBOUND_RING_SECONDS", "0.3")))
     if not await call.answer(audio, on_event):
         ended_evt.set()  # stops the pipeline via its watchdog
         try:
@@ -347,6 +348,18 @@ async def serve(phone: SipPhone, sip_account: str):
 
     hb = asyncio.create_task(heartbeat_loop())
 
+    async def employee_cache_loop():
+        # Keep the employee roster warm so an incoming call's caller lookup is
+        # instant — a cold Firestore read took ~4 s and callers hung up.
+        while True:
+            try:
+                await asyncio.to_thread(crm.find_employee_by_phone, "0" * 10)
+            except Exception as exc:
+                logger.warning(f"employee roster refresh failed: {exc}")
+            await asyncio.sleep(540)
+
+    roster = asyncio.create_task(employee_cache_loop()) if INBOUND_ENABLED else None
+
     # One call at a time: the Viva account's channel count is small, and a
     # queue of daily calls finishing a few minutes apart is fine.
     try:
@@ -373,6 +386,8 @@ async def serve(phone: SipPhone, sip_account: str):
         hb.cancel()
         if registration:
             registration.cancel()
+        if roster:
+            roster.cancel()
         await asyncio.to_thread(crm.mark_offline)
 
 
@@ -438,7 +453,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
 async def handle_incoming(crm, call: InboundCall):
     call.ring()
     try:
-        match = await asyncio.to_thread(crm.find_employee_by_phone, call.caller)
+        match = await asyncio.wait_for(asyncio.to_thread(crm.find_employee_by_phone, call.caller), 1.5)
     except Exception as exc:
         logger.warning(f"employee lookup failed: {exc}")
         match = None
