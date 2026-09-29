@@ -1,0 +1,385 @@
+{
+ "_note": "Trained on 6 finished layouts (2026-09-29). per = sqft per main light, accPer = sqft per accent light (null = none), fan/exh/lin = median per room of that type. Proposals, not engineering drawings.",
+ "styles": {
+  "pratish": {
+   "label": "Down-light (clean ceiling)",
+   "description": "Down lights + panel lights, no accent spots. Modelled on the ASA / Dimenssion Khakkar layout. Densest main lighting.",
+   "types": {
+    "living": {
+     "per": 12.19,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "utility": {
+     "per": 14.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "balcony": {
+     "per": 6.67,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "passage": {
+     "per": 12.67,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "kitchen": {
+     "per": 12.0,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "bedroom": {
+     "per": 16.25,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "bathroom": {
+     "per": 10.25,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "lobby": {
+     "per": 48.5,
+     "accPer": 6.47,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "dining": {
+     "per": 20.0,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "wardrobe": {
+     "per": 9.2,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    }
+   }
+  },
+  "vishal": {
+   "label": "General + spot",
+   "description": "General lights plus 3-6 spots per room. Modelled on the Gaurav Kharkar Shah layout.",
+   "types": {
+    "living": {
+     "per": 29.1,
+     "accPer": 72.75,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "utility": {
+     "per": 14.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "balcony": {
+     "per": 8.67,
+     "accPer": 13.67,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "passage": {
+     "per": 14.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "kitchen": {
+     "per": 10.75,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "bedroom": {
+     "per": 37.0,
+     "accPer": 24.67,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "bathroom": {
+     "per": 20.0,
+     "accPer": 7.17,
+     "fan": 0,
+     "exh": 1,
+     "lin": 0
+    },
+    "lobby": {
+     "per": 48.5,
+     "accPer": 6.47,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "dining": {
+     "per": 32.5,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "wardrobe": {
+     "per": 9.2,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    }
+   }
+  },
+  "altaf": {
+   "label": "COB layered",
+   "description": "12W COB main + 3W COB accent, presence lights in bathrooms. Modelled on the Altaf layout.",
+   "types": {
+    "living": {
+     "per": 32.38,
+     "accPer": 64.75,
+     "fan": 2,
+     "exh": 0,
+     "lin": 1
+    },
+    "utility": {
+     "per": 14.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "balcony": {
+     "per": 7.67,
+     "accPer": 13.67,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "passage": {
+     "per": 13.33,
+     "accPer": 10.25,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "kitchen": {
+     "per": 31.25,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "bedroom": {
+     "per": 18.16,
+     "accPer": 31.65,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "bathroom": {
+     "per": 19.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "lobby": {
+     "per": 48.5,
+     "accPer": 6.47,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "dining": {
+     "per": 26.25,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "wardrobe": {
+     "per": 9.2,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    }
+   }
+  },
+  "hemant": {
+   "label": "Panel light (lean)",
+   "description": "3-4 panel lights per bedroom, fan, profile/strip. Modelled on the Livspace Hemant layout. Leanest.",
+   "types": {
+    "living": {
+     "per": 33.0,
+     "accPer": null,
+     "fan": 2,
+     "exh": 0,
+     "lin": 1
+    },
+    "utility": {
+     "per": 14.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "balcony": {
+     "per": 7.67,
+     "accPer": 13.67,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "passage": {
+     "per": 13.33,
+     "accPer": 10.25,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "kitchen": {
+     "per": 28.0,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "bedroom": {
+     "per": 27.5,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "bathroom": {
+     "per": 11.0,
+     "accPer": 7.17,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "lobby": {
+     "per": 48.5,
+     "accPer": 6.47,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "dining": {
+     "per": 26.25,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "wardrobe": {
+     "per": 9.2,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    }
+   }
+  },
+  "amai": {
+   "label": "Pin-spot rich (low confidence)",
+   "description": "COB with 12-22 pin spots per room. Modelled on the AMAI Borivali layout; counts were the least certain.",
+   "types": {
+    "living": {
+     "per": 25.0,
+     "accPer": 66.67,
+     "fan": 2,
+     "exh": 0,
+     "lin": 1
+    },
+    "utility": {
+     "per": 14.5,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "balcony": {
+     "per": 7.67,
+     "accPer": 13.67,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "passage": {
+     "per": 13.33,
+     "accPer": 10.25,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "kitchen": {
+     "per": 17.4,
+     "accPer": 5.8,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "bedroom": {
+     "per": 39.5,
+     "accPer": 7.18,
+     "fan": 1,
+     "exh": 0,
+     "lin": 1
+    },
+    "bathroom": {
+     "per": 11.0,
+     "accPer": 7.17,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    },
+    "lobby": {
+     "per": 48.5,
+     "accPer": 6.47,
+     "fan": 0,
+     "exh": 0,
+     "lin": 1
+    },
+    "dining": {
+     "per": 26.25,
+     "accPer": null,
+     "fan": 1,
+     "exh": 0,
+     "lin": 0
+    },
+    "wardrobe": {
+     "per": 9.2,
+     "accPer": null,
+     "fan": 0,
+     "exh": 0,
+     "lin": 0
+    }
+   }
+  }
+ }
+}
