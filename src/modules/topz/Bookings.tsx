@@ -17,15 +17,22 @@ const fmtDate = (iso: string) => iso ? new Date(iso).toLocaleDateString('en-IN',
 const monthKey = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 const monthLabel = (key: string) => { const [y, m] = key.split('-'); return new Date(+y, +m - 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' }) }
 
-function groupByMonth<T extends { createdAt: string }>(items: T[]): { key: string; label: string; items: T[] }[] {
-  const sorted = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+const hasDate = (iso: string) => !!iso && !isNaN(new Date(iso).getTime())
+
+/** Groups by trip (pickup) date, oldest month first — matches how the source ledger reads. */
+function groupByMonth<T extends { pickupDate: string }>(items: T[]): { key: string; label: string; items: T[] }[] {
+  const dated = items.filter(i => hasDate(i.pickupDate))
+  const undated = items.filter(i => !hasDate(i.pickupDate))
+  const sorted = [...dated].sort((a, b) => a.pickupDate.localeCompare(b.pickupDate))
   const map = new Map<string, T[]>()
   for (const item of sorted) {
-    const k = monthKey(item.createdAt)
+    const k = monthKey(item.pickupDate)
     if (!map.has(k)) map.set(k, [])
     map.get(k)!.push(item)
   }
-  return Array.from(map.entries()).map(([key, items]) => ({ key, label: monthLabel(key), items }))
+  const groups = Array.from(map.entries()).map(([key, items]) => ({ key, label: monthLabel(key), items }))
+  if (undated.length) groups.push({ key: 'undated', label: 'No Pickup Date', items: undated })
+  return groups
 }
 
 export function Bookings() {
