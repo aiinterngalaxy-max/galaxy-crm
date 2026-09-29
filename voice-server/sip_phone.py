@@ -297,6 +297,10 @@ class SipCall:
         if len(data) < 12:
             return
         b0, b1 = data[0], data[1]
+        # ANY packet from the far end proves the call is alive, including comfort noise (PT 13) and DTMF, which Viva
+        # sends while the caller is silent. Counting only speech packets let the 20 s watchdog hang up on callers who
+        # were just listening ("calls getting cut", 30 Sep 2026).
+        self.last_rx = time.monotonic()
         pt = b1 & 0x7F
         off = 12 + (b0 & 0x0F) * 4
         if b0 & 0x10 and len(data) >= off + 4:  # header extension
@@ -452,13 +456,17 @@ class SipCall:
             return
 
     async def _media_watchdog(self) -> None:
-        """No audio from the far end for 20 s = dead call (network drop, lost BYE).
-        End it rather than leave it — and the CRM status — stuck "in progress"."""
+        """No packets at all from the far end for 45 s = dead call (network drop, lost BYE). End it rather than
+        leave it, and the CRM status, stuck "in progress". Was 20 s and counted only speech packets, which cut
+        calls whenever the caller listened quietly for 20 s; carriers with VAD may send nothing during silence,
+        so time spent while WE are talking does not count either (30 Sep 2026)."""
         self.last_rx = time.monotonic()
         while self.state == "confirmed":
             await asyncio.sleep(2)
-            if time.monotonic() - self.last_rx > 20:
-                logger.warning("No audio from the far end for 20 s — ending the call")
+            if self.audio.tx_buffer:   # the bot is speaking: the caller is listening, silence from them is expected
+                self.last_rx = time.monotonic()
+            if time.monotonic() - self.last_rx > 45:
+                logger.warning("No packets from the far end for 45 s - ending the call")
                 await self.hangup()
                 return
 
