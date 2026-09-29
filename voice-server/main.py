@@ -275,6 +275,44 @@ async def _answer_call(call: InboundCall, name: str, reception: bool, known_site
     return res
 
 
+async def answer_twin(call: InboundCall) -> None:
+    """Krish's mobile -> his voice twin (twin_call.py, brain = Galaxy HQ, passphrase first). Until 30 Sep 2026 his
+    number was rejected with 486 Busy (INBOUND_IGNORE), so every test call he made was cut at once; the twin routing
+    lived only on the unmerged feat/inbound-no-vapi branch. TWIN_CALLS=off restores the old reject."""
+    from twin_call import run_twin_conversation
+
+    loop = asyncio.get_running_loop()
+    audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
+    answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    def on_event(kind: str, info: dict):
+        if kind == "answered":
+            answered_evt.set()
+        elif kind == "ended":
+            ended_evt.set()
+
+    call.on_event = on_event
+    call.ring()
+    convo = asyncio.create_task(run_twin_conversation(audio, hangup_requested, ended_evt, answered_evt))
+    await asyncio.sleep(float(os.getenv("INBOUND_RING_SECONDS", "0.3")))
+    logger.info("Incoming: Krish -> voice twin")
+    if not await call.answer(audio, on_event):
+        ended_evt.set()
+        try:
+            await asyncio.wait_for(convo, 15)
+        except Exception:
+            convo.cancel()
+        return
+    hang = asyncio.create_task(hangup_requested.wait())
+    await asyncio.wait({convo, hang, asyncio.create_task(ended_evt.wait())}, return_when=asyncio.FIRST_COMPLETED)
+    if hangup_requested.is_set() and not ended_evt.is_set():
+        await call.hangup()
+    try:
+        await asyncio.wait_for(convo, 20)
+    except Exception:
+        convo.cancel()
+
+
 # ── serve mode ─────────────────────────────────────────────────────────────
 
 async def serve(phone: SipPhone, sip_account: str):
@@ -308,8 +346,8 @@ async def serve(phone: SipPhone, sip_account: str):
         line_free.set()
 
     def on_incoming(call: InboundCall):
-        if call.caller in INBOUND_IGNORE:
-            logger.info(f"Incoming call from {call.caller} is on INBOUND_IGNORE_NUMBERS — not answering")
+        if call.caller in INBOUND_IGNORE and os.getenv("TWIN_CALLS", "on").lower() == "off":
+            logger.info(f"Incoming call from {call.caller} is on INBOUND_IGNORE_NUMBERS - not answering")
             asyncio.create_task(call.reject(486))
             return
         if line["busy"]:
@@ -321,6 +359,9 @@ async def serve(phone: SipPhone, sip_account: str):
         async def _run():
             active["id"] = f"inbound-{call.call_id[:12]}"
             try:
+                if call.caller in INBOUND_IGNORE:   # Krish's own mobile -> his voice twin (passphrase first), not Karishma
+                    await answer_twin(call)
+                    return
                 await handle_incoming(crm, call)
             except Exception as exc:
                 logger.exception(f"incoming call failed: {exc}")
