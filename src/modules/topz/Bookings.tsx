@@ -1,7 +1,13 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Trash2, CalendarCheck, Loader2, Banknote, X, ChevronDown, ChevronUp } from 'lucide-react'
-import { getBookings, saveBooking, deleteBooking, TOPZ_TEAM, type Booking } from './data/storage'
+import { getBookings, saveBooking, deleteBooking, type Booking } from './data/storage'
 import toast from 'react-hot-toast'
+
+// Where the lead came from — repurposes the "Taken By" field/column for
+// bookings specifically (Quotations' own staff-name "Taken By" concept,
+// TOPZ_TEAM, is unrelated and untouched — that one signs quotes with a
+// business alias, this one just records the lead source).
+const BOOKING_SOURCES = ['INDIAMART', 'MAAM REF', 'OLD CLIENT', 'OFFICE STAFF'] as const
 
 const STATUS_CONFIG: Record<Booking['status'], { label: string; color: string; bg: string }> = {
   confirmed:   { label: 'Confirmed',   color: '#60a5fa', bg: 'rgba(96,165,250,0.12)'  },
@@ -39,7 +45,7 @@ export function Bookings() {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | Booking['status']>('all')
-  const [takenByFilter, setTakenByFilter] = useState<'all' | typeof TOPZ_TEAM[number]>('all')
+  const [takenByFilter, setTakenByFilter] = useState<'all' | typeof BOOKING_SOURCES[number]>('all')
   const [monthFilter, setMonthFilter] = useState<'all' | string>('all')
   const [paymentModal, setPaymentModal] = useState<{ booking: Booking; amount: string } | null>(null)
   const [commissionModal, setCommissionModal] = useState<{ booking: Booking; value: string } | null>(null)
@@ -167,10 +173,10 @@ export function Bookings() {
         </select>
       </div>
 
-      {/* Taken by filter */}
+      {/* Source filter */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Taken by:</span>
-        {(['all', ...TOPZ_TEAM] as const).map(name => (
+        <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Source:</span>
+        {(['all', ...BOOKING_SOURCES] as const).map(name => (
           <button key={name} onClick={() => setTakenByFilter(name)}
             className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all"
             style={takenByFilter === name
@@ -333,7 +339,7 @@ export function Bookings() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr style={{ background: 'var(--glass-bg)', borderBottom: '1px solid var(--glass-border)' }}>
-                          {['Client', 'Supplier', 'Taken By', 'Vehicle', 'Pickup → Return', 'Route', 'Total', 'Paid', 'Pending', 'P&L', 'Status', ''].map(h => (
+                          {['Client', 'Supplier', 'Source', 'Vehicle', 'Pickup → Return', 'Route', 'Total', 'Paid', 'Pending', 'P&L', 'Status', ''].map(h => (
                             <th key={h} className="text-left px-4 py-2.5 text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{h}</th>
                           ))}
                         </tr>
@@ -358,7 +364,7 @@ export function Bookings() {
                                     className="text-xs rounded-lg px-2 py-1.5 border focus:outline-none"
                                     style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: b.takenBy ? 'var(--text-base)' : 'var(--text-muted)' }}>
                                     <option value="">—</option>
-                                    {TOPZ_TEAM.map(name => <option key={name} value={name}>{name}</option>)}
+                                    {BOOKING_SOURCES.map(name => <option key={name} value={name}>{name}</option>)}
                                   </select>
                                 </td>
                                 <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: 'var(--text-base)' }}>{b.vehicleName}</td>
@@ -445,7 +451,7 @@ export function Bookings() {
                                         <span className="font-bold" style={{ color: plColor(b.commission || 0) }}>{b.commission ? fmtPL(b.commission) : 'Not set'}</span>
                                       </div>
                                       <div>
-                                        <span style={{ color: 'var(--text-muted)' }}>Taken By </span>
+                                        <span style={{ color: 'var(--text-muted)' }}>Source </span>
                                         <span className="font-bold" style={{ color: 'var(--text-base)' }}>{b.takenBy || 'Unassigned'}</span>
                                       </div>
                                       {b.notes && (
