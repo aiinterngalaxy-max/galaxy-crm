@@ -17,11 +17,14 @@ const fmtDate = (iso: string) => iso ? new Date(iso).toLocaleDateString('en-IN',
 const monthKey = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 const monthLabel = (key: string) => { const [y, m] = key.split('-'); return new Date(+y, +m - 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' }) }
 
-function groupByMonth<T extends { createdAt: string }>(items: T[]): { key: string; label: string; items: T[] }[] {
-  const sorted = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+// Grouped by the trip's actual pickup date, not createdAt — a bulk import
+// (or any backdated entry) has a createdAt of whenever it was typed in,
+// which would otherwise dump months of real trips into one "today" bucket.
+function groupByMonth<T extends { pickupDate: string }>(items: T[]): { key: string; label: string; items: T[] }[] {
+  const sorted = [...items].sort((a, b) => b.pickupDate.localeCompare(a.pickupDate))
   const map = new Map<string, T[]>()
   for (const item of sorted) {
-    const k = monthKey(item.createdAt)
+    const k = monthKey(item.pickupDate)
     if (!map.has(k)) map.set(k, [])
     map.get(k)!.push(item)
   }
