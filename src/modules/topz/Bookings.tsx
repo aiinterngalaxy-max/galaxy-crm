@@ -339,7 +339,7 @@ export function Bookings() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr style={{ background: 'var(--glass-bg)', borderBottom: '1px solid var(--glass-border)' }}>
-                          {['Client', 'Supplier', 'Source', 'Vehicle', 'Pickup → Return', 'Route', 'Total', 'Paid', 'Pending', 'P&L', 'Status', ''].map(h => (
+                          {['Client', 'Supplier', 'Source', 'Vehicle', 'Pickup → Return', 'Route', 'Paid', 'Pending', 'P&L', 'Status', ''].map(h => (
                             <th key={h} className="text-left px-4 py-2.5 text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{h}</th>
                           ))}
                         </tr>
@@ -380,7 +380,6 @@ export function Bookings() {
                                   </p>
                                   <p className="text-xs capitalize" style={{ color: 'var(--text-muted)' }}>{b.tripType}</p>
                                 </td>
-                                <td className="px-4 py-3 whitespace-nowrap font-semibold text-sm" style={{ color: '#f0c040' }}>{fmt(b.totalAmount)}</td>
                                 <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: '#34d399' }}>{fmt(b.advancePaid)}</td>
                                 <td className="px-4 py-3 whitespace-nowrap">
                                   {isPaid ? (
