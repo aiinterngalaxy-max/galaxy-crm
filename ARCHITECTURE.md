@@ -497,6 +497,12 @@ interface Quotation {
   discount: number
   total: number
   lineItems: QuotationLineItem[]
+  lightingPlan?: {              // proposed lighting/electrical layout, editable in the builder (not priced)
+    style: string               // key of src/data/lightingStyles.json
+    rooms: { id: string; name: string; type: string; sqft: number; main: number; accent: number; fan: number; exhaust: number; coveM: number; switchboards: number }[]
+    extras: { id: string; label: string; qty: number }[]
+    source: 'pdf' | 'manual'
+  }
   approvedBy?: string
   approvedAt?: Timestamp
   projectId?: string

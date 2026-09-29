@@ -3,6 +3,9 @@ import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, Plus, UserPlus, X, Upload, FileImage, Trash2 } from 'lucide-react'
 import { RoomCard } from './builder/RoomCard'
 import { FloorPlanEditor, type FPZone } from './builder/FloorPlanEditor'
+import { LightingLayoutStep } from './builder/LightingLayoutStep'
+import { emptyPlan, roomsFromLabels, DEFAULT_STYLE, type LightingPlan } from '../../lib/lightingLayout'
+import { importPdf, ocrLabels } from '../../lib/planImport'
 import { PricingSummary } from './builder/PricingSummary'
 import { computePricing } from '../../lib/pricingEngine'
 import { PRESETS, ACTIVE_PRESETS } from '../../data/presets'
@@ -30,6 +33,7 @@ interface QuoteState {
   floorPlan: { data: string; mimeType: string; fileName: string } | null
   extraFloorPlans: Array<{ data: string; mimeType: string; fileName: string }>
   floorPlanZones: FPZone[]
+  lightingPlan: LightingPlan | null
   rooms: QuoteRoom[]
   pdfAttachment: { data: string; fileName: string } | null
   pdfUrl: string | null
@@ -46,6 +50,7 @@ const PAYMENT_TERMS_OPTIONS = [
 const STEPS = [
   { id: 'client',    label: 'Client Details' },
   { id: 'floorplan', label: 'Floor Plan' },
+  { id: 'layout',    label: 'Lighting Layout' },
   { id: 'rooms',     label: 'Rooms & Products' },
   { id: 'boq',       label: 'BOQ' },
   { id: 'summary',   label: 'Summary' },
@@ -110,6 +115,8 @@ function ClientStep({ quote, onChange, customers, setCustomers }: {
   quote: QuoteState; onChange: (q: QuoteState) => void; customers: Customer[]; setCustomers: (c: Customer[]) => void
 }) {
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+  // a name typed by hand, with no customer record behind it (opened quotes with a name but no id start in this mode)
+  const [manual, setManual] = useState(!quote.customerId && !!quote.customerName)
   const selectedCustomer = customers.find(c => c.id === quote.customerId)
 
   return (
@@ -117,6 +124,12 @@ function ClientStep({ quote, onChange, customers, setCustomers }: {
       <div className="space-y-2">
         <div>
           <label className="form-label mb-1">Customer *</label>
+          {manual ? (
+            <div className="flex gap-2">
+              <input className="form-input flex-1" autoFocus placeholder="Type the customer's name" value={quote.customerName}
+                onChange={e => onChange({ ...quote, customerId: '', customerName: e.target.value })} />
+            </div>
+          ) : (
           <div className="flex gap-2">
             <select className="form-input flex-1" value={quote.customerId}
               onChange={e => {
@@ -131,6 +144,12 @@ function ClientStep({ quote, onChange, customers, setCustomers }: {
               <UserPlus className="w-4 h-4" />
             </button>
           </div>
+          )}
+          <button type="button" className="text-xs text-indigo-400 hover:text-indigo-300 mt-1.5"
+            onClick={() => { setShowQuickAdd(false); setManual(m => !m); onChange({ ...quote, customerId: '', customerName: '' }) }}>
+            {manual ? '← Pick from the customer list instead' : "Not in the list? Type the name manually"}
+          </button>
+          {manual && <p className="text-[11px] text-gray-600 mt-1">The quotation is saved with this name only — it is not linked to a customer record.</p>}
           {selectedCustomer && <p className="text-xs text-gray-500 mt-1">{selectedCustomer.phone} · {selectedCustomer.address}</p>}
         </div>
         {showQuickAdd && (
@@ -175,42 +194,83 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
     ? [{ ...quote.floorPlan, zones: quote.floorPlanZones || [] }, ...(quote.extraFloorPlans || [])]
     : (quote.extraFloorPlans || [])
 
-  const commit = (images: FPImage[]) => {
+  const [importing, setImporting] = useState(false)
+
+  const commit = (images: FPImage[], extra?: Partial<QuoteState>) => {
     onChange({
       ...quote,
+      ...extra,
       floorPlan: images[0] ? { data: images[0].data, mimeType: images[0].mimeType, fileName: images[0].fileName } : null,
       extraFloorPlans: images.slice(1).map(img => ({ data: img.data, mimeType: img.mimeType, fileName: img.fileName, zones: img.zones })),
       floorPlanZones: images[0]?.zones || [],
     })
   }
 
-  const addFiles = (files: FileList | null) => {
-    if (!files) return
-    const newImages: FPImage[] = []
-    let pending = files.length
-    Array.from(files).forEach(file => {
-      if (file.type !== 'image/png') { toast.error(`${file.name} is not a PNG — only PNG files are accepted`); pending--; return }
-      if (file.size > 20 * 1024 * 1024) { toast.error(`${file.name} is too large (max 20 MB)`); pending--; return }
-      const reader = new FileReader()
-      reader.onload = e => {
-        const raw = e.target!.result as string
-        // Resize to max 1500px so base64 stays under Firestore's 1MB limit
-        const img = new Image()
-        img.onload = () => {
-          const MAX = 1500
-          const scale = Math.min(1, MAX / Math.max(img.width, img.height))
-          const canvas = document.createElement('canvas')
-          canvas.width = Math.round(img.width * scale)
-          canvas.height = Math.round(img.height * scale)
-          canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
-          newImages.push({ data: canvas.toDataURL('image/png'), mimeType: 'image/png', fileName: file.name, zones: [] })
-          pending--
-          if (pending === 0) commit([...allImages, ...newImages])
-        }
-        img.src = raw
+  /** PNG -> resized PNG (max 1500 px so the base64 stays under Firestore's 1 MB limit) */
+  const readPng = (file: File): Promise<FPImage | null> => new Promise(resolve => {
+    const reader = new FileReader()
+    reader.onerror = () => resolve(null)
+    reader.onload = e => {
+      const img = new Image()
+      img.onerror = () => resolve(null)
+      img.onload = () => {
+        const MAX = 1500
+        const scale = Math.min(1, MAX / Math.max(img.width, img.height))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(img.width * scale)
+        canvas.height = Math.round(img.height * scale)
+        canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
+        resolve({ data: canvas.toDataURL('image/png'), mimeType: 'image/png', fileName: file.name, zones: [] })
       }
-      reader.readAsDataURL(file)
-    })
+      img.src = e.target!.result as string
+    }
+    reader.readAsDataURL(file)
+  })
+
+  const addFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    setImporting(true)
+    const newImages: FPImage[] = []
+    let plan: LightingPlan | null = null
+    const hasRooms = (quote.lightingPlan?.rooms.length || 0) > 0
+    const style = quote.lightingPlan?.style || DEFAULT_STYLE
+    try {
+      for (const file of Array.from(files)) {
+        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+        const isPng = file.type === 'image/png'
+        if (!isPdf && !isPng) { toast.error(`${file.name} is not a PNG or PDF`); continue }
+        if (file.size > 20 * 1024 * 1024) { toast.error(`${file.name} is too large (max 20 MB)`); continue }
+        if (isPng) {
+          const img = await readPng(file)
+          if (img) newImages.push(img); else toast.error(`Could not read ${file.name}`)
+          continue
+        }
+        try {
+          const res = await importPdf(file)
+          res.pages.forEach((pg, i) => newImages.push({
+            data: pg.dataUrl, mimeType: 'image/png', zones: [],
+            fileName: res.pages.length > 1 ? `${file.name} (page ${i + 1})` : file.name,
+          }))
+          if (res.numPages > res.pages.length) toast(`Only the first ${res.pages.length} pages of ${file.name} were added`)
+          if (!plan && !hasRooms) {
+            plan = { style, rooms: roomsFromLabels(res.labels, res.extent * 0.05, style), extras: [], source: 'pdf' }
+          }
+        } catch (err) {
+          console.error(err)
+          toast.error(`Could not read ${file.name} — is it a password-protected or damaged PDF?`)
+        }
+      }
+    } finally {
+      setImporting(false)
+    }
+    if (newImages.length === 0) return
+    commit([...allImages, ...newImages], plan ? { lightingPlan: plan } : undefined)
+    if (plan) {
+      if (plan.rooms.length > 0) toast.success(`Found ${plan.rooms.length} room(s) on the plan — open the Lighting Layout step to check and edit`)
+      else toast('No room names found in the PDF text — add rooms in the Lighting Layout step')
+    } else if (hasRooms && newImages.some(i => i.fileName.toLowerCase().endsWith('.pdf') || /\(page \d+\)$/.test(i.fileName))) {
+      toast('Your lighting layout already has rooms, so it was left unchanged')
+    }
   }
 
   const switchActive = (idx: number) => {
@@ -249,20 +309,20 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
             <Upload className="w-7 h-7 text-indigo-400" />
           </div>
           <p className="text-lg font-bold text-gray-200 mb-2">Upload Floor Plan</p>
-          <p className="text-sm text-gray-500 mb-6">PNG only · Max 20 MB · Multiple files supported</p>
-          <button type="button" className="px-8 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-500 transition-colors">Browse Files</button>
-          <input id="fp-file-input" type="file" accept=".png" multiple className="hidden"
+          <p className="text-sm text-gray-500 mb-6">PNG or PDF · Max 20 MB · Multiple files supported</p>
+          <button type="button" disabled={importing} className="px-8 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">{importing ? 'Reading plan…' : 'Browse Files'}</button>
+          <input id="fp-file-input" type="file" accept=".png,.pdf,image/png,application/pdf" multiple className="hidden"
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
         </div>
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
-          {[['1', 'Upload PNG floor plan(s)'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
+          {[['1', 'Upload a PNG or PDF floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
             <div key={step} className="px-3 py-4 rounded-2xl bg-gray-900 border border-gray-800">
               <div className="w-7 h-7 rounded-full flex items-center justify-center mx-auto mb-2 text-xs font-black bg-indigo-900/30 text-indigo-400 border border-indigo-800/30">{step}</div>
               <p className="text-xs text-gray-500">{text}</p>
             </div>
           ))}
         </div>
-        <p className="text-center text-xs text-gray-600 mt-4">Floor plan is optional — you can skip this step and add rooms manually.</p>
+        <p className="text-center text-xs text-gray-600 mt-4">A PDF plan also gets a suggested lighting layout (next step). Floor plan is optional — you can skip this step and add rooms manually.</p>
       </div>
     )
   }
@@ -285,8 +345,8 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
         </div>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 cursor-pointer transition-colors">
-            <Plus className="w-3.5 h-3.5" /> Add more
-            <input type="file" accept=".png" multiple className="sr-only"
+            <Plus className="w-3.5 h-3.5" /> {importing ? 'Reading…' : 'Add more'}
+            <input type="file" accept=".png,.pdf,image/png,application/pdf" multiple className="sr-only"
               onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
           </label>
           <button onClick={() => onChange({ ...quote, floorPlan: null, extraFloorPlans: [], floorPlanZones: [] })}
@@ -554,7 +614,7 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
 }) {
   const customer = customers.find(c => c.id === quote.customerId)
   const checks = [
-    { label: 'Customer selected', ok: !!quote.customerId },
+    { label: 'Customer selected or named', ok: !!quote.customerId || quote.customerName.trim().length > 1 },
     { label: 'At least 1 room added', ok: (quote.rooms || []).length > 0 },
     { label: 'At least 1 product', ok: pricing.lineItems.length > 0 },
   ]
@@ -590,10 +650,11 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
       {/* Overview */}
       <div className="grid grid-cols-2 gap-3">
         {[
-          { label: 'Customer', value: customer?.name || '—' },
+          { label: 'Customer', value: customer?.name || quote.customerName || '—' },
           { label: 'Property Type', value: quote.bhkType || 'Custom' },
           { label: 'Rooms', value: `${(quote.rooms || []).length} room(s)` },
           { label: 'Floor Plan', value: quote.floorPlan?.fileName || 'Not uploaded' },
+          { label: 'Lighting layout', value: quote.lightingPlan?.rooms.length ? `${quote.lightingPlan.rooms.length} room(s) planned` : 'Not filled in' },
           { label: 'Products', value: `${pricing.lineItems.length} product type(s)` },
           { label: 'Valid for', value: `${quote.validDays} days` },
         ].map(({ label, value }) => (
@@ -692,6 +753,7 @@ export function QuotationBuilder() {
     floorPlan:       null,
     extraFloorPlans: [],
     floorPlanZones:  [],
+    lightingPlan:    null,
     rooms:           [],
     pdfAttachment:   null,
     pdfUrl:          null,
@@ -725,6 +787,7 @@ export function QuotationBuilder() {
             : null,
           extraFloorPlans:  [],
           floorPlanZones:   data.floorPlanZones || [],
+          lightingPlan:     data.lightingPlan || null,
           rooms:            data.rooms || [],
           pdfAttachment:    null,
           pdfUrl:           data.pdfUrl || null,
@@ -739,8 +802,10 @@ export function QuotationBuilder() {
 
   const pricing = useMemo(() => computePricing(quote.rooms, products, quote.sectionDiscounts), [quote.rooms, products, quote.sectionDiscounts])
 
+  const hasCustomer = !!quote.customerId || quote.customerName.trim().length > 1
+
   const handleSave = async () => {
-    if (!quote.customerId || pricing.lineItems.length === 0) { toast.error('Complete required fields'); return }
+    if (!hasCustomer || pricing.lineItems.length === 0) { toast.error('Complete required fields'); return }
     setSaving(true)
     try {
       const validUntil = new Date()
@@ -810,6 +875,7 @@ export function QuotationBuilder() {
         bhkType:            quote.bhkType || null,
         rooms:              quote.rooms,
         floorPlanZones:     quote.floorPlanZones,
+        lightingPlan:       quote.lightingPlan || null,
         floorPlanUrl:       floorPlanUrl || null,
         floorPlanFileName:  quote.floorPlan?.fileName || null,
         pdfUrl:             pdfUrl || null,
@@ -859,8 +925,25 @@ export function QuotationBuilder() {
     }
   }
 
+  /** OCR the active floor-plan image for room names; adds rooms the plan does not already have */
+  const readNamesFromImage = async () => {
+    if (!quote.floorPlan?.data) { toast.error('Upload a floor plan first'); return }
+    try {
+      const plan0 = quote.lightingPlan || emptyPlan(DEFAULT_STYLE)
+      const { labels, extent } = await ocrLabels(quote.floorPlan.data)
+      const found = roomsFromLabels(labels, extent * 0.05, plan0.style)
+        .filter(r => !plan0.rooms.some(x => x.type === r.type && x.name.toLowerCase() === r.name.toLowerCase()))
+      if (found.length === 0) { toast('No room names could be read from the image — add rooms by hand'); return }
+      setQuote(q => ({ ...q, lightingPlan: { ...(q.lightingPlan || emptyPlan(DEFAULT_STYLE)), rooms: [...(q.lightingPlan?.rooms || []), ...found] } }))
+      toast.success(`Added ${found.length} room(s) — please check the names and sizes`)
+    } catch (err) {
+      console.error(err)
+      toast.error('Could not read the image (it may be stored somewhere the browser cannot open). Add rooms by hand.')
+    }
+  }
+
   const canGoNext = () => {
-    if (step === 0) return !!quote.customerId
+    if (step === 0) return hasCustomer
     return true
   }
 
@@ -911,9 +994,19 @@ export function QuotationBuilder() {
       <div className="flex-1 overflow-y-auto">
         {step === 0 && <div data-tour="client-step-content"><ClientStep quote={quote} onChange={setQuote} customers={customers} setCustomers={setCustomers} /></div>}
         {step === 1 && <FloorPlanStep quote={quote} onChange={setQuote} products={products} />}
-        {step === 2 && <RoomsStep quote={quote} onChange={setQuote} products={products} onGoToFloorPlan={() => setStep(1)} />}
-        {step === 3 && <BOQStep quote={quote} onChange={setQuote} products={products} pricing={pricing} />}
-        {step === 4 && <SummaryStep quote={quote} pricing={pricing} saving={saving} onSave={handleSave} onPdfChange={pdf => setQuote(q => ({ ...q, pdfAttachment: pdf }))} customers={customers} products={products} isEdit={isEditMode} />}
+        {step === 2 && (
+          <LightingLayoutStep
+            plan={quote.lightingPlan || emptyPlan(DEFAULT_STYLE)}
+            onChange={plan => setQuote(q => ({ ...q, lightingPlan: plan }))}
+            customerName={quote.customerName}
+            hasFloorPlan={!!quote.floorPlan?.data}
+            isImagePlan={!!quote.floorPlan?.data}
+            onReadNamesFromImage={readNamesFromImage}
+          />
+        )}
+        {step === 3 && <RoomsStep quote={quote} onChange={setQuote} products={products} onGoToFloorPlan={() => setStep(1)} />}
+        {step === 4 && <BOQStep quote={quote} onChange={setQuote} products={products} pricing={pricing} />}
+        {step === 5 && <SummaryStep quote={quote} pricing={pricing} saving={saving} onSave={handleSave} onPdfChange={pdf => setQuote(q => ({ ...q, pdfAttachment: pdf }))} customers={customers} products={products} isEdit={isEditMode} />}
       </div>
 
       {/* Footer nav */}
@@ -926,12 +1019,12 @@ export function QuotationBuilder() {
         <span className="text-xs text-gray-600">{step + 1} / {STEPS.length}</span>
 
         {step < STEPS.length - 1 ? (
-          <button onClick={() => { if (canGoNext()) setStep(s => s + 1); else toast.error('Please select a customer first') }}
+          <button onClick={() => { if (canGoNext()) setStep(s => s + 1); else toast.error('Please select a customer or type a name first') }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-500 transition-colors text-sm font-semibold">
             Next <ArrowRight className="w-4 h-4" />
           </button>
         ) : (
-          <button onClick={handleSave} disabled={saving || !quote.customerId || pricing.lineItems.length === 0}
+          <button onClick={handleSave} disabled={saving || !hasCustomer || pricing.lineItems.length === 0}
             className="flex items-center gap-2 px-6 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-500 transition-colors text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
             <Check className="w-4 h-4" />
             {saving ? 'Saving…' : isEditMode ? 'Update Quotation' : 'Save Quotation'}
