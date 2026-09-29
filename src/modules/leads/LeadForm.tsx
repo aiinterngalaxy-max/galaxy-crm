@@ -45,6 +45,8 @@ const schema = z.object({
 
 type FormData = z.infer<typeof schema>
 
+const CUSTOM_ASSIGNEE = '__custom__'
+
 interface LeadFormProps {
   onSuccess: () => void
   onCancel: () => void
@@ -70,6 +72,10 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
   const [loading, setLoading] = useState(false)
   const [bdUsers, setBdUsers] = useState<User[]>([])
   const [partners, setPartners] = useState<Partner[]>([])
+  // Lets a lead be assigned to someone not in the users list (e.g. a new
+  // hire not yet set up as a login) by typing a name instead of picking a
+  // real user id — see the CUSTOM_ASSIGNEE branch in onSubmit.
+  const [customAssigneeName, setCustomAssigneeName] = useState('')
 
   const { register, handleSubmit, formState: { errors }, watch, setValue } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -158,6 +164,10 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       toast.error('Please select a B2B partner')
       return
     }
+    if (data.assignedTo === CUSTOM_ASSIGNEE && !customAssigneeName.trim()) {
+      toast.error('Type a name for the new assignee')
+      return
+    }
     setLoading(true)
     try {
       // Uniqueness check — new leads are stored digits-only. An international
@@ -175,6 +185,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
 
       const leadCode = await nextLeadCode()
 
+      const isCustomAssignee = data.assignedTo === CUSTOM_ASSIGNEE
       const assignedUser = bdUsers.find(u => u.id === data.assignedTo)
       const selectedPartner = partners.find(p => p.id === data.partnerId)
 
@@ -201,8 +212,8 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
         propertySize: data.propertySize || null,
         estimatedBudget: data.estimatedBudget || null,
         tier: data.tier || null,
-        assignedTo: data.assignedTo,
-        assignedToName: assignedUser?.name || null,
+        assignedTo: isCustomAssignee ? '' : data.assignedTo,
+        assignedToName: isCustomAssignee ? customAssigneeName.trim() : (assignedUser?.name || null),
         partnerId: selectedPartner?.id || null,
         partnerName: selectedPartner ? (selectedPartner.firmName || selectedPartner.name) : null,
         notes: data.notes || null,
@@ -225,7 +236,11 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
     }
   }
 
-  const userOptions = bdUsers.map(u => ({ value: u.id, label: u.name }))
+  const userOptions = [
+    ...bdUsers.map(u => ({ value: u.id, label: u.name })),
+    { value: CUSTOM_ASSIGNEE, label: '+ Add new name' },
+  ]
+  const assignedTo = watch('assignedTo')
   const partnerOptions = partners
     .filter(p => p.status === 'active')
     .map(p => ({ value: p.id, label: p.firmName ? `${p.firmName} (${p.name})` : p.name }))
@@ -307,13 +322,23 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
             {...register('source')}
           />
         )}
-        <Select
-          label="Assign To *"
-          options={userOptions}
-          placeholder="Select team member"
-          error={errors.assignedTo?.message}
-          {...register('assignedTo')}
-        />
+        <div>
+          <Select
+            label="Assign To *"
+            options={userOptions}
+            placeholder="Select team member"
+            error={errors.assignedTo?.message}
+            {...register('assignedTo')}
+          />
+          {assignedTo === CUSTOM_ASSIGNEE && (
+            <Input
+              className="mt-2"
+              placeholder="Type their name"
+              value={customAssigneeName}
+              onChange={e => setCustomAssigneeName(e.target.value)}
+            />
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
