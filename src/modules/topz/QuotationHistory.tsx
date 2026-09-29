@@ -47,6 +47,7 @@ export function QuotationHistory() {
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | SavedQuotation['status']>('all')
   const [typeFilter, setTypeFilter] = useState<'all' | 'full' | 'quick'>('all')
+  const [monthFilter, setMonthFilter] = useState<'all' | string>('all')
   const [convertTarget, setConvertTarget] = useState<SavedQuotation | null>(null)
   const [supplierName, setSupplierName] = useState('')
   const [takenBy, setTakenBy] = useState('')
@@ -209,7 +210,15 @@ export function QuotationHistory() {
   const filtered = quotes
     .filter(q => filter === 'all' || q.status === filter)
     .filter(q => typeFilter === 'all' || (typeFilter === 'quick' ? isQuick(q) : !isQuick(q)))
+    .filter(q => monthFilter === 'all' || (hasDate(q.pickupDate) && monthKey(q.pickupDate) === monthFilter))
   const groups = groupByMonth(filtered)
+
+  // Every month that actually has a dated quote, oldest first — independent
+  // of the other filters, so the dropdown itself doesn't shrink as you pick
+  // a status/type.
+  const monthOptions = Array.from(
+    new Set(quotes.filter(q => hasDate(q.pickupDate)).map(q => monthKey(q.pickupDate))),
+  ).sort()
 
   const fullCount = quotes.filter(q => !isQuick(q)).length
   const quickCount = quotes.filter(isQuick).length
@@ -261,6 +270,20 @@ export function QuotationHistory() {
 
       {/* Filters */}
       <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Month:</span>
+          <select
+            value={monthFilter}
+            onChange={e => setMonthFilter(e.target.value)}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold border"
+            style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--text-base)' }}
+          >
+            <option value="all">All Months</option>
+            {monthOptions.map(key => (
+              <option key={key} value={key}>{monthLabel(key)}</option>
+            ))}
+          </select>
+        </div>
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Type:</span>
           {(['all', 'full', 'quick'] as const).map(t => (
