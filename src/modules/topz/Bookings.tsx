@@ -40,6 +40,7 @@ export function Bookings() {
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | Booking['status']>('all')
   const [takenByFilter, setTakenByFilter] = useState<'all' | typeof TOPZ_TEAM[number]>('all')
+  const [monthFilter, setMonthFilter] = useState<'all' | string>('all')
   const [paymentModal, setPaymentModal] = useState<{ booking: Booking; amount: string } | null>(null)
   const [commissionModal, setCommissionModal] = useState<{ booking: Booking; value: string } | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -101,7 +102,11 @@ export function Bookings() {
   const filtered = bookings
     .filter(b => filter === 'all' || b.status === filter)
     .filter(b => takenByFilter === 'all' || b.takenBy === takenByFilter)
+    .filter(b => monthFilter === 'all' || (hasDate(b.pickupDate) && monthKey(b.pickupDate) === monthFilter))
   const groups = groupByMonth(filtered)
+  const monthOptions = Array.from(
+    new Set(bookings.filter(b => hasDate(b.pickupDate)).map(b => monthKey(b.pickupDate))),
+  ).sort()
   const counts = (Object.keys(STATUS_CONFIG) as Booking['status'][]).reduce(
     (a, k) => ({ ...a, [k]: bookings.filter(b => b.status === k).length }), {} as Record<string, number>
   )
@@ -144,6 +149,22 @@ export function Bookings() {
             <p className="text-xs mt-0.5" style={{ color: cfg.color }}>{cfg.label}</p>
           </button>
         ))}
+      </div>
+
+      {/* Month filter */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Month:</span>
+        <select
+          value={monthFilter}
+          onChange={e => setMonthFilter(e.target.value)}
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold border"
+          style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: 'var(--text-base)' }}
+        >
+          <option value="all">All Months</option>
+          {monthOptions.map(key => (
+            <option key={key} value={key}>{monthLabel(key)}</option>
+          ))}
+        </select>
       </div>
 
       {/* Taken by filter */}
