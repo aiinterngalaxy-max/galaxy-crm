@@ -728,7 +728,7 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
           { label: 'Property Type', value: quote.bhkType || 'Custom' },
           { label: 'Rooms', value: `${(quote.rooms || []).length} room(s)` },
           { label: 'Floor Plan', value: quote.floorPlan?.fileName || 'Not uploaded' },
-          { label: 'Lighting layout', value: quote.lightingPlan?.rooms.length ? `${quote.lightingPlan.rooms.length} room(s) planned` : 'Not filled in' },
+          { label: 'Lighting layout', value: quote.wiring ? 'Device placement from the quotation' : quote.lightingPlan?.rooms.length ? `${quote.lightingPlan.rooms.length} room(s) planned` : 'Not filled in' },
           { label: 'Products', value: `${pricing.lineItems.length} product type(s)` },
           { label: 'Valid for', value: `${quote.validDays} days` },
         ].map(({ label, value }) => (
