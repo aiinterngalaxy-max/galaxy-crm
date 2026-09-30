@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowRight, Check, Plus, UserPlus, X, Upload, FileImage, Tra
 import { RoomCard } from './builder/RoomCard'
 import { FloorPlanEditor, type FPZone } from './builder/FloorPlanEditor'
 import { LightingLayoutStep } from './builder/LightingLayoutStep'
-import { emptyPlan, roomsFromLabels, DEFAULT_STYLE, type LightingPlan } from '../../lib/lightingLayout'
+import { emptyPlan, roomsFromLabels, layoutFromQuotation, DEFAULT_STYLE, type LightingPlan, type QuotationLine } from '../../lib/lightingLayout'
+import { extractQuotationPdf } from '../../lib/quotationPdfExtraction'
 import { importPdf, ocrLabels } from '../../lib/planImport'
 import { PricingSummary } from './builder/PricingSummary'
 import { computePricing } from '../../lib/pricingEngine'
@@ -34,6 +35,9 @@ interface QuoteState {
   extraFloorPlans: Array<{ data: string; mimeType: string; fileName: string }>
   floorPlanZones: FPZone[]
   lightingPlan: LightingPlan | null
+  /** line items read from an uploaded quotation PDF; with the floor plan they drive the generated lighting layout */
+  quotationLines: QuotationLine[]
+  quotationFileName: string | null
   rooms: QuoteRoom[]
   pdfAttachment: { data: string; fileName: string } | null
   pdfUrl: string | null
@@ -195,6 +199,70 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
     : (quote.extraFloorPlans || [])
 
   const [importing, setImporting] = useState(false)
+  const [readingQuote, setReadingQuote] = useState(false)
+  const [quoteProgress, setQuoteProgress] = useState('')
+
+  const addQuotation = async (files: FileList | null) => {
+    const file = files?.[0]
+    if (!file) return
+    if (!(file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) { toast.error('The quotation must be a PDF'); return }
+    if (file.size > 20 * 1024 * 1024) { toast.error(`${file.name} is too large (max 20 MB)`); return }
+    setReadingQuote(true)
+    setQuoteProgress('Reading quotation…')
+    try {
+      const res = await extractQuotationPdf(file, setQuoteProgress)
+      const lines: QuotationLine[] = res.items.map(i => ({ room: i.room, category: i.category, label: i.label, quantity: i.quantity ?? 0 }))
+      if (lines.length === 0) { toast.error('No line items could be read from that quotation'); return }
+      onChange({ ...quote, quotationLines: lines, quotationFileName: file.name })
+      toast.success(`Read ${lines.length} item(s) from the quotation`)
+    } catch (err) {
+      console.error(err)
+      toast.error(err instanceof Error ? err.message : 'Could not read that quotation')
+    } finally {
+      setReadingQuote(false)
+      setQuoteProgress('')
+    }
+  }
+
+  const generateLayout = () => {
+    const style = quote.lightingPlan?.style || DEFAULT_STYLE
+    const plan = layoutFromQuotation(quote.quotationLines, quote.lightingPlan?.rooms || [], style)
+    if (plan.rooms.length === 0) { toast.error('The quotation has no room headings to build a layout from'); return }
+    onChange({ ...quote, lightingPlan: plan })
+    toast.success(`Lighting layout generated for ${plan.rooms.length} room(s) — open the Lighting Layout step to check it`)
+  }
+
+  const quoteCard = quote.quotationFileName ? (
+    <div className="rounded-2xl p-6 text-center border border-indigo-800/40 bg-indigo-900/10">
+      <FileImage className="w-7 h-7 text-indigo-400 mx-auto mb-2" />
+      <p className="text-sm font-semibold text-gray-200 break-all">{quote.quotationFileName}</p>
+      <p className="text-xs text-gray-500 mt-1">{quote.quotationLines.length} item(s) read from the quotation</p>
+      <div className="flex justify-center gap-2 mt-4">
+        <button type="button" onClick={generateLayout}
+          className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors">
+          Generate lighting layout
+        </button>
+        <button type="button" onClick={() => onChange({ ...quote, quotationLines: [], quotationFileName: null })}
+          className="p-2 rounded-xl text-gray-500 hover:text-red-400 hover:bg-red-900/20 transition-colors" title="Remove quotation">
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+      <p className="text-[11px] text-gray-600 mt-3">{quote.floorPlan?.data ? 'Uses the quotation with your floor plan.' : 'Add a floor plan too for room sizes — or generate now with typical sizes.'}</p>
+    </div>
+  ) : (
+    <div onClick={() => !readingQuote && document.getElementById('quote-file-input')?.click()}
+      onDrop={e => { e.preventDefault(); addQuotation(e.dataTransfer.files) }} onDragOver={e => e.preventDefault()}
+      className="rounded-2xl p-10 text-center cursor-pointer border-2 border-dashed border-gray-800 hover:border-indigo-700/50 transition-colors">
+      <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4 bg-indigo-900/20 border border-indigo-800/30">
+        <Upload className="w-6 h-6 text-indigo-400" />
+      </div>
+      <p className="text-lg font-bold text-gray-200 mb-2">Upload Quotation</p>
+      <p className="text-sm text-gray-500 mb-5">PDF · Max 20 MB · Room-wise items are used to build the lighting layout</p>
+      <button type="button" disabled={readingQuote} className="px-8 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">{readingQuote ? (quoteProgress || 'Reading…') : 'Browse PDF'}</button>
+      <input id="quote-file-input" type="file" accept=".pdf,application/pdf" className="hidden"
+        onChange={e => { addQuotation(e.target.files); e.target.value = '' }} />
+    </div>
+  )
 
   const commit = (images: FPImage[], extra?: Partial<QuoteState>) => {
     onChange({
@@ -298,12 +366,13 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
 
   if (!quote.floorPlan?.data) {
     return (
-      <div className="max-w-2xl mx-auto px-6 py-12">
+      <div className="max-w-5xl mx-auto px-6 py-12">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
         <div
           onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files) }}
           onDragOver={e => e.preventDefault()}
           onClick={() => document.getElementById('fp-file-input')?.click()}
-          className="rounded-2xl p-16 text-center cursor-pointer border-2 border-dashed border-gray-800 hover:border-indigo-700/50 transition-colors"
+          className="rounded-2xl p-10 text-center cursor-pointer border-2 border-dashed border-gray-800 hover:border-indigo-700/50 transition-colors"
         >
           <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5 bg-indigo-900/20 border border-indigo-800/30">
             <Upload className="w-7 h-7 text-indigo-400" />
@@ -314,6 +383,8 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
           <input id="fp-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="hidden"
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
         </div>
+        {quoteCard}
+        </div>
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
           {[['1', 'Upload a PDF or image floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
             <div key={step} className="px-3 py-4 rounded-2xl bg-gray-900 border border-gray-800">
@@ -322,7 +393,7 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
             </div>
           ))}
         </div>
-        <p className="text-center text-xs text-gray-600 mt-4">A PDF plan also gets a suggested lighting layout (next step). Floor plan is optional — you can skip this step and add rooms manually.</p>
+        <p className="text-center text-xs text-gray-600 mt-4">Upload the floor plan, the quotation, or both — with both, the lighting layout is generated from them together. A PDF plan alone also gets a suggested layout (next step). Floor plan is optional — you can skip this step and add rooms manually.</p>
       </div>
     )
   }
@@ -344,6 +415,18 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {quote.quotationFileName ? (
+            <button onClick={generateLayout} title={quote.quotationFileName}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 transition-colors">
+              Generate layout from quotation
+            </button>
+          ) : (
+            <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 cursor-pointer transition-colors">
+              <Upload className="w-3.5 h-3.5" /> {readingQuote ? (quoteProgress || 'Reading…') : 'Upload quotation'}
+              <input type="file" accept=".pdf,application/pdf" className="sr-only" disabled={readingQuote}
+                onChange={e => { addQuotation(e.target.files); e.target.value = '' }} />
+            </label>
+          )}
           <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 cursor-pointer transition-colors">
             <Plus className="w-3.5 h-3.5" /> {importing ? 'Reading…' : 'Add more'}
             <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="sr-only"
@@ -754,6 +837,8 @@ export function QuotationBuilder() {
     extraFloorPlans: [],
     floorPlanZones:  [],
     lightingPlan:    null,
+    quotationLines:  [],
+    quotationFileName: null,
     rooms:           [],
     pdfAttachment:   null,
     pdfUrl:          null,
@@ -788,6 +873,8 @@ export function QuotationBuilder() {
           extraFloorPlans:  [],
           floorPlanZones:   data.floorPlanZones || [],
           lightingPlan:     data.lightingPlan || null,
+          quotationLines:   data.quotationLines || [],
+          quotationFileName: data.quotationFileName || null,
           rooms:            data.rooms || [],
           pdfAttachment:    null,
           pdfUrl:           data.pdfUrl || null,
@@ -876,6 +963,8 @@ export function QuotationBuilder() {
         rooms:              quote.rooms,
         floorPlanZones:     quote.floorPlanZones,
         lightingPlan:       quote.lightingPlan || null,
+        quotationLines:     quote.quotationLines || [],
+        quotationFileName:  quote.quotationFileName || null,
         floorPlanUrl:       floorPlanUrl || null,
         floorPlanFileName:  quote.floorPlan?.fileName || null,
         pdfUrl:             pdfUrl || null,

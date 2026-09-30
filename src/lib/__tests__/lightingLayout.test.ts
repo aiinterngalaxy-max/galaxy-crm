@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  classifyRoom, parseSizeFt, roomsFromLabels, suggestRoom, newRoom, regenerate, planTotals, emptyPlan, STYLE_OPTIONS,
+  classifyRoom, parseSizeFt, roomsFromLabels, layoutFromQuotation, suggestRoom, newRoom, regenerate, planTotals, emptyPlan, STYLE_OPTIONS,
 } from '../lightingLayout'
 import { mergeRuns } from '../planImport'
 
@@ -185,5 +185,29 @@ describe('false rooms found on real plans', () => {
     const rooms = roomsFromLabels([{ text: 'MASTER BEDROOM 14\'-11" X 10\'-5"', x: 100, y: 100 }], 60, 'pratish')
     expect(rooms[0].name).toBe('Master Bedroom')
     expect(rooms[0].sqft).toBe(Math.round((14 + 11 / 12) * (10 + 5 / 12)))
+  })
+})
+
+describe('layoutFromQuotation', () => {
+  const lines = [
+    { room: 'Master Bedroom', category: 'Elysia', label: 'Elysia 6M', quantity: 3 },
+    { room: 'Master Bedroom', category: 'Curtain', label: 'Curtain motor', quantity: 2 },
+    { room: 'Kitchen', category: 'Elysia', label: 'Elysia 4M', quantity: 1 },
+    { room: '', category: 'Other', label: 'no room', quantity: 9 },
+  ]
+  it('builds rooms from the quotation, borrows plan sizes, uses panel counts as switchboards', () => {
+    const floor = [suggestRoom({ id: 'f1', name: 'Master Bedroom', type: 'bedroom', sqft: 200, sizeSource: 'plan' }, 'pratish')]
+    const plan = layoutFromQuotation(lines, floor, 'pratish')
+    const bed = plan.rooms.find(r => r.name === 'Master Bedroom')!
+    expect(bed.sqft).toBe(200)
+    expect(bed.sizeSource).toBe('plan')
+    expect(bed.switchboards).toBe(3)
+    expect(plan.rooms.find(r => r.type === 'kitchen')!.switchboards).toBe(1)
+    expect(plan.rooms).toHaveLength(2)
+    expect(plan.extras.map(e => [e.label, e.qty])).toEqual([['Curtain (from quotation)', 2]])
+  })
+  it('keeps floor-plan rooms the quotation does not mention', () => {
+    const floor = [suggestRoom({ id: 'f2', name: 'Balcony', type: 'balcony', sqft: 40, sizeSource: 'plan' }, 'pratish')]
+    expect(layoutFromQuotation(lines, floor, 'pratish').rooms.some(r => r.name === 'Balcony')).toBe(true)
   })
 })
