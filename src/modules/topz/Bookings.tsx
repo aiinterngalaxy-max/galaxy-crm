@@ -49,12 +49,13 @@ const EMPTY_NEW_BOOKING = {
 
 export function Bookings() {
   const [addOpen, setAddOpen] = useState(false)
+  const [newSource, setNewSource] = useState('')
   const [saving, setSaving] = useState(false)
   const [newB, setNewB] = useState(EMPTY_NEW_BOOKING)
   const [bookings, setBookings] = useState<Booking[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | Booking['status']>('all')
-  const [takenByFilter, setTakenByFilter] = useState<'all' | typeof BOOKING_SOURCES[number]>('all')
+  const [takenByFilter, setTakenByFilter] = useState<string>('all')
   const [monthFilter, setMonthFilter] = useState<'all' | string>('all')
   const [paymentModal, setPaymentModal] = useState<{ booking: Booking; amount: string } | null>(null)
   const [commissionModal, setCommissionModal] = useState<{ booking: Booking; value: string } | null>(null)
@@ -88,6 +89,7 @@ export function Bookings() {
     const total = parseInt(newB.totalAmount) || 0
     const advance = parseInt(newB.advancePaid) || 0
     if (advance > total) { toast.error('Advance cannot exceed total amount'); return }
+    if (newB.takenBy === '__new__' && !newSource.trim()) { toast.error('Enter the new source name'); return }
     setSaving(true)
     try {
       await saveBooking({
@@ -108,10 +110,10 @@ export function Bookings() {
         tripType: newB.tripType,
         supplier: newB.supplier.trim(),
         commission: 0,
-        takenBy: newB.takenBy,
+        takenBy: newB.takenBy === '__new__' ? newSource.trim().toUpperCase() : newB.takenBy,
       })
       toast.success('Booking added')
-      setAddOpen(false); setNewB(EMPTY_NEW_BOOKING); refresh()
+      setAddOpen(false); setNewB(EMPTY_NEW_BOOKING); setNewSource(''); refresh()
     } catch { toast.error('Failed to add booking') }
     finally { setSaving(false) }
   }
@@ -152,6 +154,11 @@ export function Bookings() {
     .filter(b => takenByFilter === 'all' || b.takenBy === takenByFilter)
     .filter(b => monthFilter === 'all' || (hasDate(b.pickupDate) && monthKey(b.pickupDate) === monthFilter))
   const groups = groupByMonth(filtered)
+  // Built-in sources plus any custom names already used on bookings
+  const allSources: string[] = [
+    ...BOOKING_SOURCES,
+    ...Array.from(new Set(bookings.map(b => b.takenBy).filter((t): t is string => !!t && !(BOOKING_SOURCES as readonly string[]).includes(t)))).sort(),
+  ]
   const monthOptions = Array.from(
     new Set(bookings.filter(b => hasDate(b.pickupDate)).map(b => monthKey(b.pickupDate))),
   ).sort()
@@ -223,7 +230,7 @@ export function Bookings() {
       {/* Source filter */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Source:</span>
-        {(['all', ...BOOKING_SOURCES] as const).map(name => (
+        {['all', ...allSources].map(name => (
           <button key={name} onClick={() => setTakenByFilter(name)}
             className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all"
             style={takenByFilter === name
@@ -262,8 +269,13 @@ export function Bookings() {
                 <div>{lbl('Source')}
                   <select value={newB.takenBy} onChange={set('takenBy')} className={inputCls} style={inputStyle}>
                     <option value="">—</option>
-                    {BOOKING_SOURCES.map(s => <option key={s} value={s}>{s}</option>)}
+                    {allSources.map(s => <option key={s} value={s}>{s}</option>)}
+                    <option value="__new__">+ Add new source…</option>
                   </select>
+                  {newB.takenBy === '__new__' && (
+                    <input value={newSource} onChange={e => setNewSource(e.target.value)} placeholder="Type new source name"
+                      className={inputCls + ' mt-2'} style={inputStyle} />
+                  )}
                 </div>
                 <div>{lbl('Trip Type')}
                   <select value={newB.tripType} onChange={set('tripType')} className={inputCls} style={inputStyle}>
@@ -467,7 +479,7 @@ export function Bookings() {
                                     className="text-xs rounded-lg px-2 py-1.5 border focus:outline-none"
                                     style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: b.takenBy ? 'var(--text-base)' : 'var(--text-muted)' }}>
                                     <option value="">—</option>
-                                    {BOOKING_SOURCES.map(name => <option key={name} value={name}>{name}</option>)}
+                                    {allSources.map(name => <option key={name} value={name}>{name}</option>)}
                                   </select>
                                 </td>
                                 <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: 'var(--text-base)' }}>{b.vehicleName}</td>
