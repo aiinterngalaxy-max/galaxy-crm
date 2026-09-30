@@ -7,7 +7,7 @@ and the call recording on the employee in the CRM.
 
 ```
 CRM Employees page "Call Now"  ─┐
-Vercel cron 6 PM daily-calls   ─┴→ /api/vapi/call|daily-calls
+Vercel cron 9 PM daily-calls   ─┴→ /api/vapi/call|daily-calls
                                     → Firestore voiceCalls/{id} (status: queued)
                                         ↓ (listener)
                      voice-server/ container on the office server PC
@@ -39,7 +39,7 @@ after a reboot). Its status shows in the CRM: **Employees → AI calling**
 The PC's WSL memory-cap task (`wsl-dynamic-cap.ps1`) occasionally restarts WSL,
 which restarts the container within ~30 s. A call in progress at that exact
 moment drops; queued calls are kept and dialed when it's back (calls queued
-more than 2 hours earlier are skipped, so nobody gets a 6 PM check-in at night).
+more than 2 hours earlier are skipped, so nobody gets a 9 PM check-in after midnight).
 
 ## Config (already done on the server PC)
 
@@ -73,7 +73,7 @@ answered by the Vapi assistant, so two bots talk.
 
 Employees page → **AI calling** → `Galaxy agent` / `Vapi`. Stored in
 Firestore `settings/voiceAgent.provider`; default is the Galaxy agent. Both
-Call Now and the 6 PM daily calls follow it. Inbound calls to the Viva number
+Call Now and the 9 PM daily calls follow it. Inbound calls to the Viva number
 still go to Vapi (unchanged).
 
 ## Swapping parts
@@ -85,7 +85,7 @@ still go to Vapi (unchanged).
 
 ## Known limits
 
-- One call at a time (keeps within the Viva account's channels); the 6 PM
+- One call at a time (keeps within the Viva account's channels); the 9 PM
   batch is dialed back-to-back.
 - Edge TTS is the endpoint Edge's Read Aloud uses — free and long-stable, but
   not a contracted API. If it ever breaks, switch `TTS_PROVIDER`.

@@ -260,7 +260,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="invalid-number")
         return
 
-    # A call queued while this server was down (e.g. the 6 PM batch during a
+    # A call queued while this server was down (e.g. the 9 PM batch during a
     # WSL restart) is only worth placing if it's still recent — never ring
     # someone at midnight for a check-in queued in the evening.
     created = data.get("createdAt")

@@ -428,7 +428,7 @@ async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
   }
 }
 
-// ── /api/vapi/daily-calls — Vercel Cron, 6:00 PM IST ────────────────────────
+// ── /api/vapi/daily-calls — Vercel Cron, 9:00 PM IST (15:30 UTC) ───────────
 
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10)
@@ -472,8 +472,10 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-answered' })
       continue
     }
-    if (attemptsSoFar >= 3) {
-      results.push({ employeeId: doc.id, name, result: 'skipped-max-attempts' })
+    // One scheduled call per employee per day — also keeps the day the cron
+    // moved from 6 PM to 9 PM from ringing people a second time that night.
+    if (attemptsSoFar >= 1) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-already-called-today' })
       continue
     }
 
