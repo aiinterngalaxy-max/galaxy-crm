@@ -1,3 +1,4 @@
+import { computeMarkers } from '../wiringMarkup'
 import { describe, it, expect } from 'vitest'
 import { parseAllocationMatrix, buildWiringPlan, layoutFactsFromLabels, type LayoutFacts } from '../wiringPlan'
 
@@ -70,5 +71,19 @@ describe('layoutFactsFromLabels', () => {
     expect(facts.rooms.map(r => r.type)).toEqual(['living', 'bedroom'])
     expect(facts.tvPoints).toEqual([{ x: 400, y: 300 }])
     expect(facts.mainEntry).toEqual({ x: 200, y: 900 })
+  })
+})
+
+describe('computeMarkers without readable room names', () => {
+  const matrix = parseAllocationMatrix(page)!
+  const plan = buildWiringPlan({ fileName: 'q.pdf', matrix, curtain: 1, lock: 1, tv: {}, map: {} }, null)
+  const quoted = plan.rooms.reduce((n, r) => n + r.devices.reduce((a, d) => a + d.qty, 0), 0) + plan.entrance.reduce((a, d) => a + d.qty, 0)
+
+  it('still gives every quoted device a badge on the layout, lined up on its edge', () => {
+    const markers = computeMarkers(plan, { rooms: [], tvPoints: [], mainEntry: null }, matrix, 1600, 1100)
+    expect(markers).toHaveLength(quoted)
+    expect(new Set(markers.map(m => m.key)).size).toBe(quoted)
+    expect(markers.every(m => m.x >= 0 && m.x < 1600 && m.y >= 0 && m.y < 1100)).toBe(true)
+    expect(markers.some(m => m.label.startsWith('Main door:'))).toBe(true)
   })
 })

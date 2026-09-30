@@ -100,12 +100,12 @@ const nearestSide = (b: Box, p: { x: number; y: number }): Side => {
 
 /** Where every device of the plan is drawn on the layout (frame: `imgW` x `imgH`, the same frame the layout labels were read in). */
 export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: AllocationMatrix, imgW: number, imgH: number): Marker[] {
-  if (facts.rooms.length === 0) return []
   const k = Math.max(imgW, imgH) / 1500
   const pad = 0.035 * Math.max(imgW, imgH)
-  const xs = facts.rooms.map(r => r.x), ys = facts.rooms.map(r => r.y)
+  const hasRooms = facts.rooms.length > 0
+  const xs = hasRooms ? facts.rooms.map(r => r.x) : [imgW / 2], ys = hasRooms ? facts.rooms.map(r => r.y) : [imgH / 2]
   const bounds: Rect = { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad }
-  const areas = roomAreas(facts.rooms, bounds)
+  const areas = hasRooms ? roomAreas(facts.rooms, bounds) : new Map<string, Rect>()
   const centroid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
   const geo = geometry(facts)
   const markers: Marker[] = []
@@ -128,9 +128,28 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const ownerOf = (t: { x: number; y: number }) => [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]
   const entry = facts.mainEntry
 
+  // devices whose room isn't on the layout (no room names in the PDF text, a PNG layout, or an unmatched
+  // quotation column) are lined up down the left edge so they can be dragged into place instead of vanishing
+  let trayN = 0
+  const toTray = (key: string, d: PlacedDevice, label: string) => {
+    const perCol = Math.max(1, Math.floor((imgH - 12 * k) / (22 * k)))
+    const col = Math.floor(trayN / perCol), row = trayN % perCol
+    trayN++
+    const x = 8 * k + col * 280 * k, y = 8 * k + row * 22 * k
+    boxes.push({ x0: x, y0: y, x1: x + 30 * k, y1: y + 18 * k })
+    const badge = d.kind === 'curtain' ? 'CM' : d.kind === 'lock' && d.sr == null ? 'DL' : String(d.sr ?? '')
+    const color = d.kind === 'curtain' ? CURTAIN_COLOR : d.kind === 'lock' && d.sr == null ? LOCK_COLOR : rowColor(matrix, d.sr)
+    markers.push({ key, x, y, badge, label, color })
+  }
+
   for (const room of plan.rooms) {
     const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
-    if (!lr) continue
+    if (!lr) {
+      room.devices.forEach((d, di) => {
+        for (let q = 0; q < d.qty; q++) toTray(`${room.column}|${di}|${q}`, d, `${room.column}: ${shortLabel(d, room.hasTv, room.type)}`)
+      })
+      continue
+    }
     const A = areas.get(lr.id) || { x0: lr.x - 80 * k, y0: lr.y - 80 * k, x1: lr.x + 80 * k, y1: lr.y + 80 * k }
     const w = A.x1 - A.x0, h = A.y1 - A.y0
     const L = { x: lr.x, y: lr.y }
@@ -247,6 +266,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const fallback = living ? { x: (areas.get(living.id)?.x0 ?? living.x) + 20 * k, y: (areas.get(living.id)?.y1 ?? living.y) - 40 * k } : { x: centroid.x, y: centroid.y }
   plan.entrance.forEach((d, i) => {
     for (let q = 0; q < d.qty; q++) {
+      if (!entry && !living) { toTray(`main|${i}|${q}`, d, `Main door: ${shortLabel(d, false, '')}`); continue }
       let x: number, y: number
       if (entry) { [x, y] = d.kind === 'vdp' ? [entry.x - 13, entry.y - 87] : [entry.x - 35, entry.y - 62] } else { x = fallback.x - 30 * k + i * 70 * k; y = fallback.y - i * 8 * k }
       add(`main|${i}|${q}`, x, y, d, shortLabel(d, false, ''))
