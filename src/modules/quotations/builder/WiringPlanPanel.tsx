@@ -1,15 +1,17 @@
-import { useMemo } from 'react'
-import { Printer, Tv, AlertTriangle } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Download, Tv, AlertTriangle } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { buildWiringPlan, type LayoutFacts, type WiringInputs } from '../../../lib/wiringPlan'
+import { computeMarkers, renderMarkedLayout, buildWiringPdf } from '../../../lib/wiringMarkup'
 
 interface Props {
   wiring: WiringInputs
   layoutFacts: LayoutFacts | null
   onChange: (w: WiringInputs) => void
   customerName: string
+  /** the uploaded layout image (page 1 of the layout PDF) the devices are drawn on */
+  layoutImage: string | null
 }
-
-const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
 
 const RULES = [
   'A 2M 4Gang at the entrance of every room',
@@ -20,26 +22,40 @@ const RULES = [
 ]
 
 /** Device placement plan: where each module of the quotation goes in each room of the layout. */
-export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName }: Props) {
+export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, layoutImage }: Props) {
   const plan = useMemo(() => buildWiringPlan(wiring, layoutFacts), [wiring, layoutFacts])
   const layoutRooms = layoutFacts?.rooms.filter(r => r.type === 'living' || r.type === 'bedroom' || r.type === 'dining' || r.type === 'other') || []
 
   const setNum = (key: 'curtain' | 'lock', v: number) => onChange({ ...wiring, [key]: Math.max(0, Math.min(20, Number.isFinite(v) ? Math.round(v) : 0)) })
 
-  const print = () => {
-    const room = (r: typeof plan.rooms[number]) => `<h3>${esc(r.name)}</h3><table><tr><th>Device</th><th>Qty</th><th>Placement</th></tr>${
-      r.devices.map(d => `<tr><td>${esc(d.device)}</td><td>${d.qty}</td><td>${esc(d.placement)}</td></tr>`).join('')}</table>`
-    const html = `<!DOCTYPE html><html><head><title>Device placement — ${esc(customerName || 'Quotation')}</title>
-      <style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{font-size:20px;margin:0 0 4px}h3{margin:18px 0 6px;font-size:15px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #cbd5e1;padding:6px 8px;font-size:13px;text-align:left}th{background:#f1f5f9}.rules{background:#fef9e7;border:1px solid #e9d8a6;padding:8px 12px;font-size:12px;margin:12px 0}.foot{color:#64748b;font-size:11px;margin-top:16px}</style></head><body>
-      <h1>Device placement plan — ${esc(customerName || '')}</h1>
-      <div class="rules"><b>Placement rules applied:</b> ${RULES.map(esc).join(' · ')}.</div>
-      <h3>Main entrance</h3><table><tr><th>Device</th><th>Qty</th><th>Placement</th></tr>${plan.entrance.map(d => `<tr><td>${esc(d.device)}</td><td>${d.qty}</td><td>${esc(d.placement)}</td></tr>`).join('')}</table>
-      ${plan.rooms.map(room).join('')}
-      <p class="foot">Counts reconcile with the quotation: ${plan.totals.map(t => `${t.qty}× ${esc(t.name)}`).join(', ')}. Positions are read from the layout's text labels — confirm TV points against the drawing before wiring.</p>
-      </body></html>`
-    const w = window.open('', '_blank')
-    if (!w) return
-    w.document.write(html); w.document.close(); w.focus(); w.print()
+  const [marked, setMarked] = useState<{ dataUrl: string; width: number; height: number } | null>(null)
+  const [downloading, setDownloading] = useState(false)
+
+  useEffect(() => {
+    if (!layoutImage || !layoutFacts) { setMarked(null); return }
+    let alive = true
+    renderMarkedLayout(layoutImage, (w, h) => computeMarkers(plan, layoutFacts, wiring.matrix, w, h))
+      .then(m => { if (alive) setMarked(m) })
+      .catch(() => { if (alive) setMarked(null) })
+    return () => { alive = false }
+  }, [layoutImage, layoutFacts, plan, wiring.matrix])
+
+  const download = async () => {
+    setDownloading(true)
+    try {
+      const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!layoutFacts })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${(customerName || 'Quotation').replace(/[^\w-]+/g, '_')}_device_placement.pdf`
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
+    } catch (err) {
+      console.error(err)
+      toast.error('Could not build the PDF')
+    } finally {
+      setDownloading(false)
+    }
   }
 
   return (
@@ -51,8 +67,8 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName }:
             From <span className="text-gray-400">{wiring.fileName}</span>{layoutFacts ? ' and your layout' : ' — upload the layout PDF for TV / room detection'}
           </p>
         </div>
-        <button type="button" onClick={print} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 transition-colors shrink-0">
-          <Printer className="w-3.5 h-3.5" /> Print / PDF
+        <button type="button" onClick={download} disabled={downloading} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60 transition-colors shrink-0">
+          <Download className="w-3.5 h-3.5" /> {downloading ? 'Building…' : 'Download PDF'}
         </button>
       </div>
 
@@ -64,6 +80,13 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName }:
         <div className="rounded-xl bg-red-900/10 border border-red-800/30 px-3 py-2 mb-4 text-[11px] text-red-300 flex gap-2">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /><div>{plan.warnings.map(w => <p key={w}>{w}</p>)}</div>
         </div>
+      )}
+
+      {marked && (
+        <figure className="mb-4">
+          <img src={marked.dataUrl} alt="Layout with the devices marked on it" className="w-full rounded-xl border border-gray-800 bg-white" />
+          <figcaption className="text-[11px] text-gray-500 mt-1.5">Positions on the plan are indicative; final positions are set on site. The PDF has this page plus the quotation table.</figcaption>
+        </figure>
       )}
 
       {/* room set-up: which layout room each quotation column is, and whether it has a TV */}

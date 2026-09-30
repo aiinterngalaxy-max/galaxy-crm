@@ -1085,6 +1085,7 @@ export function QuotationBuilder() {
             wiring={quote.wiring}
             layoutFacts={quote.layoutFacts}
             onWiringChange={w => setQuote(q => ({ ...q, wiring: w }))}
+            layoutImage={quote.floorPlan?.data || null}
           />
         )}
         {step === 3 && <RoomsStep quote={quote} onChange={setQuote} products={products} onGoToFloorPlan={() => setStep(1)} />}

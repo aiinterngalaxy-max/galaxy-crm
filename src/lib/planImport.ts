@@ -112,6 +112,8 @@ export async function readQuotationMatrix(file: File): Promise<{ matrix: Allocat
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise
   let matrix: AllocationMatrix | null = null
   let allText = ''
+  const codes: Record<number, string> = {}
+  const descs: Record<number, string> = {}
   for (let n = 1; n <= pdf.numPages; n++) {
     const page = await pdf.getPage(n)
     const viewport = page.getViewport({ scale: 1 })
@@ -121,6 +123,24 @@ export async function readQuotationMatrix(file: File): Promise<{ matrix: Allocat
       .map(i => { const [x, y] = viewport.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
     allText += ' ' + items.map(i => i.str).join(' ')
     if (!matrix) matrix = parseAllocationMatrix(items)
+    // product pages (they have a "Part Code" column): the row's part code and full description sit right of its Sr. number
+    if (!items.some(i => /part\s*code/i.test(i.str))) continue
+    for (const sr of items.filter(i => /^\d{1,3}$/.test(i.str.trim()) && i.x < 42)) {
+      const num = Number(sr.str)
+      const band = items.filter(i => i.y >= sr.y - 14 && i.y < sr.y + 12)
+      const code = band.find(i => /^(GF-|IR\s*RF)/i.test(i.str.trim()) && i.x >= 30 && i.x < 95 && Math.abs(i.y - sr.y) <= 10)
+      if (code && !codes[num]) {
+        // a code can wrap ("GF-6M - 8S + 1" / "SKT"); a wrapped "-socket" is only a note, not part of the code
+        const tail = band.filter(i => i !== code && i.x >= 30 && i.x < 85 && i.y > code.y && i.y < code.y + 12 && !/^-|^\d+$/.test(i.str.trim())).map(i => i.str.trim())
+        codes[num] = [code.str.trim(), ...tail].join('').replace(/\s*([-+])\s*/g, '$1')
+      }
+      const desc = band.filter(i => i.x >= 85 && i.x < 250).sort((a, b) => a.y - b.y || a.x - b.x).map(i => i.str.trim()).join(' ').replace(/\s+/g, ' ')
+      if (desc && !descs[num]) descs[num] = desc
+    }
+  }
+  if (matrix) {
+    for (const r of matrix.rows) { if (codes[r.sr]) r.code = codes[r.sr]; if (descs[r.sr]) r.desc = descs[r.sr] }
+    matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
   }
   return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages }
 }

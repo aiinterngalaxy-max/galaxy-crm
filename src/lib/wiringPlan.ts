@@ -15,8 +15,8 @@
 import { classifyRoom, roomName, type LabelItem, type RoomType } from './lightingLayout'
 
 export interface TextItem { str: string; x: number; y: number; w: number }
-export interface MatrixRow { name: string; total: number | null; counts: number[] }
-export interface AllocationMatrix { columns: string[]; rows: MatrixRow[] }
+export interface MatrixRow { sr: number; name: string; total: number | null; counts: number[]; /** part code from the quotation's product page, e.g. GF-2M-4S */ code?: string; /** full description from the product page (e.g. VIDEO DOOR PHONE) */ desc?: string }
+export interface AllocationMatrix { columns: string[]; rows: MatrixRow[]; /** quotation date as printed (dd/mm/yyyy) */ date?: string }
 
 const num = (s: string) => /^\d{1,3}$/.test(s.trim())
 
@@ -82,7 +82,7 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
       const col = centers.findIndex(c => Math.abs(c - cx) <= 16)
       if (col >= 0) counts[col] += Number(it.str)
     }
-    return { name: nameParts.join(' ').replace(/\s+/g, ' ').trim(), total: totalCell ? Number(totalCell.str) : null, counts }
+    return { sr: Number(r.str), name: nameParts.join(' ').replace(/\s+/g, ' ').trim(), total: totalCell ? Number(totalCell.str) : null, counts }
   })
   const usable = rows.filter(r => r.name && r.counts.some(c => c > 0))
   return usable.length ? { columns, rows: usable } : null
@@ -140,7 +140,9 @@ export interface WiringInputs {
   map: Record<string, string>
 }
 
-export interface PlacedDevice { device: string; qty: number; placement: string }
+/** where in the room a device goes; the marked-layout drawing turns each slot into a position */
+export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near'
+export interface PlacedDevice { device: string; qty: number; placement: string; sr?: number; kind?: string; slot?: Slot }
 export interface PlanRoom { column: string; name: string; type: RoomType; layoutRoomId: string | null; hasTv: boolean; tvSource: 'layout' | 'manual' | 'default'; devices: PlacedDevice[] }
 export interface WiringPlan {
   entrance: PlacedDevice[]
@@ -214,16 +216,16 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     const qty = row.counts.reduce((a, b) => a + b, 0)
     totals.push({ name: row.name, qty })
     if (row.total != null && row.total !== qty) warnings.push(`${row.name}: the quotation says ${row.total} but the room columns add up to ${qty}.`)
-    if (d.kind === 'vdp') { if (qty) entrance.push({ device: 'Video Door Phone', qty, placement: 'At the entrance of the main door.' }); return }
-    if (d.kind === 'lock') { if (qty) entrance.push({ device: row.name, qty, placement: 'On the main door, with the VDP.' }); return }
+    if (d.kind === 'vdp') { if (qty) entrance.push({ device: 'Video Door Phone', qty, placement: 'At the entrance of the main door.', sr: row.sr, kind: 'vdp', slot: 'main' }); return }
+    if (d.kind === 'lock') { if (qty) entrance.push({ device: row.name, qty, placement: 'On the main door, with the VDP.', sr: row.sr, kind: 'lock', slot: 'main' }); return }
     rooms.forEach((room, ci) => {
       const q = row.counts[ci] || 0
-      for (let k = 0; k < q; k++) room.devices.push({ device: row.name, qty: 1, placement: '' })
+      for (let k = 0; k < q; k++) room.devices.push({ device: row.name, qty: 1, placement: '', sr: row.sr, kind: d.kind })
     })
   })
-  if (inp.lock > 0 && !entrance.some(e => /lock/i.test(e.device))) entrance.push({ device: 'Main Door Smart Lock', qty: inp.lock, placement: 'On the main door, with the VDP.' })
+  if (inp.lock > 0 && !entrance.some(e => /lock/i.test(e.device))) entrance.push({ device: 'Main Door Smart Lock', qty: inp.lock, placement: 'On the main door, with the VDP.', kind: 'lock', slot: 'main' })
   const livingRoomPlan = rooms.find(r => r.type === 'living') || rooms[0]
-  if (inp.curtain > 0 && livingRoomPlan) livingRoomPlan.devices.push({ device: 'Curtain Motor', qty: inp.curtain, placement: 'At the curtain track / window of this room.' })
+  if (inp.curtain > 0 && livingRoomPlan) livingRoomPlan.devices.push({ device: 'Curtain Motor', qty: inp.curtain, placement: 'At the curtain track / window of this room.', kind: 'curtain', slot: 'window' })
   if (inp.curtain > 0) totals.push({ name: 'Curtain Motor', qty: inp.curtain })
   if (inp.lock > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'lock')) totals.push({ name: 'Main Door Smart Lock', qty: inp.lock })
 
@@ -231,30 +233,31 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   for (const room of rooms) {
     const socketPanels = room.devices.filter(x => { const p = parseDevice(x.device); return p.kind === 'panel' && p.socket })
     let socketIdx = 0
+    const put = (dev: PlacedDevice, slot: Slot, text: string) => { dev.slot = slot; dev.placement = text }
     for (const dev of room.devices) {
       if (dev.placement) continue
       const p = parseDevice(dev.device)
-      if (p.kind === 'entrance') dev.placement = room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.'
+      if (p.kind === 'entrance') put(dev, 'entrance', room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.')
       else if (p.kind === 'ir') {
-        dev.placement = room.hasTv
-          ? 'Directly under the TV.'
-          : room.type === 'bedroom' ? 'Beside the bed — left or right (no TV point marked in this room).'
-          : 'Beside the seating area (no TV point marked in this room).'
+        if (room.hasTv) put(dev, 'ir', 'Directly under the TV.')
+        else if (room.type === 'bedroom') put(dev, 'bedSide', 'Beside the bed — left or right (no TV point marked in this room).')
+        else put(dev, 'bedSide', 'Beside the seating area (no TV point marked in this room).')
       } else if (p.kind === 'panel' && room.type === 'bedroom') {
         if (p.socket) {
-          const side = socketIdx === 0 ? 'Left side of the bed.' : socketIdx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.'
-          dev.placement = side + (socketPanels.length === 1 ? ' (Only one socket panel quoted — a matching one is needed on the other side.)' : '')
+          const text = socketIdx === 0 ? 'Left side of the bed.' : socketIdx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.'
+          put(dev, socketIdx === 0 ? 'bedLeft' : socketIdx === 1 ? 'bedRight' : 'bedSide', text + (socketPanels.length === 1 ? ' (Only one socket panel quoted — a matching one is needed on the other side.)' : ''))
           socketIdx++
-        } else dev.placement = 'Beside the bed.'
+        } else put(dev, 'bedSide', 'Beside the bed.')
       } else if (p.kind === 'panel' && room.type === 'living') {
-        dev.placement = p.socket && !p.fan ? 'At the sofa — sockets go where the sofa sits.' : 'Main lighting / fan board on the dining / passage-side wall.'
-      } else if (p.kind === 'panel') dev.placement = 'Near the room entrance.'
-      else dev.placement = 'In this room.'
+        if (p.socket && !p.fan) put(dev, 'sofa', 'At the sofa — sockets go where the sofa sits.')
+        else put(dev, 'board', 'Main lighting / fan board on the dining / passage-side wall.')
+      } else if (p.kind === 'panel') put(dev, 'near', 'Near the room entrance.')
+      else if (dev.kind !== 'curtain') put(dev, 'near', 'In this room.')
     }
     // merge identical rows ("2 × 6M 8 GANG + SOCKET" instead of two lines) only when they are placed the same way
     const merged: PlacedDevice[] = []
     for (const d of room.devices) {
-      const same = merged.find(m => m.device === d.device && m.placement === d.placement)
+      const same = merged.find(m => m.device === d.device && m.placement === d.placement && m.sr === d.sr)
       if (same) same.qty += d.qty; else merged.push({ ...d })
     }
     room.devices = merged
