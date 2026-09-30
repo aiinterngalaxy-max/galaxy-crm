@@ -121,7 +121,7 @@ export interface Lead {
   floorPlanUrl?: string
   floorPlanDocuments?: QuoteDoc[]
   quoteDocuments?: QuoteDoc[]
-  tier?: 'T1' | 'T2' | 'T3' | 'T4' | 'T5'
+  tier?: 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'Ketan Shah'
   demoGiven?: boolean
   demoRating?: number
   demoFeedback?: string

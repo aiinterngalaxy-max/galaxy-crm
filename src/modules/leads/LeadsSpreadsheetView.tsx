@@ -769,6 +769,7 @@ function LeadRow({ lead, canEdit }: { lead: Lead; canEdit: boolean }) {
             { value: 'T3', label: 'T3' },
             { value: 'T4', label: 'T4' },
             { value: 'T5', label: 'T5' },
+            { value: 'Ketan Shah', label: 'Ketan Shah' },
           ]}
           readOnly={!canEdit}
           className="text-xs font-semibold text-gold-400"
@@ -862,7 +863,7 @@ function NewLeadRow({ canEdit }: { canEdit: boolean }) {
   const [source, setSource] = useState<LeadSource>('cold_call')
   const [status, setStatus] = useState<LeadStatus>('new')
   const [budget, setBudget] = useState('')
-  const [tier, setTier] = useState<'' | 'T1' | 'T2' | 'T3' | 'T4' | 'T5'>('')
+  const [tier, setTier] = useState<'' | 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'Ketan Shah'>('')
   const [assignedToName, setAssignedToName] = useState('')
   const [saving, setSaving] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -997,6 +998,7 @@ function NewLeadRow({ canEdit }: { canEdit: boolean }) {
           <option value="T3">T3</option>
           <option value="T4">T4</option>
           <option value="T5">T5</option>
+          <option value="Ketan Shah">Ketan Shah</option>
         </select>
       </td>
 

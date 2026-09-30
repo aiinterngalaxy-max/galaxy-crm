@@ -36,7 +36,7 @@ const schema = z.object({
   projectType: z.string().optional(),
   propertySize: z.string().optional(),
   estimatedBudget: z.coerce.number().optional(),
-  tier: z.enum(['T1', 'T2', 'T3', 'T4', 'T5']).optional(),
+  tier: z.enum(['T1', 'T2', 'T3', 'T4', 'T5', 'Ketan Shah']).optional(),
   assignedTo: z.string().min(1, 'Assign to someone'),
   demoGiven: z.boolean().optional(),
   notes: z.string().optional(),
@@ -363,6 +363,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
             <option value="T3">T3</option>
             <option value="T4">T4</option>
             <option value="T5">T5</option>
+            <option value="Ketan Shah">Ketan Shah</option>
           </select>
         </div>
       </div>
