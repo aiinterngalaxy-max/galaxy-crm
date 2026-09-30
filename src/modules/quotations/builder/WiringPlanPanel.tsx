@@ -13,6 +13,8 @@ interface Props {
   layoutImage: string | null
 }
 
+const NO_FACTS: LayoutFacts = { rooms: [], tvPoints: [], mainEntry: null }
+
 const RULES = [
   'A 2M 4Gang at the entrance of every room',
   'Sockets on both the left and right of every bed',
@@ -41,9 +43,10 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
     return () => { alive = false }
   }, [layoutImage])
 
-  // auto positions first; anything the user dragged replaces them
+  // auto positions first; anything the user dragged replaces them. Without readable room names every device
+  // still gets a badge (lined up on the edge of the layout) so it can be dragged into place.
   const markers = useMemo<Marker[]>(
-    () => (imgSize && layoutFacts ? applyOverrides(computeMarkers(plan, layoutFacts, wiring.matrix, imgSize.w, imgSize.h), wiring.pos, imgSize.w, imgSize.h) : []),
+    () => (imgSize ? applyOverrides(computeMarkers(plan, layoutFacts || NO_FACTS, wiring.matrix, imgSize.w, imgSize.h), wiring.pos, imgSize.w, imgSize.h) : []),
     [imgSize, layoutFacts, plan, wiring.matrix, wiring.pos],
   )
 
@@ -96,6 +99,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         <figure className="mb-4">
           <MarkedLayout image={layoutImage} size={imgSize} markers={markers} onMove={moveMarker} />
           <figcaption className="text-[11px] text-gray-500 mt-1.5 flex flex-wrap items-center gap-x-3">
+            {layoutRooms.length === 0 && <span className="text-yellow-400/90">No room names could be read from this layout, so every device is lined up on the left edge — drag each badge onto its room.</span>}
             <span><b className="text-gray-400">Drag any badge</b> to where it should go — the PDF uses exactly what you see. Positions start as an estimate; final positions are set on site.</span>
             {wiring.pos && Object.keys(wiring.pos).length > 0 && (
               <button type="button" className="text-indigo-400 hover:text-indigo-300" onClick={() => onChange({ ...wiring, pos: {} })}>Reset positions</button>
@@ -119,7 +123,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
                       <option value="">— not matched —</option>
                       {layoutRooms.map(lr => <option key={lr.id} value={lr.id}>{lr.name}</option>)}
                     </select>
-                  ) : <span className="text-gray-600">no layout uploaded</span>}
+                  ) : <span className="text-gray-600">{layoutImage ? 'no room names on the layout' : 'no layout uploaded'}</span>}
                 </td>
                 <td className="py-1.5">
                   <label className="inline-flex items-center gap-1.5 text-gray-300 cursor-pointer">
