@@ -141,7 +141,7 @@ const toTitle = (s: string) =>
   s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s/-])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase()) : s
 
 /** Label text without any printed size; a bare "BEDROOM" borrows the word printed just above it ("PARENTS"). */
-function roomName(l: LabelItem, all: LabelItem[], radius: number): string {
+export function roomName(l: LabelItem, all: LabelItem[], radius: number): string {
   const clean = l.text.replace(/\s+/g, ' ').replace(parseSizeRegexGlobal, '').replace(/["”]+$/g, '').trim()
   const bare = /^(bed\s*room|bedroom|bath\s*room|bathroom|toilet|wardrobe|kitchen|living|dining)( area| room)?$/i.test(clean)
   if (bare) {
@@ -209,53 +209,4 @@ export function planTotals(plan: LightingPlan) {
   }
   t.coveM = Math.round(t.coveM * 10) / 10
   return t
-}
-
-/** The few fields of an uploaded quotation's line items the layout needs (kept small so it saves with the quote). */
-export interface QuotationLine { room: string; category: string; label: string; quantity: number }
-
-const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-
-/**
- * Lighting layout from an uploaded quotation plus (optionally) the rooms read off the floor plan.
- *  - Rooms come from the quotation's room headings; each borrows its size from the matching floor-plan room
- *    (same name, else the next unused room of the same type), otherwise the typical size for the room type.
- *  - Counts come from the chosen style, exactly like a plan-only layout.
- *  - Switchboards: when the quotation prices Elysia panels for a room, that panel count IS the number of
- *    switchboards, so it replaces the style guess.
- *  - Floor-plan rooms the quotation does not mention are kept; other quoted categories (curtains, Wi-Fi/camera)
- *    are totalled into "extras" so they show in the layout.
- */
-export function layoutFromQuotation(lines: QuotationLine[], floorRooms: LightingRoom[], style: string): LightingPlan {
-  const byRoom = new Map<string, { name: string; lines: QuotationLine[] }>()
-  for (const l of lines) {
-    const name = l.room.trim()
-    if (!name) continue
-    const key = normName(name)
-    if (!byRoom.has(key)) byRoom.set(key, { name, lines: [] })
-    byRoom.get(key)!.lines.push(l)
-  }
-  const unused = [...floorRooms]
-  const takeFloorRoom = (name: string, type: RoomType) => {
-    const key = normName(name)
-    let i = unused.findIndex(r => normName(r.name) === key)
-    if (i < 0) i = unused.findIndex(r => r.type === type)
-    return i >= 0 ? unused.splice(i, 1)[0] : null
-  }
-  const rooms: LightingRoom[] = []
-  for (const { name, lines: rl } of byRoom.values()) {
-    const type = classifyRoom(name) || 'other'
-    const match = takeFloorRoom(name, type)
-    const sqft = match ? match.sqft : DEFAULT_SQFT[type]
-    const room = suggestRoom({ id: crypto.randomUUID(), name, type, sqft, sizeSource: match ? match.sizeSource : 'default' }, style)
-    const panels = rl.filter(l => l.category === 'Elysia').reduce((n, l) => n + (l.quantity || 0), 0)
-    if (panels > 0) { room.switchboards = Math.min(99, Math.round(panels)); room.edited = true }
-    rooms.push(room)
-  }
-  const extras: LightingExtra[] = []
-  for (const cat of ['Vitrum', 'Curtain', 'WiFi/Camera']) {
-    const qty = lines.filter(l => l.category === cat).reduce((n, l) => n + (l.quantity || 0), 0)
-    if (qty > 0) extras.push({ id: crypto.randomUUID(), label: `${cat} (from quotation)`, qty: Math.round(qty) })
-  }
-  return { style, rooms: [...rooms, ...unused], extras, source: 'pdf' }
 }

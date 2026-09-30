@@ -7,6 +7,7 @@
  * pdfjs and tesseract are imported on demand: most pages of the app never need them.
  */
 import type { LabelItem } from './lightingLayout'
+import { parseAllocationMatrix, type AllocationMatrix, type TextItem } from './wiringPlan'
 
 export const MAX_PLAN_PAGES = 6
 const MAX_PX = 1500 // same cap the builder already applies to PNGs, keeps the base64 under Firestore's 1 MB doc limit
@@ -99,4 +100,27 @@ export async function ocrLabels(dataUrl: string): Promise<{ labels: LabelItem[];
     .map(l => ({ text: l.text.trim(), x: (l.bbox.x0 + l.bbox.x1) / 2, y: (l.bbox.y0 + l.bbox.y1) / 2 }))
   const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = dataUrl })
   return { labels, extent: Math.max(img.width, img.height) }
+}
+
+/**
+ * Reads the quotation's room-allocation table (Living / Bed 1 / Bed 2 ... columns) and the extra items quoted on other
+ * pages (curtain motor, main-door lock). Text only, so it is fast and needs no AI.
+ */
+export async function readQuotationMatrix(file: File): Promise<{ matrix: AllocationMatrix | null; curtain: number; lock: number; numPages: number }> {
+  const pdfjsLib = await import('pdfjs-dist')
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise
+  let matrix: AllocationMatrix | null = null
+  let allText = ''
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n)
+    const viewport = page.getViewport({ scale: 1 })
+    const content = await page.getTextContent()
+    const items: TextItem[] = (content.items as unknown as PdfTextItem[])
+      .filter(i => typeof i.str === 'string' && i.transform && i.str.trim())
+      .map(i => { const [x, y] = viewport.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
+    allText += ' ' + items.map(i => i.str).join(' ')
+    if (!matrix) matrix = parseAllocationMatrix(items)
+  }
+  return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages }
 }

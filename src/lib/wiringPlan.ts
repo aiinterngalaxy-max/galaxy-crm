@@ -1,0 +1,263 @@
+/**
+ * Device-placement ("wiring") plan for the Quotation Builder.
+ *
+ * Inputs, both read straight from the PDFs' own text (no AI):
+ *  - the quotation's room-allocation table (columns Living / Bed 1 / Bed 2 ..., one row per module type), and
+ *  - the architect's light-marking layout: room names, "TV LED POINT" marks and the "MAIN ENTRY" mark, with positions.
+ *
+ * Output: for every room, where each module goes, following Galaxy's placement rules:
+ *  - a 2M 4Gang at the entrance of every room
+ *  - sockets on BOTH sides of the bed (left / right)
+ *  - the IR blaster directly under the TV; when the room has no TV point, beside the bed (left or right)
+ *  - the VDP (and main door lock) at the entrance of the main door
+ *  - in the living room, sockets go where the sofa is
+ */
+import { classifyRoom, roomName, type LabelItem, type RoomType } from './lightingLayout'
+
+export interface TextItem { str: string; x: number; y: number; w: number }
+export interface MatrixRow { name: string; total: number | null; counts: number[] }
+export interface AllocationMatrix { columns: string[]; rows: MatrixRow[] }
+
+const num = (s: string) => /^\d{1,3}$/.test(s.trim())
+
+/** Join fragments on one line that touch each other ("Bed" + "1") so a column header is one item. */
+function mergeHeader(items: TextItem[]): TextItem[] {
+  const sorted = [...items].sort((a, b) => a.x - b.x)
+  const out: TextItem[] = []
+  for (const it of sorted) {
+    const last = out[out.length - 1]
+    if (last && it.x - (last.x + last.w) < 6) out[out.length - 1] = { str: `${last.str} ${it.str}`, x: last.x, y: last.y, w: it.x + it.w - last.x }
+    else out.push({ ...it })
+  }
+  return out
+}
+
+/**
+ * Finds the room-allocation table on a page: a header row with "Sr." and "Panel" then a "Total" column and the room columns,
+ * followed by one row per module type whose room cells hold how many of that module go in each room.
+ * Items carry positions in one consistent unit (y grows downward). Null when the page has no such table.
+ */
+export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | null {
+  const clean = items.filter(i => i.str.trim()).map(i => ({ ...i, str: i.str.trim() }))
+  const sr = clean.find(i => /^sr\.?$/i.test(i.str))
+  if (!sr) return null
+  const panel = clean.find(i => /^panel$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3)
+  const total = clean.find(i => /^total$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3)
+  if (!panel || !total) return null
+  const headerY = sr.y
+  const colItems = mergeHeader(clean.filter(i => Math.abs(i.y - headerY) <= 3 && i.x > total.x + total.w - 2))
+  if (colItems.length === 0) return null
+  const columns = colItems.map(c => c.str)
+  const centers = colItems.map(c => c.x + c.w / 2)
+  const moduleHdr = clean.find(i => /^module$/i.test(i.str) && Math.abs(i.y - headerY) <= 3)
+  const nameMaxX = moduleHdr ? moduleHdr.x - 5 : panel.x + 60
+
+  // one row per serial number in the first column, below the header
+  const rowsAt = clean
+    .filter(i => num(i.str) && i.x < panel.x - 15 && i.y > headerY + 8)
+    .sort((a, b) => a.y - b.y)
+  if (rowsAt.length === 0) return null
+  const rowY = rowsAt.map(r => r.y)
+  const lastRowY = rowY[rowY.length - 1]
+
+  const rows: MatrixRow[] = rowsAt.map((r, i) => {
+    const top = i === 0 ? headerY + 8 : (rowY[i - 1] + r.y) / 2
+    const bottom = i === rowsAt.length - 1 ? r.y + 12 : (r.y + rowY[i + 1]) / 2
+    const inBand = (it: TextItem) => it.y >= top && it.y < bottom
+    // name: the Panel-column lines, then any non-"2M" text in the Module column ("Wall /" "Table")
+    const byPos = (a: TextItem, b: TextItem) => a.y - b.y || a.x - b.x
+    const panelParts = clean.filter(it => inBand(it) && it.x >= panel.x - 25 && it.x < nameMaxX && !num(it.str)).sort(byPos)
+    const moduleParts = moduleHdr
+      ? clean.filter(it => inBand(it) && it.x >= moduleHdr.x - 5 && it.x < moduleHdr.x + 45 && !num(it.str) && !/^\d+M$/i.test(it.str)).sort(byPos)
+      : []
+    const nameParts = [...panelParts, ...moduleParts].map(it => it.str)
+    const totalCell = clean.find(it => num(it.str) && Math.abs(it.x + it.w / 2 - (total.x + total.w / 2)) <= 14 && Math.abs(it.y - r.y) <= 9 && it.x > panel.x)
+    const counts = centers.map(() => 0)
+    for (const it of clean) {
+      if (!num(it.str) || it.y > lastRowY + 9) continue
+      // a cell belongs to the row it sits closest to
+      const nearest = rowY.reduce((best, y, k) => (Math.abs(y - it.y) < Math.abs(rowY[best] - it.y) ? k : best), 0)
+      if (nearest !== i || Math.abs(it.y - r.y) > 9) continue
+      const cx = it.x + it.w / 2
+      const col = centers.findIndex(c => Math.abs(c - cx) <= 16)
+      if (col >= 0) counts[col] += Number(it.str)
+    }
+    return { name: nameParts.join(' ').replace(/\s+/g, ' ').trim(), total: totalCell ? Number(totalCell.str) : null, counts }
+  })
+  const usable = rows.filter(r => r.name && r.counts.some(c => c > 0))
+  return usable.length ? { columns, rows: usable } : null
+}
+
+// ── Layout facts (from the architect's PDF) ───────────────────────────────────
+
+export interface LayoutRoom { id: string; name: string; type: RoomType; x: number; y: number }
+export interface LayoutFacts {
+  rooms: LayoutRoom[]
+  tvPoints: Array<{ x: number; y: number }>
+  mainEntry: { x: number; y: number } | null
+}
+
+/** Room labels, TV marks and the main-entry mark of a PDF layout. `labels` come from planImport's page-1 text with positions. */
+export function layoutFactsFromLabels(labels: LabelItem[], extent: number): LayoutFacts {
+  const radius = extent * 0.05
+  const legend = labels.find(l => /^legend$/i.test(l.text.trim()))
+  // the drawing's legend lists "TV LED POINT" too; it is a key, not a TV
+  const inLegend = (l: LabelItem) => !!legend && Math.abs(l.x - legend.x) <= extent * 0.12 && l.y >= legend.y - 10 && l.y <= legend.y + extent * 0.4
+  const rooms: LayoutRoom[] = []
+  for (const l of labels) {
+    if (inLegend(l)) continue
+    const type = classifyRoom(l.text)
+    if (!type) continue
+    if (type === 'bathroom' && /^[^a-z]*w\.?\s?c\.?[^a-z]*$/i.test(l.text.replace(/["”'’\d]/g, '').trim())) continue
+    if (rooms.some(r => r.type === type && Math.hypot(r.x - l.x, r.y - l.y) < radius)) continue
+    rooms.push({ id: crypto.randomUUID(), name: roomName(l, labels, radius), type, x: l.x, y: l.y })
+  }
+  const tvPoints = labels.filter(l => /tv\s*(led\s*)?point/i.test(l.text) && !inLegend(l)).map(l => ({ x: l.x, y: l.y }))
+  const entry = labels.find(l => /main\s*(entry|entrance)/i.test(l.text) && !inLegend(l))
+  return { rooms, tvPoints, mainEntry: entry ? { x: entry.x, y: entry.y } : null }
+}
+
+/** Each TV mark is taken to belong to the room label nearest to it. */
+export function roomsWithTv(facts: LayoutFacts): Set<string> {
+  const out = new Set<string>()
+  for (const tv of facts.tvPoints) {
+    const near = [...facts.rooms].sort((a, b) => Math.hypot(a.x - tv.x, a.y - tv.y) - Math.hypot(b.x - tv.x, b.y - tv.y))[0]
+    if (near) out.add(near.id)
+  }
+  return out
+}
+
+// ── The plan ──────────────────────────────────────────────────────────────────
+
+export interface WiringInputs {
+  fileName: string
+  matrix: AllocationMatrix
+  /** curtain motors / main-door locks quoted on other pages (editable, 0 = none) */
+  curtain: number
+  lock: number
+  /** user overrides, keyed by the quotation's column label */
+  tv: Record<string, boolean>
+  map: Record<string, string>
+}
+
+export interface PlacedDevice { device: string; qty: number; placement: string }
+export interface PlanRoom { column: string; name: string; type: RoomType; layoutRoomId: string | null; hasTv: boolean; tvSource: 'layout' | 'manual' | 'default'; devices: PlacedDevice[] }
+export interface WiringPlan {
+  entrance: PlacedDevice[]
+  rooms: PlanRoom[]
+  /** counts of each quoted module, for the "reconciles with the quotation" line */
+  totals: Array<{ name: string; qty: number }>
+  warnings: string[]
+}
+
+type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel'
+interface Parsed { kind: Kind; modules: number; fan: boolean; socket: boolean }
+
+function parseDevice(name: string): Parsed {
+  const n = name.toLowerCase()
+  const fan = /\bfan\b/.test(n)
+  const socket = /socket|skt/.test(n)
+  const m = n.match(/(\d+)\s*m\b/)
+  const modules = m ? Number(m[1]) : 0
+  if (/vdp|video\s*door/.test(n)) return { kind: 'vdp', modules, fan, socket }
+  if (/\bir\b|ir\s*-\s*rf/.test(n)) return { kind: 'ir', modules, fan, socket }
+  if (/curtain/.test(n)) return { kind: 'curtain', modules, fan, socket }
+  if (/lock/.test(n)) return { kind: 'lock', modules, fan, socket }
+  if (modules === 2 && !socket && !fan) return { kind: 'entrance', modules, fan, socket }
+  return { kind: 'panel', modules, fan, socket }
+}
+
+const roomTypeOf = (col: string): RoomType => {
+  if (/living|hall|lounge/i.test(col)) return 'living'
+  if (/bed/i.test(col)) return 'bedroom'
+  return classifyRoom(col) || 'other'
+}
+
+/** Bedrooms in layout order: the master first, then top-to-bottom / left-to-right. */
+function bedroomsInOrder(facts: LayoutFacts): LayoutRoom[] {
+  const beds = facts.rooms.filter(r => r.type === 'bedroom')
+  const isMaster = (r: LayoutRoom) => /master/i.test(r.name)
+  return beds.sort((a, b) => Number(isMaster(b)) - Number(isMaster(a)) || a.y - b.y || a.x - b.x)
+}
+
+export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): WiringPlan {
+  const { matrix } = inp
+  const warnings: string[] = []
+  const tvIds = facts ? roomsWithTv(facts) : new Set<string>()
+  const bedOrder = facts ? bedroomsInOrder(facts) : []
+  const livingRoom = facts?.rooms.find(r => r.type === 'living') || null
+  let bedSeen = 0
+
+  const rooms: PlanRoom[] = matrix.columns.map(col => {
+    const type = roomTypeOf(col)
+    let lr: LayoutRoom | null = null
+    if (facts) {
+      const chosen = inp.map[col] ? facts.rooms.find(r => r.id === inp.map[col]) : null
+      lr = chosen || (type === 'living' ? livingRoom : type === 'bedroom' ? bedOrder[bedSeen] || null : null)
+    }
+    if (type === 'bedroom') bedSeen++
+    const manual = inp.tv[col]
+    const hasTv = manual !== undefined ? manual : lr ? tvIds.has(lr.id) : type === 'living'
+    return {
+      column: col,
+      name: lr ? `${lr.name} · ${col}` : col,
+      type, layoutRoomId: lr?.id ?? null, hasTv,
+      tvSource: manual !== undefined ? 'manual' : lr ? 'layout' : 'default',
+      devices: [],
+    }
+  })
+
+  const entrance: PlacedDevice[] = []
+  const totals: WiringPlan['totals'] = []
+  matrix.rows.forEach(row => {
+    const d = parseDevice(row.name)
+    const qty = row.counts.reduce((a, b) => a + b, 0)
+    totals.push({ name: row.name, qty })
+    if (row.total != null && row.total !== qty) warnings.push(`${row.name}: the quotation says ${row.total} but the room columns add up to ${qty}.`)
+    if (d.kind === 'vdp') { if (qty) entrance.push({ device: 'Video Door Phone', qty, placement: 'At the entrance of the main door.' }); return }
+    if (d.kind === 'lock') { if (qty) entrance.push({ device: row.name, qty, placement: 'On the main door, with the VDP.' }); return }
+    rooms.forEach((room, ci) => {
+      const q = row.counts[ci] || 0
+      for (let k = 0; k < q; k++) room.devices.push({ device: row.name, qty: 1, placement: '' })
+    })
+  })
+  if (inp.lock > 0 && !entrance.some(e => /lock/i.test(e.device))) entrance.push({ device: 'Main Door Smart Lock', qty: inp.lock, placement: 'On the main door, with the VDP.' })
+  const livingRoomPlan = rooms.find(r => r.type === 'living') || rooms[0]
+  if (inp.curtain > 0 && livingRoomPlan) livingRoomPlan.devices.push({ device: 'Curtain Motor', qty: inp.curtain, placement: 'At the curtain track / window of this room.' })
+  if (inp.curtain > 0) totals.push({ name: 'Curtain Motor', qty: inp.curtain })
+  if (inp.lock > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'lock')) totals.push({ name: 'Main Door Smart Lock', qty: inp.lock })
+
+  // placement text, room by room
+  for (const room of rooms) {
+    const socketPanels = room.devices.filter(x => { const p = parseDevice(x.device); return p.kind === 'panel' && p.socket })
+    let socketIdx = 0
+    for (const dev of room.devices) {
+      if (dev.placement) continue
+      const p = parseDevice(dev.device)
+      if (p.kind === 'entrance') dev.placement = room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.'
+      else if (p.kind === 'ir') {
+        dev.placement = room.hasTv
+          ? 'Directly under the TV.'
+          : room.type === 'bedroom' ? 'Beside the bed — left or right (no TV point marked in this room).'
+          : 'Beside the seating area (no TV point marked in this room).'
+      } else if (p.kind === 'panel' && room.type === 'bedroom') {
+        if (p.socket) {
+          const side = socketIdx === 0 ? 'Left side of the bed.' : socketIdx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.'
+          dev.placement = side + (socketPanels.length === 1 ? ' (Only one socket panel quoted — a matching one is needed on the other side.)' : '')
+          socketIdx++
+        } else dev.placement = 'Beside the bed.'
+      } else if (p.kind === 'panel' && room.type === 'living') {
+        dev.placement = p.socket && !p.fan ? 'At the sofa — sockets go where the sofa sits.' : 'Main lighting / fan board on the dining / passage-side wall.'
+      } else if (p.kind === 'panel') dev.placement = 'Near the room entrance.'
+      else dev.placement = 'In this room.'
+    }
+    // merge identical rows ("2 × 6M 8 GANG + SOCKET" instead of two lines) only when they are placed the same way
+    const merged: PlacedDevice[] = []
+    for (const d of room.devices) {
+      const same = merged.find(m => m.device === d.device && m.placement === d.placement)
+      if (same) same.qty += d.qty; else merged.push({ ...d })
+    }
+    room.devices = merged
+  }
+  return { entrance, rooms, totals, warnings }
+}

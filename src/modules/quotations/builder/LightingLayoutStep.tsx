@@ -5,6 +5,8 @@ import {
   type LightingPlan, type LightingRoom, type RoomType, ROOM_TYPE_LABELS, STYLE_OPTIONS,
   suggestRoom, newRoom, regenerate, planTotals,
 } from '../../../lib/lightingLayout'
+import type { LayoutFacts, WiringInputs } from '../../../lib/wiringPlan'
+import { WiringPlanPanel } from './WiringPlanPanel'
 
 interface Props {
   plan: LightingPlan
@@ -14,6 +16,10 @@ interface Props {
   hasFloorPlan: boolean
   isImagePlan: boolean
   onReadNamesFromImage: () => Promise<void>
+  /** the uploaded quotation + layout: when present the device placement plan is shown first */
+  wiring: WiringInputs | null
+  layoutFacts: LayoutFacts | null
+  onWiringChange: (w: WiringInputs) => void
 }
 
 type CountKey = 'main' | 'accent' | 'fan' | 'exhaust' | 'coveM' | 'switchboards'
@@ -28,7 +34,7 @@ const COLUMNS: Array<{ key: CountKey; label: string; hint: string; step?: number
 
 const clamp = (n: number, max = 99) => (Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : 0)
 
-export function LightingLayoutStep({ plan, onChange, customerName, hasFloorPlan, isImagePlan, onReadNamesFromImage }: Props) {
+export function LightingLayoutStep({ plan, onChange, customerName, hasFloorPlan, isImagePlan, onReadNamesFromImage, wiring, layoutFacts, onWiringChange }: Props) {
   const [addName, setAddName] = useState('')
   const [addType, setAddType] = useState<RoomType>('bedroom')
   const [extraLabel, setExtraLabel] = useState('')
@@ -85,6 +91,7 @@ export function LightingLayoutStep({ plan, onChange, customerName, hasFloorPlan,
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-6 space-y-5">
+      {wiring && <WiringPlanPanel wiring={wiring} layoutFacts={layoutFacts} onChange={onWiringChange} customerName={customerName} />}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h3 className="text-base font-semibold text-gray-200 flex items-center gap-2"><Lightbulb className="w-4 h-4 text-amber-400" /> Lighting &amp; electrical layout</h3>
