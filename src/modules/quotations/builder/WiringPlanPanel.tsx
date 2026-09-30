@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { buildWiringPlan, type LayoutFacts, type WiringInputs } from '../../../lib/wiringPlan'
-import { computeMarkers, renderMarkedLayout, buildWiringPdf } from '../../../lib/wiringMarkup'
+import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, type Marker } from '../../../lib/wiringMarkup'
 
 interface Props {
   wiring: WiringInputs
@@ -28,26 +28,36 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
 
   const setNum = (key: 'curtain' | 'lock', v: number) => onChange({ ...wiring, [key]: Math.max(0, Math.min(20, Number.isFinite(v) ? Math.round(v) : 0)) })
 
-  const [marked, setMarked] = useState<{ dataUrl: string; width: number; height: number } | null>(null)
   const [downloading, setDownloading] = useState(false)
+  const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null)
 
   useEffect(() => {
-    if (!layoutImage || !layoutFacts) { setMarked(null); return }
+    if (!layoutImage) { setImgSize(null); return }
     let alive = true
-    renderMarkedLayout(layoutImage, (w, h) => computeMarkers(plan, layoutFacts, wiring.matrix, w, h))
-      .then(m => { if (alive) setMarked(m) })
-      .catch(() => { if (alive) setMarked(null) })
+    const img = new Image()
+    img.onload = () => { if (alive) setImgSize({ w: img.naturalWidth, h: img.naturalHeight }) }
+    img.onerror = () => { if (alive) setImgSize(null) }
+    img.src = layoutImage
     return () => { alive = false }
-  }, [layoutImage, layoutFacts, plan, wiring.matrix])
+  }, [layoutImage])
+
+  // auto positions first; anything the user dragged replaces them
+  const markers = useMemo<Marker[]>(
+    () => (imgSize && layoutFacts ? applyOverrides(computeMarkers(plan, layoutFacts, wiring.matrix, imgSize.w, imgSize.h), wiring.pos, imgSize.w, imgSize.h) : []),
+    [imgSize, layoutFacts, plan, wiring.matrix, wiring.pos],
+  )
+
+  const moveMarker = (key: string, x: number, y: number) => onChange({ ...wiring, pos: { ...(wiring.pos || {}), [key]: { x, y } } })
 
   const download = async () => {
     setDownloading(true)
     try {
+      const marked = layoutImage && imgSize && markers.length ? await renderMarkedLayout(layoutImage, () => markers) : null
       const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!layoutFacts })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${(customerName || 'Quotation').replace(/[^\w-]+/g, '_')}_device_placement.pdf`
+      a.download = `${(customerName || 'Quotation').replace(/[^w-]+/g, '_')}_device_placement.pdf`
       document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 5000)
     } catch (err) {
@@ -82,10 +92,15 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         </div>
       )}
 
-      {marked && (
+      {imgSize && layoutImage && markers.length > 0 && (
         <figure className="mb-4">
-          <img src={marked.dataUrl} alt="Layout with the devices marked on it" className="w-full rounded-xl border border-gray-800 bg-white" />
-          <figcaption className="text-[11px] text-gray-500 mt-1.5">Positions on the plan are indicative; final positions are set on site. The PDF has this page plus the quotation table.</figcaption>
+          <MarkedLayout image={layoutImage} size={imgSize} markers={markers} onMove={moveMarker} />
+          <figcaption className="text-[11px] text-gray-500 mt-1.5 flex flex-wrap items-center gap-x-3">
+            <span><b className="text-gray-400">Drag any badge</b> to where it should go — the PDF uses exactly what you see. Positions start as an estimate; final positions are set on site.</span>
+            {wiring.pos && Object.keys(wiring.pos).length > 0 && (
+              <button type="button" className="text-indigo-400 hover:text-indigo-300" onClick={() => onChange({ ...wiring, pos: {} })}>Reset positions</button>
+            )}
+          </figcaption>
         </figure>
       )}
 
@@ -164,6 +179,54 @@ function RoomTable({ title, tag, rows }: { title: string; tag: string | null; ro
           </tbody>
         </table>
       )}
+    </div>
+  )
+}
+
+/** The layout with draggable device badges on top. Positions are reported as fractions of the image. */
+function MarkedLayout({ image, size, markers, onMove }: { image: string; size: { w: number; h: number }; markers: Marker[]; onMove: (key: string, x: number, y: number) => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const drag = useRef<{ key: string; dx: number; dy: number } | null>(null)
+
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const k = width / Math.max(size.w, size.h)      // screen px per image px
+  const fs = Math.max(7, 10.5 * (Math.max(size.w, size.h) / 1500) * k)
+
+  const onDown = (e: React.PointerEvent<HTMLDivElement>, m: Marker) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    drag.current = { key: m.key, dx: e.clientX - r.left, dy: e.clientY - r.top }
+    e.currentTarget.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  }
+  const onMoveEv = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current, el = box.current
+    if (!d || !el) return
+    const r = el.getBoundingClientRect()
+    const x = Math.min(0.98, Math.max(0, (e.clientX - d.dx - r.left) / r.width))
+    const y = Math.min(0.98, Math.max(0, (e.clientY - d.dy - r.top) / (r.width * (size.h / size.w))))
+    onMove(d.key, x, y)
+  }
+
+  return (
+    <div ref={box} className="relative w-full overflow-hidden rounded-xl border border-gray-800 bg-white select-none" style={{ aspectRatio: `${size.w} / ${size.h}` }}>
+      <img src={image} alt="Layout" className="absolute inset-0 w-full h-full" draggable={false} />
+      {markers.map(m => (
+        <div key={m.key} onPointerDown={e => onDown(e, m)} onPointerMove={onMoveEv} onPointerUp={() => { drag.current = null }}
+          className="absolute flex items-center gap-1 cursor-grab active:cursor-grabbing touch-none"
+          style={{ left: `${(m.x / size.w) * 100}%`, top: `${(m.y / size.h) * 100}%`, fontSize: fs }}>
+          <span className="rounded font-bold text-white leading-none whitespace-nowrap" style={{ background: m.color, padding: '0.22em 0.45em' }}>{m.badge}</span>
+          <span className="font-bold whitespace-nowrap leading-none" style={{ color: m.color, textShadow: '0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff' }}>{m.label}</span>
+        </div>
+      ))}
     </div>
   )
 }

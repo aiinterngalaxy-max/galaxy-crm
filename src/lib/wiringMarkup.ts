@@ -9,7 +9,13 @@
  */
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, PlacedDevice, WiringPlan } from './wiringPlan'
 
-export interface Marker { x: number; y: number; badge: string; label: string; color: string }
+export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string }
+
+/** Replace auto positions with the ones the user dragged (stored as fractions of the image). */
+export function applyOverrides(markers: Marker[], pos: Record<string, { x: number; y: number }> | undefined, imgW: number, imgH: number): Marker[] {
+  if (!pos) return markers
+  return markers.map(m => (pos[m.key] ? { ...m, x: pos[m.key].x * imgW, y: pos[m.key].y * imgH } : m))
+}
 
 const SR_COLORS = ['#2e8b57', '#1f6fd6', '#7b3fb5', '#d32f2f', '#ef7d00', '#0e8f8f', '#222222', '#a0522d', '#c2185b']
 const CURTAIN_COLOR = '#8b5a2b'
@@ -60,14 +66,14 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const boxes: Array<Rect> = []
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
-  const add = (x: number, y: number, d: PlacedDevice, label: string) => {
+  const add = (key: string, x: number, y: number, d: PlacedDevice, label: string) => {
     const badge = d.kind === 'curtain' ? 'CM' : d.kind === 'lock' && d.sr == null ? 'DL' : String(d.sr ?? '')
     const color = d.kind === 'curtain' ? CURTAIN_COLOR : d.kind === 'lock' && d.sr == null ? LOCK_COLOR : rowColor(matrix, d.sr)
     const w = (34 + label.length * 6.4) * k, h = 20 * k
     let px = clamp(x, 10 * k, imgW - w - 10 * k), py = clamp(y, 10 * k, imgH - h - 10 * k)
     for (let t = 0; t < 8 && boxes.some(b => px < b.x1 && px + w > b.x0 && py < b.y1 && py + h > b.y0); t++) py += 22 * k
     boxes.push({ x0: px, y0: py, x1: px + w, y1: py + h })
-    markers.push({ x: px, y: py, badge, label, color })
+    markers.push({ key, x: px, y: py, badge, label, color })
   }
 
   const passages = facts.rooms.filter(r => r.type === 'passage' || r.type === 'lobby')
@@ -81,7 +87,11 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
       .filter(t => { const near = [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]; return near?.id === lr.id })
       .sort((a, b) => Math.hypot(a.x - L.x, a.y - L.y) - Math.hypot(b.x - L.x, b.y - L.y))[0]
     const seen: Record<string, number> = {}
-    for (const d of room.devices) {
+    // the bed's head is on the wall opposite the TV; with no TV it goes on the left wall, sockets at both ends of it
+    const tvAbove = !!tv && tv.y < L.y - 20 * k, tvBelow = !!tv && tv.y > L.y + 20 * k
+    const bedLeft: [number, number] = room.hasTv && tvAbove ? [L.x - 115 * k, L.y + 110 * k] : room.hasTv && tvBelow ? [L.x - 115 * k, L.y - 150 * k] : [L.x - 105 * k, L.y - 150 * k]
+    const bedRight: [number, number] = room.hasTv && tvAbove ? [L.x + 80 * k, L.y + 110 * k] : room.hasTv && tvBelow ? [L.x + 80 * k, L.y - 150 * k] : [L.x - 100 * k, L.y - 15 * k]
+    room.devices.forEach((d, di) => {
       for (let q = 0; q < d.qty; q++) {
         const slot = d.slot || 'near'
         const i = seen[slot] = (seen[slot] ?? -1) + 1
@@ -95,24 +105,27 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
           const ty = dy === 0 ? Infinity : ((dy > 0 ? A.y1 - 14 * k : A.y0 + 14 * k) - L.y) / dy
           const t = Math.max(0, Math.min(tx, ty))
           x = L.x + dx * t - 15 * k; y = L.y + dy * t - 10 * k
-        } else if (slot === 'bedLeft') { x = L.x - 0.3 * w; y = L.y - 0.24 * h }
-        else if (slot === 'bedRight') { x = L.x + 0.14 * w; y = L.y - 0.24 * h }
-        else if (slot === 'bedSide') { x = L.x + 0.14 * w; y = L.y - 0.1 * h }
-        else if (slot === 'ir') { x = tv ? tv.x - 15 * k : L.x + 0.14 * w; y = tv ? tv.y + 24 * k : L.y - 0.1 * h }
-        else if (slot === 'sofa') { x = A.x0 + 0.1 * w; y = L.y - 0.34 * h + i * 0.36 * h }
-        else if (slot === 'board') { x = A.x0 + 0.1 * w; y = L.y + 0.02 * h + i * 0.2 * h }
-        else if (slot === 'window') { x = A.x0 + 0.1 * w; y = A.y0 + 14 * k }
-        else { x = L.x - 0.1 * w; y = L.y - 0.3 * h + i * 22 * k }
-        add(x, y, d, shortLabel(d, room.hasTv, room.type))
+        } else if (slot === 'bedLeft') { [x, y] = bedLeft }
+        else if (slot === 'bedRight') { [x, y] = bedRight }
+        else if (slot === 'bedSide') { x = L.x - 85 * k; y = L.y - 118 * k }
+        else if (slot === 'ir') { x = tv ? tv.x - 15 * k : L.x - 85 * k; y = tv ? tv.y + 24 * k : L.y - 118 * k }
+        // sofa faces the TV, so its sockets sit on the wall opposite the TV wall, one at each end of the sofa
+        else if (slot === 'sofa') { x = L.x - 170 * k; y = i === 0 ? L.y - 205 * k : L.y + 67 * k }
+        else if (slot === 'board') { if (i === 0) { x = L.x - 170 * k; y = L.y - 68 * k } else { x = L.x + 300 * k; y = L.y + 110 * k } }
+        else if (slot === 'window') { x = L.x - 97 * k; y = L.y - 233 * k }
+        else { x = L.x - 100 * k; y = L.y - 60 * k + i * 22 * k }
+        // stay inside this room's area
+        x = clamp(x, A.x0 + 4 * k, Math.max(A.x0 + 4 * k, A.x1 - 90 * k)); y = clamp(y, A.y0 + 4 * k, Math.max(A.y0 + 4 * k, A.y1 - 24 * k))
+        add(`${room.column}|${di}|${q}`, x, y, d, shortLabel(d, room.hasTv, room.type))
       }
-    }
+    })
   }
 
   // VDP and the main door lock go at the main entrance
   const e = facts.mainEntry
   const living = facts.rooms.find(r => r.type === 'living')
   const base = e ? { x: e.x, y: e.y - 60 * k } : living ? { x: (areas.get(living.id)?.x0 ?? living.x) + 20 * k, y: (areas.get(living.id)?.y1 ?? living.y) - 40 * k } : { x: centroid.x, y: centroid.y }
-  plan.entrance.forEach((d, i) => { for (let q = 0; q < d.qty; q++) add(base.x - 30 * k + i * 70 * k, base.y - i * 8 * k, d, shortLabel(d, false, '')) })
+  plan.entrance.forEach((d, i) => { for (let q = 0; q < d.qty; q++) add(`main|${i}|${q}`, base.x - 30 * k + i * 70 * k, base.y - i * 8 * k, d, shortLabel(d, false, '')) })
   return markers
 }
 

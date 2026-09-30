@@ -138,6 +138,8 @@ export interface WiringInputs {
   /** user overrides, keyed by the quotation's column label */
   tv: Record<string, boolean>
   map: Record<string, string>
+  /** badges the user dragged on the marked layout: key -> position as a fraction of the image (0..1) */
+  pos?: Record<string, { x: number; y: number }>
 }
 
 /** where in the room a device goes; the marked-layout drawing turns each slot into a position */
