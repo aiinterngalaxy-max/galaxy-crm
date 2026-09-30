@@ -12,7 +12,7 @@
  *  - the VDP (and main door lock) at the entrance of the main door
  *  - in the living room, sockets go where the sofa is
  */
-import { classifyRoom, roomName, type LabelItem, type RoomType } from './lightingLayout'
+import { classifyRoom, roomName, parseSizeFt, type LabelItem, type RoomType } from './lightingLayout'
 
 export interface TextItem { str: string; x: number; y: number; w: number }
 export interface MatrixRow { sr: number; name: string; total: number | null; counts: number[]; /** part code from the quotation's product page, e.g. GF-2M-4S */ code?: string; /** full description from the product page (e.g. VIDEO DOOR PHONE) */ desc?: string }
@@ -90,15 +90,18 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
 
 // ── Layout facts (from the architect's PDF) ───────────────────────────────────
 
-export interface LayoutRoom { id: string; name: string; type: RoomType; x: number; y: number }
+export interface LayoutRoom { id: string; name: string; type: RoomType; x: number; y: number; /** size printed on the plan, in feet (first number is the x extent) */ ft?: { w: number; h: number } }
 export interface LayoutFacts {
   rooms: LayoutRoom[]
   tvPoints: Array<{ x: number; y: number }>
   mainEntry: { x: number; y: number } | null
+  /** wall rectangles read from the PDF's drawing, in the layout image frame (absent for image uploads) */
+  walls?: number[][]
+  frame?: { w: number; h: number }
 }
 
 /** Room labels, TV marks and the main-entry mark of a PDF layout. `labels` come from planImport's page-1 text with positions. */
-export function layoutFactsFromLabels(labels: LabelItem[], extent: number): LayoutFacts {
+export function layoutFactsFromLabels(labels: LabelItem[], extent: number, walls?: number[][], frame?: { w: number; h: number }): LayoutFacts {
   const radius = extent * 0.05
   const legend = labels.find(l => /^legend$/i.test(l.text.trim()))
   // the drawing's legend lists "TV LED POINT" too; it is a key, not a TV
@@ -110,11 +113,14 @@ export function layoutFactsFromLabels(labels: LabelItem[], extent: number): Layo
     if (!type) continue
     if (type === 'bathroom' && /^[^a-z]*w\.?\s?c\.?[^a-z]*$/i.test(l.text.replace(/["”'’\d]/g, '').trim())) continue
     if (rooms.some(r => r.type === type && Math.hypot(r.x - l.x, r.y - l.y) < radius)) continue
-    rooms.push({ id: crypto.randomUUID(), name: roomName(l, labels, radius), type, x: l.x, y: l.y })
+    const own = parseSizeFt(l.text)
+    const near = own ? null : labels.filter(o => o !== l && parseSizeFt(o.text)).sort((a, b) => Math.hypot(a.x - l.x, a.y - l.y) - Math.hypot(b.x - l.x, b.y - l.y))[0]
+    const ft = own || (near && Math.hypot(near.x - l.x, near.y - l.y) <= radius ? parseSizeFt(near.text) : null)
+    rooms.push({ id: crypto.randomUUID(), name: roomName(l, labels, radius), type, x: l.x, y: l.y, ...(ft ? { ft } : {}) })
   }
   const tvPoints = labels.filter(l => /tv\s*(led\s*)?point/i.test(l.text) && !inLegend(l)).map(l => ({ x: l.x, y: l.y }))
   const entry = labels.find(l => /main\s*(entry|entrance)/i.test(l.text) && !inLegend(l))
-  return { rooms, tvPoints, mainEntry: entry ? { x: entry.x, y: entry.y } : null }
+  return { rooms, tvPoints, mainEntry: entry ? { x: entry.x, y: entry.y } : null, ...(walls && walls.length && frame ? { walls, frame } : {}) }
 }
 
 /** Each TV mark is taken to belong to the room label nearest to it. */
@@ -234,7 +240,8 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   // placement text, room by room
   for (const room of rooms) {
     const socketPanels = room.devices.filter(x => { const p = parseDevice(x.device); return p.kind === 'panel' && p.socket })
-    let socketIdx = 0
+    // the panel without a fan goes on the first side of the bed, the one with a fan on the second
+    const socketOrder = [...socketPanels].sort((a, b) => Number(parseDevice(a.device).fan) - Number(parseDevice(b.device).fan))
     const put = (dev: PlacedDevice, slot: Slot, text: string) => { dev.slot = slot; dev.placement = text }
     for (const dev of room.devices) {
       if (dev.placement) continue
@@ -246,9 +253,9 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
         else put(dev, 'bedSide', 'Beside the seating area (no TV point marked in this room).')
       } else if (p.kind === 'panel' && room.type === 'bedroom') {
         if (p.socket) {
-          const text = socketIdx === 0 ? 'Left side of the bed.' : socketIdx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.'
-          put(dev, socketIdx === 0 ? 'bedLeft' : socketIdx === 1 ? 'bedRight' : 'bedSide', text + (socketPanels.length === 1 ? ' (Only one socket panel quoted — a matching one is needed on the other side.)' : ''))
-          socketIdx++
+          const idx = socketOrder.indexOf(dev)
+          const text = idx === 0 ? 'Left side of the bed.' : idx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.'
+          put(dev, idx === 0 ? 'bedLeft' : idx === 1 ? 'bedRight' : 'bedSide', text + (socketPanels.length === 1 ? ' (Only one socket panel quoted — a matching one is needed on the other side.)' : ''))
         } else put(dev, 'bedSide', 'Beside the bed.')
       } else if (p.kind === 'panel' && room.type === 'living') {
         if (p.socket && !p.fan) put(dev, 'sofa', 'At the sofa — sockets go where the sofa sits.')

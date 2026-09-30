@@ -14,6 +14,8 @@ const MAX_PX = 1500 // same cap the builder already applies to PNGs, keeps the b
 
 export interface ImportedPlanPage { dataUrl: string; width: number; height: number }
 export interface ImportedPdf {
+  /** wall rectangles of page 1 (drawn thick black strokes / grey fills), in the same frame as pages[0] */
+  walls: number[][]
   pages: ImportedPlanPage[]
   numPages: number
   /** text runs of page 1 in rendered-pixel coordinates (same frame as pages[0]) */
@@ -53,6 +55,7 @@ export async function importPdf(file: File): Promise<ImportedPdf> {
   const pages: ImportedPlanPage[] = []
   let labels: LabelItem[] = []
   let extent = MAX_PX
+  let walls: number[][] = []
   const count = Math.min(pdf.numPages, MAX_PLAN_PAGES)
   for (let n = 1; n <= count; n++) {
     const page = await pdf.getPage(n)
@@ -72,6 +75,10 @@ export async function importPdf(file: File): Promise<ImportedPdf> {
     pages.push({ dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height })
     if (n === 1) {
       extent = Math.max(canvas.width, canvas.height)
+      try {
+        const ol = await page.getOperatorList()
+        walls = extractWallRects(ol.fnArray, ol.argsArray, pdfjsLib.OPS as unknown as Record<string, number>, pdfjsLib.Util.transform, viewport.transform as number[])
+      } catch { walls = [] }
       const content = await page.getTextContent()
       const runs = (content.items as unknown as PdfTextItem[])
         .filter(i => typeof i.str === 'string' && i.transform)
@@ -87,7 +94,7 @@ export async function importPdf(file: File): Promise<ImportedPdf> {
     canvas.width = 0
     canvas.height = 0
   }
-  return { pages, numPages: pdf.numPages, labels, extent }
+  return { pages, numPages: pdf.numPages, labels, extent, walls }
 }
 
 /** OCR fallback for PNG/scanned plans. Slow (seconds per page) so the UI runs it only when the user asks. */
@@ -143,4 +150,54 @@ export async function readQuotationMatrix(file: File): Promise<{ matrix: Allocat
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
   }
   return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages }
+}
+
+/**
+ * Wall rectangles from a PDF page's drawing operators. CAD plans draw walls as thick black strokes or grey-filled shapes;
+ * furniture, light symbols, dimensions and text are thin or coloured. Each wall shape is reduced to its bounding box.
+ * Pure over its inputs so it can be tested without a browser. `base` is the viewport transform (page -> image pixels).
+ */
+export function extractWallRects(
+  fnArray: ArrayLike<number>, argsArray: ArrayLike<unknown>,
+  OPS: Record<string, number>, mul: (a: number[], b: number[]) => number[], base: number[],
+): number[][] {
+  const name: Record<number, string> = {}
+  for (const [k, v] of Object.entries(OPS)) name[v] = k
+  type St = { ctm: number[]; fill: string; stroke: string; lw: number }
+  let st: St = { ctm: base.slice(), fill: '#000000', stroke: '#000000', lw: 1 }
+  const stack: St[] = []
+  const out: number[][] = []
+  const grey = (c: string) => {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c)
+    if (!m) return false
+    const [r, g, b] = [1, 2, 3].map(i => parseInt(m[i], 16))
+    return Math.abs(r - g) < 4 && Math.abs(g - b) < 4 && r > 115 && r < 140
+  }
+  for (let i = 0; i < fnArray.length; i++) {
+    const op = name[fnArray[i]]
+    const a = argsArray[i] as unknown[]
+    if (op === 'save') stack.push({ ...st, ctm: st.ctm.slice() })
+    else if (op === 'restore') { const p = stack.pop(); if (p) st = p }
+    else if (op === 'transform') st.ctm = mul(st.ctm, a as number[])
+    else if (op === 'setFillRGBColor') st.fill = String(a[0])
+    else if (op === 'setStrokeRGBColor') st.stroke = String(a[0])
+    else if (op === 'setLineWidth') st.lw = Number(a[0])
+    else if (op === 'constructPath') {
+      const paint = name[a[0] as number] || ''
+      const mm = a[2] as Record<number, number> | undefined
+      if (!mm) continue
+      const fills = /fill/i.test(paint), strokes = /stroke/i.test(paint)
+      const c = st.ctm
+      const scale = Math.sqrt(Math.abs(c[0] * c[3] - c[1] * c[2]))
+      const wall = (fills && grey(st.fill)) || (strokes && st.stroke.toLowerCase() === '#000000' && st.lw * scale >= 1)
+      if (!wall) continue
+      const xs: number[] = [], ys: number[] = []
+      for (const [x, y] of [[mm[0], mm[1]], [mm[2], mm[1]], [mm[2], mm[3]], [mm[0], mm[3]]]) {
+        xs.push(c[0] * x + c[2] * y + c[4]); ys.push(c[1] * x + c[3] * y + c[5])
+      }
+      const r = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+      if (Math.max(r[2] - r[0], r[3] - r[1]) >= 8) out.push(r.map(v => Math.round(v * 10) / 10))
+    }
+  }
+  return out
 }

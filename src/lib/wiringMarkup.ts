@@ -8,6 +8,7 @@
  * any other room's label. Positions are therefore indicative (same wording as on the page) — final positions are set on site.
  */
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, PlacedDevice, WiringPlan } from './wiringPlan'
+import { buildWallMap, roomBox, rayToWall, doorGaps, type Box, type Gap, type Side, type WallMap } from './wiringGeometry'
 
 export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string }
 
@@ -53,7 +54,50 @@ function shortLabel(d: PlacedDevice, hasTv: boolean, roomType: string): string {
   return d.device.replace(/\s*\+\s*/g, '+').replace(/SOCKET/gi, 'SKT').replace(/\s+/g, ' ').trim()
 }
 
-/** Where every device of the plan is drawn on the layout image (frame: `imgW` x `imgH`, the same frame the layout labels were read in). */
+// ── Geometry-based placement ──────────────────────────────────────────────────
+
+interface Geo { wm: WallMap; boxes: Map<string, Box | null>; s: number }
+const geoCache = new WeakMap<LayoutFacts, Geo | null>()
+
+/** Room boxes (from the drawn walls) and the drawing scale in px per foot, or null for layouts without wall data. */
+function geometry(facts: LayoutFacts): Geo | null {
+  if (geoCache.has(facts)) return geoCache.get(facts) ?? null
+  let g: Geo | null = null
+  if (facts.walls?.length && facts.frame) {
+    const wm = buildWallMap(facts.walls, facts.frame.w, facts.frame.h)
+    const boxes = new Map<string, Box | null>()
+    const ratios: number[] = []
+    for (const r of facts.rooms) {
+      const b = roomBox(wm, r.x, r.y)
+      boxes.set(r.id, b)
+      // a closed room's area over its printed size gives px per foot squared (open-plan regions come out far too big and are skipped)
+      if (b && r.ft) { const ratio = Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / (r.ft.w * r.ft.h)); if (ratio > 12 && ratio < 30) ratios.push(ratio) }
+    }
+    ratios.sort((a, b) => a - b)
+    g = { wm, boxes, s: ratios.length ? ratios[Math.floor(ratios.length / 2)] : 20 }
+  }
+  geoCache.set(facts, g)
+  return g
+}
+
+/** Tunable placement constants (px at the layout's own scale unless noted). */
+export const PLACE = {
+  bedSpanV: 6.6,      // ft between the two bed-side sockets when the bed head is on a left/right wall
+  bedSpanH: 9.5,      // ... on a top/bottom wall
+  bedShiftV: -0.13,   // bed centre along a side wall, as a fraction of the room height from the middle
+  bedShiftH: 0.08,    // ... along a top/bottom wall, fraction of room width
+  doorDepth: 79,      // 2M distance from the door wall
+  irBedDx: 18, irBedDy: 33,
+  sofaTop: 27,
+}
+
+const opposite = (s: Side): Side => (s === 'left' ? 'right' : s === 'right' ? 'left' : s === 'top' ? 'bottom' : 'top')
+const nearestSide = (b: Box, p: { x: number; y: number }): Side => {
+  const d: Array<[Side, number]> = [['left', Math.abs(p.x - b.x0)], ['right', Math.abs(p.x - b.x1)], ['top', Math.abs(p.y - b.y0)], ['bottom', Math.abs(p.y - b.y1)]]
+  return d.sort((a, c) => a[1] - c[1])[0][0]
+}
+
+/** Where every device of the plan is drawn on the layout (frame: `imgW` x `imgH`, the same frame the layout labels were read in). */
 export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: AllocationMatrix, imgW: number, imgH: number): Marker[] {
   if (facts.rooms.length === 0) return []
   const k = Math.max(imgW, imgH) / 1500
@@ -62,6 +106,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const bounds: Rect = { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad }
   const areas = roomAreas(facts.rooms, bounds)
   const centroid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
+  const geo = geometry(facts)
   const markers: Marker[] = []
   const boxes: Array<Rect> = []
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -69,14 +114,19 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const add = (key: string, x: number, y: number, d: PlacedDevice, label: string) => {
     const badge = d.kind === 'curtain' ? 'CM' : d.kind === 'lock' && d.sr == null ? 'DL' : String(d.sr ?? '')
     const color = d.kind === 'curtain' ? CURTAIN_COLOR : d.kind === 'lock' && d.sr == null ? LOCK_COLOR : rowColor(matrix, d.sr)
-    const w = (34 + label.length * 6.4) * k, h = 20 * k
-    let px = clamp(x, 10 * k, imgW - w - 10 * k), py = clamp(y, 10 * k, imgH - h - 10 * k)
-    for (let t = 0; t < 8 && boxes.some(b => px < b.x1 && px + w > b.x0 && py < b.y1 && py + h > b.y0); t++) py += 22 * k
+    // only the badges themselves are kept apart; label text may run over the drawing (and each other) as on a hand-marked plan
+    const w = 30 * k, h = 18 * k
+    const px = clamp(x, 6 * k, imgW - w - 6 * k)
+    let py = clamp(y, 6 * k, imgH - h - 6 * k)
+    for (let t = 0; t < 8 && boxes.some(b => px < b.x1 && px + w > b.x0 && py < b.y1 && py + h > b.y0); t++) py += 20 * k
     boxes.push({ x0: px, y0: py, x1: px + w, y1: py + h })
     markers.push({ key, x: px, y: py, badge, label, color })
   }
 
   const passages = facts.rooms.filter(r => r.type === 'passage' || r.type === 'lobby')
+  const ownerOf = (t: { x: number; y: number }) => [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]
+  const entry = facts.mainEntry
+
   for (const room of plan.rooms) {
     const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
     if (!lr) continue
@@ -84,48 +134,121 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
     const w = A.x1 - A.x0, h = A.y1 - A.y0
     const L = { x: lr.x, y: lr.y }
     const tv = facts.tvPoints
-      .filter(t => { const near = [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]; return near?.id === lr.id })
+      .filter(t => ownerOf(t)?.id === lr.id)
       .sort((a, b) => Math.hypot(a.x - L.x, a.y - L.y) - Math.hypot(b.x - L.x, b.y - L.y))[0]
+    const box = geo?.boxes.get(lr.id) || null
+    const s = geo?.s ?? 20
     const seen: Record<string, number> = {}
-    // the bed's head is on the wall opposite the TV; with no TV it goes on the left wall, sockets at both ends of it
-    const tvAbove = !!tv && tv.y < L.y - 20 * k, tvBelow = !!tv && tv.y > L.y + 20 * k
-    const bedLeft: [number, number] = room.hasTv && tvAbove ? [L.x - 115 * k, L.y + 110 * k] : room.hasTv && tvBelow ? [L.x - 115 * k, L.y - 150 * k] : [L.x - 105 * k, L.y - 150 * k]
-    const bedRight: [number, number] = room.hasTv && tvAbove ? [L.x + 80 * k, L.y + 110 * k] : room.hasTv && tvBelow ? [L.x + 80 * k, L.y - 150 * k] : [L.x - 100 * k, L.y - 15 * k]
+
+    // ── bedroom: bed head on the wall opposite the TV (left wall when there is no TV), sockets at both ends of the bed
+    const bed = (() => {
+      if (!geo || !box || room.type !== 'bedroom') return null
+      const W = box.x1 - box.x0, Hh = box.y1 - box.y0
+      const tvSide = room.hasTv && tv ? nearestSide(box, tv) : null
+      const head: Side = tvSide ? opposite(tvSide) : 'left'
+      let p1: [number, number], p2: [number, number]
+      if (head === 'left' || head === 'right') {
+        const c = (box.y0 + box.y1) / 2 + PLACE.bedShiftV * Hh, sp = PLACE.bedSpanV * s
+        const x = head === 'left' ? box.x0 - 1 : box.x1 - 25
+        p1 = [x, c - sp / 2]; p2 = [x, c + sp / 2]
+      } else {
+        const c = (box.x0 + box.x1) / 2 + PLACE.bedShiftH * W, sp = PLACE.bedSpanH * s
+        const y = head === 'bottom' ? box.y1 - 63 : box.y0 + 30
+        p1 = [c - sp / 2 - 6, y]; p2 = [c + sp / 2 - 6, y]
+      }
+      // the door: the opening nearest the passage; the 2M goes on the wall beside it, a door-width or so inside
+      const target = [...passages.filter(p => p.id !== lr.id), ...facts.rooms.filter(r => r.type === 'living' && r.id !== lr.id)]
+        .sort((a, b) => Math.hypot(a.x - L.x, a.y - L.y) - Math.hypot(b.x - L.x, b.y - L.y))[0]
+      const gaps: Gap[] = doorGaps(geo.wm, box).filter(g => g.b - g.a + 1 >= 40 && g.b - g.a + 1 <= 125)
+      const mid = (g: Gap): [number, number] => g.side === 'top' ? [(g.a + g.b) / 2, box.y0] : g.side === 'bottom' ? [(g.a + g.b) / 2, box.y1] : g.side === 'left' ? [box.x0, (g.a + g.b) / 2] : [box.x1, (g.a + g.b) / 2]
+      const door = target ? gaps.sort((a, b) => Math.hypot(mid(a)[0] - target.x, mid(a)[1] - target.y) - Math.hypot(mid(b)[0] - target.x, mid(b)[1] - target.y))[0] : gaps[0]
+      let ent: [number, number] | null = null
+      if (door) {
+        if (door.side === 'top' || door.side === 'bottom') {
+          const nearLeft = door.a - box.x0 < box.x1 - door.b
+          ent = [nearLeft ? box.x0 + 7 : box.x1 - 21, door.side === 'bottom' ? box.y1 - PLACE.doorDepth : box.y0 + PLACE.doorDepth - 13]
+        } else {
+          const nearTop = door.a - box.y0 < box.y1 - door.b
+          ent = [door.side === 'left' ? box.x0 + PLACE.doorDepth - 13 : box.x1 - PLACE.doorDepth - 8, nearTop ? box.y0 + 7 : box.y1 - 24]
+        }
+      }
+      const horizontalTvWall = tvSide === 'top' || tvSide === 'bottom'
+      const ir: [number, number] = room.hasTv && tv ? [tv.x + (horizontalTvWall ? -32 : 1), tv.y + 16] : [p1[0] + PLACE.irBedDx, p1[1] + PLACE.irBedDy]
+      return { p1, p2, ent, ir }
+    })()
+
+    // ── living room: TV wall from the printed size, sofa on the opposite wall
+    const living = (() => {
+      if (!geo || !box || room.type !== 'living' || !lr.ft) return null
+      const LB: Box = { x0: box.x0, y0: box.y0, x1: box.x0 + lr.ft.w * s, y1: box.y0 + lr.ft.h * s }
+      const tvSide = room.hasTv && tv ? nearestSide(LB, tv) : 'right'
+      const sofaWall = opposite(tvSide)
+      const vertical = sofaWall === 'left' || sofaWall === 'right'
+      const span = (vertical ? LB.y1 - LB.y0 : LB.x1 - LB.x0)
+      const at = (t: number): [number, number] => vertical
+        ? [sofaWall === 'left' ? LB.x0 - 4 : LB.x1 - 22, LB.y0 + PLACE.sofaTop + t * span]
+        : [LB.x0 + PLACE.sofaTop + t * span, sofaWall === 'top' ? LB.y0 + 2 : LB.y1 - 22]
+      const dining = facts.rooms.find(r => r.type === 'dining')
+      let far: [number, number]
+      if (dining) { const y = dining.y + 45; far = [dining.x + rayToWall(geo.wm, dining.x, y, 1, 0) - 17, y - 3.5] } else far = [LB.x1 - 30, LB.y1 - 60]
+      const horizontalTvWall = tvSide === 'top' || tvSide === 'bottom'
+      const ir: [number, number] = tv ? [tv.x + (horizontalTvWall ? -32 : 1), tv.y + 16] : [LB.x1 - 60, LB.y0 + 100]
+      return { sofa: [at(0), at(1)], board: [at(0.5), far], cm: [LB.x0 + 67, LB.y0 - 2] as [number, number], ir }
+    })()
+
     room.devices.forEach((d, di) => {
       for (let q = 0; q < d.qty; q++) {
         const slot = d.slot || 'near'
         const i = seen[slot] = (seen[slot] ?? -1) + 1
         let x = L.x, y = L.y
-        if (slot === 'entrance') {
-          // doors open onto the passage: put it on the room's edge facing the nearest passage (else the middle of the plan)
-          const others = passages.filter(p => p.id !== lr.id)
-          const T = others.sort((a, b) => Math.hypot(a.x - L.x, a.y - L.y) - Math.hypot(b.x - L.x, b.y - L.y))[0] || centroid
-          const dx = T.x - L.x, dy = T.y - L.y
-          const tx = dx === 0 ? Infinity : ((dx > 0 ? A.x1 - 14 * k : A.x0 + 14 * k) - L.x) / dx
-          const ty = dy === 0 ? Infinity : ((dy > 0 ? A.y1 - 14 * k : A.y0 + 14 * k) - L.y) / dy
-          const t = Math.max(0, Math.min(tx, ty))
-          x = L.x + dx * t - 15 * k; y = L.y + dy * t - 10 * k
-        } else if (slot === 'bedLeft') { [x, y] = bedLeft }
-        else if (slot === 'bedRight') { [x, y] = bedRight }
-        else if (slot === 'bedSide') { x = L.x - 85 * k; y = L.y - 118 * k }
-        else if (slot === 'ir') { x = tv ? tv.x - 15 * k : L.x - 85 * k; y = tv ? tv.y + 24 * k : L.y - 118 * k }
-        // sofa faces the TV, so its sockets sit on the wall opposite the TV wall, one at each end of the sofa
-        else if (slot === 'sofa') { x = L.x - 170 * k; y = i === 0 ? L.y - 205 * k : L.y + 67 * k }
-        else if (slot === 'board') { if (i === 0) { x = L.x - 170 * k; y = L.y - 68 * k } else { x = L.x + 300 * k; y = L.y + 110 * k } }
-        else if (slot === 'window') { x = L.x - 97 * k; y = L.y - 233 * k }
-        else { x = L.x - 100 * k; y = L.y - 60 * k + i * 22 * k }
-        // stay inside this room's area
-        x = clamp(x, A.x0 + 4 * k, Math.max(A.x0 + 4 * k, A.x1 - 90 * k)); y = clamp(y, A.y0 + 4 * k, Math.max(A.y0 + 4 * k, A.y1 - 24 * k))
+        let placed = true
+        if (bed && slot === 'bedLeft') [x, y] = bed.p1
+        else if (bed && slot === 'bedRight') [x, y] = bed.p2
+        else if (bed && slot === 'bedSide') [x, y] = bed.ir
+        else if (bed && slot === 'ir') [x, y] = bed.ir
+        else if (bed && slot === 'entrance' && bed.ent) [x, y] = bed.ent
+        else if (living && slot === 'sofa') [x, y] = living.sofa[Math.min(i, 1)]
+        else if (living && slot === 'board') [x, y] = living.board[Math.min(i, 1)]
+        else if (living && slot === 'window') [x, y] = living.cm
+        else if (living && slot === 'ir') [x, y] = living.ir
+        else if (living && slot === 'entrance' && entry) [x, y] = [entry.x - 32, entry.y - 110]
+        else placed = false
+        if (!placed) {
+          // no wall data for this room: estimate from the room label and its neighbours
+          if (slot === 'entrance') {
+            const others = passages.filter(p => p.id !== lr.id)
+            const T = others.sort((a, b) => Math.hypot(a.x - L.x, a.y - L.y) - Math.hypot(b.x - L.x, b.y - L.y))[0] || centroid
+            const dx = T.x - L.x, dy = T.y - L.y
+            const tx = dx === 0 ? Infinity : ((dx > 0 ? A.x1 - 14 * k : A.x0 + 14 * k) - L.x) / dx
+            const ty = dy === 0 ? Infinity : ((dy > 0 ? A.y1 - 14 * k : A.y0 + 14 * k) - L.y) / dy
+            const t = Math.max(0, Math.min(tx, ty))
+            x = L.x + dx * t - 15 * k; y = L.y + dy * t - 10 * k
+          } else if (slot === 'bedLeft') { x = L.x - 105 * k; y = L.y - 150 * k }
+          else if (slot === 'bedRight') { x = L.x - 100 * k; y = L.y - 15 * k }
+          else if (slot === 'bedSide') { x = L.x - 85 * k; y = L.y - 118 * k }
+          else if (slot === 'ir') { x = tv ? tv.x - 15 * k : L.x - 85 * k; y = tv ? tv.y + 24 * k : L.y - 118 * k }
+          else if (slot === 'sofa') { x = L.x - 170 * k; y = i === 0 ? L.y - 205 * k : L.y + 67 * k }
+          else if (slot === 'board') { if (i === 0) { x = L.x - 170 * k; y = L.y - 68 * k } else { x = L.x + 300 * k; y = L.y + 110 * k } }
+          else if (slot === 'window') { x = L.x - 97 * k; y = L.y - 233 * k }
+          else { x = L.x - 100 * k; y = L.y - 60 * k + i * 22 * k }
+          x = clamp(x, A.x0 + 4 * k, Math.max(A.x0 + 4 * k, A.x1 - 90 * k)); y = clamp(y, A.y0 + 4 * k, Math.max(A.y0 + 4 * k, A.y1 - 24 * k))
+        }
         add(`${room.column}|${di}|${q}`, x, y, d, shortLabel(d, room.hasTv, room.type))
       }
     })
+    void w; void h
   }
 
   // VDP and the main door lock go at the main entrance
-  const e = facts.mainEntry
   const living = facts.rooms.find(r => r.type === 'living')
-  const base = e ? { x: e.x, y: e.y - 60 * k } : living ? { x: (areas.get(living.id)?.x0 ?? living.x) + 20 * k, y: (areas.get(living.id)?.y1 ?? living.y) - 40 * k } : { x: centroid.x, y: centroid.y }
-  plan.entrance.forEach((d, i) => { for (let q = 0; q < d.qty; q++) add(`main|${i}|${q}`, base.x - 30 * k + i * 70 * k, base.y - i * 8 * k, d, shortLabel(d, false, '')) })
+  const fallback = living ? { x: (areas.get(living.id)?.x0 ?? living.x) + 20 * k, y: (areas.get(living.id)?.y1 ?? living.y) - 40 * k } : { x: centroid.x, y: centroid.y }
+  plan.entrance.forEach((d, i) => {
+    for (let q = 0; q < d.qty; q++) {
+      let x: number, y: number
+      if (entry) { [x, y] = d.kind === 'vdp' ? [entry.x - 13, entry.y - 87] : [entry.x - 35, entry.y - 62] } else { x = fallback.x - 30 * k + i * 70 * k; y = fallback.y - i * 8 * k }
+      add(`main|${i}|${q}`, x, y, d, shortLabel(d, false, ''))
+    }
+  })
   return markers
 }
 
