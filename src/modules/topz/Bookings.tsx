@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Trash2, CalendarCheck, Loader2, Banknote, X, ChevronDown, ChevronUp } from 'lucide-react'
+import { Trash2, CalendarCheck, Loader2, Banknote, X, ChevronDown, ChevronUp, Plus } from 'lucide-react'
 import { getBookings, saveBooking, deleteBooking, type Booking } from './data/storage'
 import toast from 'react-hot-toast'
 
@@ -41,7 +41,16 @@ function groupByMonth<T extends { pickupDate: string }>(items: T[]): { key: stri
   return groups
 }
 
+const EMPTY_NEW_BOOKING = {
+  clientName: '', clientPhone: '', supplier: '', takenBy: '' as string, vehicleName: '',
+  pickupDate: '', dropDate: '', pickupLocation: '', dropLocation: '',
+  totalAmount: '', advancePaid: '', tripType: 'outstation' as Booking['tripType'], notes: '',
+}
+
 export function Bookings() {
+  const [addOpen, setAddOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [newB, setNewB] = useState(EMPTY_NEW_BOOKING)
   const [bookings, setBookings] = useState<Booking[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | Booking['status']>('all')
@@ -72,6 +81,39 @@ export function Bookings() {
     if (!b) return
     try { await saveBooking({ ...b, takenBy }); refresh() }
     catch { toast.error('Failed to update') }
+  }
+
+  async function handleAddBooking() {
+    if (!newB.clientName.trim()) { toast.error('Enter client name'); return }
+    const total = parseInt(newB.totalAmount) || 0
+    const advance = parseInt(newB.advancePaid) || 0
+    if (advance > total) { toast.error('Advance cannot exceed total amount'); return }
+    setSaving(true)
+    try {
+      await saveBooking({
+        id: Math.random().toString(36).slice(2, 10),
+        createdAt: new Date().toISOString(),
+        quoteNo: '',
+        clientName: newB.clientName.trim(),
+        clientPhone: newB.clientPhone.trim(),
+        vehicleName: newB.vehicleName.trim(),
+        pickupDate: newB.pickupDate,
+        dropDate: newB.dropDate,
+        pickupLocation: newB.pickupLocation.trim(),
+        dropLocation: newB.dropLocation.trim(),
+        totalAmount: total,
+        advancePaid: advance,
+        status: 'confirmed',
+        notes: newB.notes.trim(),
+        tripType: newB.tripType,
+        supplier: newB.supplier.trim(),
+        commission: 0,
+        takenBy: newB.takenBy,
+      })
+      toast.success('Booking added')
+      setAddOpen(false); setNewB(EMPTY_NEW_BOOKING); refresh()
+    } catch { toast.error('Failed to add booking') }
+    finally { setSaving(false) }
   }
 
   async function handleDelete(id: string) {
@@ -126,10 +168,15 @@ export function Bookings() {
         <div>
           <h1 className="text-2xl font-bold" style={{ color: 'var(--text-base)' }}>Bookings</h1>
           <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {bookings.length} booking{bookings.length !== 1 ? 's' : ''} · Convert a quotation to add
+            {bookings.length} booking{bookings.length !== 1 ? 's' : ''} · Add manually or convert a quotation
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <button onClick={() => setAddOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold"
+            style={{ background: 'linear-gradient(135deg,#f0c040,#c8960a)', color: '#1a1a2e' }}>
+            <Plus className="w-4 h-4" /> Add New Booking
+          </button>
           {totalPending > 0 && (
             <div className="px-4 py-2 rounded-xl text-sm font-semibold"
               style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', color: '#f87171' }}>
@@ -186,6 +233,62 @@ export function Bookings() {
           </button>
         ))}
       </div>
+
+      {/* Add new booking modal */}
+      {addOpen && (() => {
+        const inputCls = 'w-full rounded-xl border px-3 py-2 text-sm focus:outline-none'
+        const inputStyle = { background: 'var(--input-bg)', borderColor: 'var(--glass-border)', color: 'var(--text-base)' }
+        const lbl = (t: string) => <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>{t}</label>
+        const set = (k: keyof typeof EMPTY_NEW_BOOKING) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+          setNewB(p => ({ ...p, [k]: e.target.value }))
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)' }}>
+            <div className="glass-card rounded-2xl p-6 w-full max-w-lg space-y-4 max-h-[90vh] overflow-y-auto" style={{ border: '1px solid rgba(240,192,64,0.3)' }}>
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm" style={{ color: 'var(--text-base)' }}>Add New Booking</h3>
+                <button onClick={() => setAddOpen(false)}><X className="w-4 h-4 text-gray-500" /></button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>{lbl('Client Name *')}<input autoFocus value={newB.clientName} onChange={set('clientName')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Phone')}<input value={newB.clientPhone} onChange={set('clientPhone')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Vehicle')}<input value={newB.vehicleName} onChange={set('vehicleName')} placeholder="e.g. 13 Seater AC TT" className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Supplier')}<input value={newB.supplier} onChange={set('supplier')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Pickup Location')}<input value={newB.pickupLocation} onChange={set('pickupLocation')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Drop Location')}<input value={newB.dropLocation} onChange={set('dropLocation')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Pickup Date')}<input type="date" value={newB.pickupDate} onChange={set('pickupDate')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Return Date')}<input type="date" value={newB.dropDate} onChange={set('dropDate')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Total Amount (₹)')}<input type="number" min={0} value={newB.totalAmount} onChange={set('totalAmount')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Advance Paid (₹)')}<input type="number" min={0} value={newB.advancePaid} onChange={set('advancePaid')} className={inputCls} style={inputStyle} /></div>
+                <div>{lbl('Source')}
+                  <select value={newB.takenBy} onChange={set('takenBy')} className={inputCls} style={inputStyle}>
+                    <option value="">—</option>
+                    {BOOKING_SOURCES.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div>{lbl('Trip Type')}
+                  <select value={newB.tripType} onChange={set('tripType')} className={inputCls} style={inputStyle}>
+                    <option value="outstation">Outstation</option>
+                    <option value="local">Local</option>
+                  </select>
+                </div>
+              </div>
+              <div>{lbl('Notes')}<textarea rows={2} value={newB.notes} onChange={set('notes')} className={inputCls} style={inputStyle} /></div>
+              <div className="flex gap-2">
+                <button onClick={handleAddBooking} disabled={saving}
+                  className="flex-1 py-2 rounded-xl text-sm font-semibold disabled:opacity-60"
+                  style={{ background: 'linear-gradient(135deg,#f0c040,#c8960a)', color: '#1a1a2e' }}>
+                  {saving ? 'Saving…' : 'Add Booking'}
+                </button>
+                <button onClick={() => setAddOpen(false)}
+                  className="px-4 py-2 rounded-xl text-sm border"
+                  style={{ borderColor: 'var(--glass-border)', color: 'var(--text-muted)' }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Payment modal */}
       {paymentModal && (
@@ -289,7 +392,7 @@ export function Bookings() {
         <div className="glass-card rounded-2xl p-12 text-center">
           <CalendarCheck className="w-10 h-10 mx-auto mb-3 opacity-30" style={{ color: 'var(--text-muted)' }} />
           <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-            {filter === 'all' ? 'No bookings yet. Convert a quotation to create one.' : `No ${filter.replace('_', ' ')} bookings.`}
+            {filter === 'all' ? 'No bookings yet. Click "Add New Booking" or convert a quotation.' : `No ${filter.replace('_', ' ')} bookings.`}
           </p>
         </div>
       ) : (
