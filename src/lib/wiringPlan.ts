@@ -16,21 +16,9 @@ import { classifyRoom, roomName, parseSizeFt, type LabelItem, type RoomType } fr
 
 export interface TextItem { str: string; x: number; y: number; w: number }
 export interface MatrixRow { sr: number; name: string; total: number | null; counts: number[]; /** part code from the quotation's product page, e.g. GF-2M-4S */ code?: string; /** full description from the product page (e.g. VIDEO DOOR PHONE) */ desc?: string }
-export interface AllocationMatrix { columns: string[]; rows: MatrixRow[]; /** quotation date as printed (dd/mm/yyyy) */ date?: string }
+export interface AllocationMatrix { columns: string[]; rows: MatrixRow[]; /** quotation date as printed (dd/mm/yyyy) */ date?: string; /** product line named on the quotation, e.g. GALAXY ELYSIA AUTOMATION SETUP */ title?: string }
 
 const num = (s: string) => /^\d{1,3}$/.test(s.trim())
-
-/** Join fragments on one line that touch each other ("Bed" + "1") so a column header is one item. */
-function mergeHeader(items: TextItem[]): TextItem[] {
-  const sorted = [...items].sort((a, b) => a.x - b.x)
-  const out: TextItem[] = []
-  for (const it of sorted) {
-    const last = out[out.length - 1]
-    if (last && it.x - (last.x + last.w) < 6) out[out.length - 1] = { str: `${last.str} ${it.str}`, x: last.x, y: last.y, w: it.x + it.w - last.x }
-    else out.push({ ...it })
-  }
-  return out
-}
 
 /**
  * Finds the room-allocation table on a page: a header row with "Sr." and "Panel" then a "Total" column and the room columns,
@@ -41,12 +29,23 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
   const clean = items.filter(i => i.str.trim()).map(i => ({ ...i, str: i.str.trim() }))
   const sr = clean.find(i => /^sr\.?$/i.test(i.str))
   if (!sr) return null
-  const panel = clean.find(i => /^panel$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3)
-  const total = clean.find(i => /^total$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3)
+  const panel = clean.find(i => /^panels?$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3)
+  // the per-row total column is called "Total" or "Rooms" depending on the quotation template
+  const total = clean.find(i => /^(total|rooms)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 14)
   if (!panel || !total) return null
   const headerY = sr.y
-  const colItems = mergeHeader(clean.filter(i => Math.abs(i.y - headerY) <= 3 && i.x > total.x + total.w - 2))
-  if (colItems.length === 0) return null
+  // room-name headers: right of the total column, possibly wrapped over two lines ("Bed" / "Room 1")
+  const hdr = clean.filter(i => i.y >= sr.y - 14 && i.y <= sr.y + 28 && i.x > total.x + total.w - 2 && !num(i.str)).sort((a, b) => a.x - b.x)
+  const groups: TextItem[][] = []
+  for (const it of hdr) {
+    const g = groups.find(g => Math.abs(g[0].x + g[0].w / 2 - (it.x + it.w / 2)) <= 22)
+    if (g) g.push(it); else groups.push([it])
+  }
+  const colItems: TextItem[] = groups.map(g => {
+    const byY = [...g].sort((a, b) => a.y - b.y)
+    const x0 = Math.min(...g.map(i => i.x)), x1 = Math.max(...g.map(i => i.x + i.w))
+    return { str: byY.map(i => i.str).join(' '), x: x0, y: byY[0].y, w: x1 - x0 }
+  }).sort((a, b) => a.x - b.x)
   const columns = colItems.map(c => c.str)
   const centers = colItems.map(c => c.x + c.w / 2)
   const moduleHdr = clean.find(i => /^module$/i.test(i.str) && Math.abs(i.y - headerY) <= 3)
@@ -58,6 +57,8 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
     .sort((a, b) => a.y - b.y)
   if (rowsAt.length === 0) return null
   const rowY = rowsAt.map(r => r.y)
+  // product names may be centred or left-aligned: they start right of the serial-number column
+  const nameMinX = Math.max(...rowsAt.map(r => r.x + r.w)) + 4
   const lastRowY = rowY[rowY.length - 1]
 
   const rows: MatrixRow[] = rowsAt.map((r, i) => {
@@ -66,11 +67,16 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
     const inBand = (it: TextItem) => it.y >= top && it.y < bottom
     // name: the Panel-column lines, then any non-"2M" text in the Module column ("Wall /" "Table")
     const byPos = (a: TextItem, b: TextItem) => a.y - b.y || a.x - b.x
-    const panelParts = clean.filter(it => inBand(it) && it.x >= panel.x - 25 && it.x < nameMaxX && !num(it.str)).sort(byPos)
+    const panelParts = clean.filter(it => inBand(it) && it.x >= nameMinX && it.x < nameMaxX && !num(it.str)).sort(byPos)
     const moduleParts = moduleHdr
       ? clean.filter(it => inBand(it) && it.x >= moduleHdr.x - 5 && it.x < moduleHdr.x + 45 && !num(it.str) && !/^\d+M$/i.test(it.str)).sort(byPos)
       : []
-    const nameParts = [...panelParts, ...moduleParts].map(it => it.str)
+    // fragments that touch on one line ("Zero" "fi" "re" - a ligature) are one word
+    const glue = (parts: TextItem[]) => parts.reduce((acc, it, i) => {
+      const prev = parts[i - 1]
+      return acc + (prev && Math.abs(prev.y - it.y) <= 2 && it.x - (prev.x + prev.w) < 1.5 ? '' : i ? ' ' : '') + it.str
+    }, '')
+    const nameParts = [glue(panelParts), glue(moduleParts)].filter(Boolean)
     const totalCell = clean.find(it => num(it.str) && Math.abs(it.x + it.w / 2 - (total.x + total.w / 2)) <= 14 && Math.abs(it.y - r.y) <= 9 && it.x > panel.x)
     const counts = centers.map(() => 0)
     for (const it of clean) {
@@ -149,7 +155,7 @@ export interface WiringInputs {
 }
 
 /** where in the room a device goes; the marked-layout drawing turns each slot into a position */
-export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near'
+export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near' | 'center'
 export interface PlacedDevice { device: string; qty: number; placement: string; sr?: number; kind?: string; slot?: Slot }
 export interface PlanRoom { column: string; name: string; type: RoomType; layoutRoomId: string | null; hasTv: boolean; tvSource: 'layout' | 'manual' | 'default'; devices: PlacedDevice[] }
 export interface WiringPlan {
@@ -160,7 +166,7 @@ export interface WiringPlan {
   warnings: string[]
 }
 
-type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel'
+type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel' | 'keys' | 'socket' | 'sensor'
 interface Parsed { kind: Kind; modules: number; fan: boolean; socket: boolean }
 
 function parseDevice(name: string): Parsed {
@@ -172,6 +178,9 @@ function parseDevice(name: string): Parsed {
   if (/vdp|video\s*door/.test(n)) return { kind: 'vdp', modules, fan, socket }
   if (/\bir\b|ir\s*-\s*rf/.test(n)) return { kind: 'ir', modules, fan, socket }
   if (/curtain/.test(n)) return { kind: 'curtain', modules, fan, socket }
+  if (/presence|motion|sensor/.test(n)) return { kind: 'sensor', modules, fan, socket }
+  if (/^s*(singles*|doubles*)?sockets?/.test(n)) return { kind: 'socket', modules, fan, socket }
+  if (!modules && /d+s*[- ]?s*(key|switch)/.test(n)) return { kind: 'keys', modules, fan, socket }
   if (/lock/.test(n)) return { kind: 'lock', modules, fan, socket }
   if (modules === 2 && !socket && !fan) return { kind: 'entrance', modules, fan, socket }
   return { kind: 'panel', modules, fan, socket }
@@ -243,10 +252,28 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     // the panel without a fan goes on the first side of the bed, the one with a fan on the second
     const socketOrder = [...socketPanels].sort((a, b) => Number(parseDevice(a.device).fan) - Number(parseDevice(b.device).fan))
     const put = (dev: PlacedDevice, slot: Slot, text: string) => { dev.slot = slot; dev.placement = text }
+    const ofKind = (k: Kind) => room.devices.filter(x => parseDevice(x.device).kind === k)
+    const keyDevs = ofKind('keys'), sockDevs = ofKind('socket')
     for (const dev of room.devices) {
       if (dev.placement) continue
       const p = parseDevice(dev.device)
-      if (p.kind === 'entrance') put(dev, 'entrance', room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.')
+      if (p.kind === 'sensor') put(dev, 'center', 'On the ceiling, in the middle of the room.')
+      else if (p.kind === 'socket') {
+        const idx = sockDevs.indexOf(dev)
+        if (room.type === 'bedroom') put(dev, idx === 0 ? 'bedLeft' : idx === 1 ? 'bedRight' : 'bedSide', idx === 0 ? 'Left side of the bed.' : idx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.')
+        else if (room.type === 'living') put(dev, 'sofa', 'At the sofa — sockets go where the sofa sits.')
+        else put(dev, 'near', 'Near the room entrance.')
+      } else if (p.kind === 'keys') {
+        // a key-switch panel is the entrance panel first, then one at each side of the bed
+        const idx = keyDevs.indexOf(dev)
+        if (room.type === 'bedroom') {
+          if (idx === 0) put(dev, 'entrance', 'At the room entrance door.')
+          else if (idx === 1) put(dev, 'bedLeft', 'Left side of the bed.')
+          else if (idx === 2) put(dev, 'bedRight', 'Right side of the bed.')
+          else put(dev, 'bedSide', 'Beside the bed.')
+        } else if (room.type === 'living') put(dev, 'board', 'Main switch board of the room, on the entrance / TV wall.')
+        else put(dev, 'entrance', 'At the room entrance door.')
+      } else if (p.kind === 'entrance') put(dev, 'entrance', room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.')
       else if (p.kind === 'ir') {
         if (room.hasTv) put(dev, 'ir', 'Directly under the TV.')
         else if (room.type === 'bedroom') put(dev, 'bedSide', 'Beside the bed — left or right (no TV point marked in this room).')

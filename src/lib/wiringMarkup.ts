@@ -51,7 +51,8 @@ function shortLabel(d: PlacedDevice, hasTv: boolean, roomType: string): string {
   if (d.kind === 'lock') return 'MAIN DOOR LOCK'
   if (d.kind === 'curtain') return 'CURTAIN MOTOR'
   if (d.kind === 'ir') return hasTv ? 'IR-RF Controller (under TV)' : roomType === 'bedroom' ? 'IR-RF Controller (bed side - no TV)' : 'IR-RF Controller (seating side)'
-  return d.device.replace(/\s*\+\s*/g, '+').replace(/SOCKET/gi, 'SKT').replace(/\s+/g, ' ').trim()
+  // the bracketed spec text ("(4-scenario + 4-load)") stays in the table; the drawing only needs the name
+  return d.device.replace(/\s*\([^)]*\)/g, '').replace(/\s*\+\s*/g, '+').replace(/SOCKET/gi, 'SKT').replace(/\s+/g, ' ').trim()
 }
 
 // ── Geometry-based placement ──────────────────────────────────────────────────
@@ -212,6 +213,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         else if (living && slot === 'window') [x, y] = living.cm
         else if (living && slot === 'ir') [x, y] = living.ir
         else if (living && slot === 'entrance' && entry) [x, y] = [entry.x - 32, entry.y - 110]
+        else if (slot === 'center' && box) [x, y] = [(box.x0 + box.x1) / 2 - 15, (box.y0 + box.y1) / 2 - 9]
         else placed = false
         if (!placed) {
           // no wall data for this room: estimate from the room label and its neighbours
@@ -223,7 +225,8 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
             const ty = dy === 0 ? Infinity : ((dy > 0 ? A.y1 - 14 * k : A.y0 + 14 * k) - L.y) / dy
             const t = Math.max(0, Math.min(tx, ty))
             x = L.x + dx * t - 15 * k; y = L.y + dy * t - 10 * k
-          } else if (slot === 'bedLeft') { x = L.x - 105 * k; y = L.y - 150 * k }
+          } else if (slot === 'center') { x = L.x - 15 * k; y = L.y - 30 * k }
+          else if (slot === 'bedLeft') { x = L.x - 105 * k; y = L.y - 150 * k }
           else if (slot === 'bedRight') { x = L.x - 100 * k; y = L.y - 15 * k }
           else if (slot === 'bedSide') { x = L.x - 85 * k; y = L.y - 118 * k }
           else if (slot === 'ir') { x = tv ? tv.x - 15 * k : L.x - 85 * k; y = tv ? tv.y + 24 * k : L.y - 118 * k }
@@ -291,7 +294,8 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
   const nameSr = (d: PlacedDevice) => `${d.device} (Sr ${d.sr})`
   const bed = bedrooms[0]
   if (bed) {
-    const at = (slots: string[]) => bed.devices.filter(d => d.slot && slots.includes(d.slot) && d.sr != null).map(nameSr)
+    // one entry per quotation row (a room can hold several of the same)
+    const at = (slots: string[]) => [...new Map(bed.devices.filter(d => d.slot && slots.includes(d.slot) && d.sr != null).map(d => [d.sr, nameSr(d)])).values()]
     const ent = at(['entrance']), sides = at(['bedLeft', 'bedRight']), ir = bed.devices.find(d => d.kind === 'ir')
     const parts: string[] = []
     if (ent.length) parts.push(`${ent.join(', ')} at the entrance`)
@@ -305,7 +309,8 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
   const cand = plan.rooms.filter(r => r.type === 'living' || r.type === 'bedroom')
   const withTv = cand.filter(r => r.hasTv).map(label), without = cand.filter(r => !r.hasTv).map(label)
   if (hasLayout) {
-    notes.push(`TV positions: the architect drew a TV only in ${withTv.length ? withTv.join(' and ') : 'no room'}.${without.length ? ` ${without.join(' and ')} ${without.length > 1 ? 'are' : 'is'} treated as NO TV - if ${without.length > 1 ? 'either gets' : 'it gets'} a TV, move its IR-RF under it.` : ''}`)
+    const list = (a: string[]) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0] || '')
+    notes.push(`TV positions: the architect drew a TV only in ${withTv.length ? list(withTv) : 'no room'}.${without.length ? ` ${list(without)} ${without.length > 1 ? 'are' : 'is'} treated as NO TV - if ${without.length > 1 ? 'either gets' : 'it gets'} a TV, move its IR-RF under it.` : ''}`)
   } else {
     notes.push('TV positions: no layout was read, so only the living room is assumed to have a TV - bedrooms are treated as NO TV.')
   }
@@ -323,7 +328,7 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
 /** description as printed on the quotation's product page, falling back to the allocation-table name */
 function rowDescription(r: { name: string; desc?: string }): string {
   const d = (r.desc || r.name).replace(/\s+/g, ' ')
-  return /wall/i.test(r.name) && !/\(/.test(d) ? `${d} (Wall / Table)` : d
+  return /wall/i.test(r.name) && !/\(|wall/i.test(d) ? `${d} (Wall / Table)` : d
 }
 
 export interface WiringPdfInput {
@@ -332,6 +337,8 @@ export interface WiringPdfInput {
   matrix: AllocationMatrix
   customer: string
   hasLayout: boolean
+  /** extra lines under the notes, e.g. quoted items that have no room */
+  extraNotes?: string[]
 }
 
 export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
@@ -347,7 +354,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   const { matrix } = inp
   const hex = (c: string) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)] as const
   doc.setTextColor(20); doc.setFont('helvetica', 'normal'); doc.setFontSize(15)
-  doc.text(`GALAXY VITRUM AUTOMATION SETUP - ${inp.customer || 'Client'}${matrix.date ? `   (quotation dated ${matrix.date})` : ''}`, 50, 62)
+  doc.text(`${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}${matrix.date ? `   (quotation dated ${matrix.date})` : ''}`, 50, 62)
   doc.setFontSize(9); doc.setTextColor(120)
   doc.text('Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.', 50, 84)
 
@@ -366,7 +373,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     doc.setFillColor(cr, cg, cb); doc.roundedRect(50, y - 11, 30, 15, 2, 2, 'F')
     doc.setTextColor(255); doc.setFontSize(8.5); doc.text(String(r.sr), 65, y, { align: 'center' })
     doc.setTextColor(30); doc.setFontSize(9.5)
-    doc.text(r.code || (/ir/i.test(r.name) ? 'IR RF' : /vdp/i.test(r.name) ? 'VDP' : ''), 90, y)
+    doc.text(r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : ''), 90, y)
     doc.text(rowDescription(r), 190, y)
     r.counts.forEach((c, i) => { colTotals[i] += c; doc.text(c ? String(c) : '-', colX0 + i * colStep, y, { align: 'center' }) })
     const tot = r.counts.reduce((a, b) => a + b, 0); grand += tot
@@ -380,7 +387,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
 
   y += 40
   doc.setFontSize(9); doc.setTextColor(60)
-  for (const note of planNotes(inp.plan, matrix, inp.hasLayout)) {
+  for (const note of [...planNotes(inp.plan, matrix, inp.hasLayout), ...(inp.extraNotes || [])]) {
     const lines = doc.splitTextToSize(note, W - 100) as string[]
     doc.text(lines, 50, y); y += lines.length * 13 + 6
   }

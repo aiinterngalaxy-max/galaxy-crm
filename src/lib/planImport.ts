@@ -148,6 +148,8 @@ export async function readQuotationMatrix(file: File): Promise<{ matrix: Allocat
   if (matrix) {
     for (const r of matrix.rows) { if (codes[r.sr]) r.code = codes[r.sr]; if (descs[r.sr]) r.desc = descs[r.sr] }
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
+    const line = allText.match(/galaxy\s+([a-z]+)\s+automation\s+setup/i)
+    if (line) matrix.title = `GALAXY ${line[1].toUpperCase()} AUTOMATION SETUP`
   }
   return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages }
 }
