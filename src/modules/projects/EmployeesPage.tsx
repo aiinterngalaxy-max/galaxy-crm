@@ -515,7 +515,7 @@ export function EmployeesPage() {
           </div>
           {voiceProvider === 'galaxy' && (
             <p className="text-xs text-gray-500 mt-1.5">
-              Call Now and the 6 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below.
+              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below.
             </p>
           )}
         </Card>

@@ -428,7 +428,7 @@ async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
   }
 }
 
-// ── /api/vapi/daily-calls — Vercel Cron, 6:00 PM IST ────────────────────────
+// ── /api/vapi/daily-calls — Vercel Cron, 9:00 PM IST (15:30 UTC) ────────────────────────
 
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10)
