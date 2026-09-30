@@ -237,8 +237,8 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
     try {
       for (const file of Array.from(files)) {
         const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
-        const isPng = file.type === 'image/png'
-        if (!isPdf && !isPng) { toast.error(`${file.name} is not a PNG or PDF`); continue }
+        const isPng = file.type.startsWith('image/')
+        if (!isPdf && !isPng) { toast.error(`${file.name} is not an image or PDF`); continue }
         if (file.size > 20 * 1024 * 1024) { toast.error(`${file.name} is too large (max 20 MB)`); continue }
         if (isPng) {
           const img = await readPng(file)
@@ -309,13 +309,13 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
             <Upload className="w-7 h-7 text-indigo-400" />
           </div>
           <p className="text-lg font-bold text-gray-200 mb-2">Upload Floor Plan</p>
-          <p className="text-sm text-gray-500 mb-6">PNG or PDF · Max 20 MB · Multiple files supported</p>
+          <p className="text-sm text-gray-500 mb-6">PDF or image (PNG, JPG) · Max 20 MB · Multiple files supported</p>
           <button type="button" disabled={importing} className="px-8 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">{importing ? 'Reading plan…' : 'Browse Files'}</button>
-          <input id="fp-file-input" type="file" accept=".png,.pdf,image/png,application/pdf" multiple className="hidden"
+          <input id="fp-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="hidden"
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
         </div>
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
-          {[['1', 'Upload a PNG or PDF floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
+          {[['1', 'Upload a PDF or image floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
             <div key={step} className="px-3 py-4 rounded-2xl bg-gray-900 border border-gray-800">
               <div className="w-7 h-7 rounded-full flex items-center justify-center mx-auto mb-2 text-xs font-black bg-indigo-900/30 text-indigo-400 border border-indigo-800/30">{step}</div>
               <p className="text-xs text-gray-500">{text}</p>
@@ -346,7 +346,7 @@ function FloorPlanStep({ quote, onChange, products }: { quote: QuoteState; onCha
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 cursor-pointer transition-colors">
             <Plus className="w-3.5 h-3.5" /> {importing ? 'Reading…' : 'Add more'}
-            <input type="file" accept=".png,.pdf,image/png,application/pdf" multiple className="sr-only"
+            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="sr-only"
               onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
           </label>
           <button onClick={() => onChange({ ...quote, floorPlan: null, extraFloorPlans: [], floorPlanZones: [] })}
