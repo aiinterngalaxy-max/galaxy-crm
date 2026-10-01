@@ -7,7 +7,7 @@
  * pdfjs and tesseract are imported on demand: most pages of the app never need them.
  */
 import type { LabelItem } from './lightingLayout'
-import { parseAllocationMatrix, parsePriceList, type AllocationMatrix, type TextItem } from './wiringPlan'
+import { parseAllocationMatrix, parsePriceList, parsePriceTables, matchTableImages, type AllocationMatrix, type PriceTable, type TextItem } from './wiringPlan'
 
 export const MAX_PLAN_PAGES = 6
 const MAX_PX = 1500 // same cap the builder already applies to PNGs, keeps the base64 under Firestore's 1 MB doc limit
@@ -173,6 +173,22 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
         } catch { /* a picture is a nice-to-have: the quotation still loads without it */ }
       }
     }
+    // the quotation's price tables, each row with its own picture
+    const tables: PriceTable[] = []
+    for (let n = 0; n < pages.length; n++) {
+      const onPage = parsePriceTables(pages[n])
+      if (!onPage.length) continue
+      tables.push(...onPage)
+      if (typeof document === 'undefined') continue
+      const found = matchTableImages(onPage, pageImages[n] || [])
+      if (!found.size) continue
+      try {
+        const crops = await cropFromPage(await pdf.getPage(n + 1), [...found.values()])
+        ;[...found.keys()].forEach((row, k) => { if (crops[k]) row.image = crops[k] })
+      } catch { /* the table still shows without pictures */ }
+    }
+    for (const t of tables) for (const r of t.rows) delete r.y
+    if (tables.length) matrix.priceTables = tables
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
     const line = allText.match(/galaxy\s+([a-z]+)\s+automation\s+setup/i)
     if (line) matrix.title = `GALAXY ${line[1].toUpperCase()} AUTOMATION SETUP`

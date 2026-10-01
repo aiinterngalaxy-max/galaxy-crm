@@ -20,7 +20,13 @@ import { classifyRoom, roomName, parseSizeFt, type LabelItem, type RoomType } fr
 
 export interface TextItem { str: string; x: number; y: number; w: number }
 export interface MatrixRow { sr: number; name: string; total: number | null; counts: number[]; /** part code from the quotation's product page, e.g. GF-2M-4S */ code?: string; /** full description from the product page (e.g. VIDEO DOOR PHONE) */ desc?: string; /** product picture from the quotation's price list (JPEG data URL), when it has one */ image?: string }
-export interface AllocationMatrix { columns: string[]; rows: MatrixRow[]; /** quotation date as printed (dd/mm/yyyy) */ date?: string; /** product line named on the quotation, e.g. GALAXY ELYSIA AUTOMATION SETUP */ title?: string }
+export interface AllocationMatrix {
+  columns: string[]; rows: MatrixRow[]
+  /** quotation date as printed (dd/mm/yyyy) */ date?: string
+  /** product line named on the quotation, e.g. GALAXY ELYSIA AUTOMATION SETUP */ title?: string
+  /** the quotation's own price tables (Sr / picture / description / qty / rate / disc / amount + totals), as printed */
+  priceTables?: PriceTable[]
+}
 
 const num = (s: string) => /^\d{1,3}$/.test(s.trim())
 
@@ -463,4 +469,132 @@ export function unpackLayoutFacts(s: (StoredLayoutFacts & { walls?: number[][] }
   const walls: number[][] = []
   for (let i = 0; i + 3 < wallsFlat.length; i += 4) walls.push(wallsFlat.slice(i, i + 4))
   return { ...rest, walls }
+}
+
+// ── The quotation's own price tables ──────────────────────────────────────────
+
+export interface PriceRow {
+  /** Sr. number as printed (null on a quote whose rows have none) */
+  sr: number | null
+  /** one cell per column of the table, text exactly as printed ("10,400", "35%") */
+  cells: string[]
+  /** product picture from this row, when the quotation has one */
+  image?: string
+  /** where the row sits on its page (for matching its picture; dropped before saving) */
+  y?: number
+}
+export interface PriceTable {
+  /** section title printed above the table ("Galaxy Elysia Automation Setup") */
+  title?: string
+  /** the table's own column headings, in its own order */
+  columns: string[]
+  rows: PriceRow[]
+  /** Subtotal / Installation / Quote Value lines, one cell per column */
+  summary: string[][]
+}
+
+const isNumCell = (s: string) => /^[\d,.]+%?$/.test(s)
+
+/**
+ * Every price table on a page ("Sr. | Product Image | Item Description | Qty | Rate | Disc. | Amount" and the like):
+ * its headings, its rows and its Subtotal / Installation / Quote Value lines, read straight from the PDF text so the
+ * CRM can show it the way the quotation does. Pictures are added by the caller (they need a canvas).
+ */
+export function parsePriceTables(items: TextItem[]): PriceTable[] {
+  // fragments of one word that touch on a line ("Speci" "fi" "cations") are one piece of text
+  const sorted = items.filter(i => i.str.trim()).map(i => ({ ...i, str: i.str.trim() })).sort((a, b) => a.y - b.y || a.x - b.x)
+  const clean: TextItem[] = []
+  for (const it of sorted) {
+    const last = clean[clean.length - 1]
+    if (last && Math.abs(last.y - it.y) <= 2 && it.x - (last.x + last.w) < 1.5 && it.x >= last.x && !isNumCell(it.str) && !isNumCell(last.str)) clean[clean.length - 1] = { ...last, str: last.str + it.str, w: it.x + it.w - last.x }
+    else clean.push({ ...it })
+  }
+  const tables: PriceTable[] = []
+  const qtys = clean.filter(i => /^(qty\.?|quantity|nos\.?)$/i.test(i.str))
+  for (const q of qtys) {
+    const SECTION = /setup|automation|smart\s|locks?$|curtain|lighting|theat|camera|network|wi-?fi|system/i
+    // a section title printed inside the heading band ("Curtain Setup") is the title, not a column
+    const inBandTitle = clean.find(i => Math.abs(i.y - q.y) <= 14 && /setup$/i.test(i.str))
+    const band = clean.filter(i => Math.abs(i.y - q.y) <= 14 && i !== inBandTitle)
+    if (!band.some(i => /amount/i.test(i.str))) continue
+    // headings: words stacked in one column ("Disc." / "Offer", "Amount" / "(INR)") are one heading
+    const groups: TextItem[][] = []
+    for (const it of [...band].sort((a, b) => a.x + a.w / 2 - (b.x + b.w / 2))) {
+      const c = it.x + it.w / 2
+      const g = groups.find(g => Math.abs(g[0].x + g[0].w / 2 - c) <= 16)
+      if (g) g.push(it); else groups.push([it])
+    }
+    const cols = groups.map(g => {
+      const byY = [...g].sort((a, b) => a.y - b.y)
+      const x0 = Math.min(...g.map(i => i.x)), x1 = Math.max(...g.map(i => i.x + i.w))
+      return { label: byY.map(i => i.str).join(' '), c: (x0 + x1) / 2, x0, x1 }
+    }).sort((a, b) => a.c - b.c)
+    const headerBottom = Math.max(...band.map(i => i.y))
+    const colOf = (it: TextItem) => {
+      const c = it.x + it.w / 2
+      let best = 0
+      cols.forEach((col, k) => { if (Math.abs(col.c - c) < Math.abs(cols[best].c - c)) best = k })
+      return best
+    }
+    // the table ends at its terms / the next table's heading
+    const end = Math.min(
+      clean.find(i => i.y > headerBottom && /terms\s*&?\s*conditions/i.test(i.str))?.y ?? Infinity,
+      qtys.find(o => o !== q && o.y > headerBottom)?.y ?? Infinity,
+    ) - 1
+    const body = clean.filter(i => i.y > headerBottom + 2 && i.y < end)
+    const summaryRe = /sub\s*total|^total|installation|quote\s*value|grand\s*total|discount|gst|tax/i
+    const firstSummaryY = body.find(i => summaryRe.test(i.str) && !isNumCell(i.str))?.y ?? end
+    const srCol = cols.findIndex(c => /^s\.?\s*r\.?|^sr/i.test(c.label))
+    const qtyCol = cols.findIndex(c => /qty|quantity|nos/i.test(c.label))
+    // rows: one per Sr. number; a quote without Sr. numbers is anchored on its Qty cells instead
+    let anchors = srCol >= 0 ? body.filter(i => /^\d{1,3}$/.test(i.str) && colOf(i) === srCol && i.y < firstSummaryY) : []
+    if (!anchors.length) anchors = body.filter(i => isNumCell(i.str) && colOf(i) === qtyCol && i.y < firstSummaryY)
+    anchors.sort((a, b) => a.y - b.y)
+    if (!anchors.length) continue
+    const rows: PriceRow[] = anchors.map((a, k) => {
+      const top = k === 0 ? headerBottom + 2 : (anchors[k - 1].y + a.y) / 2
+      const bottom = k === anchors.length - 1 ? firstSummaryY - 4 : (a.y + anchors[k + 1].y) / 2
+      const cells = cols.map(() => [] as string[])
+      for (const it of body) if (it.y > top && it.y <= bottom && it.str !== '-' && it.str !== '- -') cells[colOf(it)].push(it.str)
+      return { sr: srCol >= 0 ? Number(a.str) : null, cells: cells.map(c => c.join(' ').replace(/\s+/g, ' ').trim()), y: a.y }
+    })
+    // summary lines, one per printed line
+    const summary: string[][] = []
+    const lines = [...new Set(body.filter(i => i.y >= firstSummaryY - 4).map(i => Math.round(i.y)))].sort((a, b) => a - b)
+    for (const y of lines) {
+      const on = body.filter(i => Math.abs(i.y - y) <= 3 && i.str !== '-' && i.str !== '- -')
+      if (!on.length || summary.some(s => s.join('') === '')) continue
+      const label = on.filter(i => !isNumCell(i.str)).map(i => i.str).join(' ')
+      if (!summaryRe.test(label)) continue
+      const cells = cols.map(() => '')
+      // the label goes in the column it is printed in (or just left of the first number, when that one is taken)
+      const words = on.filter(i => !isNumCell(i.str))
+      const numCols = new Set(on.filter(i => isNumCell(i.str)).map(colOf))
+      let labelCol = colOf({ ...words[0], w: Math.max(...words.map(i => i.x + i.w)) - words[0].x })
+      if (numCols.has(labelCol)) labelCol = Math.max(0, Math.min(...numCols) - 1)
+      cells[labelCol] = label
+      for (const it of on.filter(i => isNumCell(i.str))) cells[colOf(it)] = it.str
+      if (!summary.some(s => s.join('|') === cells.join('|'))) summary.push(cells)
+    }
+    const title = clean.filter(i => i.y < q.y - 14 && i.y > q.y - 60 && /[a-z]{3}/i.test(i.str) && !/^(to|site|date|rev|quot|qt|m\.|prepare|mr|ms|mrs)\b|\d{2}[-/.]\d{2}|[^\x00-\x7F]/i.test(i.str))
+      .filter(i => SECTION.test(i.str) && !/www\.|@|\.com\b/i.test(i.str))
+      .sort((a, b) => b.y - a.y || b.w - a.w)[0]?.str
+    const sectionTitle = inBandTitle?.str ?? title
+    tables.push({ title: sectionTitle, columns: cols.map(c => c.label), rows, summary })
+  }
+  return tables
+}
+
+/** Pictures for a page's price-table rows: the picture printed on each row's line, right of its Sr. column. */
+export function matchTableImages(tables: PriceTable[], boxes: number[][]): Map<PriceRow, number[]> {
+  const out = new Map<PriceRow, number[]>()
+  const pics = boxes.filter(b => b[2] - b[0] >= 12 && b[3] - b[1] >= 12 && b[2] - b[0] <= 260 && b[3] - b[1] <= 200)
+  const used = new Set<number[]>()
+  for (const t of tables) for (const r of t.rows) {
+    if (r.y == null) continue
+    const pic = pics.filter(b => !used.has(b) && r.y! >= b[1] - 10 && r.y! <= b[3] + 10)
+      .sort((a, b) => Math.abs((a[1] + a[3]) / 2 - r.y!) - Math.abs((b[1] + b[3]) / 2 - r.y!))[0]
+    if (pic) { out.set(r, pic); used.add(pic) }
+  }
+  return out
 }

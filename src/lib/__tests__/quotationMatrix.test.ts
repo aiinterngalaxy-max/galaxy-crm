@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { readQuotationMatrix, imageBoxes, matchRowImages } from '../planImport'
-import { UNASSIGNED } from '../wiringPlan'
+import { UNASSIGNED, parsePriceTables } from '../wiringPlan'
 
 /** Every real quotation in fixtures/ must be readable by the CRM's "Upload quotation" — none may be rejected. */
 const dir = path.join(__dirname, 'fixtures')
@@ -66,5 +66,29 @@ describe('product pictures from the price list', () => {
   it('gives no picture to a row the quotation shows none for, and never the letterhead', async () => {
     const found = await pictures('harsh_shah.pdf', [1, 2, 3])
     expect(found.size).toBe(0)
+  })
+})
+
+describe('the quotation price table shown in the CRM', () => {
+  it('reads Harsh Shah\'s table as printed: columns, rows and totals', async () => {
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(path.join(dir, 'harsh_shah.pdf'))) }).promise
+    const page = await pdf.getPage(2)
+    const vp = page.getViewport({ scale: 1 })
+    const c = await page.getTextContent()
+    const items = (c.items as Array<{ str: string; transform: number[]; width: number }>).filter(i => i.str?.trim())
+      .map(i => { const [x, y] = vp.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
+    const [t] = parsePriceTables(items)
+    expect(t.title).toBe('Galaxy Elysia Automation Setup')
+    expect(t.columns).toEqual(['Sr.', 'Product Image', 'Colors', 'Item Description', 'Qty', 'Rate', 'Disc. Offer', 'Rate', 'Amount (INR)'])
+    expect(t.rows.map(r => [r.sr, r.cells[3], r.cells[4], r.cells[5], r.cells[6], r.cells[7], r.cells[8]])).toEqual([
+      [6, 'Zero fire 4 key switches', '9', '10,400', '35%', '6,760', '60,840'],
+      [13, 'Presence Sensor', '2', '3,950', '35%', '2,568', '5,136'],
+      [19, 'HUB for controlling All devices', '3', '7,750', '35%', '5,038', '15,114'],
+    ])
+    expect(t.rows[0].cells[2]).toBe('Black / White / Grey / Gold')
+    const line = (label: RegExp) => t.summary.find(s => s.some(c => label.test(c)))!
+    expect(line(/subtotal/i)).toEqual(expect.arrayContaining(['14', '81,090']))
+    expect(line(/installation/i)).toEqual(expect.arrayContaining(['15%', '12,164']))
+    expect(line(/quote value/i)).toEqual(expect.arrayContaining(['93,254']))
   })
 })

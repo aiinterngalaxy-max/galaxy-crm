@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type WiringInputs } from '../../../lib/wiringPlan'
+import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
 import { withAutoRooms } from '../../../lib/wiringRooms'
 import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, type Marker } from '../../../lib/wiringMarkup'
 
@@ -201,6 +201,13 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         </label>
       </div>
 
+      {wiring.matrix.priceTables && wiring.matrix.priceTables.length > 0 && (
+        <div className="mt-6 space-y-5">
+          <h3 className="text-sm font-bold text-gray-200">Quotation</h3>
+          {wiring.matrix.priceTables.map((t, i) => <QuotationTable key={i} table={t} />)}
+        </div>
+      )}
+
       <p className="text-[11px] text-gray-500 mt-3">
         Counts reconcile with the quotation: {plan.totals.map(t => `${t.qty}× ${t.name}`).join(', ')}.
         {' '}Rooms are read from the layout's labels, and from its walls where a room has no name (marked "from walls"); TV points only from labels — check the TV column above against the drawing before wiring.
@@ -285,6 +292,50 @@ function MarkedLayout({ image, size, markers, onMove }: { image: string; size: {
           <span className="font-bold whitespace-nowrap leading-none" style={{ color: m.color, textShadow: '0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff' }}>{m.label}</span>
         </div>
       ))}
+    </div>
+  )
+}
+
+/** One price table of the quotation, laid out the way the quotation prints it: its own columns, pictures and totals. */
+function QuotationTable({ table }: { table: PriceTable }) {
+  const imageCol = table.columns.findIndex(c => /image/i.test(c))
+  // numbers (qty, rates, discounts, amounts) sit right-aligned like the printed quotation; text left
+  const numeric = table.columns.map((_, k) => {
+    const vals = table.rows.map(r => r.cells[k]).filter(Boolean)
+    return vals.length > 0 && vals.every(v => /^[\d,.\s]+%?$/.test(v))
+  })
+  return (
+    <div className="rounded-xl border border-gray-800 overflow-x-auto">
+      {table.title && <div className="px-3 py-2 text-center text-sm font-semibold text-gray-100 bg-yellow-900/20 border-b border-gray-800">{table.title}</div>}
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-gray-400 bg-gray-950">
+            {table.columns.map((c, k) => (
+              <th key={k} className={`px-2 py-2 font-semibold border-b border-gray-800 ${numeric[k] ? 'text-right' : 'text-left'} ${k === imageCol ? 'text-center' : ''}`}>{c}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((r, i) => (
+            <tr key={i} className="border-t border-gray-800 align-middle">
+              {table.columns.map((_, k) => (
+                <td key={k} className={`px-2 py-2 ${numeric[k] ? 'text-right tabular-nums text-gray-200' : 'text-gray-300'} ${k === imageCol ? 'text-center' : ''}`}>
+                  {k === imageCol
+                    ? (r.image ? <img src={r.image} alt="" className="inline-block w-12 h-12 rounded-md bg-white object-contain p-0.5" /> : null)
+                    : r.cells[k]}
+                </td>
+              ))}
+            </tr>
+          ))}
+          {table.summary.map((cells, i) => (
+            <tr key={`s${i}`} className={`border-t border-gray-800 font-semibold ${i === table.summary.length - 1 ? 'bg-yellow-900/15 text-yellow-200' : 'text-gray-200'}`}>
+              {cells.map((c, k) => (
+                <td key={k} className={`px-2 py-2 ${/^[\d,.\s]+%?$/.test(c) ? 'text-right tabular-nums' : 'text-right'}`}>{c}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }
