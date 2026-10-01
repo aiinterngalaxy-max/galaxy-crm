@@ -562,3 +562,10 @@ select option:hover, select option:focus, select option:checked { background-col
     box-shadow: 0 8px 24px #C9A84044;
   }
 }
+
+/* Topz Quick Quote: the date fields' calendar icon in white, readable on the dark card */
+.qq-date::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+  opacity: 0.9;
+  cursor: pointer;
+}

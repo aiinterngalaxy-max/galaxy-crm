@@ -149,7 +149,7 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
         {/* Quote date — first, so a late entry gets the day the lead actually came in (same field as Travel Date) */}
         <div>
           <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Quote Date *</label>
-          <input type="date" className="w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
+          <input type="date" className="qq-date w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
             value={quoteDate} max={dayString()} onChange={e => setQuoteDate(e.target.value)} />
         </div>
 
@@ -176,12 +176,12 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Travel Date *</label>
-            <input type="date" className="w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
+            <input type="date" className="qq-date w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
               value={travelDate} onChange={e => setTravelDate(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Return Date</label>
-            <input type="date" className="w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
+            <input type="date" className="qq-date w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
               value={returnDate} onChange={e => setReturnDate(e.target.value)} min={travelDate || undefined} />
           </div>
           <div className="col-span-2">
