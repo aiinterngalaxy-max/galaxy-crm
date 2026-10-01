@@ -248,10 +248,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const bathOf = pickBathrooms(plan, facts, geo)
   // how many sensors go in each bathroom (rooms can share one), so they sit together around its centre
   const bathTotal = new Map<string, number>(), bathSeen = new Map<string, number>()
-  for (const r of plan.rooms) {
-    const b = bathOf.get(r.column)
-    if (b) bathTotal.set(b.id, (bathTotal.get(b.id) || 0) + r.devices.filter(x => x.slot === 'bath').reduce((a, x) => a + x.qty, 0))
-  }
+  for (const b of bathOf.values()) bathTotal.set(b.id, (bathTotal.get(b.id) || 0) + 1)
   // quotation rooms with no room on the layout: one labelled group each, in a grid over the drawing
   const lost = plan.rooms.filter(r => !facts.rooms.some(x => x.id === r.layoutRoomId) && r.devices.length)
   const gridCols = Math.max(1, Math.ceil(Math.sqrt(lost.length)))
@@ -371,9 +368,9 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         else if (slot === 'mainDoor') [x, y] = [mainFallback.x, mainFallback.y - 30 * k]
         else if (living && slot === 'entrance' && entry) [x, y] = [entry.x - 32, entry.y - 110]
         else if (slot === 'center' && box) [x, y] = [(box.x0 + box.x1) / 2 - 15, (box.y0 + box.y1) / 2 - 9]
-        else if (slot === 'bath' && bathOf.get(room.column)) {
+        else if (slot === 'bath' && bathOf.get(`${room.column}|${i}`)) {
           // presence sensors: the centre of the bathroom (several in one bathroom sit as a group around its centre)
-          const b = bathOf.get(room.column)!, bb = geo?.boxes.get(b.id) || b.box
+          const b = bathOf.get(`${room.column}|${i}`)!, bb = geo?.boxes.get(b.id) || b.box
           const n = bathTotal.get(b.id) || 1, idx = bathSeen.get(b.id) || 0
           bathSeen.set(b.id, idx + 1)
           const off = (idx - (n - 1) / 2) * 22 * k
@@ -561,28 +558,42 @@ function boxGap(a: Box, b: Box): number {
 }
 
 /**
- * The bathroom each room's presence sensor goes in. A bathroom column is its own; bedrooms are served first, each taking the
- * bathroom it shares a wall with (else the nearest), and a bathroom is only shared when there are not enough to go round.
+ * The bathroom each presence sensor goes in, per sensor (key `column|n`, n = the room's nth sensor). Every sensor gets
+ * a bathroom of its own while there are free ones — 2 sensors and 2 bathrooms means one in each — and they only share
+ * when there are more sensors than bathrooms. Bedrooms are served first (their attached bathroom), then bathroom
+ * columns (their own bathroom first, then the nearest free ones), then any other room.
  */
 function pickBathrooms(plan: WiringPlan, facts: LayoutFacts, geo: Geo | null): Map<string, LayoutRoom> {
   const out = new Map<string, LayoutRoom>()
   const baths = facts.rooms.filter(r => r.type === 'bathroom')
+  if (!baths.length) return out
   const boxOf = (r: LayoutRoom) => geo?.boxes.get(r.id) || r.box || null
   const wanting = plan.rooms.filter(r => r.devices.some(d => d.slot === 'bath'))
-  const order = [...wanting].sort((a, b) => Number(b.type === 'bedroom') - Number(a.type === 'bedroom'))
+  const rank = (t: string) => (t === 'bedroom' ? 0 : t === 'bathroom' ? 1 : 2)
+  const order = [...wanting].sort((a, b) => rank(a.type) - rank(b.type))
   const taken = new Set<string>()
   for (const room of order) {
     const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
     if (!lr) continue
-    if (lr.type === 'bathroom') { out.set(room.column, lr); taken.add(lr.id); continue }
     const lb = boxOf(lr)
     const dist = (b: LayoutRoom) => {
+      if (b.id === lr.id) return -1
       const bb = boxOf(b)
-      return lb && bb ? boxGap(lb, bb) : Math.hypot(b.x - lr.x, b.y - lr.y)
+      const near = lb && bb ? boxGap(lb, bb) : Math.hypot(b.x - lr.x, b.y - lr.y)
+      // a bathroom column's further sensors go to the bathrooms most like its own (toilet A and toilet B), not just
+      // the nearest space — on an unnamed layout a dressing area beside the toilet can pass for a bathroom
+      if (lr.type !== 'bathroom' || !lb || !bb) return near
+      const area = (x: Box) => Math.max(1, (x.x1 - x.x0) * (x.y1 - x.y0))
+      const shape = (x: Box) => Math.max(x.x1 - x.x0, x.y1 - x.y0) / Math.max(1, Math.min(x.x1 - x.x0, x.y1 - x.y0))
+      return near + 100 * Math.abs(Math.log(area(bb) / area(lb))) + 60 * Math.abs(Math.log(shape(bb) / shape(lb)))
     }
     const ranked = [...baths].sort((a, b) => dist(a) - dist(b))
-    const pick = ranked.find(b => !taken.has(b.id)) || ranked[0]
-    if (pick) { out.set(room.column, pick); taken.add(pick.id) }
+    const units = room.devices.filter(d => d.slot === 'bath').reduce((a, d) => a + d.qty, 0)
+    for (let n = 0; n < units; n++) {
+      const pick = ranked.find(b => !taken.has(b.id)) || ranked[n % ranked.length]
+      out.set(`${room.column}|${n}`, pick)
+      taken.add(pick.id)
+    }
   }
   return out
 }

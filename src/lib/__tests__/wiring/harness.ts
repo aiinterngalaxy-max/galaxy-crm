@@ -103,6 +103,20 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
     }
   }
 
+  // 9. presence sensors spread one per bathroom: no bathroom holds two while another bathroom has none
+  const bathBoxes = facts.rooms.filter(r => r.type === 'bathroom').map(r => ({ r, b: boxOf(r.id) })).filter((x): x is { r: typeof x.r; b: B } => !!x.b)
+  const sensors = markers.filter(m => devOf(m)?.d.slot === 'bath')
+  if (bathBoxes.length && sensors.length) {
+    const count = new Map<string, number>()
+    for (const m of sensors) {
+      const home = bathBoxes.find(x => within(x.b, m.x + 15 * k, m.y + 9 * k, 12 * k))
+      if (home) count.set(home.r.id, (count.get(home.r.id) || 0) + 1)
+    }
+    const empty = bathBoxes.filter(x => !count.get(x.r.id)).length
+    const doubled = [...count.values()].some(n => n > 1)
+    if (doubled && empty > 0) out.push(`presence sensors: ${sensors.length} sensors but a bathroom has two while ${empty} bathroom(s) have none — one per bathroom`)
+  }
+
   // 8. one quoted switch at the main door: on the wall just inside it, within 3-4 steps (about 10 ft) of the door
   const anySwitch = plan.rooms.some(r => r.devices.some(d => isSwitchDevice(d)))
   const doorSwitches = markers.filter(m => devOf(m)?.d.slot === 'mainDoor')
