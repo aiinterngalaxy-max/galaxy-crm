@@ -5,7 +5,7 @@ import { RoomCard } from './builder/RoomCard'
 import { FloorPlanEditor, type FPZone } from './builder/FloorPlanEditor'
 import { LightingLayoutStep } from './builder/LightingLayoutStep'
 import { emptyPlan, roomsFromLabels, DEFAULT_STYLE, type LightingPlan } from '../../lib/lightingLayout'
-import { layoutFactsFromLabels, type LayoutFacts, type WiringInputs } from '../../lib/wiringPlan'
+import { layoutFactsFromLabels, packLayoutFacts, unpackLayoutFacts, type LayoutFacts, type WiringInputs } from '../../lib/wiringPlan'
 import { importPdf, ocrLabels, readQuotationMatrix } from '../../lib/planImport'
 import { PricingSummary } from './builder/PricingSummary'
 import { computePricing } from '../../lib/pricingEngine'
@@ -221,38 +221,6 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
     }
   }
 
-  const quoteCard = quote.wiring ? (
-    <div className="rounded-2xl p-6 text-center border border-indigo-800/40 bg-indigo-900/10">
-      <FileImage className="w-7 h-7 text-indigo-400 mx-auto mb-2" />
-      <p className="text-sm font-semibold text-gray-200 break-all">{quote.wiring.fileName}</p>
-      <p className="text-xs text-gray-500 mt-1">{quote.wiring.matrix.rows.length} module type(s) · {quote.wiring.matrix.columns.join(', ')}</p>
-      <div className="flex justify-center gap-2 mt-4">
-        <button type="button" onClick={onOpenPlan}
-          className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors">
-          View device placement plan
-        </button>
-        <button type="button" onClick={() => onChange({ ...quote, wiring: null })}
-          className="p-2 rounded-xl text-gray-500 hover:text-red-400 hover:bg-red-900/20 transition-colors" title="Remove quotation">
-          <Trash2 className="w-4 h-4" />
-        </button>
-      </div>
-      <p className="text-[11px] text-gray-600 mt-3">{quote.layoutFacts ? 'Quotation and layout both read — the plan is ready.' : 'Upload the layout PDF too, so IR / TV positions come from the drawing.'}</p>
-    </div>
-  ) : (
-    <div onClick={() => !readingQuote && document.getElementById('quote-file-input')?.click()}
-      onDrop={e => { e.preventDefault(); addQuotation(e.dataTransfer.files) }} onDragOver={e => e.preventDefault()}
-      className="rounded-2xl p-10 text-center cursor-pointer border-2 border-dashed border-gray-800 hover:border-indigo-700/50 transition-colors">
-      <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4 bg-indigo-900/20 border border-indigo-800/30">
-        <Upload className="w-6 h-6 text-indigo-400" />
-      </div>
-      <p className="text-lg font-bold text-gray-200 mb-2">Upload Quotation</p>
-      <p className="text-sm text-gray-500 mb-5">PDF · Max 20 MB · Its room-wise module table is placed on the layout</p>
-      <button type="button" disabled={readingQuote} className="px-8 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">{readingQuote ? 'Reading…' : 'Browse PDF'}</button>
-      <input id="quote-file-input" type="file" accept=".pdf,application/pdf" className="hidden"
-        onChange={e => { addQuotation(e.target.files); e.target.value = '' }} />
-    </div>
-  )
-
   const commit = (images: FPImage[], extra?: Partial<QuoteState>) => {
     onChange({
       ...quote,
@@ -358,7 +326,6 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
   if (!quote.floorPlan?.data) {
     return (
       <div className="max-w-5xl mx-auto px-6 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
         <div
           onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files) }}
           onDragOver={e => e.preventDefault()}
@@ -374,8 +341,6 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
           <input id="fp-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="hidden"
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
         </div>
-        {quoteCard}
-        </div>
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
           {[['1', 'Upload a PDF or image floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
             <div key={step} className="px-3 py-4 rounded-2xl bg-gray-900 border border-gray-800">
@@ -384,7 +349,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
             </div>
           ))}
         </div>
-        <p className="text-center text-xs text-gray-600 mt-4">Upload the floor plan, the quotation, or both — with both, the lighting layout is generated from them together. A PDF plan alone also gets a suggested layout (next step). Floor plan is optional — you can skip this step and add rooms manually.</p>
+        <p className="text-center text-xs text-gray-600 mt-4">Upload the floor plan first — the quotation is uploaded from the bar above the plan, and the lighting layout is generated from them together. A PDF plan alone also gets a suggested layout (next step). Floor plan is optional — you can skip this step and add rooms manually.</p>
       </div>
     )
   }
@@ -865,7 +830,7 @@ export function QuotationBuilder() {
           floorPlanZones:   data.floorPlanZones || [],
           lightingPlan:     data.lightingPlan || null,
           wiring:           data.wiring || null,
-          layoutFacts:      data.layoutFacts || null,
+          layoutFacts:      unpackLayoutFacts(data.layoutFacts),
           rooms:            data.rooms || [],
           pdfAttachment:    null,
           pdfUrl:           data.pdfUrl || null,
@@ -955,7 +920,8 @@ export function QuotationBuilder() {
         floorPlanZones:     quote.floorPlanZones,
         lightingPlan:       quote.lightingPlan || null,
         wiring:             quote.wiring || null,
-        layoutFacts:        quote.layoutFacts || null,
+        // Firestore rejects nested arrays: the wall rectangles are stored flat
+        layoutFacts:        quote.layoutFacts ? packLayoutFacts(quote.layoutFacts) : null,
         floorPlanUrl:       floorPlanUrl || null,
         floorPlanFileName:  quote.floorPlan?.fileName || null,
         pdfUrl:             pdfUrl || null,
