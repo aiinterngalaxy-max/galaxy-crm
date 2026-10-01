@@ -2,8 +2,12 @@ package com.galaxyhomeautomation.crm;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -23,7 +27,8 @@ import com.getcapacitor.annotation.PermissionCallback;
 @CapacitorPlugin(
         name = "NativeLocationWriter",
         permissions = {
-                @Permission(alias = "phoneState", strings = { Manifest.permission.READ_PHONE_STATE })
+                @Permission(alias = "phoneState", strings = { Manifest.permission.READ_PHONE_STATE }),
+                @Permission(alias = "backgroundLocation", strings = { Manifest.permission.ACCESS_BACKGROUND_LOCATION })
         }
 )
 public class NativeLocationBridgePlugin extends Plugin {
@@ -71,6 +76,73 @@ public class NativeLocationBridgePlugin extends Plugin {
 
     @PermissionCallback
     private void phoneStatePermsCallback(PluginCall call) {
+        call.resolve();
+    }
+
+    /**
+     * Location "Allow all the time" — needed for sharing to restart by itself after a reboot. On Android 11+ the system
+     * shows its own settings page for this; best-effort, sharing still works while the app has been opened.
+     */
+    @PluginMethod
+    public void requestBackgroundLocation(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || getPermissionState("backgroundLocation") == PermissionState.GRANTED) {
+            call.resolve();
+        } else {
+            requestPermissionForAlias("backgroundLocation", call, "backgroundLocationCallback");
+        }
+    }
+
+    @PermissionCallback
+    private void backgroundLocationCallback(PluginCall call) {
+        call.resolve();
+    }
+
+    /** Asks Android once to stop battery optimisation from killing sharing ("No restrictions"). */
+    @PluginMethod
+    public void requestBatteryExemption(PluginCall call) {
+        Context ctx = getContext();
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null && !pm.isIgnoringBatteryOptimizations(ctx.getPackageName())) {
+            try {
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+            } catch (Exception ignored) { }
+        }
+        call.resolve();
+    }
+
+    /**
+     * Opens the phone maker's "Autostart" / background-app screen (Xiaomi, Oppo, Vivo, Realme, OnePlus, Huawei,
+     * Samsung) — the setting that most often kills sharing. Falls back to this app's own settings page.
+     */
+    @PluginMethod
+    public void openAutostartSettings(PluginCall call) {
+        Context ctx = getContext();
+        String[][] screens = {
+                { "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity" },
+                { "com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity" },
+                { "com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity" },
+                { "com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity" },
+                { "com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity" },
+                { "com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity" },
+                { "com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity" },
+                { "com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity" },
+                { "com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity" },
+        };
+        for (String[] s : screens) {
+            try {
+                // not every phone has every screen: a missing one throws, and the next is tried
+                ctx.startActivity(new Intent().setComponent(new ComponentName(s[0], s[1])).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                call.resolve();
+                return;
+            } catch (Exception ignored) { }
+        }
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Exception ignored) { }
         call.resolve();
     }
 }

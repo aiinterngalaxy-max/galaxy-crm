@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { isTrackingHours, TRACKING_HOURS_LABEL } from '../../lib/workHours'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map, Bot } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
@@ -628,12 +629,14 @@ export function EmployeesPage() {
                   onClick={() => openLocation(emp)}
                   className="mt-3 w-full flex items-center gap-1.5 text-xs rounded-lg border border-gray-800 px-3 py-2 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : locationOff ? 'bg-red-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : locationOff && isTrackingHours(Date.now()) ? 'bg-red-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
                   <span className="text-white flex-1 text-left">
                     {ms === null
                       ? 'No location shared yet'
                       : isLive
                         ? 'Live'
+                        : !isTrackingHours(Date.now())
+                          ? `Off hours (tracking ${TRACKING_HOURS_LABEL}) · last seen ${timeAgo(ms)}`
                         : locationOff
                           ? `Location turned off on the phone · last seen ${timeAgo(ms)}`
                           : `Not connected (screen locked or closed) · last seen ${timeAgo(ms)}`}

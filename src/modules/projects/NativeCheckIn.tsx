@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Navigation, CheckCircle2, MapPin, AlertTriangle } from 'lucide-react'
+import { Navigation, CheckCircle2, MapPin, AlertTriangle, Moon, Settings } from 'lucide-react'
 import { Preferences } from '@capacitor/preferences'
 import { registerPlugin } from '@capacitor/core'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
@@ -10,12 +10,19 @@ interface NativeLocationWriterPlugin {
   start(options: { employeeId: string }): Promise<void>
   stop(): Promise<void>
   requestPhoneStatePermission(): Promise<void>
+  /** "Allow all the time" — lets sharing restart by itself after a reboot */
+  requestBackgroundLocation(): Promise<void>
+  /** "No restrictions" battery — stops the phone killing sharing */
+  requestBatteryExemption(): Promise<void>
+  /** the phone maker's Autostart / background-app screen */
+  openAutostartSettings(): Promise<void>
 }
 const NativeLocationWriter = registerPlugin<NativeLocationWriterPlugin>('NativeLocationWriter')
 
 import { db, doc, getDoc, onSnapshot } from '../../lib/firebase'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
+import { isTrackingHours, TRACKING_HOURS_LABEL } from '../../lib/workHours'
 
 type PageState = 'loading' | 'needsLink' | 'invalid' | 'ready' | 'sharing' | 'denied'
 
@@ -120,7 +127,8 @@ export function NativeCheckIn() {
     return () => { unsub(); clearInterval(tick) }
   }, [state, employeeId])
 
-  const connectionLost = lastSeenMs !== null && nowMs - lastSeenMs > STALE_MS
+  const offHours = !isTrackingHours(nowMs)
+  const connectionLost = !offHours && lastSeenMs !== null && nowMs - lastSeenMs > STALE_MS
 
   async function startSharing() {
     if (!employeeId) return
@@ -146,6 +154,9 @@ export function NativeCheckIn() {
       // Best-effort — call-state reporting just stays "unknown" if this is
       // ever declined, it never blocks location sharing itself.
       await NativeLocationWriter.requestPhoneStatePermission().catch(() => {})
+      // so sharing survives a reboot and the phone's battery saver: each is a one-time system prompt, best-effort
+      await NativeLocationWriter.requestBackgroundLocation().catch(() => {})
+      await NativeLocationWriter.requestBatteryExemption().catch(() => {})
     } catch {
       setState('denied')
     }
@@ -211,7 +222,17 @@ export function NativeCheckIn() {
               </Button>
             )}
 
-            {state === 'sharing' && !connectionLost && (
+            {state === 'sharing' && offHours && (
+              <div className="flex items-center gap-3 rounded-lg border border-gray-700 bg-gray-800/40 px-4 py-3">
+                <Moon className="w-5 h-5 text-gray-400 shrink-0" />
+                <div>
+                  <p className="text-sm text-gray-200 font-medium">Paused outside work hours</p>
+                  <p className="text-xs text-gray-500 mt-0.5">Location is only shared {TRACKING_HOURS_LABEL}. It resumes by itself at 10 AM.</p>
+                </div>
+              </div>
+            )}
+
+            {state === 'sharing' && !offHours && !connectionLost && (
               <div className="flex items-center gap-3 rounded-lg border border-green-800 bg-green-900/20 px-4 py-3">
                 <CheckCircle2 className="w-5 h-5 text-green-400 shrink-0" />
                 <div>
@@ -246,6 +267,13 @@ export function NativeCheckIn() {
                   </p>
                 </div>
               </div>
+            )}
+
+            {state === 'sharing' && (
+              <button onClick={() => NativeLocationWriter.openAutostartSettings().catch(() => {})}
+                className="w-full flex items-center justify-center gap-1.5 text-xs text-gray-400 hover:text-gray-200 border border-gray-800 rounded-lg py-2">
+                <Settings className="w-3.5 h-3.5" /> Sharing keeps stopping? Allow Autostart for Galaxy CRM
+              </button>
             )}
 
             <button onClick={forgetLink} className="w-full text-xs text-gray-600 hover:text-gray-400 text-center pt-1">

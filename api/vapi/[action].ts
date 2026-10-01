@@ -677,6 +677,10 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   const recovered: { id: string; name: string }[] = []
   const debugStatus: any[] = []
   const withinWindow = isWithinCallWindow(now)
+  // Phones only track location 10 AM – 9 PM IST (NativeLocationService WORK_START_HOUR / WORK_END_HOUR, src/lib/workHours.ts),
+  // plus 15 minutes after 10 for them to wake up: outside that, a silent phone is off duty, not lost — no alerts, no calls.
+  const istMin = (() => { const d = new Date(now + 330 * 60_000); return d.getUTCHours() * 60 + d.getUTCMinutes() })()
+  const trackingHours = istMin >= 10 * 60 + 15 && istMin < 21 * 60
 
   for (const empDoc of employeesSnap.docs) {
     const emp = empDoc.data() as {
@@ -697,7 +701,9 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     const ageMin = Math.round((now - lastMs) / 60000)
     const isStale = now - lastMs > STALE_THRESHOLD_MS
 
-    if (isStale) {
+    if (isStale && !trackingHours) {
+      if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'silent, but outside tracking hours (10am-9pm IST) — off duty' })
+    } else if (isStale) {
       // Already alerted for this specific outage (i.e. since the last time
       // a location actually came in) — don't repeat every cron run.
       const alreadyAlerted = emp.staleAlertSentAt && emp.staleAlertSentAt.toMillis() > lastMs

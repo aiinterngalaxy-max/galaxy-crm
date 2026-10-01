@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { db, collection, query, orderBy, onSnapshot } from '../lib/firebase'
 import { useAuth } from '../contexts/AuthContext'
 import { canManageProjects } from '../lib/utils'
+import { canFlagLost } from '../lib/workHours'
 
 // Mirrors STALE_THRESHOLD_MS in api/vapi/[action].ts's check-stale-locations
 // — both need to agree on what "stale" means. 90s = 3x the tracking app's
@@ -65,7 +66,8 @@ export function useStaleEmployees() {
           const ms: number | null = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : null
           return ms === null ? null : { id: e.id, name: e.name, lastSeenMs: ms, locationOff: e.locationOff }
         })
-        .filter((e): e is StaleEmployee => e !== null && (!!e.locationOff || now - e.lastSeenMs > STALE_THRESHOLD_MS))
+        // phones only track 10 AM – 9 PM: outside that (and for the first minutes after 10) nobody is "lost"
+        .filter((e): e is StaleEmployee => e !== null && canFlagLost(now) && (!!e.locationOff || now - e.lastSeenMs > STALE_THRESHOLD_MS))
         .sort((a, b) => a.lastSeenMs - b.lastSeenMs)
     : []
 

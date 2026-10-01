@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { isTrackingHours, TRACKING_HOURS_LABEL } from '../../lib/workHours'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { ArrowLeft, Bell, BellRing } from 'lucide-react'
@@ -90,6 +91,13 @@ function pinIcon(label: string, isLive: boolean) {
   })
 }
 
+function statusText(emp: MappedEmployee, nowMs: number): string {
+  if (isLiveNow(emp, nowMs)) return 'Live'
+  if (!isTrackingHours(nowMs)) return `Off hours (tracking ${TRACKING_HOURS_LABEL}) · last seen ${timeAgo(emp.lastSeenMs)}`
+  if (emp.locationOff) return `Location turned off · last seen ${timeAgo(emp.lastSeenMs)}`
+  return `Last seen ${timeAgo(emp.lastSeenMs)}`
+}
+
 function isLiveNow(emp: MappedEmployee, nowMs: number): boolean {
   return !emp.locationOff && nowMs - emp.lastSeenMs < LIVE_WINDOW_MS
 }
@@ -105,7 +113,7 @@ function popupHtml(emp: MappedEmployee, address: string | undefined, nowMs: numb
   }
   return `<div style="font-family:inherit;">
        <strong>${emp.name}</strong><br/>
-       <span style="color:${live ? '#22c55e' : '#888'};">${live ? 'Live' : emp.locationOff ? `Location turned off · last seen ${timeAgo(emp.lastSeenMs)}` : `Last seen ${timeAgo(emp.lastSeenMs)}`}</span><br/>
+       <span style="color:${live ? '#22c55e' : '#888'};">${statusText(emp, nowMs)}</span><br/>
        <span style="color:#1a1a1a;font-size:12px;">${address ?? 'Locating address…'}</span>
        ${status.length > 0 ? `<br/><span style="font-size:12px;">${status.join(' · ')}</span>` : ''}
        <br/><a href="https://www.google.com/maps/search/?api=1&query=${emp.lat},${emp.lng}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#4f46e5;">Open exact location in Google Maps ↗</a>
@@ -327,6 +335,7 @@ export function TeamMapPage() {
             <p className="text-sm text-gray-500 mt-0.5">
               {employees.length} employee{employees.length === 1 ? '' : 's'} with a location
               {liveCount > 0 && ` · ${liveCount} live`}
+              {!isTrackingHours(nowMs) && ` · off hours — phones track ${TRACKING_HOURS_LABEL}`}
             </p>
           </div>
         </div>
@@ -350,14 +359,14 @@ export function TeamMapPage() {
                 onClick={() => focusEmployee(emp)}
                 className="flex items-center gap-2 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-1.5 text-left hover:border-indigo-500 transition-colors"
               >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${isLiveNow(emp, nowMs) ? 'bg-green-500' : emp.locationOff ? 'bg-red-500' : 'bg-gray-600'}`} />
+                <span className={`w-2 h-2 rounded-full shrink-0 ${isLiveNow(emp, nowMs) ? 'bg-green-500' : emp.locationOff && isTrackingHours(nowMs) ? 'bg-red-500' : 'bg-gray-600'}`} />
                 <span className="text-sm text-gray-200 font-medium">{emp.name}</span>
                 <span className="text-xs text-white truncate max-w-[14rem]">
                   {addresses[emp.id] ?? 'Locating…'}
                 </span>
                 {emp.onCall && <span className="text-xs text-red-400 shrink-0">📞</span>}
                 {emp.screenOn === false && <span className="text-xs text-gray-500 shrink-0">🔒</span>}
-                {emp.locationOff && <span className="text-xs text-red-400 shrink-0">Location off</span>}
+                {emp.locationOff && isTrackingHours(nowMs) && <span className="text-xs text-red-400 shrink-0">Location off</span>}
               </button>
             ))}
           </div>

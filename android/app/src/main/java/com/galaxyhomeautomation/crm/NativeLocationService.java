@@ -1,7 +1,9 @@
 package com.galaxyhomeautomation.crm;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
+import android.app.PendingIntent;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
@@ -41,6 +43,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -97,6 +100,19 @@ public class NativeLocationService extends Service {
     // without this, a restart on an aggressive OEM (MIUI especially) would
     // keep the tracking notification showing and keep fetching location,
     // but silently forget *whose* record to write to, forever.
+    // Work hours (phone's local time): location is only tracked from 10:00 to 21:00. Outside them the service stays
+    // alive but idle — no location requests, no writes, no alerts — and wakes itself at the next boundary.
+    static final int WORK_START_HOUR = 10;
+    static final int WORK_END_HOUR = 21;
+    static final String ACTION_SCHEDULE = "com.galaxyhomeautomation.crm.LOCATION_SCHEDULE";
+    private static final long SCHEDULE_CHECK_MS = 60_000;
+    private volatile boolean updatesActive = false;
+
+    static boolean inWorkHours() {
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        return hour >= WORK_START_HOUR && hour < WORK_END_HOUR;
+    }
+
     private static final String PREFS_NAME = "native_location_service";
     private static final String PREF_EMPLOYEE_ID = "employeeId";
 
@@ -132,10 +148,19 @@ public class NativeLocationService extends Service {
     private final Runnable watchdog = new Runnable() {
         @Override
         public void run() {
-            if (lastSuccessMillis > 0 && System.currentTimeMillis() - lastSuccessMillis > ALERT_AFTER_MS) {
+            if (inWorkHours() && lastSuccessMillis > 0 && System.currentTimeMillis() - lastSuccessMillis > ALERT_AFTER_MS) {
                 startAlert();
             }
             handler.postDelayed(this, WATCHDOG_INTERVAL_MS);
+        }
+    };
+
+    // Backup for the alarm: re-checks the work-hours schedule every minute while the CPU is awake.
+    private final Runnable scheduleCheck = new Runnable() {
+        @Override
+        public void run() {
+            applySchedule();
+            handler.postDelayed(this, SCHEDULE_CHECK_MS);
         }
     };
 
@@ -183,21 +208,25 @@ public class NativeLocationService extends Service {
             // forget that on every kill+restart cycle.
         }
 
-        Notification notification = new NotificationCompat.Builder(this, TRACKING_CHANNEL_ID)
-                .setContentTitle("Galaxy CRM is tracking your location")
-                .setContentText("Your location is being shared with your team.")
-                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-                .setOngoing(true)
-                .build();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(TRACKING_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-        } else {
-            startForeground(TRACKING_NOTIFICATION_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(TRACKING_NOTIFICATION_ID, trackingNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(TRACKING_NOTIFICATION_ID, trackingNotification());
+            }
+        } catch (Exception e) {
+            // Android 14+ refuses to start location tracking from the background (after a reboot) unless location is
+            // allowed "all the time": ask the employee to open the app instead of failing silently.
+            Log.w(TAG, "Could not start in the foreground", e);
+            postResumeNotification();
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
-        startLocationUpdates();
         startDeviceStatusMonitoring();
+        applySchedule();
+        handler.removeCallbacks(scheduleCheck);
+        handler.postDelayed(scheduleCheck, SCHEDULE_CHECK_MS);
         handler.removeCallbacks(watchdog);
         handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
 
@@ -207,6 +236,91 @@ public class NativeLocationService extends Service {
         // instead of running blind with a persistent notification and no
         // idea whose record to write to.
         return START_STICKY;
+    }
+
+    private Notification trackingNotification() {
+        boolean on = inWorkHours();
+        return new NotificationCompat.Builder(this, TRACKING_CHANNEL_ID)
+                .setContentTitle(on ? "Galaxy CRM is tracking your location" : "Location sharing paused")
+                .setContentText(on ? "Your location is being shared with your team (10 AM – 9 PM)."
+                        : "Not tracking outside work hours — resumes automatically at 10 AM.")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setOngoing(true)
+                .build();
+    }
+
+    /**
+     * Starts or stops location requests for the work-hours window and books an alarm for the next boundary (10:00 or
+     * 21:00). Called on start, every minute, on screen-on, and by that alarm — so a late alarm in Doze is caught up as
+     * soon as the employee picks up the phone.
+     */
+    private synchronized void applySchedule() {
+        boolean on = inWorkHours();
+        if (on && !updatesActive) {
+            startLocationUpdates();
+            refreshNotification();
+        } else if (!on && updatesActive) {
+            stopLocationUpdates();
+            stopAlert();
+            refreshNotification();
+            writeOffHours();
+        }
+        scheduleNextBoundary();
+    }
+
+    private void refreshNotification() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.notify(TRACKING_NOTIFICATION_ID, trackingNotification());
+    }
+
+    private void scheduleNextBoundary() {
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Calendar next = Calendar.getInstance();
+        int hour = next.get(Calendar.HOUR_OF_DAY);
+        int target = hour < WORK_START_HOUR ? WORK_START_HOUR : hour < WORK_END_HOUR ? WORK_END_HOUR : WORK_START_HOUR;
+        if (hour >= WORK_END_HOUR) next.add(Calendar.DAY_OF_YEAR, 1);
+        next.set(Calendar.HOUR_OF_DAY, target);
+        next.set(Calendar.MINUTE, 0);
+        next.set(Calendar.SECOND, 5);
+        next.set(Calendar.MILLISECOND, 0);
+        Intent intent = new Intent(this, NativeLocationService.class).setAction(ACTION_SCHEDULE);
+        PendingIntent pi = PendingIntent.getService(this, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        // inexact but allowed in Doze: fires within minutes of the boundary even on an idle phone
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.getTimeInMillis(), pi);
+    }
+
+    /** Tells the CRM this phone is off duty (status only, lastLocationAt untouched). */
+    private void writeOffHours() {
+        if (employeeId == null) return;
+        final String id = employeeId;
+        final double lat = lastLat;
+        final double lng = lastLng;
+        final boolean call = onCall;
+        final boolean screen = screenOn;
+        final boolean off = locationOff;
+        writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen, off, false));
+    }
+
+    private void postResumeNotification() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        PendingIntent pi = open == null ? null : PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setContentTitle("Tap to resume location sharing")
+                .setContentText("Galaxy CRM couldn't restart sharing by itself — open the app once.")
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true);
+        if (pi != null) b.setContentIntent(pi);
+        manager.notify(ALERT_NOTIFICATION_ID + 1, b.build());
+    }
+
+    private void stopLocationUpdates() {
+        if (fusedClient != null && locationCallback != null) fusedClient.removeLocationUpdates(locationCallback);
+        locationCallback = null;
+        updatesActive = false;
     }
 
     private void createChannels() {
@@ -226,6 +340,7 @@ public class NativeLocationService extends Service {
     }
 
     private void startLocationUpdates() {
+        if (updatesActive) return;
         boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
         boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -267,6 +382,9 @@ public class NativeLocationService extends Service {
 
         try {
             fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper());
+            updatesActive = true;
+            // the CRM's grace for a fresh "Live" starts now
+            lastSuccessMillis = System.currentTimeMillis();
         } catch (SecurityException e) {
             Log.e(TAG, "Location permission revoked", e);
             stopSelf();
@@ -326,6 +444,7 @@ public class NativeLocationService extends Service {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     boolean nowOn = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
+                    if (nowOn) applySchedule();
                     if (nowOn != screenOn) {
                         screenOn = nowOn;
                         writeStatusChange();
@@ -354,7 +473,7 @@ public class NativeLocationService extends Service {
         boolean off = !isLocationSwitchOn();
         if (off == locationOff) return;
         locationOff = off;
-        if (off) startAlert(); else stopAlert();
+        if (off && inWorkHours()) startAlert(); else stopAlert();
         if (employeeId == null) return;
         final String id = employeeId;
         final double lat = lastLat;
@@ -365,7 +484,7 @@ public class NativeLocationService extends Service {
     }
 
     private void writeStatusChange() {
-        if (!hasLocation || employeeId == null) return;
+        if (!hasLocation || employeeId == null || !inWorkHours()) return;
         final String id = employeeId;
         final double lat = lastLat;
         final double lng = lastLng;
@@ -433,7 +552,8 @@ public class NativeLocationService extends Service {
             JSONObject deviceStatusFields = new JSONObject()
                     .put("onCall", new JSONObject().put("booleanValue", onCall))
                     .put("screenOn", new JSONObject().put("booleanValue", screenOn))
-                    .put("locationOff", new JSONObject().put("booleanValue", locOff));
+                    .put("locationOff", new JSONObject().put("booleanValue", locOff))
+                    .put("offHours", new JSONObject().put("booleanValue", !inWorkHours()));
             JSONObject fields = new JSONObject()
                     .put("deviceStatus", new JSONObject().put("mapValue", new JSONObject().put("fields", deviceStatusFields)));
             if (refreshTime) fields.put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)));
@@ -480,9 +600,8 @@ public class NativeLocationService extends Service {
         super.onDestroy();
         handler.removeCallbacks(watchdog);
         handler.removeCallbacks(alertPoster);
-        if (fusedClient != null && locationCallback != null) {
-            fusedClient.removeLocationUpdates(locationCallback);
-        }
+        handler.removeCallbacks(scheduleCheck);
+        stopLocationUpdates();
         if (telephonyManager != null && phoneStateListener != null) {
             telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE);
         }
