@@ -148,8 +148,8 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-base font-bold text-gray-100">Device placement plan</h2>
-          <p className="text-xs text-gray-500 mt-0.5">
-            From <span className="text-gray-400">{wiring.fileName}</span>{facts ? ' and your layout' : ' — upload the layout for room / TV detection'}
+          <p className="text-xs text-white mt-0.5">
+            From <span className="text-white">{wiring.fileName}</span>{facts ? ' and your layout' : ' — upload the layout for room / TV detection'}
           </p>
         </div>
         <button type="button" onClick={download} disabled={downloading} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60 transition-colors shrink-0">
@@ -157,7 +157,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         </button>
       </div>
 
-      <div className="rounded-xl bg-yellow-900/10 border border-yellow-800/30 px-3 py-2 mb-4 text-[11px] text-yellow-200/80">
+      <div className="rounded-xl bg-yellow-900/10 border border-yellow-800/30 px-3 py-2 mb-4 text-[11px] text-white/80">
         <b>Placement rules applied:</b> {RULES.join(' · ')}.
       </div>
 
@@ -176,12 +176,12 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       {imgSize && layoutImage && markers.length > 0 && (
         <figure className="mb-4">
           <MarkedLayout image={layoutImage} size={imgSize} markers={markers} onMove={moveMarker} />
-          <figcaption className="text-[11px] text-gray-500 mt-1.5 flex flex-wrap items-center gap-x-3">
-            <span><b className="text-gray-400">Drag any badge</b> to where it should go — the PDF uses exactly what you see. Positions start as an estimate; final positions are set on site.</span>
+          <figcaption className="text-[11px] text-white mt-1.5 flex flex-wrap items-center gap-x-3">
+            <span><b className="text-white">Drag any badge</b> to where it should go — the PDF uses exactly what you see. Positions start as an estimate; final positions are set on site.</span>
             {wiring.pos && Object.keys(wiring.pos).length > 0 && (
               <button type="button" className="text-indigo-400 hover:text-indigo-300" onClick={() => onChange({ ...wiring, pos: {} })}>Reset positions</button>
             )}
-            <button type="button" className="inline-flex items-center gap-1 text-gray-500 hover:text-gray-300" onClick={exportCase}
+            <button type="button" className="inline-flex items-center gap-1 text-white hover:text-gray-300" onClick={exportCase}
               title="Download this quotation + layout with the badges where they are now, to add it to the placement test cases">
               <FileJson className="w-3 h-3" /> Save as training case
             </button>
@@ -192,11 +192,11 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       {/* room set-up: which layout room each quotation column is, and whether it has a TV */}
       <div className="mb-4 overflow-x-auto">
         <table className="w-full text-xs">
-          <thead><tr className="text-left text-gray-500"><th className="py-1 pr-3 font-medium">Quotation column</th><th className="py-1 pr-3 font-medium">Layout room</th><th className="py-1 font-medium">TV point in this room</th></tr></thead>
+          <thead><tr className="text-left text-white"><th className="py-1 pr-3 font-medium">Quotation column</th><th className="py-1 pr-3 font-medium">Layout room</th><th className="py-1 font-medium">TV point in this room</th></tr></thead>
           <tbody>
             {plan.rooms.map(r => (
               <tr key={r.column} className="border-t border-gray-800">
-                <td className="py-1.5 pr-3 text-gray-300">{r.column}</td>
+                <td className="py-1.5 pr-3 text-white">{r.column}</td>
                 <td className="py-1.5 pr-3">
                   {layoutRooms.length > 0 ? (
                     <select className="form-input !py-1 !text-xs" value={r.layoutRoomId || ''}
@@ -204,13 +204,13 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
                       <option value="">— not matched —</option>
                       {layoutRooms.map(lr => <option key={lr.id} value={lr.id}>{lr.name}</option>)}
                     </select>
-                  ) : <span className="text-gray-600">no layout uploaded</span>}
+                  ) : <span className="text-white">no layout uploaded</span>}
                 </td>
                 <td className="py-1.5">
-                  <label className="inline-flex items-center gap-1.5 text-gray-300 cursor-pointer">
+                  <label className="inline-flex items-center gap-1.5 text-white cursor-pointer">
                     <input type="checkbox" checked={r.hasTv} onChange={e => onChange({ ...wiring, tv: { ...wiring.tv, [r.column]: e.target.checked } })} />
-                    <Tv className="w-3.5 h-3.5 text-gray-500" />
-                    <span className="text-gray-500">{r.tvSource === 'layout' ? 'from layout' : r.tvSource === 'manual' ? 'set by you' : 'assumed'}</span>
+                    <Tv className="w-3.5 h-3.5 text-white" />
+                    <span className="text-white">{r.tvSource === 'layout' ? 'from layout' : r.tvSource === 'manual' ? 'set by you' : 'assumed'}</span>
                   </label>
                 </td>
               </tr>
@@ -226,7 +226,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-4 mt-4 text-xs text-gray-400">
+      <div className="flex flex-wrap items-center gap-4 mt-4 text-xs text-white">
         <label className="flex items-center gap-2">Curtain motors
           <input type="number" min={0} className="form-input !w-16 !py-1 !text-xs" value={wiring.curtain} onChange={e => setNum('curtain', Number(e.target.value))} />
         </label>
@@ -236,18 +236,18 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       </div>
 
       <div className="mt-6 space-y-5">
-        <h3 className="text-sm font-bold text-gray-200">Quotation</h3>
+        <h3 className="text-sm font-bold text-white">Quotation</h3>
         {wiring.matrix.priceTables && wiring.matrix.priceTables.length > 0
           ? wiring.matrix.priceTables.map((t, i) => <QuotationTable key={i} table={t} />)
           : (
-            <p className="text-xs text-gray-500 rounded-xl border border-gray-800 px-3 py-3">
+            <p className="text-xs text-white rounded-xl border border-gray-800 px-3 py-3">
               The quotation's price table (rate, discount, amount, totals) is read when the quotation is uploaded.
               This one was uploaded before that — remove the quotation on the Floor Plan step and upload it again to show its table here.
             </p>
           )}
       </div>
 
-      <p className="text-[11px] text-gray-500 mt-3">
+      <p className="text-[11px] text-white mt-3">
         Counts reconcile with the quotation: {plan.totals.map(t => `${t.qty}× ${t.name}`).join(', ')}.
         {' '}Rooms are read from the layout's labels, and from its walls where a room has no name (marked "from walls"); TV points only from labels — check the TV column above against the drawing before wiring.
       </p>
@@ -259,16 +259,16 @@ function RoomTable({ title, tag, rows, images }: { title: string; tag: string | 
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-950 p-3 min-w-0">
       <div className="flex items-center gap-2 mb-2">
-        <h3 className="text-sm font-semibold text-gray-200">{title}</h3>
-        {tag && <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">{tag}</span>}
+        <h3 className="text-sm font-semibold text-white">{title}</h3>
+        {tag && <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-white">{tag}</span>}
       </div>
-      {rows.length === 0 ? <p className="text-xs text-gray-600">Nothing quoted for this room.</p> : (
+      {rows.length === 0 ? <p className="text-xs text-white">Nothing quoted for this room.</p> : (
         <table className="w-full text-xs">
-          <thead><tr className="text-left text-gray-500"><th className="py-1 pr-2 font-medium">Device</th><th className="py-1 pr-2 font-medium">Qty</th><th className="py-1 font-medium">Placement</th></tr></thead>
+          <thead><tr className="text-left text-white"><th className="py-1 pr-2 font-medium">Device</th><th className="py-1 pr-2 font-medium">Qty</th><th className="py-1 font-medium">Placement</th></tr></thead>
           <tbody>
             {rows.map((d, i) => (
               <tr key={i} className="border-t border-gray-800 align-top">
-                <td className="py-1.5 pr-2 text-gray-300">
+                <td className="py-1.5 pr-2 text-white">
                   <div className="flex items-center gap-2">
                     {d.sr != null && images[d.sr] && (
                       <img src={images[d.sr]} alt="" className="w-9 h-9 shrink-0 rounded-md bg-white object-contain p-0.5" />
@@ -276,8 +276,8 @@ function RoomTable({ title, tag, rows, images }: { title: string; tag: string | 
                     <span>{d.device}</span>
                   </div>
                 </td>
-                <td className="py-1.5 pr-2 text-gray-400">{d.qty}</td>
-                <td className="py-1.5 text-gray-400">{d.placement}</td>
+                <td className="py-1.5 pr-2 text-white">{d.qty}</td>
+                <td className="py-1.5 text-white">{d.placement}</td>
               </tr>
             ))}
           </tbody>
@@ -348,7 +348,7 @@ function QuotationTable({ table }: { table: PriceTable }) {
       {table.title && <div className="px-3 py-2 text-center text-sm font-semibold text-gray-100 bg-yellow-900/20 border-b border-gray-800">{table.title}</div>}
       <table className="w-full text-xs">
         <thead>
-          <tr className="text-gray-400 bg-gray-950">
+          <tr className="text-white bg-gray-950">
             {table.columns.map((c, k) => (
               <th key={k} className={`px-2 py-2 font-semibold border-b border-gray-800 ${numeric[k] ? 'text-right' : 'text-left'} ${k === imageCol ? 'text-center' : ''}`}>{c}</th>
             ))}
@@ -358,7 +358,7 @@ function QuotationTable({ table }: { table: PriceTable }) {
           {table.rows.map((r, i) => (
             <tr key={i} className="border-t border-gray-800 align-middle">
               {table.columns.map((_, k) => (
-                <td key={k} className={`px-2 py-2 ${numeric[k] ? 'text-right tabular-nums text-gray-200' : 'text-gray-300'} ${k === imageCol ? 'text-center' : ''}`}>
+                <td key={k} className={`px-2 py-2 ${numeric[k] ? 'text-right tabular-nums text-white' : 'text-white'} ${k === imageCol ? 'text-center' : ''}`}>
                   {k === imageCol
                     ? (r.image ? <img src={r.image} alt="" className="inline-block w-12 h-12 rounded-md bg-white object-contain p-0.5" /> : null)
                     : r.cells[k]}
@@ -367,7 +367,7 @@ function QuotationTable({ table }: { table: PriceTable }) {
             </tr>
           ))}
           {table.summary.map(({ cells }, i) => (
-            <tr key={`s${i}`} className={`border-t border-gray-800 font-semibold ${i === table.summary.length - 1 ? 'bg-yellow-900/15 text-yellow-200' : 'text-gray-200'}`}>
+            <tr key={`s${i}`} className={`border-t border-gray-800 font-semibold ${i === table.summary.length - 1 ? 'bg-yellow-900/15 text-white' : 'text-white'}`}>
               {cells.map((c, k) => (
                 <td key={k} className={`px-2 py-2 ${/^[\d,.\s]+%?$/.test(c) ? 'text-right tabular-nums' : 'text-right'}`}>{c}</td>
               ))}

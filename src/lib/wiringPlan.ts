@@ -424,7 +424,7 @@ export function isSwitchDevice(d: { device: string; kind?: string }): boolean {
   return p.kind === 'panel' && /switch|gang|\d+\s*m\b|dimm|knob/i.test(d.device)
 }
 
-export const MAIN_DOOR_TEXT = 'Main door: on the wall just inside the main door, within 3–4 steps of entering.'
+export const MAIN_DOOR_TEXT = 'Main door: where you enter the living room from the main door, on the wall.'
 
 /**
  * One switch of the quotation always goes at the main door, a few steps inside. Never an extra one: it is taken from

@@ -153,11 +153,10 @@ const TOURS: Record<string, Record<string, TourStep[]>> = {
 
   '/quotations/builder': {
     default: [
-      { title: 'Quotation Builder', content: 'This is the step-by-step quotation builder. You\'ll go through 5 steps — Client Details, Floor Plan, Rooms & Products, BOQ, and Summary.' },
-      { title: 'Step Indicator', content: 'The progress bar at the top shows where you are — Client Details → Floor Plan → Rooms & Products → BOQ → Summary. Complete each step to move forward.', selector: '[data-tour="step-indicator"]' },
+      { title: 'Quotation Builder', content: 'This is the step-by-step quotation builder. You\'ll go through 4 steps — Client Details, Floor Plan, Lighting Layout, and Summary.' },
+      { title: 'Step Indicator', content: 'The progress bar at the top shows where you are — Client Details → Floor Plan → Lighting Layout → Summary. Complete each step to move forward.', selector: '[data-tour="step-indicator"]' },
       { title: 'Client Details', content: 'Step 1 — Pick the customer, set how many days the quote is valid, and add the payment terms and scope of work notes.', selector: '[data-tour="client-step-content"]' },
-      { title: 'Rooms & Products', content: 'Step 3 — Add each room in the project (Living Room, Master Bedroom, etc.) and then add the exact products needed for each room from Galaxy\'s catalog.', selector: '[data-tour="step-rooms-pill"]' },
-      { title: 'BOQ — Bill of Quantities', content: 'Step 4 — A full breakdown table of every product, quantity, unit price, and total. You can apply discounts per section here. The grand total calculates automatically.', selector: '[data-tour="step-boq-pill"]' },
+      { title: 'Lighting Layout', content: 'Step 3 — Where every quoted device goes on the layout, and the quotation\'s own price table with its totals.', selector: '[data-tour="step-layout-pill"]' },
       { title: 'Save & Submit', content: 'In the final Summary step, review everything and tap Save. Then submit it for approval — don\'t send to the customer before management approves.', selector: '[data-tour="step-summary-pill"]' },
     ],
   },

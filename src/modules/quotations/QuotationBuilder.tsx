@@ -59,8 +59,8 @@ const STEPS = [
   { id: 'client',    label: 'Client Details' },
   { id: 'floorplan', label: 'Floor Plan' },
   { id: 'layout',    label: 'Lighting Layout' },
-  { id: 'rooms',     label: 'Rooms & Products' },
-  { id: 'boq',       label: 'BOQ' },
+  // Rooms & Products and BOQ were removed: the lighting layout (device placement + the quotation's own price tables)
+  // goes straight to the summary
   { id: 'summary',   label: 'Summary' },
 ]
 
@@ -1057,9 +1057,7 @@ export function QuotationBuilder() {
             layoutImage={quote.floorPlan?.data || null}
           />
         )}
-        {step === 3 && <RoomsStep quote={quote} onChange={setQuote} products={products} onGoToFloorPlan={() => setStep(1)} />}
-        {step === 4 && <BOQStep quote={quote} onChange={setQuote} products={products} pricing={pricing} />}
-        {step === 5 && <SummaryStep quote={quote} pricing={pricing} saving={saving} onSave={handleSave} onPdfChange={pdf => setQuote(q => ({ ...q, pdfAttachment: pdf }))} customers={customers} products={products} isEdit={isEditMode} />}
+        {step === 3 && <SummaryStep quote={quote} pricing={pricing} saving={saving} onSave={handleSave} onPdfChange={pdf => setQuote(q => ({ ...q, pdfAttachment: pdf }))} customers={customers} products={products} isEdit={isEditMode} />}
       </div>
 
       {/* Footer nav */}
