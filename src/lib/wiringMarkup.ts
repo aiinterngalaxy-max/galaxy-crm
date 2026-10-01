@@ -462,7 +462,12 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   const totalX = colX0 + colStep * matrix.columns.length + 20
   const hy = 120
   doc.setFontSize(9); doc.setTextColor(110)
-  doc.text('Sr.', 50, hy); doc.text('Part code', 90, hy); doc.text('Description (quotation)', 190, hy)
+  // product pictures from the quotation get their own column; rows the quotation shows none for leave it empty
+  const withImages = matrix.rows.some(r => r.image)
+  const descX = withImages ? 222 : 190
+  doc.text('Sr.', 50, hy); doc.text('Part code', 90, hy)
+  if (withImages) doc.text('Image', 190, hy)
+  doc.text('Description (quotation)', descX, hy)
   matrix.columns.forEach((c, i) => doc.text(c, colX0 + i * colStep, hy, { align: 'center' }))
   doc.text('Total', totalX, hy, { align: 'center' })
   let y = 148
@@ -474,7 +479,15 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     doc.setTextColor(255); doc.setFontSize(8.5); doc.text(String(r.sr), 65, y, { align: 'center' })
     doc.setTextColor(30); doc.setFontSize(9.5)
     doc.text(r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : ''), 90, y)
-    doc.text(rowDescription(r), 190, y)
+    if (r.image) {
+      try {
+        // fit the picture in a 24 pt square on its row, keeping its shape
+        const { width, height } = doc.getImageProperties(r.image)
+        const k = 24 / Math.max(width, height), w = width * k, h = height * k
+        doc.addImage(r.image, 'JPEG', 190 + (24 - w) / 2, y - 16 + (24 - h) / 2, w, h)
+      } catch { /* an unreadable picture is skipped, the row still prints */ }
+    }
+    doc.text(rowDescription(r), descX, y)
     r.counts.forEach((c, i) => { colTotals[i] += c; doc.text(c ? String(c) : '-', colX0 + i * colStep, y, { align: 'center' }) })
     const tot = r.counts.reduce((a, b) => a + b, 0); grand += tot
     doc.text(String(tot), totalX, y, { align: 'center' })
