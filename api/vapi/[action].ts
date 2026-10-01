@@ -453,6 +453,14 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'unauthorized' })
   }
 
+  // The daily site-report call happens ONLY at night, 9 PM IST — never in the morning or afternoon, whatever triggers
+  // this (a late cron run, a manual hit). Vercel's daily cron can fire anywhere in its hour, hence the window to 10:15.
+  const istNow = new Date(Date.now() + 330 * 60_000)
+  const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
+  if (istMinutes < 21 * 60 || istMinutes > 22 * 60 + 15) {
+    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out between 9:00 and 10:15 PM IST' })
+  }
+
   const db = getAdminDb()
   const { provider } = await getVoiceAgentSettings(db)
   if (provider === 'vapi' && !isVapiConfigured()) {
@@ -490,8 +498,9 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-answered' })
       continue
     }
-    if (attemptsSoFar >= 3) {
-      results.push({ employeeId: doc.id, name, result: 'skipped-max-attempts' })
+    // one site-report call per employee per day, at 9 PM
+    if (attemptsSoFar >= 1) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-already-called-today' })
       continue
     }
 
