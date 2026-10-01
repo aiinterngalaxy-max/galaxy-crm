@@ -94,6 +94,78 @@ export function layoutRoomBoxes(facts: LayoutFacts): Map<string, Box | null> | n
   return geometry(facts)?.boxes ?? null
 }
 
+/** The layout's wall map (null without wall data), for checking placements. */
+export function layoutWallMap(facts: LayoutFacts): WallMap | null {
+  return geometry(facts)?.wm ?? null
+}
+
+/** badge size on the drawing, in px at the 1500 px layout scale */
+export const BADGE_W = 30
+export const BADGE_H = 18
+
+/** Everything except ceiling sensors (presence / motion) is mounted on a wall. */
+export function isWallDevice(d: { kind?: string }): boolean {
+  return d.kind !== 'presence' && d.kind !== 'sensor'
+}
+
+/** a wall line, not a symbol: part of a straight run of wall pixels at least 24 px long (fans / lights are curves) */
+function isWallLine(wm: WallMap, x: number, y: number): boolean {
+  const at = (px: number, py: number) => px >= 0 && py >= 0 && px < wm.w && py < wm.h && wm.wall[py * wm.w + px] === 1
+  if (!at(x, y)) return false
+  let hz = 1, vt = 1
+  for (let t = 1; t <= 30 && at(x - t, y); t++) hz++
+  for (let t = 1; t <= 30 && at(x + t, y); t++) hz++
+  for (let t = 1; t <= 30 && at(x, y - t); t++) vt++
+  for (let t = 1; t <= 30 && at(x, y + t); t++) vt++
+  return hz >= 24 || vt >= 24
+}
+
+/**
+ * The badge at (x, y) moved the least distance that puts it against a wall line of its own room (searching outward
+ * from the badge, ring by ring, inside `room` when given) — beside a door, that is the wall piece next to the door.
+ * Null when no wall line is within reach (then it stays where it was).
+ */
+export function snapToWall(wm: WallMap, x: number, y: number, w: number, h: number, room?: Box | null): { x: number; y: number; side: Side } | null {
+  // start inside the room, so the nearest wall is one of the room's own
+  if (room) {
+    x = Math.min(Math.max(x, room.x0), Math.max(room.x0, room.x1 - w))
+    y = Math.min(Math.max(y, room.y0), Math.max(room.y0, room.y1 - h))
+  }
+  const inRoom = (px: number, py: number) => !room || (px >= room.x0 - 30 && px <= room.x1 + 30 && py >= room.y0 - 30 && py <= room.y1 + 30)
+  const reach = 400
+  for (let r = 0; r <= reach; r += 2) {
+    const x0 = Math.round(x - r), y0 = Math.round(y - r), x1 = Math.round(x + w + r), y1 = Math.round(y + h + r)
+    let hitX = -1, hitY = -1
+    for (let t = x0; t <= x1 && hitX < 0; t += 2) {
+      if (inRoom(t, y0) && isWallLine(wm, t, y0)) { hitX = t; hitY = y0 } else if (inRoom(t, y1) && isWallLine(wm, t, y1)) { hitX = t; hitY = y1 }
+    }
+    for (let t = y0; t <= y1 && hitX < 0; t += 2) {
+      if (inRoom(x0, t) && isWallLine(wm, x0, t)) { hitX = x0; hitY = t } else if (inRoom(x1, t) && isWallLine(wm, x1, t)) { hitX = x1; hitY = t }
+    }
+    if (hitX < 0) continue
+    // shift just enough that the wall line meets the badge's edge (2 px gap)
+    const sx = hitX < x ? hitX + 2 - x : hitX > x + w ? hitX - 2 - (x + w) : 0
+    const sy = hitY < y ? hitY + 2 - y : hitY > y + h ? hitY - 2 - (y + h) : 0
+    const side: Side = Math.abs(sx) >= Math.abs(sy) ? (sx < 0 ? 'left' : 'right') : (sy < 0 ? 'top' : 'bottom')
+    return { x: x + sx, y: y + sy, side }
+  }
+  return null
+}
+
+/**
+ * How far (px) the badge is from the nearest wall line: 0 when any wall line touches the badge or comes within reach of
+ * it (a panel beside a door or a window, against the wall's end, is on the wall). Checks rings around the badge box.
+ */
+export function badgeWallGap(wm: WallMap, x: number, y: number, w: number, h: number, max = 120): number {
+  const hit = (px: number, py: number) => isWallLine(wm, Math.round(px), Math.round(py))
+  for (let r = 0; r <= max; r += 2) {
+    const x0 = x - r, y0 = y - r, x1 = x + w + r, y1 = y + h + r
+    for (let t = x0; t <= x1; t += 2) if (hit(t, y0) || hit(t, y1)) return r
+    for (let t = y0; t <= y1; t += 2) if (hit(x0, t) || hit(x1, t)) return r
+  }
+  return max
+}
+
 /** Tunable placement constants (px at the layout's own scale unless noted). */
 export const PLACE = {
   bedSpanV: 6.6,      // ft between the two bed-side sockets when the bed head is on a left/right wall
@@ -130,14 +202,38 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const boxes: Array<Rect> = []
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
-  const add = (key: string, x: number, y: number, d: PlacedDevice, label: string) => {
+  const add = (key: string, x: number, y: number, d: PlacedDevice, label: string, onWall = true, room: Box | null = null) => {
     const badge = d.kind === 'curtain' ? 'CM' : d.kind === 'lock' && d.sr == null ? 'DL' : String(d.sr ?? '')
     const color = d.kind === 'curtain' ? CURTAIN_COLOR : d.kind === 'lock' && d.sr == null ? LOCK_COLOR : rowColor(matrix, d.sr)
     // only the badges themselves are kept apart; label text may run over the drawing (and each other) as on a hand-marked plan
-    const w = 30 * k, h = 18 * k
-    const px = clamp(x, 6 * k, imgW - w - 6 * k)
+    const w = BADGE_W * k, h = BADGE_H * k
+    let px = clamp(x, 6 * k, imgW - w - 6 * k)
     let py = clamp(y, 6 * k, imgH - h - 6 * k)
-    for (let t = 0; t < 8 && boxes.some(b => px < b.x1 && px + w > b.x0 && py < b.y1 && py + h > b.y0); t++) py += 20 * k
+    // switches, sockets, panels, IR, VDP, locks... are fixed on a wall: never left floating in a room
+    // (one already against a wall stays exactly where the placement rules put it)
+    const floating = onWall && isWallDevice(d) && geo && badgeWallGap(geo.wm, px, py, w, h) > 10 * k
+    const wall = floating && geo ? snapToWall(geo.wm, px, py, w, h, room) : null
+    if (wall) { px = clamp(wall.x, 0, imgW - w); py = clamp(wall.y, 0, imgH - h) }
+    // a badge that would overlap another moves to the nearest free spot — for a wall device, only to a spot that is
+    // still against a wall (sliding along it), never out into the room
+    const overlaps = (x: number, y: number) => boxes.some(b => x < b.x1 && x + w > b.x0 && y < b.y1 && y + h > b.y0)
+    if (overlaps(px, py)) {
+      const mustTouch = onWall && isWallDevice(d) && geo && badgeWallGap(geo.wm, px, py, w, h) <= 10 * k
+      const along = wall && (wall.side === 'top' || wall.side === 'bottom') ? 'x' : 'y'
+      let moved = false
+      for (let t = 1; t <= 10 && !moved; t++) {
+        const steps: Array<[number, number]> = along === 'x'
+          ? [[t * (w + 4 * k), 0], [-t * (w + 4 * k), 0], [0, t * (h + 3 * k)], [0, -t * (h + 3 * k)]]
+          : [[0, t * (h + 3 * k)], [0, -t * (h + 3 * k)], [t * (w + 4 * k), 0], [-t * (w + 4 * k), 0]]
+        for (const [sx, sy] of steps) {
+          const nx = clamp(px + sx, 0, imgW - w), ny = clamp(py + sy, 0, imgH - h)
+          if (overlaps(nx, ny)) continue
+          if (mustTouch && geo && badgeWallGap(geo.wm, nx, ny, w, h) > 10 * k) continue
+          if (room && !(nx + w / 2 >= room.x0 - 30 && nx + w / 2 <= room.x1 + 30 && ny + h / 2 >= room.y0 - 30 && ny + h / 2 <= room.y1 + 30)) continue
+          px = nx; py = ny; moved = true; break
+        }
+      }
+    }
     boxes.push({ x0: px, y0: py, x1: px + w, y1: py + h })
     markers.push({ key, x: px, y: py, badge, label, color })
   }
@@ -160,7 +256,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
       const gx = bounds.x0 + (gi % gridCols) * cw + cw * 0.15, gy = bounds.y0 + Math.floor(gi / gridCols) * ch + ch * 0.15
       let n = 0
       room.devices.forEach((d, di) => {
-        for (let q = 0; q < d.qty; q++) add(`${room.column}|${di}|${q}`, gx, gy + n++ * 22 * k, d, `${room.column}: ${shortLabel(d, room.hasTv, room.type)}`)
+        for (let q = 0; q < d.qty; q++) add(`${room.column}|${di}|${q}`, gx, gy + n++ * 22 * k, d, `${room.column}: ${shortLabel(d, room.hasTv, room.type)}`, false)
       })
       continue
     }
@@ -284,7 +380,8 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         if (box && slot !== 'bath' && slot !== 'window' && !(room.type === 'living' && slot === 'entrance')) {
           x = clamp(x, box.x0 - 8 * k, Math.max(box.x0, box.x1 - 24 * k)); y = clamp(y, box.y0 - 8 * k, Math.max(box.y0, box.y1 - 18 * k))
         }
-        add(`${room.column}|${di}|${q}`, x, y, d, shortLabel(d, room.hasTv, room.type))
+        // the living room's entrance panel is at the main entry, outside the room box: any nearby wall will do there
+        add(`${room.column}|${di}|${q}`, x, y, d, shortLabel(d, room.hasTv, room.type), true, room.type === 'living' && slot === 'entrance' ? null : box)
       }
     })
     void w; void h

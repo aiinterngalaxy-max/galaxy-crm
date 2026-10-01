@@ -102,7 +102,7 @@ function boxFromCore(m: WallMap, queue: Int32Array, n: number, seal = DOOR_SEAL)
 }
 
 /** Distance from (x, y) to the first wall pixel going in (dx, dy); `max` when none. */
-export function rayToWall(m: WallMap, x: number, y: number, dx: number, dy: number, max = 900): number {
+export function rayToWall(m: WallMap, x: number, y: number, dx: number, dy: number, max = 900, minRun = 70): number {
   // a real wall keeps going sideways of the ray; a symbol (hanging light, fan) does not
   const runs = (px: number, py: number) => {
     let n = 1
@@ -118,7 +118,7 @@ export function rayToWall(m: WallMap, x: number, y: number, dx: number, dy: numb
   for (let d = 1; d <= max; d++) {
     const px = Math.round(x + dx * d), py = Math.round(y + dy * d)
     if (px < 0 || py < 0 || px >= m.w || py >= m.h) return d
-    if (m.wall[py * m.w + px] && runs(px, py) >= 70) return d
+    if (m.wall[py * m.w + px] && runs(px, py) >= minRun) return d
   }
   return max
 }

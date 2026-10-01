@@ -7,7 +7,7 @@
  */
 import { buildWiringPlan, parseDevice, unpackLayoutFacts, type LayoutFacts, type PlacedDevice, type StoredLayoutFacts, type WiringInputs, type WiringPlan } from '../../wiringPlan'
 import { withAutoRooms } from '../../wiringRooms'
-import { computeMarkers, layoutRoomBoxes, type Marker } from '../../wiringMarkup'
+import { computeMarkers, layoutRoomBoxes, layoutWallMap, badgeWallGap, isWallDevice, BADGE_W, BADGE_H, type Marker } from '../../wiringMarkup'
 
 export interface WiringCase {
   name: string
@@ -82,6 +82,20 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
     }
     // 4. everything else of a located room is inside that room (the living room's entrance panel sits at the main entry)
     if (box && d.kind !== 'curtain' && !(room.type === 'living' && d.slot === 'entrance') && !within(box, m.x, m.y, 45 * k)) out.push(`${room.column}: ${d.device} (${m.badge}) is outside its room`)
+  }
+
+  // 7. switches, sockets, panels, IR, VDP, locks... sit ON a wall — never floating in the middle of a room.
+  // (Ceiling sensors are exempt; so is the labelled group of a room the layout doesn't have, which is a list to drag.)
+  const wm = layoutWallMap(facts)
+  if (wm) {
+    for (const m of markers) {
+      const [col, di] = m.key.split('|')
+      const d = col === 'main' ? plan.entrance[Number(di)] : plan.rooms.find(r => r.column === col)?.devices[Number(di)]
+      const room = plan.rooms.find(r => r.column === col)
+      if (!d || !isWallDevice(d) || (room && !room.layoutRoomId)) continue
+      const gap = badgeWallGap(wm, m.x, m.y, BADGE_W * k, BADGE_H * k)
+      if (gap > 10 * k) out.push(`${col}: ${d.device} (${m.badge}) is not on a wall (${Math.round(gap)} px away)`)
+    }
   }
 
   for (const room of plan.rooms) {
