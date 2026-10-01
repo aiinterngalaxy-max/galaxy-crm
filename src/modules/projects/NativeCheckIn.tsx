@@ -71,6 +71,8 @@ export function NativeCheckIn() {
   const [name, setName] = useState('')
   const [linkInput, setLinkInput] = useState('')
   const [lastSeenMs, setLastSeenMs] = useState<number | null>(null)
+  // the app's "still here" heartbeat: an idle phone with location on keeps sending it while no new fix comes
+  const [heartbeatMs, setHeartbeatMs] = useState<number | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const watcherIdRef = useRef<string | null>(null)
 
@@ -122,6 +124,8 @@ export function NativeCheckIn() {
     const unsub = onSnapshot(doc(db, 'employees', employeeId), snap => {
       const ts = snap.data()?.lastLocationAt as { toMillis?: () => number } | undefined
       setLastSeenMs(ts?.toMillis ? ts.toMillis() : null)
+      const hb = snap.data()?.deviceStatus?.heartbeatAt as { toMillis?: () => number } | undefined
+      setHeartbeatMs(hb?.toMillis ? hb.toMillis() : null)
     })
     const tick = setInterval(() => setNowMs(Date.now()), 5_000)
     return () => { unsub(); clearInterval(tick) }
@@ -129,6 +133,7 @@ export function NativeCheckIn() {
 
   const offHours = !isTrackingHours(nowMs)
   const connectionLost = !offHours && lastSeenMs !== null && nowMs - lastSeenMs > STALE_MS
+    && !(heartbeatMs !== null && nowMs - heartbeatMs < 15 * 60_000)
 
   async function startSharing() {
     if (!employeeId) return

@@ -106,6 +106,15 @@ public class NativeLocationService extends Service {
     static final int WORK_END_HOUR = 21;
     static final String ACTION_SCHEDULE = "com.galaxyhomeautomation.crm.LOCATION_SCHEDULE";
     private static final long SCHEDULE_CHECK_MS = 60_000;
+
+    // "Still here" signal. A phone lying idle (screen off, not moving) gets few or no new fixes from Android, so with
+    // location ON it would look lost on the CRM. Every few minutes the service reports that it is alive (and whether
+    // location is on) without claiming a fresh position: every 2 min while the CPU is awake, and by a Doze-safe alarm
+    // every 10 min while the phone sleeps. The CRM shows such a phone as "on · idle", not lost.
+    static final String ACTION_HEARTBEAT = "com.galaxyhomeautomation.crm.LOCATION_HEARTBEAT";
+    private static final long HEARTBEAT_MS = 2 * 60_000;
+    private static final long HEARTBEAT_ALARM_MS = 10 * 60_000;
+    private String appVersion = "?";
     private volatile boolean updatesActive = false;
 
     static boolean inWorkHours() {
@@ -155,6 +164,35 @@ public class NativeLocationService extends Service {
         }
     };
 
+    private final Runnable heartbeat = new Runnable() {
+        @Override
+        public void run() {
+            sendHeartbeat();
+            handler.postDelayed(this, HEARTBEAT_MS);
+        }
+    };
+
+    /** status-only write that stamps deviceStatus.heartbeatAt (never lastLocationAt) — "the app is alive" */
+    private void sendHeartbeat() {
+        if (employeeId == null || !inWorkHours()) return;
+        locationOff = !isLocationSwitchOn();
+        final String id = employeeId;
+        final double lat = lastLat;
+        final double lng = lastLng;
+        final boolean call = onCall;
+        final boolean screen = screenOn;
+        final boolean off = locationOff;
+        writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen, off, false));
+    }
+
+    private void scheduleHeartbeatAlarm() {
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent intent = new Intent(this, NativeLocationService.class).setAction(ACTION_HEARTBEAT);
+        PendingIntent pi = PendingIntent.getService(this, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + HEARTBEAT_ALARM_MS, pi);
+    }
+
     // Backup for the alarm: re-checks the work-hours schedule every minute while the CPU is awake.
     private final Runnable scheduleCheck = new Runnable() {
         @Override
@@ -177,12 +215,18 @@ public class NativeLocationService extends Service {
     public void onCreate() {
         super.onCreate();
         fusedClient = LocationServices.getFusedLocationProviderClient(this);
+        try { appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
         writeExecutor = Executors.newSingleThreadExecutor();
         createChannels();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_HEARTBEAT.equals(intent.getAction()) && employeeId != null) {
+            sendHeartbeat();
+            scheduleHeartbeatAlarm();
+            return START_STICKY;
+        }
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (intent != null && intent.hasExtra("employeeId")) {
             employeeId = intent.getStringExtra("employeeId");
@@ -227,6 +271,9 @@ public class NativeLocationService extends Service {
         applySchedule();
         handler.removeCallbacks(scheduleCheck);
         handler.postDelayed(scheduleCheck, SCHEDULE_CHECK_MS);
+        handler.removeCallbacks(heartbeat);
+        handler.postDelayed(heartbeat, 5_000);
+        scheduleHeartbeatAlarm();
         handler.removeCallbacks(watchdog);
         handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
 
@@ -553,7 +600,8 @@ public class NativeLocationService extends Service {
                     .put("onCall", new JSONObject().put("booleanValue", onCall))
                     .put("screenOn", new JSONObject().put("booleanValue", screenOn))
                     .put("locationOff", new JSONObject().put("booleanValue", locOff))
-                    .put("offHours", new JSONObject().put("booleanValue", !inWorkHours()));
+                    .put("offHours", new JSONObject().put("booleanValue", !inWorkHours()))
+                    .put("appVersion", new JSONObject().put("stringValue", appVersion));
             JSONObject fields = new JSONObject()
                     .put("deviceStatus", new JSONObject().put("mapValue", new JSONObject().put("fields", deviceStatusFields)));
             if (refreshTime) fields.put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)));
@@ -572,7 +620,13 @@ public class NativeLocationService extends Service {
                     .put("updateMask", new JSONObject().put("fieldPaths", refreshTime
                             ? new JSONArray().put("lastLocation").put("deviceStatus")
                             : new JSONArray().put("deviceStatus")));
-            if (refreshTime) write.put("updateTransforms", new JSONArray().put(fieldTransform));
+            // every write proves the app is alive; only a real, recent fix moves lastLocationAt
+            JSONObject heartbeatTransform = new JSONObject()
+                    .put("fieldPath", "deviceStatus.heartbeatAt")
+                    .put("setToServerValue", "REQUEST_TIME");
+            JSONArray transforms = new JSONArray().put(heartbeatTransform);
+            if (refreshTime) transforms.put(fieldTransform);
+            write.put("updateTransforms", transforms);
 
             JSONObject body = new JSONObject().put("writes", new JSONArray().put(write));
 
@@ -601,6 +655,7 @@ public class NativeLocationService extends Service {
         handler.removeCallbacks(watchdog);
         handler.removeCallbacks(alertPoster);
         handler.removeCallbacks(scheduleCheck);
+        handler.removeCallbacks(heartbeat);
         stopLocationUpdates();
         if (telephonyManager != null && phoneStateListener != null) {
             telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE);
@@ -612,6 +667,32 @@ public class NativeLocationService extends Service {
             try { unregisterReceiver(locationSwitchReceiver); } catch (IllegalArgumentException ignored) { }
         }
         if (writeExecutor != null) writeExecutor.shutdown();
+    }
+
+    /**
+     * The app was swiped away from Recents. Android keeps this service (stopWithTask=false), but many phones (Xiaomi,
+     * Oppo, Vivo, Realme...) kill the whole app then — so book an alarm that restarts sharing a few seconds later.
+     * If the service is still running, the restart is a no-op (onStartCommand just carries on).
+     */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        if (employeeId == null) return;
+        try {
+            Intent restart = new Intent(getApplicationContext(), NativeLocationService.class).putExtra("employeeId", employeeId);
+            PendingIntent pi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? PendingIntent.getForegroundService(getApplicationContext(), 4, restart, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                    : PendingIntent.getService(getApplicationContext(), 4, restart, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            long at = System.currentTimeMillis() + 3_000;
+            // an exact alarm may start a location service from the background; fall back to an inexact one
+            boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        } catch (Exception e) {
+            Log.w(TAG, "Could not book the restart after the app was swiped away", e);
+        }
     }
 
     @Nullable

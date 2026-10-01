@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { db, collection, query, orderBy, onSnapshot } from '../lib/firebase'
 import { useAuth } from '../contexts/AuthContext'
 import { canManageProjects } from '../lib/utils'
-import { canFlagLost } from '../lib/workHours'
+import { countsAsLost, signalsOf } from '../lib/locationStatus'
 
 // Mirrors STALE_THRESHOLD_MS in api/vapi/[action].ts's check-stale-locations
 // — both need to agree on what "stale" means. 90s = 3x the tracking app's
@@ -32,7 +32,7 @@ export interface StaleEmployee {
  */
 export function useStaleEmployees() {
   const { user, role } = useAuth()
-  const [employees, setEmployees] = useState<{ id: string; name: string; lastLocationAt: unknown; locationOff: boolean }[]>([])
+  const [employees, setEmployees] = useState<{ id: string; name: string; lastLocationAt: unknown; deviceStatus?: { heartbeatAt?: unknown; locationOff?: boolean } }[]>([])
   const [now, setNow] = useState(() => Date.now())
 
   const enabled = !!user && canManageProjects(role ?? 'pending')
@@ -42,7 +42,7 @@ export function useStaleEmployees() {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
     return onSnapshot(
       q,
-      snap => setEmployees(snap.docs.map(d => ({ id: d.id, name: d.data().name || 'Unknown', lastLocationAt: d.data().lastLocationAt, locationOff: d.data().deviceStatus?.locationOff === true }))),
+      snap => setEmployees(snap.docs.map(d => ({ id: d.id, name: d.data().name || 'Unknown', lastLocationAt: d.data().lastLocationAt, deviceStatus: d.data().deviceStatus }))),
       () => { /* offline or a permissions edge case — banner just stays empty */ },
     )
   }, [enabled])
@@ -62,12 +62,13 @@ export function useStaleEmployees() {
   const stale: StaleEmployee[] = enabled
     ? employees
         .map((e): StaleEmployee | null => {
-          const ts = e.lastLocationAt as any
-          const ms: number | null = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : null
-          return ms === null ? null : { id: e.id, name: e.name, lastSeenMs: ms, locationOff: e.locationOff }
+          const s = signalsOf(e)
+          // lost = location switched off, or the phone silent (no fix and no "still here" heartbeat); an idle phone
+          // with location on is not lost. Never off hours or in the first minutes after 10 AM.
+          if (s.lastLocationMs === null || !countsAsLost(s, now)) return null
+          return { id: e.id, name: e.name, lastSeenMs: s.lastLocationMs, locationOff: s.locationOff }
         })
-        // phones only track 10 AM – 9 PM: outside that (and for the first minutes after 10) nobody is "lost"
-        .filter((e): e is StaleEmployee => e !== null && canFlagLost(now) && (!!e.locationOff || now - e.lastSeenMs > STALE_THRESHOLD_MS))
+        .filter((e): e is StaleEmployee => e !== null)
         .sort((a, b) => a.lastSeenMs - b.lastSeenMs)
     : []
 

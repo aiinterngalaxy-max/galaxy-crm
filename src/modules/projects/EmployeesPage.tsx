@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { isTrackingHours, TRACKING_HOURS_LABEL } from '../../lib/workHours'
+import { locationState, signalsOf, stateText, STATE_DOT } from '../../lib/locationStatus'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map, Bot } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
@@ -116,7 +116,7 @@ interface Employee {
   lastLocation?: { lat: number; lng: number }
   lastLocationAt?: unknown
   /** written by the Android app; locationOff = the phone's Location switch is off (never "Live" then) */
-  deviceStatus?: { onCall?: boolean; screenOn?: boolean; locationOff?: boolean }
+  deviceStatus?: { onCall?: boolean; screenOn?: boolean; locationOff?: boolean; heartbeatAt?: unknown; appVersion?: string }
   /** Written by api/vapi/webhook.ts after each AI follow-up call. */
   lastCallStatus?: 'answered' | 'missed'
   lastCallAt?: unknown
@@ -614,12 +614,9 @@ export function EmployeesPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {employees.map(emp => {
-            const ts = emp.lastLocationAt as any
-            const ms: number | null = emp.lastLocation
-              ? (ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : null)
-              : null
-            const locationOff = emp.deviceStatus?.locationOff === true
-            const isLive = ms !== null && !locationOff && Date.now() - ms < LIVE_WINDOW_MS
+            const signals = signalsOf(emp)
+            const ms = emp.lastLocation ? signals.lastLocationMs : null
+            const state = locationState(signals, Date.now())
             return (
               <Card key={emp.id}>
                 <div className="flex items-start justify-between gap-2">
@@ -645,17 +642,10 @@ export function EmployeesPage() {
                   onClick={() => openLocation(emp)}
                   className="mt-3 w-full flex items-center gap-1.5 text-xs rounded-lg border border-gray-800 px-3 py-2 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? (isLive ? 'bg-green-500' : locationOff && isTrackingHours(Date.now()) ? 'bg-red-500' : 'bg-gray-600') : 'bg-gray-700'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ms !== null ? STATE_DOT[state] : 'bg-gray-700'}`} />
                   <span className="text-white flex-1 text-left">
-                    {ms === null
-                      ? 'No location shared yet'
-                      : isLive
-                        ? 'Live'
-                        : !isTrackingHours(Date.now())
-                          ? `Off hours (tracking ${TRACKING_HOURS_LABEL}) · last seen ${timeAgo(ms)}`
-                        : locationOff
-                          ? `Location turned off on the phone · last seen ${timeAgo(ms)}`
-                          : `Not connected (screen locked or closed) · last seen ${timeAgo(ms)}`}
+                    {ms === null ? 'No location shared yet' : stateText(state, signals, Date.now())}
+                    {emp.deviceStatus?.appVersion && <span className="text-gray-400"> · app {emp.deviceStatus.appVersion}</span>}
                   </span>
                   <Navigation className="w-3.5 h-3.5 text-gray-600 shrink-0" />
                 </button>

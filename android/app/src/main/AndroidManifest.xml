@@ -40,6 +40,7 @@
             android:name=".NativeLocationService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="location" />
 
         <!-- Restarts location sharing after a reboot or an app update (see BootReceiver.java). -->
@@ -66,6 +67,9 @@
     <!-- "Allow all the time": lets sharing restart by itself after a reboot (Android blocks it otherwise). -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Restart sharing a few seconds after the app is swiped away from Recents (some phones kill it then). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- Asks once to exempt the app from battery optimisation, so the phone doesn't kill sharing. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Read-only call state (idle/ringing/off-hook) for the on-call badge

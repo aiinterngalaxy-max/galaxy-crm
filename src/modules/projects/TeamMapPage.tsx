@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isTrackingHours, TRACKING_HOURS_LABEL } from '../../lib/workHours'
+import { locationState, stateText, STATE_DOT, type LocationState } from '../../lib/locationStatus'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { ArrowLeft, Bell, BellRing } from 'lucide-react'
@@ -66,6 +67,8 @@ interface MappedEmployee {
   screenOn?: boolean
   /** the phone reported its Location switch off (app build 1.2+): never "Live", whatever the timestamp says */
   locationOff?: boolean
+  /** the app's "still here" signal (app 1.4+): alive with location on even when no new fix comes */
+  heartbeatMs?: number | null
 }
 
 function timeAgo(ms: number): string {
@@ -91,15 +94,17 @@ function pinIcon(label: string, isLive: boolean) {
   })
 }
 
+const stateOf = (emp: MappedEmployee, nowMs: number): LocationState =>
+  locationState({ lastLocationMs: emp.lastSeenMs, heartbeatMs: emp.heartbeatMs, locationOff: emp.locationOff }, nowMs)
+
 function statusText(emp: MappedEmployee, nowMs: number): string {
-  if (isLiveNow(emp, nowMs)) return 'Live'
-  if (!isTrackingHours(nowMs)) return `Off hours (tracking ${TRACKING_HOURS_LABEL}) · last seen ${timeAgo(emp.lastSeenMs)}`
-  if (emp.locationOff) return `Location turned off · last seen ${timeAgo(emp.lastSeenMs)}`
-  return `Last seen ${timeAgo(emp.lastSeenMs)}`
+  return stateText(stateOf(emp, nowMs), { lastLocationMs: emp.lastSeenMs, heartbeatMs: emp.heartbeatMs, locationOff: emp.locationOff }, nowMs)
 }
 
+/** green pin: live; an idle phone with location on counts as connected too */
 function isLiveNow(emp: MappedEmployee, nowMs: number): boolean {
-  return !emp.locationOff && nowMs - emp.lastSeenMs < LIVE_WINDOW_MS
+  const st = stateOf(emp, nowMs)
+  return st === 'live' || st === 'idle'
 }
 
 function popupHtml(emp: MappedEmployee, address: string | undefined, nowMs: number): string {
@@ -199,6 +204,7 @@ export function TeamMapPage() {
             onCall: data.deviceStatus?.onCall,
             screenOn: data.deviceStatus?.screenOn,
             locationOff: data.deviceStatus?.locationOff === true,
+            heartbeatMs: data.deviceStatus?.heartbeatAt?.toMillis ? data.deviceStatus.heartbeatAt.toMillis() : null,
           })
         })
         setEmployees(mapped)
@@ -359,14 +365,15 @@ export function TeamMapPage() {
                 onClick={() => focusEmployee(emp)}
                 className="flex items-center gap-2 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-1.5 text-left hover:border-indigo-500 transition-colors"
               >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${isLiveNow(emp, nowMs) ? 'bg-green-500' : emp.locationOff && isTrackingHours(nowMs) ? 'bg-red-500' : 'bg-gray-600'}`} />
+                <span className={`w-2 h-2 rounded-full shrink-0 ${STATE_DOT[stateOf(emp, nowMs)]}`} />
                 <span className="text-sm text-gray-200 font-medium">{emp.name}</span>
                 <span className="text-xs text-white truncate max-w-[14rem]">
                   {addresses[emp.id] ?? 'Locating…'}
                 </span>
                 {emp.onCall && <span className="text-xs text-red-400 shrink-0">📞</span>}
                 {emp.screenOn === false && <span className="text-xs text-gray-500 shrink-0">🔒</span>}
-                {emp.locationOff && isTrackingHours(nowMs) && <span className="text-xs text-red-400 shrink-0">Location off</span>}
+                {stateOf(emp, nowMs) === 'off' && <span className="text-xs text-red-400 shrink-0">Location off</span>}
+                {stateOf(emp, nowMs) === 'idle' && <span className="text-xs text-yellow-300 shrink-0">On · idle</span>}
               </button>
             ))}
           </div>

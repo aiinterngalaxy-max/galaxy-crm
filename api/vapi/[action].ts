@@ -710,6 +710,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
       locationReminderCallSentAt?: FirebaseFirestore.Timestamp
       locationReminderCall?: boolean
       noAutoCalls?: boolean
+      deviceStatus?: { heartbeatAt?: FirebaseFirestore.Timestamp; locationOff?: boolean }
     }
     if (!emp.lastLocation || !emp.lastLocationAt) {
       if (isDebug) debugStatus.push({ name: emp.name, reason: 'never tracked (no lastLocation/lastLocationAt)' })
@@ -718,7 +719,12 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
 
     const lastMs = emp.lastLocationAt.toMillis()
     const ageMin = Math.round((now - lastMs) / 60000)
-    const isStale = now - lastMs > STALE_THRESHOLD_MS
+    // Same rule as src/lib/locationStatus.ts: a phone whose app is still sending its "still here" heartbeat (app 1.4+,
+    // every 2-10 min) with location on is just idle — Android gives no new fix to a phone lying still — not lost.
+    // Location switched off counts as lost straight away.
+    const heartbeatMs = emp.deviceStatus?.heartbeatAt?.toMillis?.() ?? null
+    const aliveIdle = heartbeatMs !== null && now - heartbeatMs < 15 * 60_000 && emp.deviceStatus?.locationOff !== true
+    const isStale = emp.deviceStatus?.locationOff === true || (now - lastMs > STALE_THRESHOLD_MS && !aliveIdle)
 
     if (isStale && !trackingHours) {
       if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'silent, but outside tracking hours (10am-9pm IST) — off duty' })
