@@ -5,9 +5,9 @@
  * the quotation's room table, the layout as read (labels, TV marks, walls) and, optionally, where every badge really goes
  * (`truth`, the badges after a person dragged them into place). Cases live in ./cases and run in wiringCases.test.ts.
  */
-import { buildWiringPlan, parseDevice, unpackLayoutFacts, type LayoutFacts, type PlacedDevice, type StoredLayoutFacts, type WiringInputs, type WiringPlan } from '../../wiringPlan'
+import { buildWiringPlan, parseDevice, unpackLayoutFacts, isSwitchDevice, type LayoutFacts, type PlacedDevice, type StoredLayoutFacts, type WiringInputs, type WiringPlan } from '../../wiringPlan'
 import { withAutoRooms } from '../../wiringRooms'
-import { computeMarkers, layoutRoomBoxes, layoutWallMap, badgeWallGap, isWallDevice, BADGE_W, BADGE_H, type Marker } from '../../wiringMarkup'
+import { computeMarkers, layoutRoomBoxes, layoutWallMap, badgeWallGap, isWallDevice, findMainDoor, layoutScale, BADGE_W, BADGE_H, type Marker } from '../../wiringMarkup'
 
 export interface WiringCase {
   name: string
@@ -86,7 +86,7 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
       continue
     }
     // 4. everything else of a located room is inside that room (the living room's entrance panel sits at the main entry)
-    if (box && d.kind !== 'curtain' && !(room.type === 'living' && d.slot === 'entrance') && !within(box, m.x, m.y, 45 * k)) out.push(`${room.column}: ${d.device} (${m.badge}) is outside its room`)
+    if (box && d.kind !== 'curtain' && d.slot !== 'mainDoor' && !(room.type === 'living' && d.slot === 'entrance') && !within(box, m.x, m.y, 45 * k)) out.push(`${room.column}: ${d.device} (${m.badge}) is outside its room`)
   }
 
   // 7. switches and sockets sit ON a wall — never floating in the middle of a room. (IR, VDP, lock, hub, curtain motor
@@ -101,6 +101,19 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
       const gap = badgeWallGap(wm, m.x, m.y, BADGE_W * k, BADGE_H * k)
       if (gap > 10 * k) out.push(`${col}: ${d.device} (${m.badge}) is not on a wall (${Math.round(gap)} px away)`)
     }
+  }
+
+  // 8. one quoted switch at the main door: on the wall just inside it, within 3-4 steps (about 10 ft) of the door
+  const anySwitch = plan.rooms.some(r => r.devices.some(d => isSwitchDevice(d)))
+  const doorSwitches = markers.filter(m => devOf(m)?.d.slot === 'mainDoor')
+  if (anySwitch && doorSwitches.length !== 1) out.push(`main door: expected 1 switch at the main door, found ${doorSwitches.length}`)
+  const door = findMainDoor(facts)
+  if (door && doorSwitches[0]) {
+    const m = doorSwitches[0]
+    const dist = Math.hypot(m.x + BADGE_W * k / 2 - door.x, m.y + BADGE_H * k / 2 - door.y)
+    const steps = dist / (2.5 * layoutScale(facts))
+    if (steps > 4) out.push(`main door: the switch (${m.badge}) is ${steps.toFixed(1)} steps from the main door (max 4)`)
+    if (wm && badgeWallGap(wm, m.x, m.y, BADGE_W * k, BADGE_H * k) > 10 * k) out.push(`main door: the switch (${m.badge}) is not on a wall`)
   }
 
   for (const room of plan.rooms) {

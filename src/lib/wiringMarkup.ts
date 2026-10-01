@@ -58,7 +58,7 @@ function shortLabel(d: PlacedDevice, hasTv: boolean, roomType: string): string {
 
 // ── Geometry-based placement ──────────────────────────────────────────────────
 
-interface Geo { wm: WallMap; boxes: Map<string, Box | null>; s: number }
+interface Geo { wm: WallMap; boxes: Map<string, Box | null>; s: number; outside?: Uint8Array }
 const geoCache = new WeakMap<LayoutFacts, Geo | null>()
 
 /** Room boxes (from the drawn walls) and the drawing scale in px per foot, or null for layouts without wall data. */
@@ -258,6 +258,9 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const gridRows = Math.max(1, Math.ceil(lost.length / gridCols))
   const ownerOf = (t: { x: number; y: number }) => [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]
   const entry = facts.mainEntry
+  const door = findMainDoor(facts)
+  const livingRoom = facts.rooms.find(r => r.type === 'living')
+  const mainFallback = livingRoom ? { x: (areas.get(livingRoom.id)?.x0 ?? livingRoom.x) + 20 * k, y: (areas.get(livingRoom.id)?.y1 ?? livingRoom.y) - 40 * k } : { x: centroid.x, y: centroid.y }
 
   for (const room of plan.rooms) {
     const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
@@ -361,6 +364,11 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         else if (living && slot === 'board') [x, y] = living.board[Math.min(i, 1)]
         else if (living && slot === 'window') [x, y] = living.cm
         else if (living && slot === 'ir') [x, y] = living.ir
+        else if (slot === 'mainDoor' && door) {
+          [x, y] = door.switchAt
+          placed = true
+        } else if (slot === 'mainDoor' && entry) [x, y] = [entry.x - 32, entry.y - 110]
+        else if (slot === 'mainDoor') [x, y] = [mainFallback.x, mainFallback.y - 30 * k]
         else if (living && slot === 'entrance' && entry) [x, y] = [entry.x - 32, entry.y - 110]
         else if (slot === 'center' && box) [x, y] = [(box.x0 + box.x1) / 2 - 15, (box.y0 + box.y1) / 2 - 9]
         else if (slot === 'bath' && bathOf.get(room.column)) {
@@ -393,11 +401,17 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
           x = clamp(x, A.x0 + 4 * k, Math.max(A.x0 + 4 * k, A.x1 - 90 * k)); y = clamp(y, A.y0 + 4 * k, Math.max(A.y0 + 4 * k, A.y1 - 24 * k))
         }
         // a room's own items stay within its walls (the living room's entrance panel is at the main entry, outside it)
-        if (box && slot !== 'bath' && slot !== 'window' && !(room.type === 'living' && slot === 'entrance')) {
+        if (box && slot !== 'bath' && slot !== 'window' && slot !== 'mainDoor' && !(room.type === 'living' && slot === 'entrance')) {
           x = clamp(x, box.x0 - 8 * k, Math.max(box.x0, box.x1 - 24 * k)); y = clamp(y, box.y0 - 8 * k, Math.max(box.y0, box.y1 - 18 * k))
         }
         // the living room's entrance panel is at the main entry, outside the room box: any nearby wall will do there
-        add(`${room.column}|${di}|${q}`, x, y, d, shortLabel(d, room.hasTv, room.type), true, room.type === 'living' && slot === 'entrance' ? null : box)
+        // the main-door switch belongs to the main door's room; the living room's entrance panel may be at the main entry
+        // (the main-door switch may only settle on a wall within a few steps of the door)
+        const near = door ? 3 * 2.5 * (geo?.s ?? 20) : 0
+        const own = slot === 'mainDoor'
+          ? (door ? { x0: Math.max(door.box.x0, door.x - near), y0: Math.max(door.box.y0, door.y - near), x1: Math.min(door.box.x1, door.x + near), y1: Math.min(door.box.y1, door.y + near) } : null)
+          : room.type === 'living' && slot === 'entrance' ? null : box
+        add(`${room.column}|${di}|${q}`, x, y, d, slot === 'mainDoor' ? `${shortLabel(d, room.hasTv, room.type)} (main door)` : shortLabel(d, room.hasTv, room.type), true, own)
       }
     })
     void w; void h
@@ -409,11 +423,135 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   plan.entrance.forEach((d, i) => {
     for (let q = 0; q < d.qty; q++) {
       let x: number, y: number
-      if (entry) { [x, y] = d.kind === 'vdp' ? [entry.x - 13, entry.y - 87] : [entry.x - 35, entry.y - 62] } else { x = fallback.x - 30 * k + i * 70 * k; y = fallback.y - i * 8 * k }
+      if (entry) { [x, y] = d.kind === 'vdp' ? [entry.x - 13, entry.y - 87] : [entry.x - 35, entry.y - 62] }
+      else if (door) { [x, y] = [door.x + door.out[0] * 40 * k - 15 * k + i * 36 * k * Math.abs(door.out[1]), door.y + door.out[1] * 40 * k - 9 * k + i * 22 * k * Math.abs(door.out[0])] }
+      else { x = fallback.x - 30 * k + i * 70 * k; y = fallback.y - i * 8 * k }
       add(`main|${i}|${q}`, x, y, d, shortLabel(d, false, ''))
     }
   })
   return markers
+}
+
+export interface MainDoor {
+  /** middle of the door opening */
+  x: number; y: number
+  /** the room it opens into, and which side of it the door is on */
+  box: Box; side: Side
+  /** unit vector pointing out of the flat through the door */
+  out: [number, number]
+  /** where the main-door switch goes (badge top-left, before it is set against the wall) */
+  switchAt: [number, number]
+}
+
+/** Pixels of the drawing connected to the image edge without crossing a (door-sealed) wall: outside the flat. */
+function outsideMask(g: Geo): Uint8Array {
+  if (g.outside) return g.outside
+  const { w, h, sealed } = g.wm
+  const out = new Uint8Array(w * h), queue = new Int32Array(w * h)
+  let qt = 0
+  const push = (i: number) => { if (!out[i] && !sealed[i]) { out[i] = 1; queue[qt++] = i } }
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x) }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1) }
+  for (let qh = 0; qh < qt; qh++) {
+    const i = queue[qh], px = i % w
+    if (px > 0) push(i - 1); if (px < w - 1) push(i + 1); if (i >= w) push(i - w); if (i < w * (h - 1)) push(i + w)
+  }
+  g.outside = out
+  return out
+}
+
+/**
+ * The flat's main door: the door opening nearest the "MAIN ENTRY / MAIN DOOR" mark when the layout has one; otherwise
+ * the door opening of the living room (else foyer / passage / dining) that leads outside the flat. Null without walls.
+ */
+export function findMainDoor(facts: LayoutFacts): MainDoor | null {
+  const g = geometry(facts)
+  if (!g) return null
+  const outside = outsideMask(g)
+  const { wm } = g
+  const rank: Partial<Record<string, number>> = { living: 0, lobby: 1, passage: 2, dining: 3, other: 4 }
+  // a "MAIN ENTRY" mark, else a room named Entrance / Entry / Foyer, points at the main door
+  const named = (re: RegExp) => facts.rooms.find(r => re.test(r.name) && !r.auto)
+  const lobby = named(/entrance|entry/i) || named(/foyer|lobby/i)
+  const label = facts.mainEntry || (lobby ? { x: lobby.x, y: lobby.y } : null)
+  type Cand = MainDoor & { score: number }
+  const cands: Cand[] = []
+  for (const r of facts.rooms) {
+    const box = g.boxes.get(r.id) || r.box
+    if (!box || (rank[r.type] === undefined && !label)) continue
+    for (const gap of doorGaps(wm, box)) {
+      const width = gap.b - gap.a + 1
+      if (width < 30 || width > 160) continue
+      const mid = (gap.a + gap.b) / 2
+      const [x, y] = gap.side === 'top' ? [mid, box.y0] : gap.side === 'bottom' ? [mid, box.y1] : gap.side === 'left' ? [box.x0, mid] : [box.x1, mid]
+      const out: [number, number] = gap.side === 'top' ? [0, -1] : gap.side === 'bottom' ? [0, 1] : gap.side === 'left' ? [-1, 0] : [1, 0]
+      // does the opening lead straight outside the flat? Looking out through it (from its middle and both edges), the
+      // view must run over outside space to the drawing's edge, or a long way, without meeting a wall — an inner door
+      // looks onto the next room's wall
+      const view = (ox: number, oy: number) => {
+        let open = 0
+        for (let t = 6; t <= 600; t += 3) {
+          const px = Math.round(ox + out[0] * t), py = Math.round(oy + out[1] * t)
+          if (px < 0 || py < 0 || px >= wm.w || py >= wm.h) return 999
+          const i = py * wm.w + px
+          if (wm.wall[i]) return t > 40 ? open : 0
+          if (outside[i]) open += 3
+        }
+        return open
+      }
+      const sideways: [number, number] = [Math.abs(out[1]), Math.abs(out[0])]
+      const reach = Math.min(view(x, y), view(x + sideways[0] * width * 0.3, y + sideways[1] * width * 0.3), view(x - sideways[0] * width * 0.3, y - sideways[1] * width * 0.3))
+      const exterior = reach >= 150
+      if (!label && !exterior) continue
+      const score = label ? Math.hypot(x - label.x, y - label.y) : (rank[r.type] ?? 9) * 10_000 - Math.min(reach, 999)
+      // the switch: on the wall right beside the opening, inside — on the side wall when the door is by a corner
+      // (about a step and a half in), else on the door's own wall next to the opening
+      const horiz = gap.side === 'top' || gap.side === 'bottom'
+      const lo = horiz ? box.x0 : box.y0, hi = horiz ? box.x1 : box.y1
+      const useA = gap.a - lo <= hi - gap.b
+      const cornerGap = useA ? gap.a - lo : hi - gap.b
+      const step = 1.5 * g.s
+      let sx: number, sy: number
+      if (cornerGap < 2.5 * g.s) {
+        // perpendicular wall at that corner, a step and a half in from the door wall
+        const along = useA ? lo + 2 : hi - 32
+        if (horiz) { sx = along + 15; sy = y - out[1] * step } else { sy = along + 9; sx = x - out[0] * step }
+      } else {
+        const end = useA ? gap.a - 22 : gap.b + 22
+        if (horiz) { sx = end; sy = y - out[1] * 20 } else { sy = end; sx = x - out[0] * 20 }
+      }
+      cands.push({ x, y, box, side: gap.side, out, switchAt: [sx - 15, sy - 9], score })
+    }
+  }
+  // the entrance mark sits right against a room's wall but no opening was read there (the door leaf is drawn across
+  // it): the door is on that wall, where the mark is
+  if (label) {
+    for (const r of facts.rooms) {
+      const box = g.boxes.get(r.id) || r.box
+      if (!box || r.type === 'bathroom' || r.type === 'bedroom' || r.type === 'balcony') continue
+      const lx = Math.min(Math.max(label.x, box.x0), box.x1), ly = Math.min(Math.max(label.y, box.y0), box.y1)
+      const sides: Array<[Side, number]> = [['left', Math.abs(label.x - box.x0)], ['right', Math.abs(label.x - box.x1)], ['top', Math.abs(label.y - box.y0)], ['bottom', Math.abs(label.y - box.y1)]]
+      const [side] = sides.sort((p, q) => p[1] - q[1])[0]
+      const [x, y] = side === 'top' ? [lx, box.y0] : side === 'bottom' ? [lx, box.y1] : side === 'left' ? [box.x0, ly] : [box.x1, ly]
+      const dist = Math.hypot(label.x - x, label.y - y)
+      if (dist > 90) continue
+      const out: [number, number] = side === 'top' ? [0, -1] : side === 'bottom' ? [0, 1] : side === 'left' ? [-1, 0] : [1, 0]
+      // switch beside the door on the room's side wall nearest the mark, a step and a half in
+      const step = 1.5 * g.s
+      const horiz = side === 'top' || side === 'bottom'
+      const nearLo = horiz ? x - box.x0 < box.x1 - x : y - box.y0 < box.y1 - y
+      const sx = horiz ? (nearLo ? box.x0 + 17 : box.x1 - 17) : x - out[0] * step
+      const sy = horiz ? y - out[1] * step : (nearLo ? box.y0 + 11 : box.y1 - 11)
+      cands.push({ x, y, box, side, out, switchAt: [sx - 15, sy - 9], score: dist })
+    }
+  }
+  cands.sort((a, b) => a.score - b.score)
+  return cands[0] || null
+}
+
+/** Pixels per foot of the layout drawing (20 when unknown). */
+export function layoutScale(facts: LayoutFacts): number {
+  return geometry(facts)?.s ?? 20
 }
 
 /** Room box distance: 0 when the boxes touch or overlap (an attached bathroom shares a wall with its bedroom). */

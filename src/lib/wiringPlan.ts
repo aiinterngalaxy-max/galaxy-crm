@@ -230,7 +230,7 @@ export interface WiringInputs {
 }
 
 /** where in the room a device goes; the marked-layout drawing turns each slot into a position */
-export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near' | 'center' | 'bath'
+export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near' | 'center' | 'bath' | 'mainDoor'
 export interface PlacedDevice { device: string; qty: number; placement: string; sr?: number; kind?: string; slot?: Slot }
 export interface PlanRoom { column: string; name: string; type: RoomType; layoutRoomId: string | null; hasTv: boolean; tvSource: 'layout' | 'manual' | 'default'; devices: PlacedDevice[] }
 export interface WiringPlan {
@@ -397,6 +397,7 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     }
     room.devices = merged
   }
+  pickMainDoorSwitch(rooms, warnings)
   if (facts && rooms.some(r => r.devices.some(d => d.slot === 'bath')) && !facts.rooms.some(r => r.type === 'bathroom'))
     warnings.push('No bathroom could be found on the layout — drag the presence sensor badge(s) into the bathroom.')
   const loose = rooms.find(r => r.column === UNASSIGNED)?.devices.reduce((a, d) => a + d.qty, 0) || 0
@@ -404,6 +405,44 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   const lost = facts ? rooms.filter(r => r.column !== UNASSIGNED && !r.layoutRoomId && r.devices.length).map(r => r.column) : []
   if (lost.length) warnings.push(`${lost.join(', ')}: no matching room found on the layout, so ${lost.length > 1 ? 'their' : 'its'} items are drawn as a labelled group — pick the room in the table below or drag the badges into place.`)
   return { entrance, rooms, totals, warnings }
+}
+
+// ── Main door switch ──────────────────────────────────────────────────────────
+
+/** A switch (not a plain socket, sensor, IR, hub ...): key switches, entrance 2M, switch panels / modules. */
+export function isSwitchDevice(d: { device: string; kind?: string }): boolean {
+  const p = parseDevice(d.device)
+  if (p.kind === 'keys' || p.kind === 'entrance') return true
+  return p.kind === 'panel' && /switch|gang|\d+\s*m\b|dimm|knob/i.test(d.device)
+}
+
+export const MAIN_DOOR_TEXT = 'Main door: on the wall just inside the main door, within 3–4 steps of entering.'
+
+/**
+ * One switch of the quotation always goes at the main door, a few steps inside. Never an extra one: it is taken from
+ * the Entry / Foyer column, else the living room's entrance switch, else a living-room switch, else one of the open
+ * plan (dining / passage), else any room's. One unit is split off a merged row when needed.
+ */
+function pickMainDoorSwitch(rooms: PlanRoom[], warnings: string[]) {
+  const sw = (r: PlanRoom) => r.devices.filter(d => isSwitchDevice(d))
+  const byType = (t: RoomType[]) => rooms.filter(r => t.includes(r.type))
+  const living = byType(['living'])
+  const choice =
+    byType(['lobby']).flatMap(sw)[0]
+    || living.flatMap(r => sw(r).filter(d => d.slot === 'entrance'))[0]
+    || living.flatMap(r => sw(r).filter(d => d.slot === 'board'))[0]
+    || living.flatMap(sw)[0]
+    || byType(['dining', 'passage']).flatMap(sw)[0]
+    || rooms.filter(r => r.type !== 'bedroom' && r.type !== 'bathroom').flatMap(sw)[0]
+    || rooms.flatMap(sw)[0]
+  if (!choice) {
+    if (rooms.some(r => r.devices.length)) warnings.push('The quotation has no switch to put at the main door entrance.')
+    return
+  }
+  const room = rooms.find(r => r.devices.includes(choice))!
+  const one: PlacedDevice = { ...choice, qty: 1, slot: 'mainDoor', placement: MAIN_DOOR_TEXT }
+  if (choice.qty > 1) { choice.qty -= 1; room.devices.splice(room.devices.indexOf(choice), 0, one) }
+  else room.devices[room.devices.indexOf(choice)] = one
 }
 
 // ── Saving ────────────────────────────────────────────────────────────────────
