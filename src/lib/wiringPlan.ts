@@ -600,3 +600,45 @@ export function matchTableImages(tables: PriceTable[], boxes: number[][]): Map<P
   }
   return out
 }
+
+// ── Totals and line items from the quotation's own price tables ───────────────
+
+const money = (s: string | undefined) => (s && /^[\d,.]+$/.test(s) ? Number(s.replace(/,/g, '')) : null)
+/** the last money figure on a totals line (the Amount column), ignoring percentages */
+const lineAmount = (cells: string[]) => [...cells].reverse().map(money).find(v => v != null) ?? null
+
+/**
+ * Totals of the quotation as printed, summed over its sections (Automation, Curtain, Smart Locks ...): Subtotal,
+ * Installation & Setup and Quote Value. Null when it has no price tables.
+ */
+export function quotationTotals(matrix: AllocationMatrix | null | undefined): { subtotal: number; installation: number; total: number } | null {
+  const tables = matrix?.priceTables
+  if (!tables?.length) return null
+  let subtotal = 0, installation = 0, total = 0
+  for (const t of tables) {
+    const find = (re: RegExp) => t.summary.find(s => s.cells.some(c => re.test(c)))
+    const sub = find(/sub\s*total|^total$/i), inst = find(/installation/i), value = find(/quote\s*value|grand\s*total/i)
+    const s = sub ? lineAmount(sub.cells) ?? 0 : t.rows.reduce((a, r) => a + (lineAmount(r.cells) ?? 0), 0)
+    const i = inst ? lineAmount(inst.cells) ?? 0 : 0
+    subtotal += s; installation += i
+    total += value ? lineAmount(value.cells) ?? s + i : s + i
+  }
+  return { subtotal, installation, total }
+}
+
+/** One line per quoted product, from the price tables: description, qty, rate after discount, amount. */
+export function quotationLineItems(matrix: AllocationMatrix | null | undefined): Array<{ name: string; code: string; qty: number; unitPrice: number; amount: number }> {
+  const out: Array<{ name: string; code: string; qty: number; unitPrice: number; amount: number }> = []
+  for (const t of matrix?.priceTables || []) {
+    const col = (re: RegExp) => t.columns.findIndex(c => re.test(c))
+    const desc = [col(/item\s*desc|description/i), col(/specification/i)].find(i => i >= 0) ?? -1
+    const code = col(/part\s*code/i), qty = col(/qty|quantity|nos/i), amount = col(/amount/i)
+    const rates = t.columns.map((c, i) => (/rate|g\.?s\.?p/i.test(c) ? i : -1)).filter(i => i >= 0)
+    const rate = rates[rates.length - 1] ?? -1
+    for (const r of t.rows) {
+      const q = money(r.cells[qty]) ?? 0, a = money(r.cells[amount]) ?? 0
+      out.push({ name: desc >= 0 ? r.cells[desc] : r.cells.find(c => /[a-z]{3}/i.test(c)) || '', code: code >= 0 ? r.cells[code] : '', qty: q, unitPrice: money(r.cells[rate]) ?? (q ? a / q : 0), amount: a })
+    }
+  }
+  return out
+}

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { readQuotationMatrix, imageBoxes, matchRowImages } from '../planImport'
-import { UNASSIGNED, parsePriceTables } from '../wiringPlan'
+import { UNASSIGNED, parsePriceTables, quotationTotals, quotationLineItems } from '../wiringPlan'
 
 /** Every real quotation in fixtures/ must be readable by the CRM's "Upload quotation" — none may be rejected. */
 const dir = path.join(__dirname, 'fixtures')
@@ -90,5 +90,23 @@ describe('the quotation price table shown in the CRM', () => {
     expect(line(/subtotal/i)).toEqual(expect.arrayContaining(['14', '81,090']))
     expect(line(/installation/i)).toEqual(expect.arrayContaining(['15%', '12,164']))
     expect(line(/quote value/i)).toEqual(expect.arrayContaining(['93,254']))
+  })
+})
+
+describe('totals saved for a quote made from an uploaded quotation', () => {
+  it('reads Harsh Shah\'s Subtotal, Installation and Quote Value, and one line per product', async () => {
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(path.join(dir, 'harsh_shah.pdf'))) }).promise
+    const page = await pdf.getPage(2)
+    const vp = page.getViewport({ scale: 1 })
+    const c = await page.getTextContent()
+    const items = (c.items as Array<{ str: string; transform: number[]; width: number }>).filter(i => i.str?.trim())
+      .map(i => { const [x, y] = vp.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
+    const matrix = { columns: [], rows: [], priceTables: parsePriceTables(items) }
+    expect(quotationTotals(matrix)).toEqual({ subtotal: 81090, installation: 12164, total: 93254 })
+    expect(quotationLineItems(matrix)).toEqual([
+      { name: 'Zero fire 4 key switches', code: '', qty: 9, unitPrice: 6760, amount: 60840 },
+      { name: 'Presence Sensor', code: '', qty: 2, unitPrice: 2568, amount: 5136 },
+      { name: 'HUB for controlling All devices', code: '', qty: 3, unitPrice: 5038, amount: 15114 },
+    ])
   })
 })

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { buildWiringPlan, packLayoutFacts, layoutFactsFromLabels, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
-import { readRoomLabelsFromImage, labelsOnDrawing } from '../../../lib/layoutOcr'
+import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
+import { readRoomLabelsFromImage } from '../../../lib/layoutOcr'
+import { combineFacts, imageKeyOf } from '../../../lib/placementView'
 import { withAutoRooms } from '../../../lib/wiringRooms'
 import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, type Marker } from '../../../lib/wiringMarkup'
 
@@ -44,14 +45,10 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   }, [needPixels, layoutImage])
 
   // the layout as read (labels, TV marks, walls), plus rooms found from the walls for anything the labels did not name
-  const wallFacts = useMemo<LayoutFacts | null>(() => {
-    if (!layoutFacts && !layoutImage) return null
-    const f: LayoutFacts = layoutFacts || { rooms: [], tvPoints: [], mainEntry: null }
-    return needPixels && pixelWalls ? { ...f, ...pixelWalls } : f
-  }, [layoutFacts, layoutImage, needPixels, pixelWalls])
+  const wallFacts = useMemo<LayoutFacts | null>(() => combineFacts(layoutFacts, layoutImage, needPixels ? pixelWalls : null, undefined), [layoutFacts, layoutImage, needPixels, pixelWalls])
 
   // a picture layout carries its room names as part of the image: read them once (OCR) and keep them with the quotation
-  const imageKey = layoutImage ? `${layoutImage.length}:${layoutImage.slice(-64)}` : ''
+  const imageKey = imageKeyOf(layoutImage)
   const [readingNames, setReadingNames] = useState(false)
   const needNames = !!layoutImage && !!wallFacts && !wallFacts.rooms.length && wiring.layoutLabels?.image !== imageKey
   useEffect(() => {
@@ -66,12 +63,10 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needNames, layoutImage, imageKey])
 
-  const baseFacts = useMemo<LayoutFacts | null>(() => {
-    if (!wallFacts) return null
-    const read = wiring.layoutLabels?.image === imageKey ? labelsOnDrawing(wiring.layoutLabels.labels, wallFacts.walls) : []
-    if (wallFacts.rooms.length || !read.length || !wallFacts.frame) return wallFacts
-    return { ...layoutFactsFromLabels(read, Math.max(wallFacts.frame.w, wallFacts.frame.h), wallFacts.walls, wallFacts.frame), walls: wallFacts.walls, frame: wallFacts.frame }
-  }, [wallFacts, wiring.layoutLabels, imageKey])
+  const baseFacts = useMemo<LayoutFacts | null>(
+    () => combineFacts(layoutFacts, layoutImage, needPixels ? pixelWalls : null, wiring.layoutLabels),
+    [layoutFacts, layoutImage, needPixels, pixelWalls, wiring.layoutLabels],
+  )
   const facts = useMemo(() => (baseFacts ? withAutoRooms(baseFacts, wiring.matrix) : null), [baseFacts, wiring.matrix])
 
   const plan = useMemo(() => buildWiringPlan(wiring, facts), [wiring, facts])

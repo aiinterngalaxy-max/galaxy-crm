@@ -5,7 +5,8 @@ import { RoomCard } from './builder/RoomCard'
 import { FloorPlanEditor, type FPZone } from './builder/FloorPlanEditor'
 import { LightingLayoutStep } from './builder/LightingLayoutStep'
 import { emptyPlan, roomsFromLabels, DEFAULT_STYLE, type LightingPlan } from '../../lib/lightingLayout'
-import { layoutFactsFromLabels, packLayoutFacts, unpackLayoutFacts, type LayoutFacts, type WiringInputs } from '../../lib/wiringPlan'
+import { layoutFactsFromLabels, packLayoutFacts, unpackLayoutFacts, quotationTotals, quotationLineItems, type LayoutFacts, type WiringInputs } from '../../lib/wiringPlan'
+import { markedLayoutImage } from '../../lib/placementView'
 import { importPdf, ocrLabels, readQuotationMatrix } from '../../lib/planImport'
 import { PricingSummary } from './builder/PricingSummary'
 import { computePricing } from '../../lib/pricingEngine'
@@ -604,8 +605,22 @@ function BOQStep({ quote, onChange, products, pricing }: {
 }
 
 // ── Floor Plan Print ──────────────────────────────────────────────────────────
-function printFloorPlan(quote: QuoteState, products: CRMProduct[]) {
+async function printFloorPlan(quote: QuoteState, products: CRMProduct[]) {
   if (!quote.floorPlan?.data) { toast.error('No floor plan uploaded'); return }
+  // the window is opened right away (a popup opened after an await is blocked), then filled in
+  const win = window.open('', '_blank')
+  // with a quotation read, the plan shows every placed switch / socket / IR / hub / sensor (as on the placement plan)
+  let image = quote.floorPlan.data
+  let devices = 0
+  if (quote.wiring) {
+    try {
+      const marked = await markedLayoutImage(quote.floorPlan.data, quote.layoutFacts, quote.wiring)
+      if (marked) { image = marked.dataUrl; devices = quote.wiring.matrix.rows.reduce((a, r) => a + r.counts.reduce((x, y) => x + y, 0), 0) }
+    } catch (err) {
+      console.error(err)
+      toast.error('Could not draw the devices on the plan — showing the plain layout')
+    }
+  }
   const zones = quote.floorPlanZones || []
   const COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#f97316','#ec4899','#14b8a6','#84cc16']
 
@@ -636,15 +651,14 @@ function printFloorPlan(quote: QuoteState, products: CRMProduct[]) {
     </div>
     <div style="padding:16px">
       <h2 style="margin:0 0 4px;color:#0f172a">Floor Plan · ${quote.customerName}</h2>
-      <p style="margin:0 0 12px;color:#64748b;font-size:13px">${zones.length} zone(s) · ${quote.floorPlan?.fileName || ''}</p>
+      <p style="margin:0 0 12px;color:#64748b;font-size:13px">${devices ? `${devices} device(s) placed` : `${zones.length} zone(s)`} · ${quote.floorPlan?.fileName || ''}</p>
       <svg viewBox="0 0 100 100" style="width:100%;max-height:calc(100vh - 140px);border:1px solid #e2e8f0;border-radius:8px" preserveAspectRatio="xMidYMid meet">
-        <image href="${quote.floorPlan.data}" x="0" y="0" width="100" height="100" preserveAspectRatio="xMidYMid meet"/>
+        <image href="${image}" x="0" y="0" width="100" height="100" preserveAspectRatio="xMidYMid meet"/>
         ${zonesSVG}
       </svg>
     </div>
   </body></html>`
 
-  const win = window.open('', '_blank')
   if (win) { win.document.write(html); win.document.close() }
 }
 
@@ -655,10 +669,12 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
   customers: Customer[]; products: CRMProduct[]; isEdit: boolean
 }) {
   const customer = customers.find(c => c.id === quote.customerId)
+  // Rooms & Products / BOQ are gone: the uploaded quotation is what gets saved
+  const fromQuote = quotationTotals(quote.wiring?.matrix)
+  const grandTotal = pricing.lineItems.length ? pricing.grandSubtotal : fromQuote?.total ?? 0
   const checks = [
     { label: 'Customer selected or named', ok: !!quote.customerId || quote.customerName.trim().length > 1 },
-    { label: 'At least 1 room added', ok: (quote.rooms || []).length > 0 },
-    { label: 'At least 1 product', ok: pricing.lineItems.length > 0 },
+    { label: 'Quotation uploaded and read', ok: !!quote.wiring || pricing.lineItems.length > 0 },
   ]
   const canSave = checks.every(c => c.ok)
 
@@ -694,10 +710,10 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
         {[
           { label: 'Customer', value: customer?.name || quote.customerName || '—' },
           { label: 'Property Type', value: quote.bhkType || 'Custom' },
-          { label: 'Rooms', value: `${(quote.rooms || []).length} room(s)` },
+          { label: 'Rooms', value: quote.wiring ? quote.wiring.matrix.columns.join(', ') : `${(quote.rooms || []).length} room(s)` },
           { label: 'Floor Plan', value: quote.floorPlan?.fileName || 'Not uploaded' },
           { label: 'Lighting layout', value: quote.wiring ? 'Device placement from the quotation' : quote.lightingPlan?.rooms.length ? `${quote.lightingPlan.rooms.length} room(s) planned` : 'Not filled in' },
-          { label: 'Products', value: `${pricing.lineItems.length} product type(s)` },
+          { label: 'Products', value: `${quote.wiring ? quote.wiring.matrix.rows.length : pricing.lineItems.length} product type(s)` },
           { label: 'Valid for', value: `${quote.validDays} days` },
         ].map(({ label, value }) => (
           <div key={label} className="flex items-start gap-3 p-3.5 rounded-xl bg-gray-800/50 border border-gray-800">
@@ -746,11 +762,11 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
       {/* Grand total */}
       <div className="flex items-center justify-between p-4 rounded-xl bg-yellow-900/10 border border-yellow-800/30">
         <span className="text-base font-semibold text-gray-200">Grand Total (excl. GST)</span>
-        <span className="text-2xl font-bold text-yellow-400">{formatCurrency(pricing.grandSubtotal)}</span>
+        <span className="text-2xl font-bold text-yellow-400">{formatCurrency(grandTotal)}</span>
       </div>
 
       {/* Pricing summary read-only */}
-      <PricingSummary pricing={pricing} sectionDiscounts={quote.sectionDiscounts || {}} editable={false} />
+      {pricing.lineItems.length > 0 && <PricingSummary pricing={pricing} sectionDiscounts={quote.sectionDiscounts || {}} editable={false} />}
 
       <div className="flex items-center gap-3 pt-2 flex-wrap">
         <button onClick={onSave} disabled={!canSave || saving}
@@ -851,7 +867,7 @@ export function QuotationBuilder() {
   const hasCustomer = !!quote.customerId || quote.customerName.trim().length > 1
 
   const handleSave = async () => {
-    if (!hasCustomer || pricing.lineItems.length === 0) { toast.error('Complete required fields'); return }
+    if (!hasCustomer || (pricing.lineItems.length === 0 && !quote.wiring)) { toast.error('Complete required fields'); return }
     setSaving(true)
     try {
       const validUntil = new Date()
@@ -898,15 +914,27 @@ export function QuotationBuilder() {
         }
       }
 
-      const lineItems = pricing.lineItems.map((item, idx) => ({
-        id:          `li_${idx + 1}`,
-        productId:   item.productId,
-        productName: item.name,
-        productSpec: item.partCode,
-        quantity:    item.qty,
-        unitPrice:   item.unitPrice,
-        lineTotal:   item.amount,
-      }))
+      // products and totals: the catalogue picks when there are any, else the uploaded quotation's own price tables
+      const fromQuote = pricing.lineItems.length ? null : quotationTotals(quote.wiring?.matrix)
+      const lineItems = pricing.lineItems.length
+        ? pricing.lineItems.map((item, idx) => ({
+          id:          `li_${idx + 1}`,
+          productId:   item.productId,
+          productName: item.name,
+          productSpec: item.partCode,
+          quantity:    item.qty,
+          unitPrice:   item.unitPrice,
+          lineTotal:   item.amount,
+        }))
+        : quotationLineItems(quote.wiring?.matrix).map((item, idx) => ({
+          id:          `li_${idx + 1}`,
+          productId:   '',
+          productName: item.name,
+          productSpec: item.code,
+          quantity:    item.qty,
+          unitPrice:   item.unitPrice,
+          lineTotal:   item.amount,
+        }))
 
       const status = 'draft'
 
@@ -929,11 +957,11 @@ export function QuotationBuilder() {
         floorPlanFileName:  quote.floorPlan?.fileName || null,
         pdfUrl:             pdfUrl || null,
         sectionDiscounts:   quote.sectionDiscounts,
-        subtotal:           pricing.productSubtotal,
+        subtotal:           fromQuote ? fromQuote.subtotal : pricing.productSubtotal,
         discountAmount:     pricing.discountAmount,
-        discountedSubtotal: pricing.discountedSubtotal,
-        installationTotal:  pricing.totalInstallation,
-        total:              pricing.grandSubtotal,
+        discountedSubtotal: fromQuote ? fromQuote.subtotal : pricing.discountedSubtotal,
+        installationTotal:  fromQuote ? fromQuote.installation : pricing.totalInstallation,
+        total:              fromQuote ? fromQuote.total : pricing.grandSubtotal,
         taxRate:            18,
         taxAmount:          0,
         discount:           pricing.discountAmount,
