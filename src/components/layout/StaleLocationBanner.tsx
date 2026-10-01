@@ -40,7 +40,7 @@ export function StaleLocationBanner() {
         {stale.slice(0, 6).map(e => (
           <div key={e.id} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
             <span style={{ fontWeight: 600 }}>{e.name}</span>
-            <span style={{ color: '#fecaca', fontWeight: 700 }}>since {formatTime(e.lastSeenMs)}</span>
+            <span style={{ color: '#fecaca', fontWeight: 700 }}>{e.locationOff ? 'location off · ' : ''}since {formatTime(e.lastSeenMs)}</span>
           </div>
         ))}
         {stale.length > 6 && (

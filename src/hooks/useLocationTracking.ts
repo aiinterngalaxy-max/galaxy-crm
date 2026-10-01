@@ -15,8 +15,19 @@ const MIN_WRITE_INTERVAL_MS = 30_000
 // moved, so a stationary user would otherwise never refresh lastLocationAt
 // and the "Team Location" widget would show them as increasingly stale
 // despite tracking correctly. Resend the last known fix on a timer,
-// independent of movement — same pattern NativeCheckIn.tsx uses.
+// independent of movement — same pattern NativeCheckIn.tsx uses. The resend only happens while the phone's location is
+// actually on (a fresh check each time): resending blindly kept an employee "Live" after they switched location off.
 const HEARTBEAT_MS = 45_000
+
+/** Resolves true when the phone can still produce a position (location switched on and permitted). */
+function locationStillOn(): Promise<boolean> {
+  if (!('geolocation' in navigator)) return Promise.resolve(false)
+  return new Promise(resolve => navigator.geolocation.getCurrentPosition(
+    () => resolve(true),
+    () => resolve(false),
+    { enableHighAccuracy: false, maximumAge: 5 * 60_000, timeout: 15_000 },
+  ))
+}
 
 /**
  * Shares this user's live position onto their `users/{uid}` doc while
@@ -66,7 +77,9 @@ export function useLocationTracking(userId: string | undefined, enabled: boolean
           distanceFilter: 30,
         },
         (position?: Location, error?: CallbackError) => {
-          if (error || !position) return
+          // an error here is the plugin reporting location switched off / permission revoked: stop vouching for the old fix
+          if (error) { lastPositionRef.current = null; return }
+          if (!position) return
           const now = Date.now()
           if (now - lastWriteRef.current < MIN_WRITE_INTERVAL_MS) return
           send(position.latitude, position.longitude)
@@ -76,7 +89,11 @@ export function useLocationTracking(userId: string | undefined, enabled: boolean
         watcherId = id
         heartbeat = setInterval(() => {
           const last = lastPositionRef.current
-          if (last) send(last.lat, last.lng)
+          if (!last) return
+          locationStillOn().then(on => {
+            if (on) send(last.lat, last.lng)
+            else lastPositionRef.current = null
+          })
         }, HEARTBEAT_MS)
       }).catch(() => { /* permission denied or unavailable — silently do nothing */ })
 

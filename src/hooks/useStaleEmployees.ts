@@ -19,6 +19,8 @@ export interface StaleEmployee {
   id: string
   name: string
   lastSeenMs: number
+  /** the phone reported its Location switch off — lost right away, no 90s wait */
+  locationOff?: boolean
 }
 
 /**
@@ -29,7 +31,7 @@ export interface StaleEmployee {
  */
 export function useStaleEmployees() {
   const { user, role } = useAuth()
-  const [employees, setEmployees] = useState<{ id: string; name: string; lastLocationAt: unknown }[]>([])
+  const [employees, setEmployees] = useState<{ id: string; name: string; lastLocationAt: unknown; locationOff: boolean }[]>([])
   const [now, setNow] = useState(() => Date.now())
 
   const enabled = !!user && canManageProjects(role ?? 'pending')
@@ -39,7 +41,7 @@ export function useStaleEmployees() {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
     return onSnapshot(
       q,
-      snap => setEmployees(snap.docs.map(d => ({ id: d.id, name: d.data().name || 'Unknown', lastLocationAt: d.data().lastLocationAt }))),
+      snap => setEmployees(snap.docs.map(d => ({ id: d.id, name: d.data().name || 'Unknown', lastLocationAt: d.data().lastLocationAt, locationOff: d.data().deviceStatus?.locationOff === true }))),
       () => { /* offline or a permissions edge case — banner just stays empty */ },
     )
   }, [enabled])
@@ -58,12 +60,12 @@ export function useStaleEmployees() {
 
   const stale: StaleEmployee[] = enabled
     ? employees
-        .map(e => {
+        .map((e): StaleEmployee | null => {
           const ts = e.lastLocationAt as any
           const ms: number | null = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : ts ? new Date(ts).getTime() : null
-          return ms === null ? null : { id: e.id, name: e.name, lastSeenMs: ms }
+          return ms === null ? null : { id: e.id, name: e.name, lastSeenMs: ms, locationOff: e.locationOff }
         })
-        .filter((e): e is StaleEmployee => e !== null && now - e.lastSeenMs > STALE_THRESHOLD_MS)
+        .filter((e): e is StaleEmployee => e !== null && (!!e.locationOff || now - e.lastSeenMs > STALE_THRESHOLD_MS))
         .sort((a, b) => a.lastSeenMs - b.lastSeenMs)
     : []
 

@@ -13,6 +13,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.Location;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -26,6 +27,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationAvailability;
 import com.google.android.gms.location.LocationCallback;
 import com.google.android.gms.location.LocationRequest;
 import com.google.android.gms.location.LocationResult;
@@ -116,6 +118,13 @@ public class NativeLocationService extends Service {
     private volatile double lastLng;
     private volatile boolean onCall = false;
     private volatile boolean screenOn = true;
+
+    // When the last REAL fix arrived, and whether the phone's Location switch is off. A position is only ever re-sent
+    // with a fresh "last seen" while location is on and the last fix is recent — otherwise an employee who switched
+    // location off would keep showing as Live on the CRM (screen on/off and call changes used to re-send the old fix).
+    private volatile long lastFixMillis = 0;
+    private volatile boolean locationOff = false;
+    private BroadcastReceiver locationSwitchReceiver;
     private TelephonyManager telephonyManager;
     private PhoneStateListener phoneStateListener;
     private BroadcastReceiver screenReceiver;
@@ -233,18 +242,25 @@ public class NativeLocationService extends Service {
 
         locationCallback = new LocationCallback() {
             @Override
+            public void onLocationAvailability(LocationAvailability availability) {
+                if (!availability.isLocationAvailable()) checkLocationSwitch();
+            }
+
+            @Override
             public void onLocationResult(LocationResult result) {
                 Location loc = result.getLastLocation();
                 if (loc != null && employeeId != null) {
                     lastLat = loc.getLatitude();
                     lastLng = loc.getLongitude();
                     hasLocation = true;
+                    lastFixMillis = System.currentTimeMillis();
+                    if (locationOff) { locationOff = false; handler.post(NativeLocationService.this::stopAlert); }
                     final String id = employeeId;
                     final double lat = lastLat;
                     final double lng = lastLng;
                     final boolean call = onCall;
                     final boolean screen = screenOn;
-                    writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen));
+                    writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen, false, true));
                 }
             }
         };
@@ -294,6 +310,17 @@ public class NativeLocationService extends Service {
             }
         }
 
+        if (locationSwitchReceiver == null) {
+            locationSwitchReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    checkLocationSwitch();
+                }
+            };
+            registerReceiver(locationSwitchReceiver, new IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION));
+        }
+        checkLocationSwitch();
+
         if (screenReceiver == null) {
             screenReceiver = new BroadcastReceiver() {
                 @Override
@@ -312,6 +339,31 @@ public class NativeLocationService extends Service {
         }
     }
 
+    private boolean isLocationSwitchOn() {
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return lm.isLocationEnabled();
+        return lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    }
+
+    /**
+     * The phone's Location switch was flipped (or fixes stopped arriving): report it at once WITHOUT refreshing
+     * lastLocationAt, so the CRM shows "Location off" instead of a stale "Live", and nag the employee to turn it back on.
+     */
+    private void checkLocationSwitch() {
+        boolean off = !isLocationSwitchOn();
+        if (off == locationOff) return;
+        locationOff = off;
+        if (off) startAlert(); else stopAlert();
+        if (employeeId == null) return;
+        final String id = employeeId;
+        final double lat = lastLat;
+        final double lng = lastLng;
+        final boolean call = onCall;
+        final boolean screen = screenOn;
+        writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen, off, false));
+    }
+
     private void writeStatusChange() {
         if (!hasLocation || employeeId == null) return;
         final String id = employeeId;
@@ -319,7 +371,10 @@ public class NativeLocationService extends Service {
         final double lng = lastLng;
         final boolean call = onCall;
         final boolean screen = screenOn;
-        writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen));
+        final boolean off = locationOff;
+        // the last fix only counts as "now" while location is on and it is recent (two update intervals)
+        final boolean fresh = !off && System.currentTimeMillis() - lastFixMillis < 2 * INTERVAL_MS;
+        writeExecutor.execute(() -> writeLocation(id, lat, lng, call, screen, off, fresh));
     }
 
     private void startAlert() {
@@ -340,8 +395,10 @@ public class NativeLocationService extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager == null) return;
         Notification notification = new NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-                .setContentTitle("Location sharing stopped")
-                .setContentText("You're not visible on the CRM right now — reopen Galaxy CRM to reconnect.")
+                .setContentTitle(locationOff ? "Location is turned off" : "Location sharing stopped")
+                .setContentText(locationOff
+                        ? "Turn Location on so you're visible on the CRM."
+                        : "You're not visible on the CRM right now — reopen Galaxy CRM to reconnect.")
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setVibrate(new long[]{0, 400, 200, 400})
@@ -357,7 +414,8 @@ public class NativeLocationService extends Service {
      * Using the device's own clock instead of a server timestamp would work
      * too, but risks false staleness readings on a phone with a wrong clock.
      */
-    private void writeLocation(String employeeId, double lat, double lng, boolean onCall, boolean screenOn) {
+    private void writeLocation(String employeeId, double lat, double lng, boolean onCall, boolean screenOn,
+                               boolean locOff, boolean refreshTime) {
         try {
             String urlStr = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID
                     + "/databases/(default)/documents:commit?key=" + API_KEY;
@@ -374,10 +432,11 @@ public class NativeLocationService extends Service {
                     .put("lng", new JSONObject().put("doubleValue", lng));
             JSONObject deviceStatusFields = new JSONObject()
                     .put("onCall", new JSONObject().put("booleanValue", onCall))
-                    .put("screenOn", new JSONObject().put("booleanValue", screenOn));
+                    .put("screenOn", new JSONObject().put("booleanValue", screenOn))
+                    .put("locationOff", new JSONObject().put("booleanValue", locOff));
             JSONObject fields = new JSONObject()
-                    .put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)))
                     .put("deviceStatus", new JSONObject().put("mapValue", new JSONObject().put("fields", deviceStatusFields)));
+            if (refreshTime) fields.put("lastLocation", new JSONObject().put("mapValue", new JSONObject().put("fields", locationFields)));
 
             JSONObject update = new JSONObject()
                     .put("name", "projects/" + PROJECT_ID + "/databases/(default)/documents/employees/" + employeeId)
@@ -387,10 +446,13 @@ public class NativeLocationService extends Service {
                     .put("fieldPath", "lastLocationAt")
                     .put("setToServerValue", "REQUEST_TIME");
 
+            // a status-only write (location off, or no recent fix) leaves lastLocation / lastLocationAt untouched
             JSONObject write = new JSONObject()
                     .put("update", update)
-                    .put("updateMask", new JSONObject().put("fieldPaths", new JSONArray().put("lastLocation").put("deviceStatus")))
-                    .put("updateTransforms", new JSONArray().put(fieldTransform));
+                    .put("updateMask", new JSONObject().put("fieldPaths", refreshTime
+                            ? new JSONArray().put("lastLocation").put("deviceStatus")
+                            : new JSONArray().put("deviceStatus")));
+            if (refreshTime) write.put("updateTransforms", new JSONArray().put(fieldTransform));
 
             JSONObject body = new JSONObject().put("writes", new JSONArray().put(write));
 
@@ -399,9 +461,11 @@ public class NativeLocationService extends Service {
             }
 
             int code = conn.getResponseCode();
-            if (code >= 200 && code < 300) {
+            if (code >= 200 && code < 300 && refreshTime) {
                 lastSuccessMillis = System.currentTimeMillis();
                 handler.post(this::stopAlert);
+            } else if (code >= 200 && code < 300) {
+                // status-only write landed; the employee is still not visible, so the alert stays
             } else {
                 Log.w(TAG, "Firestore write failed: HTTP " + code);
             }
@@ -424,6 +488,9 @@ public class NativeLocationService extends Service {
         }
         if (screenReceiver != null) {
             try { unregisterReceiver(screenReceiver); } catch (IllegalArgumentException ignored) { }
+        }
+        if (locationSwitchReceiver != null) {
+            try { unregisterReceiver(locationSwitchReceiver); } catch (IllegalArgumentException ignored) { }
         }
         if (writeExecutor != null) writeExecutor.shutdown();
     }
