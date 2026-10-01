@@ -85,12 +85,12 @@ export function roomBox(m: WallMap, x: number, y: number): Box | null {
 }
 
 /** The room box of a flood-filled core (`queue[0..n)`): the thickening is given back, door-leak strips are trimmed. */
-function boxFromCore(m: WallMap, queue: Int32Array, n: number): Box | null {
+function boxFromCore(m: WallMap, queue: Int32Array, n: number, seal = DOOR_SEAL): Box | null {
   const { w, h, wall } = m
   // give the thickening back (without crossing real walls), then trim the thin strips that leaked through door openings
   const core = new Uint8Array(w * h)
   for (let k = 0; k < n; k++) core[queue[k]] = 1
-  const grown = dilate(core, w, h, DOOR_SEAL)
+  const grown = dilate(core, w, h, seal)
   const rows = new Int32Array(h), cols = new Int32Array(w)
   for (let i = 0; i < grown.length; i++) if (grown[i] && !wall[i]) { rows[(i / w) | 0]++; cols[i % w]++ }
   const maxRow = Math.max(...rows), maxCol = Math.max(...cols)
@@ -153,10 +153,18 @@ export interface Region { box: Box; /** box area, px² */ area: number; /** a po
  * image edge (the outside) or are too small to be a room (wall cavities, ducts, furniture) are dropped.
  */
 export function roomRegions(m: WallMap): Region[] {
-  const { w, h, sealed } = m
+  const out = regionsWith(m, m.sealed, DOOR_SEAL, [])
+  // a living / dining area is often open to the main door or a passage (an opening wider than a door): closing wider
+  // openings finds it, without disturbing the rooms already found
+  return regionsWith(m, dilate(m.wall, m.w, m.h, DOOR_SEAL * 2), DOOR_SEAL * 2, out)
+}
+
+function regionsWith(m: WallMap, sealed: Uint8Array, seal: number, found: Region[]): Region[] {
+  const { w, h } = m
   const seen = new Uint8Array(w * h)
   const queue = new Int32Array(w * h)
-  const out: Region[] = []
+  const out: Region[] = [...found]
+  const taken = (x: number, y: number) => found.some(r => x >= r.box.x0 && x <= r.box.x1 && y >= r.box.y0 && y <= r.box.y1)
   for (let start = 0; start < w * h; start++) {
     if (seen[start] || sealed[start]) continue
     let qh = 0, qt = 0, border = false, sx = 0, sy = 0
@@ -172,8 +180,6 @@ export function roomRegions(m: WallMap): Region[] {
       if (py < h - 1 && !seen[i + w] && !sealed[i + w]) { seen[i + w] = 1; queue[qt++] = i + w }
     }
     if (border || qt < 300 || qt > w * h * 0.3) continue
-    const box = boxFromCore(m, queue, qt)
-    if (!box) continue
     // the core pixel nearest the centroid, so an L-shaped room still gets a point inside it
     const cx = sx / qt, cy = sy / qt
     let best = queue[0], bd = Infinity
@@ -181,6 +187,9 @@ export function roomRegions(m: WallMap): Region[] {
       const d = (queue[k] % w - cx) ** 2 + (((queue[k] / w) | 0) - cy) ** 2
       if (d < bd) { bd = d; best = queue[k] }
     }
+    if (taken(best % w, (best / w) | 0)) continue
+    const box = boxFromCore(m, queue, qt, seal)
+    if (!box) continue
     out.push({ box, area: (box.x1 - box.x0) * (box.y1 - box.y0), x: best % w, y: (best / w) | 0 })
   }
   return out

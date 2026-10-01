@@ -52,6 +52,9 @@ const PAYMENT_TERMS_OPTIONS = [
   { value: 'Custom terms',                                    label: 'Custom' },
 ]
 
+/** floor plans and quotations are read in the browser (only a resized image is stored), so large CAD exports are fine */
+const MAX_UPLOAD_MB = 100
+
 const STEPS = [
   { id: 'client',    label: 'Client Details' },
   { id: 'floorplan', label: 'Floor Plan' },
@@ -206,7 +209,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
     const file = files?.[0]
     if (!file) return
     if (!(file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) { toast.error('The quotation must be a PDF'); return }
-    if (file.size > 20 * 1024 * 1024) { toast.error(`${file.name} is too large (max 20 MB)`); return }
+    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) { toast.error(`${file.name} is too large (max ${MAX_UPLOAD_MB} MB)`); return }
     setReadingQuote(true)
     try {
       const res = await readQuotationMatrix(file)
@@ -265,7 +268,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
         const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
         const isPng = file.type.startsWith('image/')
         if (!isPdf && !isPng) { toast.error(`${file.name} is not an image or PDF`); continue }
-        if (file.size > 20 * 1024 * 1024) { toast.error(`${file.name} is too large (max 20 MB)`); continue }
+        if (file.size > MAX_UPLOAD_MB * 1024 * 1024) { toast.error(`${file.name} is too large (max ${MAX_UPLOAD_MB} MB)`); continue }
         if (isPng) {
           const img = await readPng(file)
           if (img) newImages.push(img); else toast.error(`Could not read ${file.name}`)
@@ -336,7 +339,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
             <Upload className="w-7 h-7 text-indigo-400" />
           </div>
           <p className="text-lg font-bold text-gray-200 mb-2">Upload Floor Plan</p>
-          <p className="text-sm text-gray-500 mb-6">PDF or image (PNG, JPG) · Max 20 MB · Multiple files supported</p>
+          <p className="text-sm text-gray-500 mb-6">PDF or image (PNG, JPG) · Max 100 MB · Multiple files supported</p>
           <button type="button" disabled={importing} className="px-8 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">{importing ? 'Reading plan…' : 'Browse Files'}</button>
           <input id="fp-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="hidden"
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />

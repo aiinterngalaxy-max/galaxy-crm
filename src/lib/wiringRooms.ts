@@ -11,7 +11,7 @@
  * Each is a guess the user can change in the "Layout room" picker; nothing here adds or removes a quoted item.
  */
 import { buildWallMap, roomRegions, localBox, type Region } from './wiringGeometry'
-import { parseDevice, roomTypeOf, type AllocationMatrix, type LayoutFacts, type LayoutRoom } from './wiringPlan'
+import { parseDevice, roomTypeOf, UNASSIGNED, type AllocationMatrix, type LayoutFacts, type LayoutRoom } from './wiringPlan'
 import type { RoomType } from './lightingLayout'
 
 /** column types that are normally part of the living room's open plan */
@@ -34,7 +34,7 @@ export function withAutoRooms(facts: LayoutFacts, matrix: AllocationMatrix): Lay
   const hit = byKey.get(key)
   if (hit) return hit
 
-  const types = matrix.columns.map(roomTypeOf)
+  const types = matrix.columns.filter(c => c !== UNASSIGNED).map(roomTypeOf)
   const need: Partial<Record<RoomType, number>> = {}
   for (const t of types) need[t] = (need[t] || 0) + 1
   for (const r of facts.rooms) if (need[r.type]) need[r.type] = need[r.type]! - 1
@@ -61,11 +61,15 @@ export function withAutoRooms(facts: LayoutFacts, matrix: AllocationMatrix): Lay
     added.push({ id: `auto-${type}-${n}`, name: `${label} ${n} (from walls)`, type, x: g.x, y: g.y, auto: true, box })
   }
   const largest = free[0]?.area || 0
-  for (let k = 0; k < (need.living || 0); k++) take('living', () => true)
-  // a bedroom usually has its toilet / bath against one wall; a kitchen of the same size does not
+  // a bedroom usually has its toilet / bath against one wall; a kitchen or the living room does not
   const gap = (a: Region, b: Region) => Math.hypot(Math.max(0, a.box.x0 - b.box.x1, b.box.x0 - a.box.x1), Math.max(0, a.box.y0 - b.box.y1, b.box.y0 - a.box.y1))
   const all = [...free]
   const attached = (g: Region) => all.some(o => o !== g && o.area <= 0.45 * g.area && o.area >= 0.08 * g.area && gap(g, o) <= 40)
+  // the living room: the largest room without an attached toilet (else simply the largest)
+  for (let k = 0; k < (need.living || 0); k++) {
+    const pick = free.find(g => !attached(g) && g.area >= 0.5 * largest) || free[0]
+    if (pick) take('living', g => g === pick)
+  }
   const bedScore = (g: Region) => g.area * (attached(g) ? 1.5 : 1)
   for (let k = 0; k < (need.bedroom || 0); k++) {
     const best = free.filter(g => aspect(g) <= 2.2 && g.area >= 0.22 * largest).sort((a, b) => bedScore(b) - bedScore(a))[0]

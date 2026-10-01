@@ -7,7 +7,7 @@
  * pdfjs and tesseract are imported on demand: most pages of the app never need them.
  */
 import type { LabelItem } from './lightingLayout'
-import { parseAllocationMatrix, type AllocationMatrix, type TextItem } from './wiringPlan'
+import { parseAllocationMatrix, parsePriceList, type AllocationMatrix, type TextItem } from './wiringPlan'
 
 export const MAX_PLAN_PAGES = 6
 const MAX_PX = 1500 // same cap the builder already applies to PNGs, keeps the base64 under Firestore's 1 MB doc limit
@@ -119,6 +119,7 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
   if (!lib) pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise
   let matrix: AllocationMatrix | null = null
+  const pages: TextItem[][] = []
   let allText = ''
   const codes: Record<number, string> = {}
   const descs: Record<number, string> = {}
@@ -131,6 +132,7 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
       .map(i => { const [x, y] = viewport.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
     allText += ' ' + items.map(i => i.str).join(' ')
     if (!matrix) matrix = parseAllocationMatrix(items)
+    pages.push(items)
     // product pages (they have a "Part Code" column): the row's part code and full description sit right of its Sr. number
     if (!items.some(i => /part\s*code/i.test(i.str))) continue
     for (const sr of items.filter(i => /^\d{1,3}$/.test(i.str.trim()) && i.x < 42)) {
@@ -146,6 +148,8 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
       if (desc && !descs[num]) descs[num] = desc
     }
   }
+  // no room table at all (a single-product quote): its price list, as items not assigned to a room
+  if (!matrix) for (const items of pages) { matrix = parsePriceList(items); if (matrix) break }
   if (matrix) {
     for (const r of matrix.rows) { if (codes[r.sr]) r.code = codes[r.sr]; if (descs[r.sr]) r.desc = descs[r.sr] }
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]

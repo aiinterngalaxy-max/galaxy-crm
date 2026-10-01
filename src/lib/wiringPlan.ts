@@ -31,12 +31,23 @@ const num = (s: string) => /^\d{1,3}$/.test(s.trim())
  */
 export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | null {
   const clean = items.filter(i => i.str.trim()).map(i => ({ ...i, str: i.str.trim() }))
-  const sr = clean.find(i => /^sr\.?$/i.test(i.str))
-  if (!sr) return null
-  const panel = clean.find(i => /^panels?$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3)
-  // the per-row total column is called "Total" or "Rooms" depending on the quotation template
-  const total = clean.find(i => /^(total|rooms)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 14)
-  if (!panel || !total) return null
+  // a page can have several "Sr." headers (a price table, then the room table): try each
+  for (const sr of clean.filter(i => /^(sr|s)\.?\s*(no\.?)?$/i.test(i.str))) {
+    const m = parseMatrixAt(clean, sr)
+    if (m) return m
+  }
+  return null
+}
+
+function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null {
+  const panel = clean.find(i => /^(panels?|products?|items?|particulars?|description)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3 && i.x > sr.x)
+  if (!panel) return null
+  // the per-row total column is called "Total", "Rooms" or "Qty" depending on the quotation template; with none, the room
+  // columns start after the last of the fixed columns (Module / Touch / Other ...)
+  const realTotal = clean.find(i => /^(total|rooms|qty\.?|quantity|nos\.?|total\s*qty)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 14 && i.x > panel.x)
+  const total = realTotal
+    || clean.filter(i => /^(module|touch|other|type|colou?r|finish)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3 && i.x > panel.x).sort((a, b) => b.x - a.x)[0]
+  if (!total) return null
   const headerY = sr.y
   // room-name headers: right of the total column, possibly wrapped over two lines ("Bed" / "Room 1")
   const hdr0 = clean.filter(i => i.y >= sr.y - 14 && i.y <= sr.y + 28 && i.x > total.x + total.w - 2 && !num(i.str)).sort((a, b) => a.y - b.y || a.x - b.x)
@@ -57,8 +68,19 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
     const byY = [...g].sort((a, b) => a.y - b.y)
     const x0 = Math.min(...g.map(i => i.x)), x1 = Math.max(...g.map(i => i.x + i.w))
     // a word wrapped in a narrow column ("Passag" / "e") carries on without a space
-    return { str: byY.map(i => i.str).reduce((acc, t) => (acc && /^[a-z]/.test(t) ? acc + t : acc ? `${acc} ${t}` : t), ''), x: x0, y: byY[0].y, w: x1 - x0 }
+    return { str: byY.map(i => i.str).reduce((acc, t) => (acc && /[a-z]$/i.test(acc) && /^[a-z]/.test(t) ? acc + t : acc ? `${acc} ${t}` : t), ''), x: x0, y: byY[0].y, w: x1 - x0 }
   }).sort((a, b) => a.x - b.x)
+  // a spreadsheet header that overflowed into the next cell ("Living Bed 1" over two columns) is split at its room words,
+  // using the per-room total row printed just above the header to find the columns it covers
+  const sumX = clean.filter(i => num(i.str) && i.y < sr.y - 4 && i.y > sr.y - 30 && i.x > total.x + total.w - 2).map(i => i.x + i.w / 2)
+  for (let c = colItems.length - 1; c >= 0; c--) {
+    const it = colItems[c]
+    const inside = sumX.filter(x => x >= it.x - 4 && x <= it.x + it.w + 4).sort((a, b) => a - b)
+    if (inside.length < 2) continue
+    const parts = it.str.split(/\s+(?=(?:living|bed|dining|dinning|entry|kitchen|master|kids?|guest|passage|toilet|bath|study|office|parents?)\b)/i)
+    if (parts.length !== inside.length) continue
+    colItems.splice(c, 1, ...parts.map((str, k) => ({ str, x: inside[k] - 6, y: it.y, w: 12 })))
+  }
   const columns = colItems.map(c => c.str)
   const centers = colItems.map(c => c.x + c.w / 2)
   const moduleHdr = clean.find(i => /^module$/i.test(i.str) && Math.abs(i.y - headerY) <= 3)
@@ -90,7 +112,7 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
       return acc + (prev && Math.abs(prev.y - it.y) <= 2 && it.x - (prev.x + prev.w) < 1.5 ? '' : i ? ' ' : '') + it.str
     }, '')
     const nameParts = [glue(panelParts), glue(moduleParts)].filter(Boolean)
-    const totalCell = clean.find(it => num(it.str) && Math.abs(it.x + it.w / 2 - (total.x + total.w / 2)) <= 14 && Math.abs(it.y - r.y) <= 9 && it.x > panel.x)
+    const totalCell = realTotal && clean.find(it => num(it.str) && Math.abs(it.x + it.w / 2 - (total.x + total.w / 2)) <= 14 && Math.abs(it.y - r.y) <= 9 && it.x > panel.x)
     const counts = centers.map(() => 0)
     for (const it of clean) {
       if (!num(it.str) || it.y > lastRowY + 9) continue
@@ -103,8 +125,40 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
     }
     return { sr: Number(r.str), name: nameParts.join(' ').replace(/\s+/g, ' ').trim(), total: totalCell ? Number(totalCell.str) : null, counts }
   })
+  // quantities the quotation does not put in any room (room cells left blank, only the total filled in) are kept, in a
+  // "Not room-wise" group, so every quoted item is still placed
+  const rest = rows.map(r => (r.total != null ? Math.max(0, r.total - r.counts.reduce((a, b) => a + b, 0)) : 0))
+  if (rest.some(n => n > 0)) { columns.push(UNASSIGNED); rows.forEach((r, i) => r.counts.push(rest[i])) }
   const usable = rows.filter(r => r.name && r.counts.some(c => c > 0))
   return usable.length ? { columns, rows: usable } : null
+}
+
+/** Column for quoted items that have no room in the quotation. */
+export const UNASSIGNED = 'Not room-wise'
+
+/**
+ * Quotations with no room table at all (a door lock, curtain motor or retrofit quote): the items of its price list
+ * ("Sr. | Description | Qty"), all in the "Not room-wise" group. Totals, charges and terms are skipped.
+ */
+export function parsePriceList(items: TextItem[]): AllocationMatrix | null {
+  const clean = items.filter(i => i.str.trim()).map(i => ({ ...i, str: i.str.trim() }))
+  const qty = clean.find(i => /^(qty\.?|quantity|nos\.?)$/i.test(i.str))
+  if (!qty) return null
+  const desc = clean.find(i => /^(description|particulars?|products?|items?)$/i.test(i.str) && Math.abs(i.y - qty.y) <= 6 && i.x < qty.x)
+  if (!desc) return null
+  const end = clean.find(i => /terms\s*&?\s*conditions/i.test(i.str) && i.y > qty.y)?.y ?? Infinity
+  const qc = qty.x + qty.w / 2
+  const cells = clean.filter(i => num(i.str) && Math.abs(i.x + i.w / 2 - qc) <= 12 && i.y > qty.y + 8 && i.y < end).sort((a, b) => a.y - b.y)
+  const rows: MatrixRow[] = []
+  cells.forEach((c, k) => {
+    const top = k === 0 ? qty.y + 8 : (cells[k - 1].y + c.y) / 2
+    const bottom = k === cells.length - 1 ? c.y + 14 : (c.y + cells[k + 1].y) / 2
+    const name = clean.filter(i => i.y >= top && i.y < bottom && i.x >= desc.x - 45 && i.x < qty.x - 2 && !num(i.str))
+      .sort((a, b) => a.y - b.y || a.x - b.x).map(i => i.str).join(' ').replace(/\s+/g, ' ').trim()
+    if (!name || /sub\s*total|^total|installation|quote\s*value|discount|tax|gst|freight|charges/i.test(name)) return
+    rows.push({ sr: rows.length + 1, name, total: Number(c.str), counts: [Number(c.str)] })
+  })
+  return rows.length ? { columns: [UNASSIGNED], rows } : null
 }
 
 // ── Layout facts (from the architect's PDF) ───────────────────────────────────
@@ -245,7 +299,7 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   const rooms: PlanRoom[] = matrix.columns.map(col => {
     const type = roomTypeOf(col)
     let lr: LayoutRoom | null = null
-    if (facts) {
+    if (facts && col !== UNASSIGNED) {
       const chosen = inp.map[col] ? facts.rooms.find(r => r.id === inp.map[col]) : null
       lr = chosen || byName(col, type) || firstFree(type === 'bedroom' ? bedOrder.filter(r => !namedBed(r)) : facts.rooms.filter(r => r.type === type))
         || (type === 'bedroom' ? firstFree(bedOrder) : null)
@@ -345,7 +399,9 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   }
   if (facts && rooms.some(r => r.devices.some(d => d.slot === 'bath')) && !facts.rooms.some(r => r.type === 'bathroom'))
     warnings.push('No bathroom could be found on the layout — drag the presence sensor badge(s) into the bathroom.')
-  const lost = facts ? rooms.filter(r => !r.layoutRoomId && r.devices.length).map(r => r.column) : []
+  const loose = rooms.find(r => r.column === UNASSIGNED)?.devices.reduce((a, d) => a + d.qty, 0) || 0
+  if (loose) warnings.push(`${loose} quoted item${loose > 1 ? 's are' : ' is'} not assigned to a room in the quotation — shown as the "${UNASSIGNED}" group; drag each onto its room.`)
+  const lost = facts ? rooms.filter(r => r.column !== UNASSIGNED && !r.layoutRoomId && r.devices.length).map(r => r.column) : []
   if (lost.length) warnings.push(`${lost.join(', ')}: no matching room found on the layout, so ${lost.length > 1 ? 'their' : 'its'} items are drawn as a labelled group — pick the room in the table below or drag the badges into place.`)
   return { entrance, rooms, totals, warnings }
 }
