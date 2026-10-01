@@ -19,7 +19,7 @@
 import { classifyRoom, roomName, parseSizeFt, type LabelItem, type RoomType } from './lightingLayout'
 
 export interface TextItem { str: string; x: number; y: number; w: number }
-export interface MatrixRow { sr: number; name: string; total: number | null; counts: number[]; /** part code from the quotation's product page, e.g. GF-2M-4S */ code?: string; /** full description from the product page (e.g. VIDEO DOOR PHONE) */ desc?: string }
+export interface MatrixRow { sr: number; name: string; total: number | null; counts: number[]; /** part code from the quotation's product page, e.g. GF-2M-4S */ code?: string; /** full description from the product page (e.g. VIDEO DOOR PHONE) */ desc?: string; /** product picture from the quotation's price list (JPEG data URL), when it has one */ image?: string }
 export interface AllocationMatrix { columns: string[]; rows: MatrixRow[]; /** quotation date as printed (dd/mm/yyyy) */ date?: string; /** product line named on the quotation, e.g. GALAXY ELYSIA AUTOMATION SETUP */ title?: string }
 
 const num = (s: string) => /^\d{1,3}$/.test(s.trim())

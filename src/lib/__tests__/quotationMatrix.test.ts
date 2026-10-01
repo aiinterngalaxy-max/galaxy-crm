@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { readQuotationMatrix } from '../planImport'
+import { readQuotationMatrix, imageBoxes, matchRowImages } from '../planImport'
 import { UNASSIGNED } from '../wiringPlan'
 
 /** Every real quotation in fixtures/ must be readable by the CRM's "Upload quotation" — none may be rejected. */
@@ -34,4 +34,37 @@ describe('readQuotationMatrix on real quotations', () => {
       expect(matrix, f).not.toBeNull()
     }
   }, 120000)
+})
+
+describe('product pictures from the price list', () => {
+  /** Sr. number -> picture box on each page, as readQuotationMatrix matches them (cropping itself needs a browser) */
+  async function pictures(f: string, srs: number[]) {
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(path.join(dir, f))) }).promise
+    const found = new Map<number, number[]>()
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const page = await pdf.getPage(n)
+      const vp = page.getViewport({ scale: 1 })
+      const c = await page.getTextContent()
+      const items = (c.items as Array<{ str: string; transform: number[]; width: number }>).filter(i => i.str?.trim())
+        .map(i => { const [x, y] = vp.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
+      const ol = await page.getOperatorList()
+      const boxes = imageBoxes(ol.fnArray, ol.argsArray, pdfjs.OPS as unknown as Record<string, number>, pdfjs.Util.transform as never, vp.transform as number[])
+      const want = new Set(srs.filter(s => !found.has(s)))
+      for (const [sr, b] of matchRowImages(items, boxes, want)) found.set(sr, b)
+    }
+    return found
+  }
+
+  it('gives each quoted row the picture printed on its own line (Harsh Shah: 6, 13, 19)', async () => {
+    const found = await pictures('harsh_shah.pdf', [6, 13, 19])
+    expect([...found.keys()].sort((a, b) => a - b)).toEqual([6, 13, 19])
+    // each picture sits on its own row: top to bottom in Sr. order
+    expect(found.get(6)![1]).toBeLessThan(found.get(13)![1])
+    expect(found.get(13)![1]).toBeLessThan(found.get(19)![1])
+  })
+
+  it('gives no picture to a row the quotation shows none for, and never the letterhead', async () => {
+    const found = await pictures('harsh_shah.pdf', [1, 2, 3])
+    expect(found.size).toBe(0)
+  })
 })

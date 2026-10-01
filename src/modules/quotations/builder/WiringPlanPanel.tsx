@@ -47,6 +47,8 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   const facts = useMemo(() => (baseFacts ? withAutoRooms(baseFacts, wiring.matrix) : null), [baseFacts, wiring.matrix])
 
   const plan = useMemo(() => buildWiringPlan(wiring, facts), [wiring, facts])
+  // product pictures from the quotation, by Sr. number (only rows the quotation shows a picture for)
+  const images = useMemo(() => Object.fromEntries(wiring.matrix.rows.filter(r => r.image).map(r => [r.sr, r.image!])) as Record<number, string>, [wiring.matrix])
   const layoutRooms = facts?.rooms.filter(r => r.type !== 'passage' && r.type !== 'lobby' && r.type !== 'balcony') || []
 
   const setNum = (key: 'curtain' | 'lock', v: number) => onChange({ ...wiring, [key]: Math.max(0, Math.min(20, Number.isFinite(v) ? Math.round(v) : 0)) })
@@ -184,9 +186,9 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <RoomTable title="Main entrance" tag={null} rows={plan.entrance} />
+        <RoomTable title="Main entrance" tag={null} rows={plan.entrance} images={images} />
         {plan.rooms.map(r => (
-          <RoomTable key={r.column} title={r.name} tag={r.type === 'bedroom' ? (r.hasTv ? 'TV point marked' : 'no TV point') : null} rows={r.devices} />
+          <RoomTable key={r.column} title={r.name} tag={r.type === 'bedroom' ? (r.hasTv ? 'TV point marked' : 'no TV point') : null} rows={r.devices} images={images} />
         ))}
       </div>
 
@@ -207,7 +209,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   )
 }
 
-function RoomTable({ title, tag, rows }: { title: string; tag: string | null; rows: Array<{ device: string; qty: number; placement: string }> }) {
+function RoomTable({ title, tag, rows, images }: { title: string; tag: string | null; rows: Array<{ device: string; qty: number; placement: string; sr?: number }>; images: Record<number, string> }) {
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-950 p-3 min-w-0">
       <div className="flex items-center gap-2 mb-2">
@@ -220,7 +222,14 @@ function RoomTable({ title, tag, rows }: { title: string; tag: string | null; ro
           <tbody>
             {rows.map((d, i) => (
               <tr key={i} className="border-t border-gray-800 align-top">
-                <td className="py-1.5 pr-2 text-gray-300">{d.device}</td>
+                <td className="py-1.5 pr-2 text-gray-300">
+                  <div className="flex items-center gap-2">
+                    {d.sr != null && images[d.sr] && (
+                      <img src={images[d.sr]} alt="" className="w-9 h-9 shrink-0 rounded-md bg-white object-contain p-0.5" />
+                    )}
+                    <span>{d.device}</span>
+                  </div>
+                </td>
                 <td className="py-1.5 pr-2 text-gray-400">{d.qty}</td>
                 <td className="py-1.5 text-gray-400">{d.placement}</td>
               </tr>

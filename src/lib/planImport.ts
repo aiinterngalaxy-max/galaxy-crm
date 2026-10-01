@@ -120,6 +120,7 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise
   let matrix: AllocationMatrix | null = null
   const pages: TextItem[][] = []
+  const pageImages: number[][][] = []
   let allText = ''
   const codes: Record<number, string> = {}
   const descs: Record<number, string> = {}
@@ -132,6 +133,10 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
       .map(i => { const [x, y] = viewport.convertToViewportPoint(i.transform[4], i.transform[5]); return { str: i.str, x, y, w: i.width } })
     allText += ' ' + items.map(i => i.str).join(' ')
     if (!matrix) matrix = parseAllocationMatrix(items)
+    try {
+      const ol = await page.getOperatorList()
+      pageImages.push(imageBoxes(ol.fnArray, ol.argsArray, pdfjsLib.OPS as unknown as Record<string, number>, pdfjsLib.Util.transform, viewport.transform as number[]))
+    } catch { pageImages.push([]) }
     pages.push(items)
     // product pages (they have a "Part Code" column): the row's part code and full description sit right of its Sr. number
     if (!items.some(i => /part\s*code/i.test(i.str))) continue
@@ -152,11 +157,100 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
   if (!matrix) for (const items of pages) { matrix = parsePriceList(items); if (matrix) break }
   if (matrix) {
     for (const r of matrix.rows) { if (codes[r.sr]) r.code = codes[r.sr]; if (descs[r.sr]) r.desc = descs[r.sr] }
+    // product pictures from the price list ("Product Image" column), matched to each row by its Sr. number; a row the
+    // quotation shows no picture for simply gets none. Cropping needs a canvas, so it is skipped outside the browser.
+    if (typeof document !== 'undefined') {
+      const want = new Set(matrix.rows.map(r => r.sr))
+      for (let n = 0; n < pages.length && want.size; n++) {
+        const found = matchRowImages(pages[n], pageImages[n] || [], want)
+        if (!found.size) continue
+        try {
+          const crops = await cropFromPage(await pdf.getPage(n + 1), [...found.values()])
+          ;[...found.keys()].forEach((sr, k) => {
+            const row = matrix!.rows.find(r => r.sr === sr)
+            if (row && crops[k]) { row.image = crops[k]; want.delete(sr) }
+          })
+        } catch { /* a picture is a nice-to-have: the quotation still loads without it */ }
+      }
+    }
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
     const line = allText.match(/galaxy\s+([a-z]+)\s+automation\s+setup/i)
     if (line) matrix.title = `GALAXY ${line[1].toUpperCase()} AUTOMATION SETUP`
   }
   return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages }
+}
+
+/**
+ * Every image drawn on a PDF page, as [x0, y0, x1, y1] in viewport units (`base` = the viewport transform).
+ * Pure over its inputs, like extractWallRects.
+ */
+export function imageBoxes(
+  fnArray: ArrayLike<number>, argsArray: ArrayLike<unknown>,
+  OPS: Record<string, number>, mul: (a: number[], b: number[]) => number[], base: number[],
+): number[][] {
+  const name: Record<number, string> = {}
+  for (const [k, v] of Object.entries(OPS)) name[v] = k
+  let ctm = base.slice()
+  const stack: number[][] = []
+  const out: number[][] = []
+  for (let i = 0; i < fnArray.length; i++) {
+    const op = name[fnArray[i]]
+    if (op === 'save') stack.push(ctm.slice())
+    else if (op === 'restore') ctm = stack.pop() || ctm
+    else if (op === 'transform') ctm = mul(ctm, argsArray[i] as number[])
+    else if (op === 'paintImageXObject' || op === 'paintInlineImageXObject' || op === 'paintImageXObjectRepeat') {
+      // an image fills the unit square of the current transform
+      const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]])
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1])
+      out.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)])
+    }
+  }
+  return out
+}
+
+/**
+ * Which picture belongs to which quotation row: a row's Sr. number sits in the left column and its product picture is
+ * on the same row, to the right of it. Only Sr. numbers in `want` count (so terms-and-conditions numbering is ignored),
+ * and page-wide images (letterhead, banners) are skipped.
+ */
+export function matchRowImages(items: TextItem[], boxes: number[][], want: Set<number>): Map<number, number[]> {
+  const out = new Map<number, number[]>()
+  const pics = boxes.filter(b => b[2] - b[0] >= 12 && b[3] - b[1] >= 12 && b[2] - b[0] <= 260 && b[3] - b[1] <= 200)
+  if (!pics.length) return out
+  const srs = items.filter(i => /^\d{1,3}$/.test(i.str.trim()) && i.x < 110 && want.has(Number(i.str)))
+  const used = new Set<number[]>()
+  for (const sr of srs) {
+    const n = Number(sr.str)
+    if (out.has(n)) continue
+    const pic = pics
+      .filter(b => !used.has(b) && b[0] > sr.x + sr.w && sr.y >= b[1] - 8 && sr.y <= b[3] + 8)
+      .sort((a, b) => Math.abs((a[1] + a[3]) / 2 - sr.y) - Math.abs((b[1] + b[3]) / 2 - sr.y))[0]
+    if (pic) { out.set(n, pic); used.add(pic) }
+  }
+  return out
+}
+
+/** The page drawn once at 2x, each box cut out as a small JPEG thumbnail (max 96 px, white behind transparency). */
+async function cropFromPage(page: { getViewport(o: { scale: number }): unknown; render(o: unknown): { promise: Promise<void> } }, boxes: number[][]): Promise<string[]> {
+  const scale = 2
+  const viewport = page.getViewport({ scale }) as { width: number; height: number }
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height)
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+  await page.render({ canvas, canvasContext: ctx, viewport, intent: 'print' }).promise
+  const out = boxes.map(([x0, y0, x1, y1]) => {
+    const sw = (x1 - x0) * scale, sh = (y1 - y0) * scale
+    const k = Math.min(1, 96 / Math.max(sw, sh))
+    const thumb = document.createElement('canvas')
+    thumb.width = Math.max(1, Math.round(sw * k)); thumb.height = Math.max(1, Math.round(sh * k))
+    const t = thumb.getContext('2d')!
+    t.fillStyle = '#fff'; t.fillRect(0, 0, thumb.width, thumb.height)
+    t.drawImage(canvas, x0 * scale, y0 * scale, sw, sh, 0, 0, thumb.width, thumb.height)
+    return thumb.toDataURL('image/jpeg', 0.85)
+  })
+  canvas.width = 0; canvas.height = 0
+  return out
 }
 
 /**
