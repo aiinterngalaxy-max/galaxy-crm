@@ -15,6 +15,8 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { readQuotationMatrix, mergeRuns, extractWallRects } from '../src/lib/planImport'
 import { layoutFactsFromLabels, packLayoutFacts, type LayoutFacts } from '../src/lib/wiringPlan'
 import { wallRectsFromPixels } from '../src/lib/wiringGeometry'
+import { ocrRoomLabels, labelsOnDrawing } from '../src/lib/layoutOcr'
+import Tesseract from 'tesseract.js'
 import { drawMarkers } from '../src/lib/wiringMarkup'
 import { runCase, type WiringCase } from '../src/lib/__tests__/wiring/harness'
 
@@ -77,7 +79,23 @@ function pixelWalls(canvas: Canvas): number[][] {
 async function main() {
   const q = await readQuotationMatrix(new Blob([fs.readFileSync(quotePath)]), pdfjs as never)
   if (!q.matrix) throw new Error(`No room-wise table (Living / Bed columns) found in ${quotePath}`)
-  const { canvas, facts: read } = await readLayout(layoutPath)
+  let { canvas, facts: read } = await readLayout(layoutPath)
+  // a picture layout (no room names as text): read them off the image, as the CRM does
+  if (!read.rooms.length) {
+    const ctx = canvas.getContext('2d')
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const worker = await Tesseract.createWorker('eng')
+    const labels = labelsOnDrawing(await ocrRoomLabels(data, canvas.width, canvas.height, async px => {
+      const c = createCanvas(canvas.width, canvas.height)
+      const id = c.getContext('2d').createImageData(canvas.width, canvas.height); id.data.set(px)
+      c.getContext('2d').putImageData(id, 0, 0)
+      const { data: out } = await worker.recognize(c.toBuffer('image/png'), {}, { tsv: true } as never)
+      return String((out as { tsv?: string }).tsv || '')
+    }), read.walls)
+    await worker.terminate()
+    console.log(`room names read from the picture: ${labels.map(l => l.text).join(', ') || 'none'}`)
+    read = { ...layoutFactsFromLabels(labels, Math.max(canvas.width, canvas.height), read.walls, read.frame), walls: read.walls, frame: read.frame }
+  }
   const facts = unlabelled ? { ...read, rooms: [], tvPoints: [], mainEntry: null } : read
   const c: WiringCase = {
     name: caseName,

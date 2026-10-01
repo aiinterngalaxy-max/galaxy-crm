@@ -206,7 +206,7 @@ export function layoutFactsFromLabels(labels: LabelItem[], extent: number, walls
     rooms.push({ id: crypto.randomUUID(), name: roomName(l, labels, radius), type, x: l.x, y: l.y, ...(ft ? { ft } : {}) })
   }
   const tvPoints = labels.filter(l => /tv\s*(led\s*)?point/i.test(l.text) && !inLegend(l)).map(l => ({ x: l.x, y: l.y }))
-  const entry = labels.find(l => /main\s*(entry|entrance)/i.test(l.text) && !inLegend(l))
+  const entry = labels.find(l => /main\s*(door|entry|entrance)/i.test(l.text) && !inLegend(l))
   return { rooms, tvPoints, mainEntry: entry ? { x: entry.x, y: entry.y } : null, ...(walls && walls.length && frame ? { walls, frame } : {}) }
 }
 
@@ -233,6 +233,8 @@ export interface WiringInputs {
   map: Record<string, string>
   /** badges the user dragged on the marked layout: key -> position as a fraction of the image (0..1) */
   pos?: Record<string, { x: number; y: number }>
+  /** room names read off a picture layout (OCR), saved so it is read once; `image` identifies which layout */
+  layoutLabels?: { image: string; labels: LabelItem[] }
 }
 
 /** where in the room a device goes; the marked-layout drawing turns each slot into a position */
@@ -489,8 +491,8 @@ export interface PriceTable {
   /** the table's own column headings, in its own order */
   columns: string[]
   rows: PriceRow[]
-  /** Subtotal / Installation / Quote Value lines, one cell per column */
-  summary: string[][]
+  /** Subtotal / Installation / Quote Value lines, one cell per column (objects, not nested arrays: Firestore rejects those) */
+  summary: Array<{ cells: string[] }>
 }
 
 const isNumCell = (s: string) => /^[\d,.]+%?$/.test(s)
@@ -559,11 +561,11 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       return { sr: srCol >= 0 ? Number(a.str) : null, cells: cells.map(c => c.join(' ').replace(/\s+/g, ' ').trim()), y: a.y }
     })
     // summary lines, one per printed line
-    const summary: string[][] = []
+    const summary: Array<{ cells: string[] }> = []
     const lines = [...new Set(body.filter(i => i.y >= firstSummaryY - 4).map(i => Math.round(i.y)))].sort((a, b) => a - b)
     for (const y of lines) {
       const on = body.filter(i => Math.abs(i.y - y) <= 3 && i.str !== '-' && i.str !== '- -')
-      if (!on.length || summary.some(s => s.join('') === '')) continue
+      if (!on.length) continue
       const label = on.filter(i => !isNumCell(i.str)).map(i => i.str).join(' ')
       if (!summaryRe.test(label)) continue
       const cells = cols.map(() => '')
@@ -574,7 +576,7 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       if (numCols.has(labelCol)) labelCol = Math.max(0, Math.min(...numCols) - 1)
       cells[labelCol] = label
       for (const it of on.filter(i => isNumCell(i.str))) cells[colOf(it)] = it.str
-      if (!summary.some(s => s.join('|') === cells.join('|'))) summary.push(cells)
+      if (!summary.some(s => s.cells.join('|') === cells.join('|'))) summary.push({ cells })
     }
     const title = clean.filter(i => i.y < q.y - 14 && i.y > q.y - 60 && /[a-z]{3}/i.test(i.str) && !/^(to|site|date|rev|quot|qt|m\.|prepare|mr|ms|mrs)\b|\d{2}[-/.]\d{2}|[^\x00-\x7F]/i.test(i.str))
       .filter(i => SECTION.test(i.str) && !/www\.|@|\.com\b/i.test(i.str))

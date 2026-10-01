@@ -55,10 +55,11 @@ export function withAutoRooms(facts: LayoutFacts, matrix: AllocationMatrix): Lay
     const [g] = free.splice(i, 1)
     const n = added.filter(a => a.type === type).length + 1
     const label = type === 'living' ? 'Living' : type === 'bedroom' ? 'Bedroom' : type === 'bathroom' ? 'Bathroom' : type[0].toUpperCase() + type.slice(1)
-    // a room with no wall between its parts (an open-plan living / dining) is placed in the part around its middle
-    const lb = localBox(wm, g.x, g.y, g.box)
+    // a room with no wall between its parts (an open-plan living with a kitchen or entry passage off it) is the
+    // rectangle around its most open point — so nothing of it is placed in the kitchen or the passage
+    const lb = localBox(wm, g.deep.x, g.deep.y, g.box)
     const box = (lb.x1 - lb.x0) * (lb.y1 - lb.y0) >= 0.3 * g.area ? lb : g.box
-    added.push({ id: `auto-${type}-${n}`, name: `${label} ${n} (from walls)`, type, x: g.x, y: g.y, auto: true, box })
+    added.push({ id: `auto-${type}-${n}`, name: `${label} ${n} (from walls)`, type, x: g.deep.x, y: g.deep.y, auto: true, box })
   }
   const largest = free[0]?.area || 0
   // a bedroom usually has its toilet / bath against one wall; a kitchen or the living room does not

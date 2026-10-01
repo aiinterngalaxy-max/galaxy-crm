@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
+import { buildWiringPlan, packLayoutFacts, layoutFactsFromLabels, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
+import { readRoomLabelsFromImage, labelsOnDrawing } from '../../../lib/layoutOcr'
 import { withAutoRooms } from '../../../lib/wiringRooms'
 import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, type Marker } from '../../../lib/wiringMarkup'
 
@@ -16,6 +17,10 @@ interface Props {
 
 const RULES = [
   'Only the items in the quotation are placed — nothing added',
+  'Nothing in the kitchen or on its walls (unless the quotation has a kitchen column)',
+  'One switch where you enter the living room from the main door',
+  'Switches and sockets always on a wall',
+  'One presence sensor per bathroom',
   'The 2M panel at the entrance of each room',
   'Sockets on both the left and right of every bed',
   'IR directly under the TV — beside the bed (left/right) when the room has no TV',
@@ -39,11 +44,34 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   }, [needPixels, layoutImage])
 
   // the layout as read (labels, TV marks, walls), plus rooms found from the walls for anything the labels did not name
-  const baseFacts = useMemo<LayoutFacts | null>(() => {
+  const wallFacts = useMemo<LayoutFacts | null>(() => {
     if (!layoutFacts && !layoutImage) return null
     const f: LayoutFacts = layoutFacts || { rooms: [], tvPoints: [], mainEntry: null }
     return needPixels && pixelWalls ? { ...f, ...pixelWalls } : f
   }, [layoutFacts, layoutImage, needPixels, pixelWalls])
+
+  // a picture layout carries its room names as part of the image: read them once (OCR) and keep them with the quotation
+  const imageKey = layoutImage ? `${layoutImage.length}:${layoutImage.slice(-64)}` : ''
+  const [readingNames, setReadingNames] = useState(false)
+  const needNames = !!layoutImage && !!wallFacts && !wallFacts.rooms.length && wiring.layoutLabels?.image !== imageKey
+  useEffect(() => {
+    if (!needNames || !layoutImage) return
+    let alive = true
+    setReadingNames(true)
+    readRoomLabelsFromImage(layoutImage)
+      .then(labels => { if (alive) onChange({ ...wiring, layoutLabels: { image: imageKey, labels }, map: {} }) })
+      .catch(err => { console.error(err); if (alive) onChange({ ...wiring, layoutLabels: { image: imageKey, labels: [] } }) })
+      .finally(() => { if (alive) setReadingNames(false) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needNames, layoutImage, imageKey])
+
+  const baseFacts = useMemo<LayoutFacts | null>(() => {
+    if (!wallFacts) return null
+    const read = wiring.layoutLabels?.image === imageKey ? labelsOnDrawing(wiring.layoutLabels.labels, wallFacts.walls) : []
+    if (wallFacts.rooms.length || !read.length || !wallFacts.frame) return wallFacts
+    return { ...layoutFactsFromLabels(read, Math.max(wallFacts.frame.w, wallFacts.frame.h), wallFacts.walls, wallFacts.frame), walls: wallFacts.walls, frame: wallFacts.frame }
+  }, [wallFacts, wiring.layoutLabels, imageKey])
   const facts = useMemo(() => (baseFacts ? withAutoRooms(baseFacts, wiring.matrix) : null), [baseFacts, wiring.matrix])
 
   const plan = useMemo(() => buildWiringPlan(wiring, facts), [wiring, facts])
@@ -133,6 +161,12 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         <b>Placement rules applied:</b> {RULES.join(' · ')}.
       </div>
 
+      {readingNames && (
+        <div className="rounded-xl bg-indigo-900/20 border border-indigo-800/40 px-3 py-2 mb-4 text-[11px] text-indigo-200">
+          Reading the room names off the layout picture (kitchen, bedrooms, main door …) — this takes about 15 seconds, once per layout.
+        </div>
+      )}
+
       {plan.warnings.length > 0 && (
         <div className="rounded-xl bg-red-900/10 border border-red-800/30 px-3 py-2 mb-4 text-[11px] text-red-300 flex gap-2">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /><div>{plan.warnings.map(w => <p key={w}>{w}</p>)}</div>
@@ -201,12 +235,17 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
         </label>
       </div>
 
-      {wiring.matrix.priceTables && wiring.matrix.priceTables.length > 0 && (
-        <div className="mt-6 space-y-5">
-          <h3 className="text-sm font-bold text-gray-200">Quotation</h3>
-          {wiring.matrix.priceTables.map((t, i) => <QuotationTable key={i} table={t} />)}
-        </div>
-      )}
+      <div className="mt-6 space-y-5">
+        <h3 className="text-sm font-bold text-gray-200">Quotation</h3>
+        {wiring.matrix.priceTables && wiring.matrix.priceTables.length > 0
+          ? wiring.matrix.priceTables.map((t, i) => <QuotationTable key={i} table={t} />)
+          : (
+            <p className="text-xs text-gray-500 rounded-xl border border-gray-800 px-3 py-3">
+              The quotation's price table (rate, discount, amount, totals) is read when the quotation is uploaded.
+              This one was uploaded before that — remove the quotation on the Floor Plan step and upload it again to show its table here.
+            </p>
+          )}
+      </div>
 
       <p className="text-[11px] text-gray-500 mt-3">
         Counts reconcile with the quotation: {plan.totals.map(t => `${t.qty}× ${t.name}`).join(', ')}.
@@ -327,7 +366,7 @@ function QuotationTable({ table }: { table: PriceTable }) {
               ))}
             </tr>
           ))}
-          {table.summary.map((cells, i) => (
+          {table.summary.map(({ cells }, i) => (
             <tr key={`s${i}`} className={`border-t border-gray-800 font-semibold ${i === table.summary.length - 1 ? 'bg-yellow-900/15 text-yellow-200' : 'text-gray-200'}`}>
               {cells.map((c, k) => (
                 <td key={k} className={`px-2 py-2 ${/^[\d,.\s]+%?$/.test(c) ? 'text-right tabular-nums' : 'text-right'}`}>{c}</td>

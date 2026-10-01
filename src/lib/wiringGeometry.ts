@@ -146,7 +146,34 @@ export function doorGaps(m: WallMap, b: Box): Gap[] {
 
 // ── Rooms without labels ──────────────────────────────────────────────────────
 
-export interface Region { box: Box; /** box area, px² */ area: number; /** a point inside the room */ x: number; y: number }
+export interface Region {
+  box: Box; /** box area, px² */ area: number; /** a point inside the room */ x: number; y: number
+  /** the most open point of the room (farthest from its walls) — in an L-shaped open plan, the middle of its main part */
+  deep: { x: number; y: number }
+}
+
+/** The pixel of a flood-filled region farthest from the region's edge (two-pass chamfer distance over its bounding box). */
+function deepestPoint(queue: Int32Array, n: number, w: number): { x: number; y: number } {
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1
+  for (let k = 0; k < n; k++) { const px = queue[k] % w, py = (queue[k] / w) | 0; if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py }
+  const bw = x1 - x0 + 3, bh = y1 - y0 + 3
+  const d = new Float32Array(bw * bh)
+  for (let k = 0; k < n; k++) d[(((queue[k] / w) | 0) - y0 + 1) * bw + (queue[k] % w) - x0 + 1] = 1e6
+  const D = 1, DD = 1.414
+  for (let y = 1; y < bh - 1; y++) for (let x = 1; x < bw - 1; x++) {
+    const i = y * bw + x
+    if (!d[i]) continue
+    d[i] = Math.min(d[i], d[i - 1] + D, d[i - bw] + D, d[i - bw - 1] + DD, d[i - bw + 1] + DD)
+  }
+  let best = 0, bx = 0, by = 0
+  for (let y = bh - 2; y >= 1; y--) for (let x = bw - 2; x >= 1; x--) {
+    const i = y * bw + x
+    if (!d[i]) continue
+    d[i] = Math.min(d[i], d[i + 1] + D, d[i + bw] + D, d[i + bw + 1] + DD, d[i + bw - 1] + DD)
+    if (d[i] > best) { best = d[i]; bx = x; by = y }
+  }
+  return { x: bx + x0 - 1, y: by + y0 - 1 }
+}
 
 /**
  * Every closed room of the plan, found from the walls alone (for layouts whose rooms carry no name). Regions that touch the
@@ -190,7 +217,7 @@ function regionsWith(m: WallMap, sealed: Uint8Array, seal: number, found: Region
     if (taken(best % w, (best / w) | 0)) continue
     const box = boxFromCore(m, queue, qt, seal)
     if (!box) continue
-    out.push({ box, area: (box.x1 - box.x0) * (box.y1 - box.y0), x: best % w, y: (best / w) | 0 })
+    out.push({ box, area: (box.x1 - box.x0) * (box.y1 - box.y0), x: best % w, y: (best / w) | 0, deep: deepestPoint(queue, qt, w) })
   }
   return out
 }

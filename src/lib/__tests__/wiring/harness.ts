@@ -7,7 +7,7 @@
  */
 import { buildWiringPlan, parseDevice, unpackLayoutFacts, isSwitchDevice, type LayoutFacts, type PlacedDevice, type StoredLayoutFacts, type WiringInputs, type WiringPlan } from '../../wiringPlan'
 import { withAutoRooms } from '../../wiringRooms'
-import { computeMarkers, layoutRoomBoxes, layoutWallMap, badgeWallGap, isWallDevice, findMainDoor, layoutScale, BADGE_W, BADGE_H, type Marker } from '../../wiringMarkup'
+import { computeMarkers, layoutRoomBoxes, layoutWallMap, badgeWallGap, isWallDevice, findMainDoor, livingEntrance, kitchenZones, layoutScale, BADGE_W, BADGE_H, type Marker } from '../../wiringMarkup'
 
 export interface WiringCase {
   name: string
@@ -121,13 +121,30 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
   const anySwitch = plan.rooms.some(r => r.devices.some(d => isSwitchDevice(d)))
   const doorSwitches = markers.filter(m => devOf(m)?.d.slot === 'mainDoor')
   if (anySwitch && doorSwitches.length !== 1) out.push(`main door: expected 1 switch at the main door, found ${doorSwitches.length}`)
+  // ...where you step into the living room from the main door: inside the living room, within 2 steps of that entry
   const door = findMainDoor(facts)
-  if (door && doorSwitches[0]) {
+  const entry = livingEntrance(plan, facts)
+  if ((entry || door) && doorSwitches[0]) {
     const m = doorSwitches[0]
-    const dist = Math.hypot(m.x + BADGE_W * k / 2 - door.x, m.y + BADGE_H * k / 2 - door.y)
-    const steps = dist / (2.5 * layoutScale(facts))
-    if (steps > 4) out.push(`main door: the switch (${m.badge}) is ${steps.toFixed(1)} steps from the main door (max 4)`)
+    const cx = m.x + BADGE_W * k / 2, cy = m.y + BADGE_H * k / 2
+    const step = 2.5 * layoutScale(facts)
+    if (entry) {
+      const steps = Math.hypot(cx - entry.x, cy - entry.y) / step
+      if (steps > 2) out.push(`main door: the switch (${m.badge}) is ${steps.toFixed(1)} steps from where you enter the living room (max 2)`)
+      if (!within(entry.box, cx, cy, 20 * k)) out.push(`main door: the switch (${m.badge}) is not inside the living room`)
+    } else if (door) {
+      const steps = Math.hypot(cx - door.x, cy - door.y) / step
+      if (steps > 4) out.push(`main door: the switch (${m.badge}) is ${steps.toFixed(1)} steps from the main door (max 4)`)
+    }
     if (wm && badgeWallGap(wm, m.x, m.y, BADGE_W * k, BADGE_H * k) > 10 * k) out.push(`main door: the switch (${m.badge}) is not on a wall`)
+  }
+
+  // 10. nothing in (or on the walls of) a kitchen the quotation does not cover
+  for (const z of kitchenZones(plan, facts)) {
+    for (const m of markers) {
+      if (m.key.startsWith('main|')) continue
+      if (z.inside(m.x + BADGE_W * k / 2, m.y + BADGE_H * k / 2)) out.push(`kitchen: ${m.key.split('|')[0]} item (${m.badge}) is placed in the kitchen`)
+    }
   }
 
   for (const room of plan.rooms) {

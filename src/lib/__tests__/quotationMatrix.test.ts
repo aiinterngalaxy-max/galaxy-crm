@@ -86,7 +86,7 @@ describe('the quotation price table shown in the CRM', () => {
       [19, 'HUB for controlling All devices', '3', '7,750', '35%', '5,038', '15,114'],
     ])
     expect(t.rows[0].cells[2]).toBe('Black / White / Grey / Gold')
-    const line = (label: RegExp) => t.summary.find(s => s.some(c => label.test(c)))!
+    const line = (label: RegExp) => t.summary.map(s => s.cells).find(s => s.some(c => label.test(c)))!
     expect(line(/subtotal/i)).toEqual(expect.arrayContaining(['14', '81,090']))
     expect(line(/installation/i)).toEqual(expect.arrayContaining(['15%', '12,164']))
     expect(line(/quote value/i)).toEqual(expect.arrayContaining(['93,254']))

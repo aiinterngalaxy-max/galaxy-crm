@@ -9,7 +9,7 @@
  * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, PlacedDevice, WiringPlan } from './wiringPlan'
-import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, type Box, type Gap, type Side, type WallMap } from './wiringGeometry'
+import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, roomRegions, localBox, type Box, type Gap, type Region, type Side, type WallMap } from './wiringGeometry'
 
 export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string }
 
@@ -69,12 +69,21 @@ function geometry(facts: LayoutFacts): Geo | null {
     const wm = buildWallMap(facts.walls, facts.frame.w, facts.frame.h)
     const boxes = new Map<string, Box | null>()
     const ratios: number[] = []
+    let regions: Region[] | null = null
     for (const r of facts.rooms) {
-      const b = r.box || roomBox(wm, r.x, r.y)
+      let b = r.box || roomBox(wm, r.x, r.y)
+      // an open room (living open to the entry, an open kitchen): the wall region its name is in, cut down to the
+      // rectangle of open floor around the name so it does not take in the neighbouring room
+      if (!b && r.type !== 'balcony') {
+        regions = regions || roomRegions(wm)
+        const g = regions.filter(x => r.x >= x.box.x0 && r.x <= x.box.x1 && r.y >= x.box.y0 && r.y <= x.box.y1).sort((p, q) => p.area - q.area)[0]
+        if (g) { const lb = localBox(wm, r.x, r.y, g.box); b = (lb.x1 - lb.x0) * (lb.y1 - lb.y0) >= 0.15 * g.area ? lb : g.box }
+      }
       boxes.set(r.id, b)
       // a closed room's area over its printed size gives px per foot squared (open-plan regions come out far too big and are skipped)
       if (b && r.ft) { const ratio = Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / (r.ft.w * r.ft.h)); if (ratio > 12 && ratio < 30) ratios.push(ratio) }
     }
+    carveOverlaps(facts, boxes)
     // no printed sizes: take a bedroom to be about 12 ft x 12.5 ft
     if (!ratios.length) {
       for (const r of facts.rooms) {
@@ -87,6 +96,38 @@ function geometry(facts: LayoutFacts): Geo | null {
   }
   geoCache.set(facts, g)
   return g
+}
+
+/**
+ * Where walls are not drawn (an open kitchen), a room's box can take in the kitchen next to it. When a kitchen's name lies
+ * inside another room's box (or a neighbour's name inside the kitchen's), the box is cut back to the kitchen's edge (or
+ * to just short of the name), on the side the name is on.
+ */
+function carveOverlaps(facts: LayoutFacts, boxes: Map<string, Box | null>) {
+  const named = facts.rooms.filter(r => !r.auto)
+  const inside = (b: Box, x: number, y: number) => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1
+  for (const a of named) {
+    let A = boxes.get(a.id)
+    if (!A) continue
+    for (const b of named) {
+      if (b === a || !inside(A, b.x, b.y)) continue
+      // only kitchens are separated this way (nothing may go in one): a room is cut back from a kitchen inside its box,
+      // and a kitchen's box from its neighbours
+      if (a.type !== 'kitchen' && b.type !== 'kitchen') continue
+      const B = boxes.get(b.id)
+      const ownB = B && !inside(B, a.x, a.y) ? B : null
+      const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)
+      const next: Box = { ...A }
+      if (horizontal) {
+        if (b.x < a.x) next.x0 = ownB ? Math.max(A.x0, ownB.x1) : b.x + 20; else next.x1 = ownB ? Math.min(A.x1, ownB.x0) : b.x - 20
+      } else {
+        if (b.y < a.y) next.y0 = ownB ? Math.max(A.y0, ownB.y1) : b.y + 20; else next.y1 = ownB ? Math.min(A.y1, ownB.y0) : b.y - 20
+      }
+      // never cut a room down past its own name
+      if (next.x1 - next.x0 > 40 && next.y1 - next.y0 > 40 && inside(next, a.x, a.y)) A = next
+    }
+    boxes.set(a.id, A)
+  }
 }
 
 /** Each room's box on the layout (from its walls), for checking placements; null when the layout has no wall data. */
@@ -131,13 +172,13 @@ function isWallLine(wm: WallMap, x: number, y: number): boolean {
  * from the badge, ring by ring, inside `room` when given) — beside a door, that is the wall piece next to the door.
  * Null when no wall line is within reach (then it stays where it was).
  */
-export function snapToWall(wm: WallMap, x: number, y: number, w: number, h: number, room?: Box | null): { x: number; y: number; side: Side } | null {
+export function snapToWall(wm: WallMap, x: number, y: number, w: number, h: number, room?: Box | null, margin = 30): { x: number; y: number; side: Side } | null {
   // start inside the room, so the nearest wall is one of the room's own
   if (room) {
     x = Math.min(Math.max(x, room.x0), Math.max(room.x0, room.x1 - w))
     y = Math.min(Math.max(y, room.y0), Math.max(room.y0, room.y1 - h))
   }
-  const inRoom = (px: number, py: number) => !room || (px >= room.x0 - 30 && px <= room.x1 + 30 && py >= room.y0 - 30 && py <= room.y1 + 30)
+  const inRoom = (px: number, py: number) => !room || (px >= room.x0 - margin && px <= room.x1 + margin && py >= room.y0 - margin && py <= room.y1 + margin)
   const reach = 400
   for (let r = 0; r <= reach; r += 2) {
     const x0 = Math.round(x - r), y0 = Math.round(y - r), x1 = Math.round(x + w + r), y1 = Math.round(y + h + r)
@@ -208,17 +249,54 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const boxes: Array<Rect> = []
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
-  const add = (key: string, x: number, y: number, d: PlacedDevice, label: string, onWall = true, room: Box | null = null) => {
+  const kitchens = kitchenZones(plan, facts)
+  const inKitchen = (x: number, y: number) => kitchens.some(z => z.inside(x, y))
+  /** a badge in a kitchen (or against its wall) is moved out of it the shortest way, staying in its own room when known */
+  const outOfKitchen = (px: number, py: number, w: number, h: number, room: Box | null): [number, number] => {
+    const c = () => [px + w / 2, py + h / 2] as const
+    if (!inKitchen(...c())) return [px, py]
+    let best: [number, number] | null = null, bd = Infinity
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let t = 8; t <= 600; t += 8) {
+        const nx = px + dx * t, ny = py + dy * t, cx = nx + w / 2, cy = ny + h / 2
+        if (room && (cx < room.x0 || cx > room.x1 || cy < room.y0 || cy > room.y1)) continue
+        if (inKitchen(cx, cy)) continue
+        if (t < bd) { bd = t; best = [nx + dx * 12, ny + dy * 12] }
+        break
+      }
+    }
+    return best || [px, py]
+  }
+  /** a room's usable area with any bordering kitchen (and its wall) cut away */
+  const awayFromKitchens = (room: Box | null): Box | null => {
+    if (!room) return room
+    const r = { ...room }
+    for (const z of kitchens) {
+      const k0 = { x0: z.box.x0 - 32, y0: z.box.y0 - 32, x1: z.box.x1 + 32, y1: z.box.y1 + 32 }
+      if (k0.x1 <= r.x0 || k0.x0 >= r.x1 || k0.y1 <= r.y0 || k0.y0 >= r.y1) continue
+      // cut on the side the kitchen is on (the cut that keeps the most of the room)
+      const cuts: Box[] = [{ ...r, x0: Math.max(r.x0, k0.x1) }, { ...r, x1: Math.min(r.x1, k0.x0) }, { ...r, y0: Math.max(r.y0, k0.y1) }, { ...r, y1: Math.min(r.y1, k0.y0) }]
+        .filter(c => c.x1 - c.x0 > 40 && c.y1 - c.y0 > 40)
+      const best = cuts.sort((p, q) => (q.x1 - q.x0) * (q.y1 - q.y0) - (p.x1 - p.x0) * (p.y1 - p.y0))[0]
+      if (best) Object.assign(r, best)
+    }
+    return r
+  }
+  const add = (key: string, x: number, y: number, d: PlacedDevice, label: string, onWall = true, roomBox0: Box | null = null) => {
+    const room = onWall ? awayFromKitchens(roomBox0) : roomBox0
+    // trimmed away from a kitchen: its walls must be found inside the trimmed room, not on the kitchen side
+    const reach = room && roomBox0 && (room.x0 !== roomBox0.x0 || room.x1 !== roomBox0.x1 || room.y0 !== roomBox0.y0 || room.y1 !== roomBox0.y1) ? 4 : 30
     const badge = d.kind === 'curtain' ? 'CM' : d.kind === 'lock' && d.sr == null ? 'DL' : String(d.sr ?? '')
     const color = d.kind === 'curtain' ? CURTAIN_COLOR : d.kind === 'lock' && d.sr == null ? LOCK_COLOR : rowColor(matrix, d.sr)
     // only the badges themselves are kept apart; label text may run over the drawing (and each other) as on a hand-marked plan
     const w = BADGE_W * k, h = BADGE_H * k
     let px = clamp(x, 6 * k, imgW - w - 6 * k)
     let py = clamp(y, 6 * k, imgH - h - 6 * k)
+    if (onWall) [px, py] = outOfKitchen(px, py, w, h, room)
     // switches, sockets, panels, IR, VDP, locks... are fixed on a wall: never left floating in a room
     // (one already against a wall stays exactly where the placement rules put it)
     const floating = onWall && isWallDevice(d) && geo && badgeWallGap(geo.wm, px, py, w, h) > 10 * k
-    const wall = floating && geo ? snapToWall(geo.wm, px, py, w, h, room) : null
+    const wall = floating && geo ? snapToWall(geo.wm, px, py, w, h, room, reach) : null
     if (wall) { px = clamp(wall.x, 0, imgW - w); py = clamp(wall.y, 0, imgH - h) }
     // a badge that would overlap another moves to the nearest free spot — for a wall device, only to a spot that is
     // still against a wall (sliding along it), never out into the room
@@ -240,6 +318,11 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         }
       }
     }
+    // snapping onto a wall must not put it back on a kitchen wall
+    if (onWall && inKitchen(px + w / 2, py + h / 2)) {
+      [px, py] = outOfKitchen(px, py, w, h, room)
+      if (isWallDevice(d) && geo) { const again = snapToWall(geo.wm, px, py, w, h, room, reach); if (again && !inKitchen(again.x + w / 2, again.y + h / 2)) { px = again.x; py = again.y } }
+    }
     boxes.push({ x0: px, y0: py, x1: px + w, y1: py + h })
     markers.push({ key, x: px, y: py, badge, label, color })
   }
@@ -256,6 +339,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const ownerOf = (t: { x: number; y: number }) => [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]
   const entry = facts.mainEntry
   const door = findMainDoor(facts)
+  const livingEntry = livingEntrance(plan, facts)
   const livingRoom = facts.rooms.find(r => r.type === 'living')
   const mainFallback = livingRoom ? { x: (areas.get(livingRoom.id)?.x0 ?? livingRoom.x) + 20 * k, y: (areas.get(livingRoom.id)?.y1 ?? livingRoom.y) - 40 * k } : { x: centroid.x, y: centroid.y }
 
@@ -361,7 +445,10 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         else if (living && slot === 'board') [x, y] = living.board[Math.min(i, 1)]
         else if (living && slot === 'window') [x, y] = living.cm
         else if (living && slot === 'ir') [x, y] = living.ir
-        else if (slot === 'mainDoor' && door) {
+        else if (slot === 'mainDoor' && livingEntry) {
+          [x, y] = livingEntry.switchAt
+          placed = true
+        } else if (slot === 'mainDoor' && door) {
           [x, y] = door.switchAt
           placed = true
         } else if (slot === 'mainDoor' && entry) [x, y] = [entry.x - 32, entry.y - 110]
@@ -405,8 +492,9 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         // the main-door switch belongs to the main door's room; the living room's entrance panel may be at the main entry
         // (the main-door switch may only settle on a wall within a few steps of the door)
         const near = door ? 3 * 2.5 * (geo?.s ?? 20) : 0
+        const at = livingEntry || door
         const own = slot === 'mainDoor'
-          ? (door ? { x0: Math.max(door.box.x0, door.x - near), y0: Math.max(door.box.y0, door.y - near), x1: Math.min(door.box.x1, door.x + near), y1: Math.min(door.box.y1, door.y + near) } : null)
+          ? (at ? { x0: Math.max(at.box.x0, at.x - near), y0: Math.max(at.box.y0, at.y - near), x1: Math.min(at.box.x1, at.x + near), y1: Math.min(at.box.y1, at.y + near) } : null)
           : room.type === 'living' && slot === 'entrance' ? null : box
         add(`${room.column}|${di}|${q}`, x, y, d, slot === 'mainDoor' ? `${shortLabel(d, room.hasTv, room.type)} (main door)` : shortLabel(d, room.hasTv, room.type), true, own)
       }
@@ -546,9 +634,73 @@ export function findMainDoor(facts: LayoutFacts): MainDoor | null {
   return cands[0] || null
 }
 
+/** Where a switch goes beside an opening of `box` on `side` (from a to b along that side): on the wall next to it,
+ * inside — on the side wall when the opening is by a corner (a step and a half in), else on the opening's own wall. */
+function switchBeside(box: Box, side: Side, a: number, b: number, at: number, s: number): [number, number] {
+  const horiz = side === 'top' || side === 'bottom'
+  const out: [number, number] = side === 'top' ? [0, -1] : side === 'bottom' ? [0, 1] : side === 'left' ? [-1, 0] : [1, 0]
+  const lo = horiz ? box.x0 : box.y0, hi = horiz ? box.x1 : box.y1
+  const useA = a - lo <= hi - b
+  const step = 1.5 * s
+  let sx: number, sy: number
+  if ((useA ? a - lo : hi - b) < 2.5 * s) {
+    const along = useA ? lo + 2 : hi - 32
+    if (horiz) { sx = along + 15; sy = at - out[1] * step } else { sy = along + 9; sx = at - out[0] * step }
+  } else {
+    const end = useA ? a - 22 : b + 22
+    if (horiz) { sx = end; sy = at - out[1] * 20 } else { sy = end; sx = at - out[0] * 20 }
+  }
+  return [sx - 15, sy - 9]
+}
+
+/**
+ * Where you step into the living room coming from the main door: the living room's opening nearest the main door
+ * (or, with no opening read, the point of its walls nearest the door). The main-door switch goes there, inside the
+ * living room. Null without a located living room or a main door.
+ */
+export function livingEntrance(plan: WiringPlan, facts: LayoutFacts): { x: number; y: number; box: Box; switchAt: [number, number] } | null {
+  const g = geometry(facts)
+  const door = findMainDoor(facts)
+  const lr = plan.rooms.find(r => r.type === 'living' && r.layoutRoomId)
+  const box = lr && g ? g.boxes.get(lr.layoutRoomId!) || facts.rooms.find(r => r.id === lr.layoutRoomId)?.box : null
+  if (!g || !door || !box) return null
+  // the main door opens straight into the living room
+  const overlap = Math.max(0, Math.min(box.x1, door.box.x1) - Math.max(box.x0, door.box.x0)) * Math.max(0, Math.min(box.y1, door.box.y1) - Math.max(box.y0, door.box.y0))
+  if (overlap >= 0.6 * (door.box.x1 - door.box.x0) * (door.box.y1 - door.box.y0) && door.x >= box.x0 - 8 && door.x <= box.x1 + 8 && door.y >= box.y0 - 8 && door.y <= box.y1 + 8) {
+    return { x: door.x, y: door.y, box, switchAt: door.switchAt }
+  }
+  const mid = (gp: Gap): [number, number] => gp.side === 'top' ? [(gp.a + gp.b) / 2, box.y0] : gp.side === 'bottom' ? [(gp.a + gp.b) / 2, box.y1] : gp.side === 'left' ? [box.x0, (gp.a + gp.b) / 2] : [box.x1, (gp.a + gp.b) / 2]
+  const gaps = doorGaps(g.wm, box).filter(gp => gp.b - gp.a + 1 >= 30)
+    .sort((p, q) => Math.hypot(mid(p)[0] - door.x, mid(p)[1] - door.y) - Math.hypot(mid(q)[0] - door.x, mid(q)[1] - door.y))
+  const gp = gaps[0]
+  if (gp && Math.hypot(mid(gp)[0] - door.x, mid(gp)[1] - door.y) <= 10 * 2.5 * g.s) {
+    const [x, y] = mid(gp)
+    return { x, y, box, switchAt: switchBeside(box, gp.side, gp.a, gp.b, gp.side === 'top' || gp.side === 'bottom' ? y : x, g.s) }
+  }
+  // no opening read: the point of the living room's walls nearest the main door
+  const x = Math.min(Math.max(door.x, box.x0), box.x1), y = Math.min(Math.max(door.y, box.y0), box.y1)
+  const sides: Array<[Side, number]> = [['left', Math.abs(x - box.x0)], ['right', Math.abs(x - box.x1)], ['top', Math.abs(y - box.y0)], ['bottom', Math.abs(y - box.y1)]]
+  const [side] = sides.sort((p, q) => p[1] - q[1])[0]
+  const along = side === 'top' || side === 'bottom' ? x : y
+  return { x, y, box, switchAt: switchBeside(box, side, along - 20, along + 20, side === 'top' ? box.y0 : side === 'bottom' ? box.y1 : side === 'left' ? box.x0 : box.x1, g.s) }
+}
+
 /** Pixels per foot of the layout drawing (20 when unknown). */
 export function layoutScale(facts: LayoutFacts): number {
   return geometry(facts)?.s ?? 20
+}
+
+/** Kitchens the quotation has no column for: nothing is placed in them or on their walls. */
+export function kitchenZones(plan: WiringPlan, facts: LayoutFacts): Array<{ id: string; box: Box; inside: (x: number, y: number) => boolean }> {
+  const g = geometry(facts)
+  const used = new Set(plan.rooms.map(r => r.layoutRoomId).filter(Boolean))
+  return facts.rooms.filter(r => r.type === 'kitchen' && !used.has(r.id)).flatMap(r => {
+    const box = g?.boxes.get(r.id) || r.box
+    if (!box) return []
+    // its walls count too: a badge within 30 px of the kitchen (against its wall, either side) is "in the kitchen"
+    const inside = (x: number, y: number) => x >= box.x0 - 30 && x <= box.x1 + 30 && y >= box.y0 - 30 && y <= box.y1 + 30
+    return [{ id: r.id, box, inside }]
+  })
 }
 
 /** Room box distance: 0 when the boxes touch or overlap (an attached bathroom shares a wall with its bedroom). */

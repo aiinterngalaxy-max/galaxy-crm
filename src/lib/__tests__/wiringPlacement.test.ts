@@ -14,7 +14,9 @@ const TRUTH: Array<[string, string, number, number]> = [
   ['Bed 2', '11', 865.2, 175.3], ['Bed 2', '9', 868.2, 306.8], ['Bed 2', '44', 886.4, 328.0], ['Bed 2', '4', 875.0, 349.1],
   ['Bed 3', '44', 1033.7, 470.0], ['Bed 3', '4', 950.6, 498.7], ['Bed 3', '11', 947.6, 598.5], ['Bed 3', '9', 1147.1, 598.5],
   ['Living', '26', 237.3, 249.4], ['Living', '30', 237.3, 386.9], ['Living', '26', 237.3, 522.9], ['Living', '30', 723.9, 569.8],
-  ['Living', 'CM', 307.6, 220.7], ['Living', '44', 477.6, 365.8], ['Living', '4', 240.3, 778.3],
+  // Living '4' was hand-placed at the main entry (240.3, 778.3); on 2026-10-01 the user asked for the main-door switch to
+  // be where you step into the living room from the main door instead, which on this plan is its bottom-left opening
+  ['Living', 'CM', 307.6, 220.7], ['Living', '44', 477.6, 365.8], ['Living', '4', 243.3, 606.0],
   ['main', '49', 259.9, 801.0], ['main', 'DL', 237.3, 826.7],
 ]
 
