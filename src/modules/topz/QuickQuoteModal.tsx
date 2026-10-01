@@ -10,6 +10,13 @@ const LAST_TEAM_MEMBER_KEY = 'topz-quick-quote-last-team-member'
 const uid = () => Math.random().toString(36).slice(2, 10)
 const quickQuoteNo = () => `QQ-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9000) + 1000)}`
 
+/** yyyy-mm-dd of a day in local time, `back` days ago */
+const dayString = (back = 0, from = new Date()) => {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() - back)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const QUOTE_DAYS: Array<[string, number]> = [['Today', 0], ['Yesterday', 1], ['Day before yesterday', 2]]
+
 interface Props {
   initial?: SavedQuotation | null
   onClose: () => void
@@ -23,6 +30,8 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
   const isEdit = !!initial
   const vehicles = getVehicles()
 
+  // the day the quote was given — a lead entered a day or two late can be dated back to when it really came in
+  const [quoteDate, setQuoteDate] = useState(initial?.createdAt ? dayString(0, new Date(initial.createdAt)) : dayString())
   const [clientName, setClientName] = useState(initial?.clientName ?? '')
   const [clientPhone, setClientPhone] = useState(initial?.clientPhone ?? '')
   const [clientEmail, setClientEmail] = useState(initial?.clientEmail ?? '')
@@ -47,6 +56,8 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
   const [showNotePicker, setShowNotePicker] = useState(false)
 
   function validate(): string | null {
+    if (!quoteDate) return 'Quote date is required'
+    if (quoteDate > dayString()) return 'Quote date cannot be in the future'
     if (!clientName.trim()) return 'Client name is required'
     if (!clientPhone.trim()) return 'Phone number is required'
     if (!travelDate) return 'Travel date is required'
@@ -57,12 +68,20 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
     return null
   }
 
+  /** the quote's date: the chosen day, at the time of day it was entered (kept as is when an edit leaves the day alone) */
+  function quoteCreatedAt(): string {
+    if (initial?.createdAt && dayString(0, new Date(initial.createdAt)) === quoteDate) return initial.createdAt
+    const [y, m, d] = quoteDate.split('-').map(Number)
+    const now = new Date()
+    return new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds()).toISOString()
+  }
+
   function buildQuote(status: SavedQuotation['status']): SavedQuotation {
     const vehicle = vehicles.find(v => v.name === vehicleName)
     return {
       id: initial?.id ?? uid(),
       quoteNo: quoteNoPreview,
-      createdAt: initial?.createdAt ?? new Date().toISOString(),
+      createdAt: quoteCreatedAt(),
       status,
       tripType: 'outstation',
       isRoundTrip,
@@ -128,12 +147,35 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
           <button onClick={onClose}><X className="w-4 h-4" style={{ color: 'var(--text-muted)' }} /></button>
         </div>
 
+        {/* Quote date — first, so a late entry gets the day the lead actually came in */}
+        <div>
+          <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Quote Date *</label>
+          <div className="flex flex-wrap items-center gap-2">
+            {QUOTE_DAYS.map(([label, back]) => {
+              const day = dayString(back)
+              const on = quoteDate === day
+              return (
+                <button key={label} type="button" onClick={() => setQuoteDate(day)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+                  style={on ? { background: '#f0c040', color: '#111', border: '1px solid #f0c040' } : { ...inputStyle }}>
+                  {label}
+                </button>
+              )
+            })}
+            <input type="date" className="px-3 py-1.5 rounded-lg text-xs outline-none" style={inputStyle}
+              value={quoteDate} max={dayString()} onChange={e => setQuoteDate(e.target.value)} />
+          </div>
+          <p className="text-[11px] mt-1" style={labelStyle}>
+            {new Date(`${quoteDate}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' })}
+          </p>
+        </div>
+
         {/* Client info */}
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2">
             <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Client Name *</label>
             <input className="w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
-              value={clientName} onChange={e => setClientName(e.target.value)} placeholder="e.g. ABC Travels" autoFocus />
+              value={clientName} onChange={e => setClientName(e.target.value)} placeholder="e.g. ABC Travels" />
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Phone *</label>

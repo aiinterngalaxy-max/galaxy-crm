@@ -74,7 +74,7 @@ export function QuickQuoteDetail({ quote: q, onClose, onEdit, onConvert, onWhats
           <Field label="Passengers" value={q.passengers} />
           <Field label="Source" value={q.source ?? 'WhatsApp'} />
           <Field label="Created By" value={q.sentBy} />
-          <Field label="Created" value={fmtDate(q.createdAt)} />
+          <Field label="Quote date" value={fmtDate(q.createdAt)} />
         </div>
 
         {q.extraChargesText && (

@@ -351,7 +351,7 @@ export function QuotationHistory() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr style={{ background: 'var(--glass-bg)', borderBottom: '1px solid var(--glass-border)' }}>
-                          {['Quote #', 'Type', 'Date', 'Client', 'Vehicle', 'Trip', 'Total', 'Status', ''].map(h => (
+                          {['Quote #', 'Type', 'Quoted on', 'Travel date', 'Client', 'Vehicle', 'Trip', 'Total', 'Status', ''].map(h => (
                             <th key={h} className="text-left px-4 py-2.5 text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{h}</th>
                           ))}
                         </tr>
@@ -373,6 +373,8 @@ export function QuotationHistory() {
                                   {isQuick(q) ? 'WHATSAPP QUICK' : 'FULL'}
                                 </span>
                               </td>
+                              {/* the day the quote was given (the Quote Date on a quick quote), then the trip's own date */}
+                              <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: 'var(--text-base)' }}>{q.createdAt ? fmtDate(q.createdAt) : '—'}</td>
                               <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: 'var(--text-muted)' }}>{q.pickupDate ? fmtDate(q.pickupDate) : '—'}</td>
                               <td className="px-4 py-3">
                                 <p className="font-medium whitespace-nowrap" style={{ color: 'var(--text-base)' }}>{q.clientName}</p>
@@ -443,7 +445,7 @@ export function QuotationHistory() {
                       </tbody>
                       <tfoot>
                         <tr style={{ background: 'rgba(240,192,64,0.05)', borderTop: '1px solid var(--glass-border)' }}>
-                          <td colSpan={6} className="px-4 py-2 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{group.label} total</td>
+                          <td colSpan={7} className="px-4 py-2 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{group.label} total</td>
                           <td className="px-4 py-2 font-bold text-sm" style={{ color: '#f0c040' }}>{fmt(monthTotal)}</td>
                           <td colSpan={2} />
                         </tr>
