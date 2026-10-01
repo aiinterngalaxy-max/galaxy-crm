@@ -122,6 +122,8 @@ interface Employee {
    *  "please turn your location back on" reminder the moment they go stale.
    *  Being trialled on one phone before enabling more broadly. */
   locationReminderCall?: boolean
+  /** when true no automatic AI call (daily site report / location reminder) is ever placed; "Call Now" still works */
+  noAutoCalls?: boolean
 }
 
 const emptyForm = { name: '', contact: '', notes: '' }
@@ -461,6 +463,18 @@ export function EmployeesPage() {
     }
   }
 
+  async function toggleNoAutoCalls(e: Employee) {
+    const next = !e.noAutoCalls
+    try {
+      await updateDoc(doc(db, 'employees', e.id), { noAutoCalls: next })
+      toast.success(next
+        ? `${e.name} will no longer get automatic AI calls`
+        : `${e.name} will get the daily AI call again`)
+    } catch (err) {
+      toast.error(describeFirestoreError(err, 'Could not update this'))
+    }
+  }
+
   if (loading) return <PageLoader />
 
   return (
@@ -661,6 +675,18 @@ export function EmployeesPage() {
                   >
                     <Bot className="w-3 h-3 shrink-0" />
                     {emp.locationReminderCall ? 'Reminder call: ON' : 'Call if disconnected: off'}
+                  </button>
+                )}
+                {canManage && (
+                  <button
+                    onClick={() => toggleNoAutoCalls(emp)}
+                    title="When this says 'No automatic AI calls', the 9 PM daily site-report call and the location reminder call skip this employee. Call Now still works."
+                    className={`mt-1 w-full flex items-center justify-center gap-1.5 text-xs py-1 transition-colors ${
+                      emp.noAutoCalls ? 'text-red-400 hover:text-red-300' : 'text-gray-600 hover:text-gray-400'
+                    }`}
+                  >
+                    <Bot className="w-3 h-3 shrink-0" />
+                    {emp.noAutoCalls ? 'No automatic AI calls' : 'Automatic AI calls: on'}
                   </button>
                 )}
 

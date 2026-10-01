@@ -430,6 +430,19 @@ async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
 
 // ── /api/vapi/daily-calls — Vercel Cron, 9:00 PM IST (15:30 UTC) ────────────────────────
 
+/**
+ * Employees who must never get an AUTOMATIC AI call (the 9 PM daily site-report call or the
+ * "turn your location on" reminder). Manual "Call Now" is not affected.
+ * Two ways in: the per-employee `noAutoCalls` switch on the Employees page, and a built-in list for
+ * Lavaaa and Tengenn (the CRM stores them as "Lavaaaaaa" / "Tengennnnnn", hence the loose patterns).
+ */
+const NO_AUTO_CALL_NAMES = [/^lava+$/, /^tengen+$/]
+function isAutoCallBlocked(emp: { name?: string; noAutoCalls?: boolean }): boolean {
+  if (emp.noAutoCalls) return true
+  const n = (emp.name || '').trim().toLowerCase()
+  return NO_AUTO_CALL_NAMES.some(re => re.test(n))
+}
+
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -455,9 +468,14 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   const results: { employeeId: string; name: string; result: string }[] = []
 
   for (const doc of snap.docs) {
-    const emp = doc.data() as { name?: string; contact?: string; dailyCallDate?: string; dailyCallAttempts?: number; dailyCallAnswered?: boolean }
+    const emp = doc.data() as { name?: string; contact?: string; dailyCallDate?: string; dailyCallAttempts?: number; dailyCallAnswered?: boolean; noAutoCalls?: boolean }
     const name = emp.name || 'Unknown'
     const phone = (emp.contact || '').trim()
+
+    if (isAutoCallBlocked(emp)) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-no-auto-calls' })
+      continue
+    }
 
     if (!phone) {
       results.push({ employeeId: doc.id, name, result: 'skipped-no-phone' })
@@ -691,6 +709,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
       staleAlertSentAt?: FirebaseFirestore.Timestamp
       locationReminderCallSentAt?: FirebaseFirestore.Timestamp
       locationReminderCall?: boolean
+      noAutoCalls?: boolean
     }
     if (!emp.lastLocation || !emp.lastLocationAt) {
       if (isDebug) debugStatus.push({ name: emp.name, reason: 'never tracked (no lastLocation/lastLocationAt)' })
@@ -724,7 +743,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
       // disconnected then. locationReminderCallSentAt only gets set once a
       // call is actually queued, never on a time-window skip.
       const alreadyCalled = emp.locationReminderCallSentAt && emp.locationReminderCallSentAt.toMillis() > lastMs
-      if (emp.locationReminderCall && emp.contact && !alreadyCalled) {
+      if (emp.locationReminderCall && emp.contact && !alreadyCalled && !isAutoCallBlocked(emp)) {
         if (withinWindow) {
           callCandidates.push({ id: empDoc.id, name: emp.name || 'An employee', contact: emp.contact })
         } else if (isDebug) {
