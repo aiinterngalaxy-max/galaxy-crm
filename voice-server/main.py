@@ -52,6 +52,7 @@ class CallResult:
         self.transcript: list[dict] = []
         self.report: dict | None = None
         self.mp3 = b""
+        self.recording_error = ""
         self.audio: CallAudio | None = None
 
 
@@ -160,6 +161,16 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
         except Exception:
             convo.cancel()
         res.ended_at = datetime.now(timezone.utc)
+        # a location reminder that was not picked up still gets a recording (the ringing / busy tone), so every
+        # reminder call in the CRM has something to play
+        if is_announcement:
+            try:
+                rec = audio.mixed_recording()
+                if rec:
+                    res.mp3 = await asyncio.to_thread(encode_mp3, rec)
+            except Exception as exc:
+                res.recording_error = f"encode failed: {exc}"
+                logger.warning(f"recording encode failed: {exc}")
         return res
 
     # Answered — the conversation is already running; wait for it to finish.
@@ -189,8 +200,13 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
     if not is_announcement:
         res.report = await build_report(res.transcript, employee_name)
     try:
-        res.mp3 = await asyncio.to_thread(encode_mp3, audio.mixed_recording())
+        rec = audio.mixed_recording()
+        if not rec:
+            res.recording_error = "no audio was captured on the call"
+        else:
+            res.mp3 = await asyncio.to_thread(encode_mp3, rec)
     except Exception as exc:
+        res.recording_error = f"encode failed: {exc}"
         logger.warning(f"recording encode failed: {exc}")
     return res
 
@@ -281,11 +297,21 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     res = await place_call(phone, number, name, on_status, sites, purpose=data.get("source", "manual"))
 
     rec_url = ""
+    rec_error = res.recording_error
     if res.mp3:
-        try:
-            rec_url = await asyncio.to_thread(crm.upload_recording, employee_id, call_id, res.mp3)
-        except Exception as exc:
-            logger.warning(f"recording upload failed: {exc}")
+        # one retry: a short location-reminder call ends in seconds and the upload is the only thing that can fail
+        for attempt in (1, 2):
+            try:
+                rec_url = await asyncio.to_thread(crm.upload_recording, employee_id, call_id, res.mp3)
+                rec_error = ""
+                break
+            except Exception as exc:
+                rec_error = f"upload failed: {exc}"[:200]
+                logger.warning(f"recording upload failed (attempt {attempt}): {exc}")
+                await asyncio.sleep(2)
+    elif not rec_error and res.answered:
+        rec_error = "no recording was made"
+    logger.info(f"Job {call_id}: recording {'saved' if rec_url else 'missing — ' + rec_error}")
 
     await asyncio.to_thread(
         crm.save_call,
@@ -297,6 +323,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         answered=res.answered,
         transcript=transcript_text(res.transcript, name),
         recording_url=rec_url,
+        recording_error=rec_error,
         report=res.report,
         source=data.get("source", "manual"),
     )

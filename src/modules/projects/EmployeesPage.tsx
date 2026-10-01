@@ -25,6 +25,8 @@ interface EmployeeCall {
   endedReason: string
   transcript: string
   recordingUrl: string
+  /** why a call has no recording (voice-server/crm.py), when it has none */
+  recordingError?: string | null
   summary: string
   analysis: Record<string, unknown> | null
   createdAt?: unknown
@@ -790,12 +792,14 @@ export function EmployeesPage() {
                                 }
                                 return <p className="text-gray-400">No site report captured for this call.</p>
                               })()}
-                              {call.recordingUrl && (
+                              {call.recordingUrl ? (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"
                                   className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
                                   <PlayCircle className="w-3.5 h-3.5" /> Play recording
                                 </a>
-                              )}
+                              ) : call.recordingError ? (
+                                <p className="text-gray-400">No recording: {call.recordingError}</p>
+                              ) : null}
                             </div>
                           ))
                         )}

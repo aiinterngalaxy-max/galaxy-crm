@@ -84,13 +84,15 @@ class Crm:
 
     def save_call(self, *, call_id: str, employee_id: str, started_at: datetime | None, ended_at: datetime,
                   ended_reason: str, answered: bool, transcript: str, recording_url: str, report: dict | None,
-                  source: str) -> None:
+                  source: str, recording_error: str = "") -> None:
         record = {
             "startedAt": started_at.isoformat() if started_at else None,
             "endedAt": ended_at.isoformat(),
             "endedReason": ended_reason,
             "transcript": transcript,
             "recordingUrl": recording_url,
+            # why there is no recording, when there is none (shown on the Employees page)
+            "recordingError": recording_error or None,
             "summary": (report or {}).get("summary", ""),
             "analysis": report,
             "provider": "galaxy-voice",
