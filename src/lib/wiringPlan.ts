@@ -11,6 +11,10 @@
  *  - the IR blaster directly under the TV; when the room has no TV point, beside the bed (left or right)
  *  - the VDP (and main door lock) at the entrance of the main door
  *  - in the living room, sockets go where the sofa is
+ *  - a presence sensor always goes inside the bathroom (the room's attached one, or the bathroom column itself)
+ *
+ * Only what the quotation lists is placed: nothing is added, and every quoted item is placed even when the layout's
+ * rooms carry no names (see wiringRooms.withAutoRooms) or a room cannot be found (it is then drawn as a labelled group).
  */
 import { classifyRoom, roomName, parseSizeFt, type LabelItem, type RoomType } from './lightingLayout'
 
@@ -35,7 +39,15 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
   if (!panel || !total) return null
   const headerY = sr.y
   // room-name headers: right of the total column, possibly wrapped over two lines ("Bed" / "Room 1")
-  const hdr = clean.filter(i => i.y >= sr.y - 14 && i.y <= sr.y + 28 && i.x > total.x + total.w - 2 && !num(i.str)).sort((a, b) => a.x - b.x)
+  const hdr0 = clean.filter(i => i.y >= sr.y - 14 && i.y <= sr.y + 28 && i.x > total.x + total.w - 2 && !num(i.str)).sort((a, b) => a.y - b.y || a.x - b.x)
+  // fragments of one word that touch on a line ("Passag" "e", "O" "ffi" "ce" - a ligature) are one header word
+  const hdr: TextItem[] = []
+  for (const it of hdr0) {
+    const last = hdr[hdr.length - 1]
+    if (last && Math.abs(last.y - it.y) <= 2 && it.x - (last.x + last.w) < 1.5 && it.x >= last.x) hdr[hdr.length - 1] = { ...last, str: last.str + it.str, w: it.x + it.w - last.x }
+    else hdr.push({ ...it })
+  }
+  hdr.sort((a, b) => a.x - b.x)
   const groups: TextItem[][] = []
   for (const it of hdr) {
     const g = groups.find(g => Math.abs(g[0].x + g[0].w / 2 - (it.x + it.w / 2)) <= 22)
@@ -44,7 +56,8 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
   const colItems: TextItem[] = groups.map(g => {
     const byY = [...g].sort((a, b) => a.y - b.y)
     const x0 = Math.min(...g.map(i => i.x)), x1 = Math.max(...g.map(i => i.x + i.w))
-    return { str: byY.map(i => i.str).join(' '), x: x0, y: byY[0].y, w: x1 - x0 }
+    // a word wrapped in a narrow column ("Passag" / "e") carries on without a space
+    return { str: byY.map(i => i.str).reduce((acc, t) => (acc && /^[a-z]/.test(t) ? acc + t : acc ? `${acc} ${t}` : t), ''), x: x0, y: byY[0].y, w: x1 - x0 }
   }).sort((a, b) => a.x - b.x)
   const columns = colItems.map(c => c.str)
   const centers = colItems.map(c => c.x + c.w / 2)
@@ -96,7 +109,14 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
 
 // ── Layout facts (from the architect's PDF) ───────────────────────────────────
 
-export interface LayoutRoom { id: string; name: string; type: RoomType; x: number; y: number; /** size printed on the plan, in feet (first number is the x extent) */ ft?: { w: number; h: number } }
+export interface LayoutRoom {
+  id: string; name: string; type: RoomType; x: number; y: number
+  /** size printed on the plan, in feet (first number is the x extent) */
+  ft?: { w: number; h: number }
+  /** room found from the walls alone (the layout has no name for it); its box is known, its type is a size-based guess */
+  auto?: boolean
+  box?: { x0: number; y0: number; x1: number; y1: number }
+}
 export interface LayoutFacts {
   rooms: LayoutRoom[]
   tvPoints: Array<{ x: number; y: number }>
@@ -115,7 +135,8 @@ export function layoutFactsFromLabels(labels: LabelItem[], extent: number, walls
   const rooms: LayoutRoom[] = []
   for (const l of labels) {
     if (inLegend(l)) continue
-    const type = classifyRoom(l.text)
+    // rooms the lighting suggester has no type for still matter here: a quotation column can be "Office" or "Study"
+    const type = classifyRoom(l.text) || (/^\s*(office|study|den|gym|home\s*theat(er|re)|media\s*room)\b/i.test(l.text) ? 'other' : null)
     if (!type) continue
     if (type === 'bathroom' && /^[^a-z]*w\.?\s?c\.?[^a-z]*$/i.test(l.text.replace(/["”'’\d]/g, '').trim())) continue
     if (rooms.some(r => r.type === type && Math.hypot(r.x - l.x, r.y - l.y) < radius)) continue
@@ -155,7 +176,7 @@ export interface WiringInputs {
 }
 
 /** where in the room a device goes; the marked-layout drawing turns each slot into a position */
-export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near' | 'center'
+export type Slot = 'entrance' | 'bedLeft' | 'bedRight' | 'bedSide' | 'ir' | 'sofa' | 'board' | 'window' | 'main' | 'near' | 'center' | 'bath'
 export interface PlacedDevice { device: string; qty: number; placement: string; sr?: number; kind?: string; slot?: Slot }
 export interface PlanRoom { column: string; name: string; type: RoomType; layoutRoomId: string | null; hasTv: boolean; tvSource: 'layout' | 'manual' | 'default'; devices: PlacedDevice[] }
 export interface WiringPlan {
@@ -166,10 +187,10 @@ export interface WiringPlan {
   warnings: string[]
 }
 
-type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel' | 'keys' | 'socket' | 'sensor'
+type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel' | 'keys' | 'socket' | 'presence' | 'sensor'
 interface Parsed { kind: Kind; modules: number; fan: boolean; socket: boolean }
 
-function parseDevice(name: string): Parsed {
+export function parseDevice(name: string): Parsed {
   const n = name.toLowerCase()
   const fan = /\bfan\b/.test(n)
   const socket = /socket|skt/.test(n)
@@ -178,15 +199,16 @@ function parseDevice(name: string): Parsed {
   if (/vdp|video\s*door/.test(n)) return { kind: 'vdp', modules, fan, socket }
   if (/\bir\b|ir\s*-\s*rf/.test(n)) return { kind: 'ir', modules, fan, socket }
   if (/curtain/.test(n)) return { kind: 'curtain', modules, fan, socket }
-  if (/presence|motion|sensor/.test(n)) return { kind: 'sensor', modules, fan, socket }
-  if (/^s*(singles*|doubles*)?sockets?/.test(n)) return { kind: 'socket', modules, fan, socket }
-  if (!modules && /d+s*[- ]?s*(key|switch)/.test(n)) return { kind: 'keys', modules, fan, socket }
+  if (/presence|occupancy|motion/.test(n)) return { kind: 'presence', modules, fan, socket }
+  if (/sensor/.test(n)) return { kind: 'sensor', modules, fan, socket }
+  if (/^\s*(single\s*|double\s*)?sockets?\b/.test(n)) return { kind: 'socket', modules, fan, socket }
+  if (!modules && /\d+\s*[- ]?\s*(key|switch)/.test(n)) return { kind: 'keys', modules, fan, socket }
   if (/lock/.test(n)) return { kind: 'lock', modules, fan, socket }
   if (modules === 2 && !socket && !fan) return { kind: 'entrance', modules, fan, socket }
   return { kind: 'panel', modules, fan, socket }
 }
 
-const roomTypeOf = (col: string): RoomType => {
+export const roomTypeOf = (col: string): RoomType => {
   if (/living|hall|lounge/i.test(col)) return 'living'
   if (/bed/i.test(col)) return 'bedroom'
   return classifyRoom(col) || 'other'
@@ -204,24 +226,42 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   const warnings: string[] = []
   const tvIds = facts ? roomsWithTv(facts) : new Set<string>()
   const bedOrder = facts ? bedroomsInOrder(facts) : []
-  const livingRoom = facts?.rooms.find(r => r.type === 'living') || null
-  let bedSeen = 0
+  // rooms the user picked by hand are taken first, so the automatic match never hands one out twice
+  const used = new Set(Object.values(inp.map).filter(Boolean))
+  const firstFree = (list: LayoutRoom[]) => list.find(r => !used.has(r.id)) || null
+  // a column that names its room ("Kids Bed", "Master Bed", "Guest") takes the layout room carrying that word
+  const words = (t: string) => new Set(t.toLowerCase().replace(/children'?s?|child/g, 'kids').replace(/parents?'?s?/g, 'parents').match(/[a-z]{3,}/g) || [])
+  const GENERIC = new Set(['bed', 'bedroom', 'room', 'living', 'area', 'hall', 'from', 'walls', 'toilet', 'bathroom', 'bath'])
+  const byName = (col: string, type: RoomType) => {
+    const cw = [...words(col)].filter(w => !GENERIC.has(w))
+    if (!cw.length || !facts) return null
+    return facts.rooms.find(r => !used.has(r.id) && (r.type === type || type === 'other') && [...words(r.name)].some(w => cw.includes(w))) || null
+  }
+
+  const claimedByName = new Set<string>()
+  for (const col of matrix.columns) { const r = roomTypeOf(col) === 'bedroom' ? byName(col, 'bedroom') : null; if (r) claimedByName.add(r.id) }
+  const namedBed = (r: LayoutRoom) => claimedByName.has(r.id)
 
   const rooms: PlanRoom[] = matrix.columns.map(col => {
     const type = roomTypeOf(col)
     let lr: LayoutRoom | null = null
     if (facts) {
       const chosen = inp.map[col] ? facts.rooms.find(r => r.id === inp.map[col]) : null
-      lr = chosen || (type === 'living' ? livingRoom : type === 'bedroom' ? bedOrder[bedSeen] || null : null)
+      lr = chosen || byName(col, type) || firstFree(type === 'bedroom' ? bedOrder.filter(r => !namedBed(r)) : facts.rooms.filter(r => r.type === type))
+        || (type === 'bedroom' ? firstFree(bedOrder) : null)
+      if (lr) used.add(lr.id)
+      // an unnamed entry / dining / passage is part of the living room's open plan: it shares that room
+      else if (['dining', 'lobby', 'passage'].includes(type)) lr = facts.rooms.find(r => r.type === 'living') || null
     }
-    if (type === 'bedroom') bedSeen++
     const manual = inp.tv[col]
-    const hasTv = manual !== undefined ? manual : lr ? tvIds.has(lr.id) : type === 'living'
+    // a layout with no TV marks at all says nothing about TVs: keep the default (living room yes, bedrooms no)
+    const tvKnown = !!lr && !!facts?.tvPoints.length
+    const hasTv = manual !== undefined ? manual : tvKnown ? tvIds.has(lr!.id) : type === 'living'
     return {
       column: col,
       name: lr ? `${lr.name} · ${col}` : col,
       type, layoutRoomId: lr?.id ?? null, hasTv,
-      tvSource: manual !== undefined ? 'manual' : lr ? 'layout' : 'default',
+      tvSource: manual !== undefined ? 'manual' : tvKnown ? 'layout' : 'default',
       devices: [],
     }
   })
@@ -241,9 +281,11 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     })
   })
   if (inp.lock > 0 && !entrance.some(e => /lock/i.test(e.device))) entrance.push({ device: 'Main Door Smart Lock', qty: inp.lock, placement: 'On the main door, with the VDP.', kind: 'lock', slot: 'main' })
+  // a curtain motor read from another page is only added when the room table does not already list one
+  const curtainInTable = matrix.rows.some(r => parseDevice(r.name).kind === 'curtain')
   const livingRoomPlan = rooms.find(r => r.type === 'living') || rooms[0]
-  if (inp.curtain > 0 && livingRoomPlan) livingRoomPlan.devices.push({ device: 'Curtain Motor', qty: inp.curtain, placement: 'At the curtain track / window of this room.', kind: 'curtain', slot: 'window' })
-  if (inp.curtain > 0) totals.push({ name: 'Curtain Motor', qty: inp.curtain })
+  if (inp.curtain > 0 && !curtainInTable && livingRoomPlan) livingRoomPlan.devices.push({ device: 'Curtain Motor', qty: inp.curtain, placement: 'At the curtain track / window of this room.', kind: 'curtain', slot: 'window' })
+  if (inp.curtain > 0 && !curtainInTable) totals.push({ name: 'Curtain Motor', qty: inp.curtain })
   if (inp.lock > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'lock')) totals.push({ name: 'Main Door Smart Lock', qty: inp.lock })
 
   // placement text, room by room
@@ -257,7 +299,9 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     for (const dev of room.devices) {
       if (dev.placement) continue
       const p = parseDevice(dev.device)
-      if (p.kind === 'sensor') put(dev, 'center', 'On the ceiling, in the middle of the room.')
+      if (p.kind === 'presence') put(dev, 'bath', room.type === 'bathroom' ? 'Inside the bathroom, on the ceiling.' : 'Inside the bathroom of this room (its attached toilet / bath), on the ceiling.')
+      else if (p.kind === 'sensor') put(dev, 'center', 'On the ceiling, in the middle of the room.')
+      else if (p.kind === 'curtain') put(dev, 'window', 'At the curtain track / window of this room.')
       else if (p.kind === 'socket') {
         const idx = sockDevs.indexOf(dev)
         if (room.type === 'bedroom') put(dev, idx === 0 ? 'bedLeft' : idx === 1 ? 'bedRight' : 'bedSide', idx === 0 ? 'Left side of the bed.' : idx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.')
@@ -278,7 +322,8 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
         if (room.hasTv) put(dev, 'ir', 'Directly under the TV.')
         else if (room.type === 'bedroom') put(dev, 'bedSide', 'Beside the bed — left or right (no TV point marked in this room).')
         else put(dev, 'bedSide', 'Beside the seating area (no TV point marked in this room).')
-      } else if (p.kind === 'panel' && room.type === 'bedroom') {
+      } else if (p.kind === 'panel' && !p.modules) put(dev, 'near', 'In this room.')
+      else if (p.kind === 'panel' && room.type === 'bedroom') {
         if (p.socket) {
           const idx = socketOrder.indexOf(dev)
           const text = idx === 0 ? 'Left side of the bed.' : idx === 1 ? 'Right side of the bed.' : 'Beside the bed, on the wall.'
@@ -298,5 +343,29 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     }
     room.devices = merged
   }
+  if (facts && rooms.some(r => r.devices.some(d => d.slot === 'bath')) && !facts.rooms.some(r => r.type === 'bathroom'))
+    warnings.push('No bathroom could be found on the layout — drag the presence sensor badge(s) into the bathroom.')
+  const lost = facts ? rooms.filter(r => !r.layoutRoomId && r.devices.length).map(r => r.column) : []
+  if (lost.length) warnings.push(`${lost.join(', ')}: no matching room found on the layout, so ${lost.length > 1 ? 'their' : 'its'} items are drawn as a labelled group — pick the room in the table below or drag the badges into place.`)
   return { entrance, rooms, totals, warnings }
+}
+
+// ── Saving ────────────────────────────────────────────────────────────────────
+
+/** Firestore cannot store nested arrays, so the wall rectangles are saved as one flat list of x0, y0, x1, y1. */
+export type StoredLayoutFacts = Omit<LayoutFacts, 'walls'> & { wallsFlat?: number[] }
+
+export function packLayoutFacts(f: LayoutFacts): StoredLayoutFacts {
+  const { walls, ...rest } = f
+  // auto rooms are recomputed from the walls every time, so they are never stored
+  return { ...rest, rooms: rest.rooms.filter(r => !r.auto), ...(walls?.length ? { wallsFlat: walls.flat() } : {}) }
+}
+
+export function unpackLayoutFacts(s: (StoredLayoutFacts & { walls?: number[][] }) | null | undefined): LayoutFacts | null {
+  if (!s) return null
+  const { wallsFlat, ...rest } = s
+  if (!wallsFlat?.length) return rest as LayoutFacts
+  const walls: number[][] = []
+  for (let i = 0; i + 3 < wallsFlat.length; i += 4) walls.push(wallsFlat.slice(i, i + 4))
+  return { ...rest, walls }
 }

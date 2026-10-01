@@ -1,0 +1,119 @@
+/**
+ * Placement harness: runs one quotation + layout case through the same code the CRM uses and checks Galaxy's rules.
+ *
+ * A case is the JSON the CRM downloads from "Save as training case" (or scripts/wiring-case.ts makes from the two PDFs):
+ * the quotation's room table, the layout as read (labels, TV marks, walls) and, optionally, where every badge really goes
+ * (`truth`, the badges after a person dragged them into place). Cases live in ./cases and run in wiringCases.test.ts.
+ */
+import { buildWiringPlan, parseDevice, unpackLayoutFacts, type LayoutFacts, type PlacedDevice, type StoredLayoutFacts, type WiringInputs, type WiringPlan } from '../../wiringPlan'
+import { withAutoRooms } from '../../wiringRooms'
+import { computeMarkers, layoutRoomBoxes, type Marker } from '../../wiringMarkup'
+
+export interface WiringCase {
+  name: string
+  quotation?: string
+  wiring: WiringInputs
+  facts: StoredLayoutFacts
+  frame: { w: number; h: number }
+  /** [quotation column ("main" for the entrance), badge, x, y] of every badge where it really goes */
+  truth?: Array<[string, string, number, number]>
+  /** largest mean badge error (px) this case is held to against `truth`; default 60 */
+  maxMean?: number
+}
+
+export interface CaseResult {
+  facts: LayoutFacts
+  plan: WiringPlan
+  markers: Marker[]
+  /** rule breaks, one line each; an empty list is a pass */
+  problems: string[]
+  score: { mean: number; max: number; rows: Array<{ col: string; badge: string; err: number }> } | null
+}
+
+type B = { x0: number; y0: number; x1: number; y1: number }
+const within = (b: B, x: number, y: number, pad: number) => x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad
+
+export function runCase(c: WiringCase): CaseResult {
+  const base = unpackLayoutFacts(c.facts) || { rooms: [], tvPoints: [], mainEntry: null }
+  const facts = withAutoRooms(base, c.wiring.matrix)
+  const plan = buildWiringPlan(c.wiring, facts)
+  const markers = computeMarkers(plan, facts, c.wiring.matrix, c.frame.w, c.frame.h)
+  return { facts, plan, markers, problems: checkRules(c, facts, plan, markers), score: c.truth ? scoreTruth(markers, c.truth) : null }
+}
+
+function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers: Marker[]): string[] {
+  const out: string[] = []
+  const { matrix } = c.wiring
+  const k = Math.max(c.frame.w, c.frame.h) / 1500
+
+  // 1. exactly the quotation: every quoted item once, nothing added
+  const want = new Map<string, number>()
+  for (const r of matrix.rows) want.set(String(r.sr), (want.get(String(r.sr)) || 0) + r.counts.reduce((a, b) => a + b, 0))
+  if (c.wiring.curtain > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'curtain')) want.set('CM', c.wiring.curtain)
+  if (c.wiring.lock > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'lock')) want.set('DL', c.wiring.lock)
+  const got = new Map<string, number>()
+  for (const m of markers) got.set(m.badge, (got.get(m.badge) || 0) + 1)
+  for (const badge of new Set([...want.keys(), ...got.keys()])) {
+    const w = want.get(badge) || 0, g = got.get(badge) || 0
+    if (w !== g) out.push(`badge ${badge}: the quotation has ${w}, the layout shows ${g}`)
+  }
+
+  // 2. on the drawing
+  for (const m of markers) if (m.x < 0 || m.y < 0 || m.x > c.frame.w || m.y > c.frame.h) out.push(`${m.key} (${m.badge}) is off the layout`)
+
+  const boxes = layoutRoomBoxes(facts)
+  const boxOf = (id: string | null) => (id ? boxes?.get(id) || facts.rooms.find(r => r.id === id)?.box || null : null)
+  const devOf = (m: Marker): { room: WiringPlan['rooms'][number]; d: PlacedDevice } | null => {
+    const [col, di] = m.key.split('|')
+    const room = plan.rooms.find(r => r.column === col)
+    return room && room.devices[Number(di)] ? { room, d: room.devices[Number(di)] } : null
+  }
+  const baths = facts.rooms.filter(r => r.type === 'bathroom').map(r => boxOf(r.id)).filter((b): b is B => !!b)
+
+  for (const m of markers) {
+    const hit = devOf(m)
+    if (!hit) continue
+    const { room, d } = hit
+    const box = boxOf(room.layoutRoomId)
+    // 3. a presence sensor is inside a bathroom
+    if (d.slot === 'bath') {
+      if (baths.length && !baths.some(b => within(b, m.x + 15 * k, m.y + 9 * k, 12 * k))) out.push(`${room.column}: presence sensor (${m.badge}) is not inside a bathroom`)
+      continue
+    }
+    // 4. everything else of a located room is inside that room (the living room's entrance panel sits at the main entry)
+    if (box && d.kind !== 'curtain' && !(room.type === 'living' && d.slot === 'entrance') && !within(box, m.x, m.y, 45 * k)) out.push(`${room.column}: ${d.device} (${m.badge}) is outside its room`)
+  }
+
+  for (const room of plan.rooms) {
+    const ms = markers.filter(m => m.key.startsWith(room.column + '|'))
+    const at = (slot: string) => ms.filter(m => devOf(m)?.d.slot === slot)
+    // 5. sockets on both sides of the bed: two different places
+    if (room.type === 'bedroom' && room.layoutRoomId) {
+      const L = at('bedLeft')[0], R = at('bedRight')[0]
+      if (L && R && Math.hypot(L.x - R.x, L.y - R.y) < 40 * k) out.push(`${room.column}: left and right bed-side panels are on top of each other`)
+    }
+    // 6. IR under the TV the layout marks in this room
+    const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
+    const ir = at('ir')[0]
+    if (lr && ir && room.hasTv && room.tvSource === 'layout') {
+      const owner = (t: { x: number; y: number }) => [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]
+      const tv = facts.tvPoints.filter(t => owner(t)?.id === lr.id)
+      if (tv.length && !tv.some(t => Math.hypot(ir.x - t.x, ir.y - t.y) < 90 * k)) out.push(`${room.column}: IR is not under the TV`)
+    }
+  }
+  return out
+}
+
+/** Badge-by-badge distance to where a person placed it (same column + badge number, nearest first). */
+export function scoreTruth(markers: Marker[], truth: NonNullable<WiringCase['truth']>) {
+  const free = [...markers]
+  const rows = truth.map(([col, badge, tx, ty]) => {
+    const cand = free.map((m, i) => ({ m, i })).filter(({ m }) => m.key.split('|')[0] === col && m.badge === badge)
+      .sort((a, b) => Math.hypot(a.m.x - tx, a.m.y - ty) - Math.hypot(b.m.x - tx, b.m.y - ty))[0]
+    if (!cand) return { col, badge, err: Infinity }
+    free.splice(cand.i, 1)
+    return { col, badge, err: Math.round(Math.hypot(cand.m.x - tx, cand.m.y - ty)) }
+  })
+  const finite = rows.map(r => r.err).filter(Number.isFinite)
+  return { mean: finite.length ? finite.reduce((a, b) => a + b, 0) / finite.length : Infinity, max: Math.max(0, ...rows.map(r => r.err)), rows }
+}

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Tv, AlertTriangle } from 'lucide-react'
+import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { buildWiringPlan, type LayoutFacts, type WiringInputs } from '../../../lib/wiringPlan'
-import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, type Marker } from '../../../lib/wiringMarkup'
+import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type WiringInputs } from '../../../lib/wiringPlan'
+import { withAutoRooms } from '../../../lib/wiringRooms'
+import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, type Marker } from '../../../lib/wiringMarkup'
 
 interface Props {
   wiring: WiringInputs
@@ -14,17 +15,39 @@ interface Props {
 }
 
 const RULES = [
-  'A 2M 4Gang at the entrance of every room',
+  'Only the items in the quotation are placed — nothing added',
+  'The 2M panel at the entrance of each room',
   'Sockets on both the left and right of every bed',
   'IR directly under the TV — beside the bed (left/right) when the room has no TV',
+  'Presence sensor always inside the bathroom',
   'VDP (and main lock) at the entrance of the main door',
-  'Living room: sockets where the sofa is',
+  'Living room: sockets around the sofa',
 ]
 
 /** Device placement plan: where each module of the quotation goes in each room of the layout. */
 export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, layoutImage }: Props) {
-  const plan = useMemo(() => buildWiringPlan(wiring, layoutFacts), [wiring, layoutFacts])
-  const layoutRooms = layoutFacts?.rooms.filter(r => r.type === 'living' || r.type === 'bedroom' || r.type === 'dining' || r.type === 'other') || []
+  // image uploads and scanned PDFs carry no vector walls: read them from the image's pixels instead
+  const [pixelWalls, setPixelWalls] = useState<{ walls: number[][]; frame: { w: number; h: number } } | null>(null)
+  const needPixels = !!layoutImage && !layoutFacts?.walls?.length
+  useEffect(() => {
+    if (!needPixels || !layoutImage) { setPixelWalls(null); return }
+    let alive = true
+    wallsFromImage(layoutImage)
+      .then(r => { if (alive) setPixelWalls(r.walls.length ? r : null) })
+      .catch(err => { console.error(err); if (alive) setPixelWalls(null) })
+    return () => { alive = false }
+  }, [needPixels, layoutImage])
+
+  // the layout as read (labels, TV marks, walls), plus rooms found from the walls for anything the labels did not name
+  const baseFacts = useMemo<LayoutFacts | null>(() => {
+    if (!layoutFacts && !layoutImage) return null
+    const f: LayoutFacts = layoutFacts || { rooms: [], tvPoints: [], mainEntry: null }
+    return needPixels && pixelWalls ? { ...f, ...pixelWalls } : f
+  }, [layoutFacts, layoutImage, needPixels, pixelWalls])
+  const facts = useMemo(() => (baseFacts ? withAutoRooms(baseFacts, wiring.matrix) : null), [baseFacts, wiring.matrix])
+
+  const plan = useMemo(() => buildWiringPlan(wiring, facts), [wiring, facts])
+  const layoutRooms = facts?.rooms.filter(r => r.type !== 'passage' && r.type !== 'lobby' && r.type !== 'balcony') || []
 
   const setNum = (key: 'curtain' | 'lock', v: number) => onChange({ ...wiring, [key]: Math.max(0, Math.min(20, Number.isFinite(v) ? Math.round(v) : 0)) })
 
@@ -43,8 +66,8 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
 
   // auto positions first; anything the user dragged replaces them
   const markers = useMemo<Marker[]>(
-    () => (imgSize && layoutFacts ? applyOverrides(computeMarkers(plan, layoutFacts, wiring.matrix, imgSize.w, imgSize.h), wiring.pos, imgSize.w, imgSize.h) : []),
-    [imgSize, layoutFacts, plan, wiring.matrix, wiring.pos],
+    () => (imgSize && facts ? applyOverrides(computeMarkers(plan, facts, wiring.matrix, imgSize.w, imgSize.h), wiring.pos, imgSize.w, imgSize.h) : []),
+    [imgSize, facts, plan, wiring.matrix, wiring.pos],
   )
 
   const moveMarker = (key: string, x: number, y: number) => onChange({ ...wiring, pos: { ...(wiring.pos || {}), [key]: { x, y } } })
@@ -53,11 +76,11 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
     setDownloading(true)
     try {
       const marked = layoutImage && imgSize && markers.length ? await renderMarkedLayout(layoutImage, () => markers) : null
-      const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!layoutFacts })
+      const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!facts?.rooms.length })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${(customerName || 'Quotation').replace(/[^w-]+/g, '_')}_device_placement.pdf`
+      a.download = `${(customerName || 'Quotation').replace(/[^\w-]+/g, '_')}_device_placement.pdf`
       document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 5000)
     } catch (err) {
@@ -68,13 +91,35 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
     }
   }
 
+  /**
+   * The quotation, the layout as read and the badge positions as they are now (after any dragging), as one JSON file.
+   * Dropped into src/lib/__tests__/wiring/cases/ it becomes a test case: the automatic placement is scored against it.
+   */
+  const exportCase = () => {
+    if (!baseFacts || !imgSize) { toast.error('Upload the layout first'); return }
+    const data = {
+      name: customerName || wiring.fileName,
+      quotation: wiring.fileName,
+      wiring: { ...wiring, pos: {} },
+      facts: packLayoutFacts(baseFacts),
+      frame: imgSize,
+      truth: markers.map(m => [m.key.split('|')[0], m.badge, Math.round(m.x * 10) / 10, Math.round(m.y * 10) / 10]),
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${(customerName || 'case').replace(/[^\w-]+/g, '_')}.wiring-case.json`
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
   return (
     <div className="rounded-2xl border border-indigo-800/40 bg-gray-900 p-5 mb-6">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-base font-bold text-gray-100">Device placement plan</h2>
           <p className="text-xs text-gray-500 mt-0.5">
-            From <span className="text-gray-400">{wiring.fileName}</span>{layoutFacts ? ' and your layout' : ' — upload the layout PDF for TV / room detection'}
+            From <span className="text-gray-400">{wiring.fileName}</span>{facts ? ' and your layout' : ' — upload the layout for room / TV detection'}
           </p>
         </div>
         <button type="button" onClick={download} disabled={downloading} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60 transition-colors shrink-0">
@@ -100,6 +145,10 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
             {wiring.pos && Object.keys(wiring.pos).length > 0 && (
               <button type="button" className="text-indigo-400 hover:text-indigo-300" onClick={() => onChange({ ...wiring, pos: {} })}>Reset positions</button>
             )}
+            <button type="button" className="inline-flex items-center gap-1 text-gray-500 hover:text-gray-300" onClick={exportCase}
+              title="Download this quotation + layout with the badges where they are now, to add it to the placement test cases">
+              <FileJson className="w-3 h-3" /> Save as training case
+            </button>
           </figcaption>
         </figure>
       )}
@@ -152,7 +201,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
 
       <p className="text-[11px] text-gray-500 mt-3">
         Counts reconcile with the quotation: {plan.totals.map(t => `${t.qty}× ${t.name}`).join(', ')}.
-        {' '}Rooms and TV points are read from the layout's text labels, not the drawing itself — check the TV column above against the drawing before wiring.
+        {' '}Rooms are read from the layout's labels, and from its walls where a room has no name (marked "from walls"); TV points only from labels — check the TV column above against the drawing before wiring.
       </p>
     </div>
   )

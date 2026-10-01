@@ -51,7 +51,7 @@ export function buildWallMap(rects: number[][], w: number, h: number): WallMap {
 
 /** Area of the room around (x, y): null when it is not closed off (open balcony, glazing) or too small. */
 export function roomBox(m: WallMap, x: number, y: number): Box | null {
-  const { w, h, wall, sealed } = m
+  const { w, h, sealed } = m
   let sx = Math.round(x), sy = Math.round(y)
   if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null
   if (sealed[sy * w + sx]) {
@@ -81,9 +81,15 @@ export function roomBox(m: WallMap, x: number, y: number): Box | null {
     if (py < h - 1 && !seen[i + w] && !sealed[i + w]) { seen[i + w] = 1; queue[qt++] = i + w }
   }
   if (count < 30) return null
+  return boxFromCore(m, queue, qt)
+}
+
+/** The room box of a flood-filled core (`queue[0..n)`): the thickening is given back, door-leak strips are trimmed. */
+function boxFromCore(m: WallMap, queue: Int32Array, n: number): Box | null {
+  const { w, h, wall } = m
   // give the thickening back (without crossing real walls), then trim the thin strips that leaked through door openings
   const core = new Uint8Array(w * h)
-  for (let k = 0; k < qt; k++) core[queue[k]] = 1
+  for (let k = 0; k < n; k++) core[queue[k]] = 1
   const grown = dilate(core, w, h, DOOR_SEAL)
   const rows = new Int32Array(h), cols = new Int32Array(w)
   for (let i = 0; i < grown.length; i++) if (grown[i] && !wall[i]) { rows[(i / w) | 0]++; cols[i % w]++ }
@@ -136,4 +142,158 @@ export function doorGaps(m: WallMap, b: Box): Gap[] {
   scan('left', b.y0 + 2, b.y1 - 2, y => { for (let d = -band; d <= 1; d++) if (at(b.x0 + d, y)) return true; return false })
   scan('right', b.y0 + 2, b.y1 - 2, y => { for (let d = -1; d <= band; d++) if (at(b.x1 + d, y)) return true; return false })
   return out
+}
+
+// ── Rooms without labels ──────────────────────────────────────────────────────
+
+export interface Region { box: Box; /** box area, px² */ area: number; /** a point inside the room */ x: number; y: number }
+
+/**
+ * Every closed room of the plan, found from the walls alone (for layouts whose rooms carry no name). Regions that touch the
+ * image edge (the outside) or are too small to be a room (wall cavities, ducts, furniture) are dropped.
+ */
+export function roomRegions(m: WallMap): Region[] {
+  const { w, h, sealed } = m
+  const seen = new Uint8Array(w * h)
+  const queue = new Int32Array(w * h)
+  const out: Region[] = []
+  for (let start = 0; start < w * h; start++) {
+    if (seen[start] || sealed[start]) continue
+    let qh = 0, qt = 0, border = false, sx = 0, sy = 0
+    queue[qt++] = start; seen[start] = 1
+    while (qh < qt) {
+      const i = queue[qh++]
+      const px = i % w, py = (i / w) | 0
+      sx += px; sy += py
+      if (px <= 3 || py <= 3 || px >= w - 4 || py >= h - 4) border = true
+      if (px > 0 && !seen[i - 1] && !sealed[i - 1]) { seen[i - 1] = 1; queue[qt++] = i - 1 }
+      if (px < w - 1 && !seen[i + 1] && !sealed[i + 1]) { seen[i + 1] = 1; queue[qt++] = i + 1 }
+      if (py > 0 && !seen[i - w] && !sealed[i - w]) { seen[i - w] = 1; queue[qt++] = i - w }
+      if (py < h - 1 && !seen[i + w] && !sealed[i + w]) { seen[i + w] = 1; queue[qt++] = i + w }
+    }
+    if (border || qt < 300 || qt > w * h * 0.3) continue
+    const box = boxFromCore(m, queue, qt)
+    if (!box) continue
+    // the core pixel nearest the centroid, so an L-shaped room still gets a point inside it
+    const cx = sx / qt, cy = sy / qt
+    let best = queue[0], bd = Infinity
+    for (let k = 0; k < qt; k++) {
+      const d = (queue[k] % w - cx) ** 2 + (((queue[k] / w) | 0) - cy) ** 2
+      if (d < bd) { bd = d; best = queue[k] }
+    }
+    out.push({ box, area: (box.x1 - box.x0) * (box.y1 - box.y0), x: best % w, y: (best / w) | 0 })
+  }
+  return out
+}
+
+/** Min filter (erosion) with a square window: the complement of dilating the complement. */
+function erode(src: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  const inv = new Uint8Array(src.length)
+  for (let i = 0; i < src.length; i++) inv[i] = src[i] ? 0 : 1
+  const d = dilate(inv, w, h, r)
+  for (let i = 0; i < d.length; i++) d[i] = d[i] ? 0 : 1
+  return d
+}
+
+/** Axis-aligned rectangles covering a mask: runs on each row, stacked while the next row has the same run. */
+function maskToRects(mask: Uint8Array, w: number, h: number): number[][] {
+  const out: number[][] = []
+  let open = new Map<number, number[]>()
+  for (let y = 0; y < h; y++) {
+    const next = new Map<number, number[]>()
+    let x = 0
+    while (x < w) {
+      if (!mask[y * w + x]) { x++; continue }
+      const x0 = x
+      while (x < w && mask[y * w + x]) x++
+      const key = x0 * 65536 + x
+      const r = open.get(key)
+      if (r) { r[3] = y; next.set(key, r) } else { const nr = [x0, y, x - 1, y]; out.push(nr); next.set(key, nr) }
+    }
+    open = next
+  }
+  return out
+}
+
+/**
+ * Wall rectangles of a raster plan (an image upload, or a scanned PDF with no vector walls), in the image's pixel frame.
+ * Walls are the dark, thick strokes: thin lines (furniture, text, dimensions, light symbols) are removed by an opening,
+ * walls drawn as two thin parallel lines are closed into one solid stroke first, window lines spanning two wall ends are
+ * put back, and small leftover specks are dropped.
+ */
+export function wallRectsFromPixels(rgba: ArrayLike<number>, w: number, h: number): number[][] {
+  const n = w * h
+  const dark = new Uint8Array(n)
+  for (let i = 0; i < n; i++) {
+    const a = rgba[4 * i + 3]
+    if (a > 128 && 0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2] < 150) dark[i] = 1
+  }
+  // an opening keeps strokes at least 5 px thick: solid / filled walls stay, text and furniture lines go
+  const open = (m: Uint8Array) => dilate(erode(m, w, h, 2), w, h, 2)
+  let thick = open(dark)
+  let solid = 0
+  for (let i = 0; i < n; i++) solid += thick[i]
+  // hardly any solid walls: the walls are drawn as two thin parallel lines, so close each pair into one stroke first
+  if (solid < n * 0.002) thick = open(erode(dilate(dark, w, h, 3), w, h, 3))
+  // windows (and thin partition walls) are thin straight lines running from one wall end to another: put them back,
+  // or every room with a window would leak to the outside. Furniture and text lines do not end on walls at both ends.
+  const nearWall = dilate(thick, w, h, 6)
+  const bridge = (len: number, at: (t: number, s: number) => number, lines: number, span: number) => {
+    for (let s = 0; s < lines; s++) {
+      let t = 0
+      while (t < span) {
+        if (!dark[at(t, s)]) { t++; continue }
+        // a window is often drawn as several segments with hairline gaps: a run carries on over gaps of up to 3 px
+        const t0 = t
+        let end = t
+        while (t < span) {
+          if (dark[at(t, s)]) { end = t; t++; continue }
+          if (t - end > 3) break
+          t++
+        }
+        if (end - t0 + 1 >= len && nearWall[at(t0, s)] && nearWall[at(end, s)]) for (let u = t0; u <= end; u++) thick[at(u, s)] = 1
+        t = end + 1
+      }
+    }
+  }
+  bridge(30, (x, y) => y * w + x, h, w)
+  bridge(30, (y, x) => y * w + x, w, h)
+  // connected pieces of the thick mask; keep the largest (the wall network) and anything long enough to be a wall piece
+  const label = new Int32Array(n)
+  const queue = new Int32Array(n)
+  const pieces: Array<{ id: number; size: number; span: number }> = []
+  let id = 0
+  for (let s = 0; s < n; s++) {
+    if (!thick[s] || label[s]) continue
+    id++
+    let qh = 0, qt = 0, x0 = w, x1 = 0, y0 = h, y1 = 0
+    queue[qt++] = s; label[s] = id
+    while (qh < qt) {
+      const i = queue[qh++]
+      const px = i % w, py = (i / w) | 0
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py
+      if (px > 0 && thick[i - 1] && !label[i - 1]) { label[i - 1] = id; queue[qt++] = i - 1 }
+      if (px < w - 1 && thick[i + 1] && !label[i + 1]) { label[i + 1] = id; queue[qt++] = i + 1 }
+      if (py > 0 && thick[i - w] && !label[i - w]) { label[i - w] = id; queue[qt++] = i - w }
+      if (py < h - 1 && thick[i + w] && !label[i + w]) { label[i + w] = id; queue[qt++] = i + w }
+    }
+    pieces.push({ id, size: qt, span: Math.max(x1 - x0, y1 - y0) })
+  }
+  if (!pieces.length) return []
+  const biggest = pieces.reduce((a, b) => (b.size > a.size ? b : a))
+  const keep = new Uint8Array(id + 1)
+  for (const p of pieces) if (p === biggest || p.span >= 0.027 * Math.max(w, h)) keep[p.id] = 1
+  const mask = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (label[i] && keep[label[i]]) mask[i] = 1
+  return maskToRects(mask, w, h)
+}
+
+/**
+ * The rectangle of open floor around (x, y), out to the first wall each way, within `box`. For an L-shaped room (living +
+ * dining + passage with no wall between) this is the arm the point is in, not the bounding box that spills over other rooms.
+ */
+export function localBox(m: WallMap, x: number, y: number, box: Box): Box {
+  const x0 = Math.max(box.x0, x - rayToWall(m, x, y, -1, 0)), x1 = Math.min(box.x1, x + rayToWall(m, x, y, 1, 0))
+  const y0 = Math.max(box.y0, y - rayToWall(m, x, y, 0, -1)), y1 = Math.min(box.y1, y + rayToWall(m, x, y, 0, 1))
+  return { x0, y0, x1, y1 }
 }

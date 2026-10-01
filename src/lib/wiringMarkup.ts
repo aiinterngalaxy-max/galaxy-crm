@@ -4,11 +4,12 @@
  * Page 1: the architect's layout with every device drawn on it as a colour-coded numbered badge and a short label.
  * Page 2: the quotation table (Sr, part code, description, count per room, total) and the placement notes.
  *
- * Room outlines are not in the PDF's text, so each room's area is estimated as the region nearer to its label than to
- * any other room's label. Positions are therefore indicative (same wording as on the page) — final positions are set on site.
+ * Room outlines come from the drawn walls when there are any (wiringGeometry); otherwise each room's area is estimated as
+ * the region nearer to its label than to any other room's label. A quotation room that is not on the layout at all is drawn
+ * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, PlacedDevice, WiringPlan } from './wiringPlan'
-import { buildWallMap, roomBox, rayToWall, doorGaps, type Box, type Gap, type Side, type WallMap } from './wiringGeometry'
+import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, type Box, type Gap, type Side, type WallMap } from './wiringGeometry'
 
 export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string }
 
@@ -69,16 +70,28 @@ function geometry(facts: LayoutFacts): Geo | null {
     const boxes = new Map<string, Box | null>()
     const ratios: number[] = []
     for (const r of facts.rooms) {
-      const b = roomBox(wm, r.x, r.y)
+      const b = r.box || roomBox(wm, r.x, r.y)
       boxes.set(r.id, b)
       // a closed room's area over its printed size gives px per foot squared (open-plan regions come out far too big and are skipped)
       if (b && r.ft) { const ratio = Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / (r.ft.w * r.ft.h)); if (ratio > 12 && ratio < 30) ratios.push(ratio) }
+    }
+    // no printed sizes: take a bedroom to be about 12 ft x 12.5 ft
+    if (!ratios.length) {
+      for (const r of facts.rooms) {
+        const b = boxes.get(r.id)
+        if (b && r.type === 'bedroom') { const ratio = Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / 150); if (ratio > 10 && ratio < 32) ratios.push(ratio) }
+      }
     }
     ratios.sort((a, b) => a - b)
     g = { wm, boxes, s: ratios.length ? ratios[Math.floor(ratios.length / 2)] : 20 }
   }
   geoCache.set(facts, g)
   return g
+}
+
+/** Each room's box on the layout (from its walls), for checking placements; null when the layout has no wall data. */
+export function layoutRoomBoxes(facts: LayoutFacts): Map<string, Box | null> | null {
+  return geometry(facts)?.boxes ?? null
 }
 
 /** Tunable placement constants (px at the layout's own scale unless noted). */
@@ -100,14 +113,19 @@ const nearestSide = (b: Box, p: { x: number; y: number }): Side => {
 
 /** Where every device of the plan is drawn on the layout (frame: `imgW` x `imgH`, the same frame the layout labels were read in). */
 export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: AllocationMatrix, imgW: number, imgH: number): Marker[] {
-  if (facts.rooms.length === 0) return []
   const k = Math.max(imgW, imgH) / 1500
   const pad = 0.035 * Math.max(imgW, imgH)
-  const xs = facts.rooms.map(r => r.x), ys = facts.rooms.map(r => r.y)
-  const bounds: Rect = { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad }
-  const areas = roomAreas(facts.rooms, bounds)
-  const centroid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
   const geo = geometry(facts)
+  // the drawing's extent: the walls when known, else the room labels, else the whole image
+  const wallBounds = facts.walls?.length
+    ? facts.walls.reduce<Rect>((b, [x0, y0, x1, y1]) => ({ x0: Math.min(b.x0, x0), y0: Math.min(b.y0, y0), x1: Math.max(b.x1, x1), y1: Math.max(b.y1, y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity })
+    : null
+  const xs = facts.rooms.map(r => r.x), ys = facts.rooms.map(r => r.y)
+  const bounds: Rect = wallBounds || (xs.length
+    ? { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad }
+    : { x0: imgW * 0.08, y0: imgH * 0.08, x1: imgW * 0.92, y1: imgH * 0.92 })
+  const areas = facts.rooms.length ? roomAreas(facts.rooms, bounds) : new Map<string, Rect>()
+  const centroid = { x: (bounds.x0 + bounds.x1) / 2, y: (bounds.y0 + bounds.y1) / 2 }
   const markers: Marker[] = []
   const boxes: Array<Rect> = []
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -125,12 +143,27 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   }
 
   const passages = facts.rooms.filter(r => r.type === 'passage' || r.type === 'lobby')
+  const bathOf = pickBathrooms(plan, facts, geo)
+  // quotation rooms with no room on the layout: one labelled group each, in a grid over the drawing
+  const lost = plan.rooms.filter(r => !facts.rooms.some(x => x.id === r.layoutRoomId) && r.devices.length)
+  const gridCols = Math.max(1, Math.ceil(Math.sqrt(lost.length)))
+  const gridRows = Math.max(1, Math.ceil(lost.length / gridCols))
   const ownerOf = (t: { x: number; y: number }) => [...facts.rooms].sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]
   const entry = facts.mainEntry
 
   for (const room of plan.rooms) {
     const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
-    if (!lr) continue
+    if (!lr) {
+      const gi = lost.indexOf(room)
+      if (gi < 0) continue
+      const cw = (bounds.x1 - bounds.x0) / gridCols, ch = (bounds.y1 - bounds.y0) / gridRows
+      const gx = bounds.x0 + (gi % gridCols) * cw + cw * 0.15, gy = bounds.y0 + Math.floor(gi / gridCols) * ch + ch * 0.15
+      let n = 0
+      room.devices.forEach((d, di) => {
+        for (let q = 0; q < d.qty; q++) add(`${room.column}|${di}|${q}`, gx, gy + n++ * 22 * k, d, `${room.column}: ${shortLabel(d, room.hasTv, room.type)}`)
+      })
+      continue
+    }
     const A = areas.get(lr.id) || { x0: lr.x - 80 * k, y0: lr.y - 80 * k, x1: lr.x + 80 * k, y1: lr.y + 80 * k }
     const w = A.x1 - A.x0, h = A.y1 - A.y0
     const L = { x: lr.x, y: lr.y }
@@ -180,21 +213,29 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
 
     // ── living room: TV wall from the printed size, sofa on the opposite wall
     const living = (() => {
-      if (!geo || !box || room.type !== 'living' || !lr.ft) return null
-      const LB: Box = { x0: box.x0, y0: box.y0, x1: box.x0 + lr.ft.w * s, y1: box.y0 + lr.ft.h * s }
+      if (!geo || !box || room.type !== 'living') return null
+      // an open-plan living / dining area: the printed size marks the living part; a room found from the walls is all living
+      const LB: Box = lr.ft ? { x0: box.x0, y0: box.y0, x1: box.x0 + lr.ft.w * s, y1: box.y0 + lr.ft.h * s } : box
       const tvSide = room.hasTv && tv ? nearestSide(LB, tv) : 'right'
       const sofaWall = opposite(tvSide)
       const vertical = sofaWall === 'left' || sofaWall === 'right'
       const span = (vertical ? LB.y1 - LB.y0 : LB.x1 - LB.x0)
+      // a printed size marks the living part of an open plan and the run may carry on past it; a box from the walls is
+      // the whole room, so the run stays inside it
+      const run = lr.ft ? span : Math.max(0, span - 2 * PLACE.sofaTop - 20)
       const at = (t: number): [number, number] => vertical
-        ? [sofaWall === 'left' ? LB.x0 - 4 : LB.x1 - 22, LB.y0 + PLACE.sofaTop + t * span]
-        : [LB.x0 + PLACE.sofaTop + t * span, sofaWall === 'top' ? LB.y0 + 2 : LB.y1 - 22]
+        ? [sofaWall === 'left' ? LB.x0 - 4 : LB.x1 - 22, LB.y0 + PLACE.sofaTop + t * run]
+        : [LB.x0 + PLACE.sofaTop + t * run, sofaWall === 'top' ? LB.y0 + 2 : LB.y1 - 22]
       const dining = facts.rooms.find(r => r.type === 'dining')
       let far: [number, number]
-      if (dining) { const y = dining.y + 45; far = [dining.x + rayToWall(geo.wm, dining.x, y, 1, 0) - 17, y - 3.5] } else far = [LB.x1 - 30, LB.y1 - 60]
+      if (dining) { const y = dining.y + 45; far = [dining.x + rayToWall(geo.wm, dining.x, y, 1, 0) - 17, y - 3.5] } else far = [LB.x1 - 140, LB.y1 - 40]
       const horizontalTvWall = tvSide === 'top' || tvSide === 'bottom'
-      const ir: [number, number] = tv ? [tv.x + (horizontalTvWall ? -32 : 1), tv.y + 16] : [LB.x1 - 60, LB.y0 + 100]
-      return { sofa: [at(0), at(1)], board: [at(0.5), far], cm: [LB.x0 + 67, LB.y0 - 2] as [number, number], ir }
+      // no TV mark: the TV wall is the one facing the sofa, the IR at its middle
+      const ir: [number, number] = tv ? [tv.x + (horizontalTvWall ? -32 : 1), tv.y + 16]
+        : tvSide === 'right' ? [LB.x1 - 120, (LB.y0 + LB.y1) / 2] : tvSide === 'left' ? [LB.x0 + 10, (LB.y0 + LB.y1) / 2]
+        : [(LB.x0 + LB.x1) / 2, tvSide === 'top' ? LB.y0 + 10 : LB.y1 - 30]
+      // sockets around the sofa: its two ends, then the middle
+      return { sofa: [at(0), at(1), at(0.5)], board: [at(0.5), far], cm: [LB.x0 + 67, LB.y0 - 2] as [number, number], ir }
     })()
 
     room.devices.forEach((d, di) => {
@@ -208,13 +249,16 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         else if (bed && slot === 'bedSide') [x, y] = bed.ir
         else if (bed && slot === 'ir') [x, y] = bed.ir
         else if (bed && slot === 'entrance' && bed.ent) [x, y] = bed.ent
-        else if (living && slot === 'sofa') [x, y] = living.sofa[Math.min(i, 1)]
+        else if (living && slot === 'sofa') [x, y] = living.sofa[Math.min(i, living.sofa.length - 1)]
         else if (living && slot === 'board') [x, y] = living.board[Math.min(i, 1)]
         else if (living && slot === 'window') [x, y] = living.cm
         else if (living && slot === 'ir') [x, y] = living.ir
         else if (living && slot === 'entrance' && entry) [x, y] = [entry.x - 32, entry.y - 110]
         else if (slot === 'center' && box) [x, y] = [(box.x0 + box.x1) / 2 - 15, (box.y0 + box.y1) / 2 - 9]
-        else placed = false
+        else if (slot === 'bath' && bathOf.get(room.column)) {
+          const b = bathOf.get(room.column)!, bb = geo?.boxes.get(b.id) || b.box
+          ;[x, y] = bb ? [(bb.x0 + bb.x1) / 2 - 15 * k, (bb.y0 + bb.y1) / 2 - 9 * k + i * 22 * k] : [b.x - 15 * k, b.y + 14 * k + i * 22 * k]
+        } else placed = false
         if (!placed) {
           // no wall data for this room: estimate from the room label and its neighbours
           if (slot === 'entrance') {
@@ -225,7 +269,7 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
             const ty = dy === 0 ? Infinity : ((dy > 0 ? A.y1 - 14 * k : A.y0 + 14 * k) - L.y) / dy
             const t = Math.max(0, Math.min(tx, ty))
             x = L.x + dx * t - 15 * k; y = L.y + dy * t - 10 * k
-          } else if (slot === 'center') { x = L.x - 15 * k; y = L.y - 30 * k }
+          } else if (slot === 'center' || slot === 'bath') { x = L.x - 15 * k; y = L.y - 30 * k }
           else if (slot === 'bedLeft') { x = L.x - 105 * k; y = L.y - 150 * k }
           else if (slot === 'bedRight') { x = L.x - 100 * k; y = L.y - 15 * k }
           else if (slot === 'bedSide') { x = L.x - 85 * k; y = L.y - 118 * k }
@@ -235,6 +279,10 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
           else if (slot === 'window') { x = L.x - 97 * k; y = L.y - 233 * k }
           else { x = L.x - 100 * k; y = L.y - 60 * k + i * 22 * k }
           x = clamp(x, A.x0 + 4 * k, Math.max(A.x0 + 4 * k, A.x1 - 90 * k)); y = clamp(y, A.y0 + 4 * k, Math.max(A.y0 + 4 * k, A.y1 - 24 * k))
+        }
+        // a room's own items stay within its walls (the living room's entrance panel is at the main entry, outside it)
+        if (box && slot !== 'bath' && slot !== 'window' && !(room.type === 'living' && slot === 'entrance')) {
+          x = clamp(x, box.x0 - 8 * k, Math.max(box.x0, box.x1 - 24 * k)); y = clamp(y, box.y0 - 8 * k, Math.max(box.y0, box.y1 - 18 * k))
         }
         add(`${room.column}|${di}|${q}`, x, y, d, shortLabel(d, room.hasTv, room.type))
       }
@@ -255,6 +303,39 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   return markers
 }
 
+/** Room box distance: 0 when the boxes touch or overlap (an attached bathroom shares a wall with its bedroom). */
+function boxGap(a: Box, b: Box): number {
+  const dx = Math.max(0, a.x0 - b.x1, b.x0 - a.x1), dy = Math.max(0, a.y0 - b.y1, b.y0 - a.y1)
+  return Math.hypot(dx, dy)
+}
+
+/**
+ * The bathroom each room's presence sensor goes in. A bathroom column is its own; bedrooms are served first, each taking the
+ * bathroom it shares a wall with (else the nearest), and a bathroom is only shared when there are not enough to go round.
+ */
+function pickBathrooms(plan: WiringPlan, facts: LayoutFacts, geo: Geo | null): Map<string, LayoutRoom> {
+  const out = new Map<string, LayoutRoom>()
+  const baths = facts.rooms.filter(r => r.type === 'bathroom')
+  const boxOf = (r: LayoutRoom) => geo?.boxes.get(r.id) || r.box || null
+  const wanting = plan.rooms.filter(r => r.devices.some(d => d.slot === 'bath'))
+  const order = [...wanting].sort((a, b) => Number(b.type === 'bedroom') - Number(a.type === 'bedroom'))
+  const taken = new Set<string>()
+  for (const room of order) {
+    const lr = facts.rooms.find(r => r.id === room.layoutRoomId)
+    if (!lr) continue
+    if (lr.type === 'bathroom') { out.set(room.column, lr); taken.add(lr.id); continue }
+    const lb = boxOf(lr)
+    const dist = (b: LayoutRoom) => {
+      const bb = boxOf(b)
+      return lb && bb ? boxGap(lb, bb) : Math.hypot(b.x - lr.x, b.y - lr.y)
+    }
+    const ranked = [...baths].sort((a, b) => dist(a) - dist(b))
+    const pick = ranked.find(b => !taken.has(b.id)) || ranked[0]
+    if (pick) { out.set(room.column, pick); taken.add(pick.id) }
+  }
+  return out
+}
+
 const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
   const img = new Image()
   img.crossOrigin = 'anonymous'
@@ -263,6 +344,18 @@ const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, rejec
   img.src = src
 })
 
+/** Wall rectangles read from the layout image's pixels (image uploads and scanned PDFs carry no vector walls). */
+export async function wallsFromImage(imageUrl: string): Promise<{ walls: number[][]; frame: { w: number; h: number } }> {
+  const img = await loadImage(imageUrl)
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(img, 0, 0)
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  return { walls: wallRectsFromPixels(data, canvas.width, canvas.height), frame: { w: canvas.width, h: canvas.height } }
+}
+
 /** The layout image with the markers drawn on it (JPEG data URL) plus its pixel size. */
 export async function renderMarkedLayout(imageUrl: string, build: (w: number, h: number) => Marker[]): Promise<{ dataUrl: string; width: number; height: number }> {
   const img = await loadImage(imageUrl)
@@ -270,8 +363,14 @@ export async function renderMarkedLayout(imageUrl: string, build: (w: number, h:
   canvas.width = img.naturalWidth; canvas.height = img.naturalHeight
   const ctx = canvas.getContext('2d')!
   ctx.drawImage(img, 0, 0)
-  const k = Math.max(canvas.width, canvas.height) / 1500
-  for (const m of build(canvas.width, canvas.height)) {
+  drawMarkers(ctx, build(canvas.width, canvas.height), canvas.width, canvas.height)
+  return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), width: canvas.width, height: canvas.height }
+}
+
+/** Badges and labels drawn onto a 2-D context (the browser's, or @napi-rs/canvas in scripts/wiring-case.ts). */
+export function drawMarkers(ctx: CanvasRenderingContext2D, markers: Marker[], w: number, h: number) {
+  const k = Math.max(w, h) / 1500
+  for (const m of markers) {
     const bw = Math.max(26, 9 * m.badge.length + 12) * k, bh = 16 * k
     ctx.fillStyle = m.color
     ctx.beginPath()
@@ -284,7 +383,6 @@ export async function renderMarkedLayout(imageUrl: string, build: (w: number, h:
     ctx.lineWidth = 3 * k; ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.strokeText(m.label, m.x + bw + 4 * k, m.y + bh / 2)
     ctx.fillStyle = m.color; ctx.fillText(m.label, m.x + bw + 4 * k, m.y + bh / 2)
   }
-  return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), width: canvas.width, height: canvas.height }
 }
 
 /** The notes printed under the table: what was applied and what to double-check. */
@@ -314,6 +412,8 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
   } else {
     notes.push('TV positions: no layout was read, so only the living room is assumed to have a TV - bedrooms are treated as NO TV.')
   }
+  const presence = plan.rooms.flatMap(r => r.devices.filter(d => d.slot === 'bath').map(d => `${d.device} (${r.column})`))
+  if (presence.length) notes.push(`Presence sensors go inside the bathroom: ${presence.join(', ')}.`)
   const extras: string[] = []
   const cm = plan.rooms.flatMap(r => r.devices.filter(d => d.kind === 'curtain').map(d => `Curtain Motor x${d.qty} (${r.column})`))
   extras.push(...cm)
