@@ -113,7 +113,7 @@ export async function ocrLabels(dataUrl: string): Promise<{ labels: LabelItem[];
  * Reads the quotation's room-allocation table (Living / Bed 1 / Bed 2 ... columns) and the extra items quoted on other
  * pages (curtain motor, main-door lock). Text only, so it is fast and needs no AI.
  */
-export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs-dist')): Promise<{ matrix: AllocationMatrix | null; curtain: number; lock: number; numPages: number }> {
+export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs-dist')): Promise<{ matrix: AllocationMatrix | null; curtain: number; lock: number; numPages: number; looksLikeLayout: boolean; hasText: boolean }> {
   // scripts (Node) pass pdf.js's legacy build; the app loads the browser build on demand
   const pdfjsLib = lib || await import('pdfjs-dist')
   if (!lib) pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs', import.meta.url).href
@@ -193,7 +193,9 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
     const line = allText.match(/galaxy\s+([a-z]+)\s+automation\s+setup/i)
     if (line) matrix.title = `GALAXY ${line[1].toUpperCase()} AUTOMATION SETUP`
   }
-  return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages }
+  // no price list or room table at all: is it a floor plan / layout picked by mistake?
+  const looksLikeLayout = !matrix && /\b(layout|legend|light(ing)?\s*point|switch\s*board|ceiling|electrical|bed\s*room|kitchen|toilet|living)\b/i.test(allText)
+  return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages, looksLikeLayout, hasText: allText.trim().length > 20 }
 }
 
 /**

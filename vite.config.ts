@@ -44,10 +44,20 @@ function assertRealFirebaseConfig(mode: string) {
   }
 }
 
+/** One id per build: written to /version.json and baked into the app, so an open tab can tell a newer one went live. */
+const BUILD_ID = String(Date.now())
+const versionFile = () => ({
+  name: 'galaxy-version-file',
+  generateBundle(this: { emitFile: (f: { type: 'asset'; fileName: string; source: string }) => void }) {
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ id: BUILD_ID }) })
+  },
+})
+
 export default defineConfig(({ mode }) => {
   assertRealFirebaseConfig(mode)
   return {
-    plugins: [react()],
+    plugins: [react(), versionFile()],
+    define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
     resolve: {
       alias: {
         '@': '/src',

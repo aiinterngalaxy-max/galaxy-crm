@@ -214,7 +214,18 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
     setReadingQuote(true)
     try {
       const res = await readQuotationMatrix(file)
-      if (!res.matrix) { toast.error('Could not find the room-wise table (Living / Bed columns) in this quotation'); return }
+      if (!res.matrix) {
+        // say what is wrong with the file, so the right one can be picked
+        toast.error(
+          res.looksLikeLayout
+            ? `"${file.name}" is a layout / floor plan, not a quotation. Add layouts with "Add more", and pick the quotation PDF (the one with Sr., Qty, Rate, Amount) here.`
+            : !res.hasText
+              ? `"${file.name}" has no readable text (it is a scan or a picture). Upload the quotation PDF exported from Google Sheets / Excel.`
+              : `No product list (Sr. / Qty / Amount) or room table was found in "${file.name}". Is this the quotation PDF?`,
+          { duration: 9000 },
+        )
+        return
+      }
       onChange({ ...quote, wiring: { fileName: file.name, matrix: res.matrix, curtain: res.curtain, lock: res.lock, tv: {}, map: {} } })
       toast.success(`Read ${res.matrix.rows.length} module type(s) across ${res.matrix.columns.length} room(s)`)
     } catch (err) {
