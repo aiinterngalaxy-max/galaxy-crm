@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { locationState, signalsOf, stateText, STATE_DOT } from '../../lib/locationStatus'
+import { locationState, signalsOf, stateText, lastSignalText, STATE_DOT } from '../../lib/locationStatus'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map, Bot } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
@@ -646,6 +646,7 @@ export function EmployeesPage() {
                   <span className="text-white flex-1 text-left">
                     {ms === null ? 'No location shared yet' : stateText(state, signals, Date.now())}
                     {emp.deviceStatus?.appVersion && <span className="text-gray-400"> · app {emp.deviceStatus.appVersion}</span>}
+                    {lastSignalText(signals, Date.now()) && <span className="block text-gray-400">{lastSignalText(signals, Date.now())}</span>}
                   </span>
                   <Navigation className="w-3.5 h-3.5 text-gray-600 shrink-0" />
                 </button>

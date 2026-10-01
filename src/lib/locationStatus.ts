@@ -41,7 +41,10 @@ export function signalsOf(doc: { lastLocationAt?: unknown; deviceStatus?: { hear
 export function locationState(s: LocationSignals, now: number): LocationState {
   const freshFix = s.lastLocationMs != null && now - s.lastLocationMs < LIVE_WINDOW_MS
   if (!isTrackingHours(now)) return freshFix && !s.locationOff ? 'live' : 'offHours'
-  if (s.locationOff) return 'off'
+  // "location off" is only believed while the phone is still checking in: an app that reported "off" and was then killed
+  // can never report "on again", so after 15 min of silence it is "not connected" instead of a stuck "off"
+  const heartbeatFresh = s.heartbeatMs != null && now - s.heartbeatMs < HEARTBEAT_WINDOW_MS
+  if (s.locationOff && (heartbeatFresh || s.heartbeatMs == null)) return 'off'
   if (freshFix) return 'live'
   if (s.heartbeatMs != null && now - s.heartbeatMs < HEARTBEAT_WINDOW_MS) return 'idle'
   return 'lost'
@@ -78,4 +81,9 @@ export function stateText(st: LocationState, s: LocationSignals, now: number): s
 /** dot colour per state */
 export const STATE_DOT: Record<LocationState, string> = {
   live: 'bg-green-500', idle: 'bg-yellow-400', off: 'bg-red-500', lost: 'bg-gray-600', offHours: 'bg-gray-600',
+}
+
+/** "last signal from phone: 3m ago" — when the app last checked in at all (app 1.4+), to see whether it is running */
+export function lastSignalText(s: LocationSignals, now: number): string | null {
+  return s.heartbeatMs != null ? `last signal from phone ${timeAgo(s.heartbeatMs, now)}` : null
 }

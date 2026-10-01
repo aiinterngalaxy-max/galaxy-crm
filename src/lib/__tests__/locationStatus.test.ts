@@ -28,6 +28,11 @@ describe('employee location state', () => {
     expect(countsAsLost(s, now)).toBe(true)
   })
 
+  it('a stuck "location off" from a phone that went silent becomes not connected after 15 min', () => {
+    const s = { lastLocationMs: now - 30 * min, heartbeatMs: now - 20 * min, locationOff: true }
+    expect(locationState(s, now)).toBe('lost')
+  })
+
   it('an app without the heartbeat (before 1.4) keeps the 90-second rule', () => {
     expect(locationState({ lastLocationMs: now - 2 * min }, now)).toBe('lost')
   })
