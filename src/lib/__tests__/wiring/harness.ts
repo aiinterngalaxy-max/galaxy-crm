@@ -75,17 +75,22 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
     if (!hit) continue
     const { room, d } = hit
     const box = boxOf(room.layoutRoomId)
-    // 3. a presence sensor is inside a bathroom
+    // 3. a presence sensor is at the centre of a bathroom — not at its edge, and not in any other room
     if (d.slot === 'bath') {
-      if (baths.length && !baths.some(b => within(b, m.x + 15 * k, m.y + 9 * k, 12 * k))) out.push(`${room.column}: presence sensor (${m.badge}) is not inside a bathroom`)
+      const cx = m.x + 15 * k, cy = m.y + 9 * k
+      const central = (b: B) => {
+        const bw = b.x1 - b.x0, bh = b.y1 - b.y0
+        return Math.abs(cx - (b.x0 + b.x1) / 2) <= Math.max(25 * k, bw * 0.25) && Math.abs(cy - (b.y0 + b.y1) / 2) <= Math.max(25 * k, bh * 0.25)
+      }
+      if (baths.length && !baths.some(central)) out.push(`${room.column}: presence sensor (${m.badge}) is not at the centre of a bathroom`)
       continue
     }
     // 4. everything else of a located room is inside that room (the living room's entrance panel sits at the main entry)
     if (box && d.kind !== 'curtain' && !(room.type === 'living' && d.slot === 'entrance') && !within(box, m.x, m.y, 45 * k)) out.push(`${room.column}: ${d.device} (${m.badge}) is outside its room`)
   }
 
-  // 7. switches, sockets, panels, IR, VDP, locks... sit ON a wall — never floating in the middle of a room.
-  // (Ceiling sensors are exempt; so is the labelled group of a room the layout doesn't have, which is a list to drag.)
+  // 7. switches and sockets sit ON a wall — never floating in the middle of a room. (IR, VDP, lock, hub, curtain motor
+  // and sensors follow their own rules; the labelled group of a room the layout doesn't have is a list to drag.)
   const wm = layoutWallMap(facts)
   if (wm) {
     for (const m of markers) {

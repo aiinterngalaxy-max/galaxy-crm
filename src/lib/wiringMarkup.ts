@@ -103,9 +103,15 @@ export function layoutWallMap(facts: LayoutFacts): WallMap | null {
 export const BADGE_W = 30
 export const BADGE_H = 18
 
-/** Everything except ceiling sensors (presence / motion) is mounted on a wall. */
-export function isWallDevice(d: { kind?: string }): boolean {
-  return d.kind !== 'presence' && d.kind !== 'sensor'
+/**
+ * Switches and sockets are fixed on a wall: key switches, switch panels / modules (2M, 4M ... gang), sockets, dimmers.
+ * Everything else keeps its own rule — IR under the TV / beside the bed, VDP and lock at the main door, curtain motor at
+ * the curtain wall, presence sensor at the centre of the bathroom, hub in the room.
+ */
+export function isWallDevice(d: { kind?: string; device?: string }): boolean {
+  if (d.kind === 'entrance' || d.kind === 'keys' || d.kind === 'socket') return true
+  if (d.kind !== 'panel') return false
+  return /\d+\s*m\b|switch|socket|skt|gang|dimm|knob/i.test(d.device || '')
 }
 
 /** a wall line, not a symbol: part of a straight run of wall pixels at least 24 px long (fans / lights are curves) */
@@ -240,6 +246,12 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
 
   const passages = facts.rooms.filter(r => r.type === 'passage' || r.type === 'lobby')
   const bathOf = pickBathrooms(plan, facts, geo)
+  // how many sensors go in each bathroom (rooms can share one), so they sit together around its centre
+  const bathTotal = new Map<string, number>(), bathSeen = new Map<string, number>()
+  for (const r of plan.rooms) {
+    const b = bathOf.get(r.column)
+    if (b) bathTotal.set(b.id, (bathTotal.get(b.id) || 0) + r.devices.filter(x => x.slot === 'bath').reduce((a, x) => a + x.qty, 0))
+  }
   // quotation rooms with no room on the layout: one labelled group each, in a grid over the drawing
   const lost = plan.rooms.filter(r => !facts.rooms.some(x => x.id === r.layoutRoomId) && r.devices.length)
   const gridCols = Math.max(1, Math.ceil(Math.sqrt(lost.length)))
@@ -352,8 +364,12 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
         else if (living && slot === 'entrance' && entry) [x, y] = [entry.x - 32, entry.y - 110]
         else if (slot === 'center' && box) [x, y] = [(box.x0 + box.x1) / 2 - 15, (box.y0 + box.y1) / 2 - 9]
         else if (slot === 'bath' && bathOf.get(room.column)) {
+          // presence sensors: the centre of the bathroom (several in one bathroom sit as a group around its centre)
           const b = bathOf.get(room.column)!, bb = geo?.boxes.get(b.id) || b.box
-          ;[x, y] = bb ? [(bb.x0 + bb.x1) / 2 - 15 * k, (bb.y0 + bb.y1) / 2 - 9 * k + i * 22 * k] : [b.x - 15 * k, b.y + 14 * k + i * 22 * k]
+          const n = bathTotal.get(b.id) || 1, idx = bathSeen.get(b.id) || 0
+          bathSeen.set(b.id, idx + 1)
+          const off = (idx - (n - 1) / 2) * 22 * k
+          ;[x, y] = bb ? [(bb.x0 + bb.x1) / 2 - 15 * k, (bb.y0 + bb.y1) / 2 - 9 * k + off] : [b.x - 15 * k, b.y - 9 * k + off]
         } else placed = false
         if (!placed) {
           // no wall data for this room: estimate from the room label and its neighbours
