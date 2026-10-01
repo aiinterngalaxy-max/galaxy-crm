@@ -100,7 +100,17 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   const download = async () => {
     setDownloading(true)
     try {
-      const marked = layoutImage && imgSize && markers.length ? await renderMarkedLayout(layoutImage, () => markers) : null
+      // the marked layout is the one part that can fail (the browser refusing to read the layout picture's pixels);
+      // the PDF is still made with everything else rather than not at all
+      let marked: Awaited<ReturnType<typeof renderMarkedLayout>> | null = null
+      if (layoutImage && imgSize && markers.length) {
+        try {
+          marked = await renderMarkedLayout(layoutImage, (w, h) => markers.map(m => ({ ...m, x: m.x * (w / imgSize.w), y: m.y * (h / imgSize.h) })))
+        } catch (err) {
+          console.error(err)
+          toast.error('The layout picture could not be added to the PDF — the rest is included', { duration: 6000 })
+        }
+      }
       const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!facts?.rooms.length })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -110,7 +120,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       setTimeout(() => URL.revokeObjectURL(url), 5000)
     } catch (err) {
       console.error(err)
-      toast.error('Could not build the PDF')
+      toast.error(`Could not build the PDF: ${err instanceof Error ? err.message : 'unknown error'}`)
     } finally {
       setDownloading(false)
     }

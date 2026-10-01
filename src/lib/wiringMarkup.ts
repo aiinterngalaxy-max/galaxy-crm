@@ -750,13 +750,28 @@ function pickBathrooms(plan: WiringPlan, facts: LayoutFacts, geo: Geo | null): M
   return out
 }
 
-const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+const loadImageEl = (src: string, cors: boolean) => new Promise<HTMLImageElement>((resolve, reject) => {
   const img = new Image()
-  img.crossOrigin = 'anonymous'
+  if (cors) img.crossOrigin = 'anonymous'
   img.onload = () => resolve(img)
   img.onerror = () => reject(new Error('Could not load the layout image'))
   img.src = src
 })
+
+/**
+ * The layout image, loaded so its pixels can be read (drawing badges on it, reading walls). A reopened quotation's
+ * layout is a file-storage URL: tried as a CORS image first, then fetched as a blob (same-origin to the page).
+ */
+async function loadImage(src: string): Promise<HTMLImageElement> {
+  if (/^(data|blob):/.test(src)) return loadImageEl(src, false)
+  try {
+    return await loadImageEl(src, true)
+  } catch {
+    const res = await fetch(src, { mode: 'cors', cache: 'no-store' })
+    if (!res.ok) throw new Error(`Could not load the layout image (${res.status})`)
+    return loadImageEl(URL.createObjectURL(await res.blob()), false)
+  }
+}
 
 /** Wall rectangles read from the layout image's pixels (image uploads and scanned PDFs carry no vector walls). */
 export async function wallsFromImage(imageUrl: string): Promise<{ walls: number[][]; frame: { w: number; h: number } }> {
@@ -855,68 +870,182 @@ export interface WiringPdfInput {
   extraNotes?: string[]
 }
 
+/**
+ * The device placement plan as a PDF — everything the page shows:
+ *  1. the layout with every device badge on it
+ *  2. which layout room each quotation column is, and whether it has a TV point
+ *  3. every room's devices (picture, name, qty, where it goes), the main entrance included
+ *  4. the room-wise quantities of the quotation
+ *  5. the quotation's own price tables (Automation, Curtain, Smart Locks ...) with pictures, Subtotal, Installation
+ *     and Quote Value, as printed
+ *  6. the notes
+ */
 export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
-  const W = 1191, H = 842
+  const autoTable = (await import('jspdf-autotable')).default
+  const W = 1191, H = 842, M = 40
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: [W, H] })
+  const { matrix, plan } = inp
+  const GOLD: [number, number, number] = [176, 137, 34]
+
+  // 1. the marked layout
   if (inp.marked) {
     const s = Math.min(W / inp.marked.width, H / inp.marked.height)
     const iw = inp.marked.width * s, ih = inp.marked.height * s
     doc.addImage(inp.marked.dataUrl, 'JPEG', (W - iw) / 2, (H - ih) / 2, iw, ih)
     doc.addPage([W, H], 'landscape')
   }
-  const { matrix } = inp
-  const hex = (c: string) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)] as const
-  doc.setTextColor(20); doc.setFont('helvetica', 'normal'); doc.setFontSize(15)
-  doc.text(`${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}${matrix.date ? `   (quotation dated ${matrix.date})` : ''}`, 50, 62)
-  doc.setFontSize(9); doc.setTextColor(120)
-  doc.text('Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.', 50, 84)
 
-  const colX0 = 560, colStep = Math.min(75, 260 / Math.max(1, matrix.columns.length))
-  const totalX = colX0 + colStep * matrix.columns.length + 20
-  const hy = 120
-  doc.setFontSize(9); doc.setTextColor(110)
-  // product pictures from the quotation get their own column; rows the quotation shows none for leave it empty
-  const withImages = matrix.rows.some(r => r.image)
-  const descX = withImages ? 222 : 190
-  doc.text('Sr.', 50, hy); doc.text('Part code', 90, hy)
-  if (withImages) doc.text('Image', 190, hy)
-  doc.text('Description (quotation)', descX, hy)
-  matrix.columns.forEach((c, i) => doc.text(c, colX0 + i * colStep, hy, { align: 'center' }))
-  doc.text('Total', totalX, hy, { align: 'center' })
-  let y = 148
-  const colTotals = matrix.columns.map(() => 0)
-  let grand = 0
-  for (const r of matrix.rows) {
-    const [cr, cg, cb] = hex(rowColor(matrix, r.sr))
-    doc.setFillColor(cr, cg, cb); doc.roundedRect(50, y - 11, 30, 15, 2, 2, 'F')
-    doc.setTextColor(255); doc.setFontSize(8.5); doc.text(String(r.sr), 65, y, { align: 'center' })
-    doc.setTextColor(30); doc.setFontSize(9.5)
-    doc.text(r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : ''), 90, y)
-    if (r.image) {
-      try {
-        // fit the picture in a 24 pt square on its row, keeping its shape
-        const { width, height } = doc.getImageProperties(r.image)
-        const k = 24 / Math.max(width, height), w = width * k, h = height * k
-        doc.addImage(r.image, 'JPEG', 190 + (24 - w) / 2, y - 16 + (24 - h) / 2, w, h)
-      } catch { /* an unreadable picture is skipped, the row still prints */ }
-    }
-    doc.text(rowDescription(r), descX, y)
-    r.counts.forEach((c, i) => { colTotals[i] += c; doc.text(c ? String(c) : '-', colX0 + i * colStep, y, { align: 'center' }) })
-    const tot = r.counts.reduce((a, b) => a + b, 0); grand += tot
-    doc.text(String(tot), totalX, y, { align: 'center' })
-    y += 27.5
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(20)
+  doc.text(`${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}`, M, 50)
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(110)
+  doc.text(`${matrix.date ? `Quotation dated ${matrix.date}. ` : ''}Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.`, M, 68)
+  let y = 90
+  const lastY = () => ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y)
+  const heading = (text: string, size = 13) => {
+    let at = y
+    if (at > H - 90) { doc.addPage([W, H], 'landscape'); at = 50 }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(size); doc.setTextColor(20)
+    doc.text(text, M, at)
+    y = at + 8
   }
-  y += 6
-  doc.setTextColor(30); doc.text('TOTAL PANELS / ITEMS', 190, y)
-  colTotals.forEach((c, i) => doc.text(String(c), colX0 + i * colStep, y, { align: 'center' }))
-  doc.text(String(grand), totalX, y, { align: 'center' })
 
-  y += 40
-  doc.setFontSize(9); doc.setTextColor(60)
-  for (const note of [...planNotes(inp.plan, matrix, inp.hasLayout), ...(inp.extraNotes || [])]) {
-    const lines = doc.splitTextToSize(note, W - 100) as string[]
-    doc.text(lines, 50, y); y += lines.length * 13 + 6
+  /** draws a picture fitted into a table cell */
+  const pictureIn = (img: string | undefined, cell: { x: number; y: number; width: number; height: number }) => {
+    if (!img) return
+    try {
+      const { width, height } = doc.getImageProperties(img)
+      const box = Math.min(cell.width - 4, cell.height - 4)
+      const k = box / Math.max(width, height), w = width * k, h = height * k
+      doc.addImage(img, 'JPEG', cell.x + (cell.width - w) / 2, cell.y + (cell.height - h) / 2, w, h)
+    } catch { /* an unreadable picture is skipped, the row still prints */ }
+  }
+  const tableStyle = {
+    theme: 'grid' as const,
+    styles: { fontSize: 9, cellPadding: 4, textColor: 30, lineColor: 200, lineWidth: 0.5, valign: 'middle' as const },
+    headStyles: { fillColor: GOLD, textColor: 255, fontStyle: 'bold' as const },
+    margin: { left: M, right: M },
+    rowPageBreak: 'avoid' as const,
+  }
+  // a device's picture: its quotation row's; the curtain motor / main door lock (quoted on their own pages) take the
+  // picture of the matching row in the quotation's price tables
+  const priceRows = (matrix.priceTables || []).flatMap(t => t.rows)
+  const imageOf = (d: PlacedDevice | undefined) => {
+    if (!d) return undefined
+    const own = d.sr == null ? undefined : matrix.rows.find(r => r.sr === d.sr)?.image
+    if (own) return own
+    const want = d.kind === 'curtain' ? /curtain/i : d.kind === 'lock' ? /lock/i : d.kind === 'vdp' ? /video\s*door|vdp/i : null
+    return want ? priceRows.find(r => r.image && r.cells.some(c => want.test(c)))?.image : undefined
+  }
+
+  // 2. room set-up
+  if (plan.rooms.length) {
+    heading('Rooms on the layout')
+    autoTable(doc, {
+      ...tableStyle, startY: y,
+      head: [['Quotation column', 'Layout room', 'TV point in this room']],
+      body: plan.rooms.map(r => [r.column, r.layoutRoomId ? r.name.split(' · ')[0] : 'not matched', r.hasTv ? `Yes (${r.tvSource === 'layout' ? 'from layout' : r.tvSource === 'manual' ? 'set by you' : 'assumed'})` : 'No']),
+    })
+    y = lastY() + 30
+  }
+
+  // 3. each room's devices
+  heading('Device placement')
+  y += 6
+  const roomTable = (title: string, rows: PlacedDevice[]) => {
+    if (y > H - 140) { doc.addPage([W, H], 'landscape'); y = 50 }
+    heading(title, 11)
+    if (!rows.length) {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(120)
+      doc.text('Nothing quoted for this room.', M, y + 10)
+      y += 28
+      return
+    }
+    autoTable(doc, {
+      ...tableStyle, startY: y,
+      head: [['', 'Device', 'Qty', 'Placement']],
+      body: rows.map(d => ['', d.device, String(d.qty), d.placement]),
+      columnStyles: { 0: { cellWidth: 40, minCellHeight: 34 }, 1: { cellWidth: 300 }, 2: { cellWidth: 40, halign: 'center' } },
+      didDrawCell: data => { if (data.section === 'body' && data.column.index === 0) pictureIn(imageOf(rows[data.row.index]), data.cell) },
+    })
+    y = lastY() + 24
+  }
+  roomTable('Main entrance', plan.entrance)
+  for (const r of plan.rooms) roomTable(`${r.name}${r.type === 'bedroom' ? (r.hasTv ? '  (TV point marked)' : '  (no TV point)') : ''}`, r.devices)
+
+  // 4. room-wise quantities
+  heading('Room-wise quantities (as in the quotation)')
+  const colTotals = matrix.columns.map((_, i) => matrix.rows.reduce((a, r) => a + (r.counts[i] || 0), 0))
+  autoTable(doc, {
+    ...tableStyle, startY: y,
+    head: [['Sr.', 'Part code', 'Image', 'Description', ...matrix.columns, 'Total']],
+    body: matrix.rows.map(r => [String(r.sr), r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : ''), '', rowDescription(r), ...r.counts.map(c => (c ? String(c) : '-')), String(r.counts.reduce((a, b) => a + b, 0))]),
+    foot: [['', '', '', 'TOTAL PANELS / ITEMS', ...colTotals.map(String), String(colTotals.reduce((a, b) => a + b, 0))]],
+    footStyles: { fillColor: [240, 240, 240], textColor: 20, fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 34, halign: 'center' }, 2: { cellWidth: 40, minCellHeight: 34 } },
+    didParseCell: data => {
+      if (data.section === 'body' && data.column.index === 0) {
+        const hex = rowColor(matrix, matrix.rows[data.row.index]?.sr)
+        data.cell.styles.fillColor = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
+        data.cell.styles.textColor = 255
+        data.cell.styles.fontStyle = 'bold'
+      }
+    },
+    didDrawCell: data => { if (data.section === 'body' && data.column.index === 2) pictureIn(matrix.rows[data.row.index]?.image, data.cell) },
+  })
+  y = lastY() + 30
+
+  // 5. the quotation's price tables
+  if (matrix.priceTables?.length) {
+    // a table and its heading start together: no heading left alone at the foot of a page
+    if (y > H - 230) { doc.addPage([W, H], 'landscape'); y = 50 }
+    heading('Quotation')
+    y += 6
+    for (const t of matrix.priceTables) {
+      if (y > H - 200) { doc.addPage([W, H], 'landscape'); y = 50 }
+      if (t.title) heading(t.title, 11)
+      const imgCol = t.columns.findIndex(c => /image/i.test(c))
+      const nRows = t.rows.length
+      autoTable(doc, {
+        ...tableStyle, startY: y,
+        head: [t.columns],
+        // a totals line: its label spans the empty columns up to its first figure (as the quotation prints it)
+        body: [...t.rows.map(r => r.cells.map((c, k) => (k === imgCol ? '' : c))), ...t.summary.map(s => {
+          const first = s.cells.findIndex(c => /^[\d,.]+%?$/.test(c))
+          const label = s.cells.filter(c => c && !/^[\d,.]+%?$/.test(c)).join(' ')
+          if (first <= 0) return s.cells
+          return [{ content: label, colSpan: first, styles: { halign: 'right' as const } }, ...s.cells.slice(first)]
+        })],
+        columnStyles: imgCol >= 0 ? { [imgCol]: { cellWidth: 44, minCellHeight: 38 } } : {},
+        didParseCell: data => {
+          if (data.section !== 'body') return
+          const txt = String(data.cell.raw ?? '')
+          if (/^[\d,.]+%?$/.test(txt)) data.cell.styles.halign = 'right'
+          if (data.row.index >= nRows) {
+            data.cell.styles.fontStyle = 'bold'
+            data.cell.styles.minCellHeight = 18
+            if (data.row.index === nRows + t.summary.length - 1) data.cell.styles.fillColor = [253, 243, 214]
+          }
+        },
+        didDrawCell: data => {
+          if (data.section === 'body' && data.column.index === imgCol && data.row.index < nRows) pictureIn(t.rows[data.row.index]?.image, data.cell)
+        },
+      })
+      y = lastY() + 26
+    }
+  }
+
+  // 6. notes
+  const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.extraNotes || [])]
+  if (notes.length) {
+    heading('Notes', 11)
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(60)
+    y += 6
+    for (const note of notes) {
+      const lines = doc.splitTextToSize(note, W - 2 * M) as string[]
+      if (y + lines.length * 12 > H - 30) { doc.addPage([W, H], 'landscape'); y = 50 }
+      doc.text(lines, M, y); y += lines.length * 12 + 6
+    }
   }
   return doc.output('blob')
 }
