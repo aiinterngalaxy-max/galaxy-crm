@@ -15,7 +15,6 @@ const dayString = (back = 0, from = new Date()) => {
   const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() - back)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-const QUOTE_DAYS: Array<[string, number]> = [['Today', 0], ['Yesterday', 1], ['Day before yesterday', 2]]
 
 interface Props {
   initial?: SavedQuotation | null
@@ -147,27 +146,11 @@ export function QuickQuoteModal({ initial, onClose, onSaved }: Props) {
           <button onClick={onClose}><X className="w-4 h-4" style={{ color: 'var(--text-muted)' }} /></button>
         </div>
 
-        {/* Quote date — first, so a late entry gets the day the lead actually came in */}
+        {/* Quote date — first, so a late entry gets the day the lead actually came in (same field as Travel Date) */}
         <div>
           <label className="block text-xs font-semibold mb-1.5" style={labelStyle}>Quote Date *</label>
-          <div className="flex flex-wrap items-center gap-2">
-            {QUOTE_DAYS.map(([label, back]) => {
-              const day = dayString(back)
-              const on = quoteDate === day
-              return (
-                <button key={label} type="button" onClick={() => setQuoteDate(day)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
-                  style={on ? { background: '#f0c040', color: '#111', border: '1px solid #f0c040' } : { ...inputStyle }}>
-                  {label}
-                </button>
-              )
-            })}
-            <input type="date" className="px-3 py-1.5 rounded-lg text-xs outline-none" style={inputStyle}
-              value={quoteDate} max={dayString()} onChange={e => setQuoteDate(e.target.value)} />
-          </div>
-          <p className="text-[11px] mt-1" style={labelStyle}>
-            {new Date(`${quoteDate}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' })}
-          </p>
+          <input type="date" className="w-full px-3 py-2 rounded-xl text-sm outline-none" style={inputStyle}
+            value={quoteDate} max={dayString()} onChange={e => setQuoteDate(e.target.value)} />
         </div>
 
         {/* Client info */}
