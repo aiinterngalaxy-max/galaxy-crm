@@ -33,9 +33,11 @@ interface EmployeeCall {
   /** 'galaxy-voice' from voice-server/crm.py; absent (older records, or the
    *  Vapi webhook) means it went through Vapi. */
   provider?: string
-  /** 'manual' | 'daily' | 'location-reminder' — written by voice-server/crm.py's
-   *  save_call. Absent on older records (before this field existed). */
+  /** 'manual' | 'daily' | 'location-reminder' | 'inbound' (the employee called the Viva number) — written by
+   *  voice-server/crm.py's save_call. Absent on older records (before this field existed). */
   source?: string
+  /** 'inbound' when the employee called us (Galaxy agent or Vapi webhook) */
+  direction?: string
 }
 
 /** Small badge naming which engine placed a call — Galaxy's own agent or Vapi. */
@@ -47,6 +49,33 @@ function CallProviderBadge({ provider }: { provider?: string }) {
     }`}>
       {isGalaxy ? 'Galaxy' : 'Vapi'}
     </span>
+  )
+}
+
+function InboundBadge() {
+  return (
+    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-emerald-500/15 text-emerald-400 inline-flex items-center gap-1">
+      <PhoneIncoming className="w-3 h-3" /> Employee called in
+    </span>
+  )
+}
+
+/** The conversation as said on the call ("Karishma: …" / "Rahul: …" lines), folded away until opened. */
+function CallTranscript({ text }: { text?: string }) {
+  const lines = (text || '').split('\n').map(l => l.trim()).filter(Boolean)
+  if (!lines.length) return null
+  return (
+    <details className="rounded border border-gray-800">
+      <summary className="cursor-pointer select-none px-2 py-1 text-gray-300 hover:text-white">Conversation ({lines.length} lines)</summary>
+      <div className="px-2 pb-2 pt-1 space-y-1 max-h-72 overflow-y-auto">
+        {lines.map((line, i) => {
+          const m = line.match(/^([^:]{1,40}):\s*(.*)$/)
+          return m ? (
+            <p key={i} className="text-white"><span className={m[1].trim() === 'Karishma' || /^(ai|assistant|bot)$/i.test(m[1].trim()) ? 'text-amber-400' : 'text-emerald-400'}>{m[1]}: </span>{m[2]}</p>
+          ) : <p key={i} className="text-white">{line}</p>
+        })}
+      </div>
+    </details>
   )
 }
 
@@ -534,7 +563,7 @@ export function EmployeesPage() {
           </div>
           {voiceProvider === 'galaxy' && (
             <p className="text-xs text-gray-500 mt-1.5">
-              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below.
+              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Employee called in".
             </p>
           )}
         </Card>
@@ -593,6 +622,7 @@ export function EmployeesPage() {
                       }
                       return <p className="text-gray-400">No site report captured for this call.</p>
                     })()}
+                    <CallTranscript text={call.transcript} />
                     {call.recordingUrl && (
                       <a href={call.recordingUrl} target="_blank" rel="noreferrer"
                         className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
@@ -749,6 +779,7 @@ export function EmployeesPage() {
                                 </span>
                                 <div className="flex items-center gap-2 shrink-0">
                                   <CallProviderBadge provider={call.provider} />
+                                  {(call.source === 'inbound' || call.direction === 'inbound') && <InboundBadge />}
                                   {call.source === 'location-reminder' && (
                                     <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-amber-500/15 text-amber-400">
                                       Location reminder
@@ -783,6 +814,7 @@ export function EmployeesPage() {
                                 }
                                 return <p className="text-gray-400">No site report captured for this call.</p>
                               })()}
+                              <CallTranscript text={call.transcript} />
                               {call.recordingUrl ? (
                                 <a href={call.recordingUrl} target="_blank" rel="noreferrer"
                                   className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">

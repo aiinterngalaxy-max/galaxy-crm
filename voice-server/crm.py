@@ -7,6 +7,9 @@ The CRM never talks to this server directly. It queues work by writing a
   - on hang-up, writes the call into `employees/{id}/calls` in the exact shape
     the old Vapi webhook used (so the Employees page history just works),
   - uploads the recording to Cloudinary,
+  - for a call an employee makes TO the Viva number: finds them by their
+    number, keeps a voiceCalls doc for live status (source "inbound") and saves
+    the call on them the same way (unknown numbers go to unmatchedCalls),
   - heartbeats `settings/voiceAgent` so the CRM can show "Voice agent online".
 No inbound port, tunnel or public URL is needed on this machine.
 """
@@ -82,9 +85,66 @@ class Crm:
         r.raise_for_status()
         return r.json()["secure_url"]
 
+    # ── incoming calls ───────────────────────────────────────────────────
+    _emp_cache: tuple[float, list[tuple[str, str, str]]] = (0.0, [])
+
+    def find_employee_by_phone(self, number: str) -> tuple[str, str] | None:
+        """(id, name) of the employee whose contact number is `number` (last 10 digits compared), else None.
+        One read per employee, cached 10 min."""
+        import time
+
+        want = "".join(ch for ch in number if ch.isdigit())[-10:]
+        if len(want) < 10:
+            return None
+        fetched_at, emps = self._emp_cache
+        if not emps or time.time() - fetched_at > 600:
+            emps = []
+            for d in self.db.collection("employees").select(["name", "contact"]).stream():
+                x = d.to_dict() or {}
+                emps.append((d.id, str(x.get("name") or "").strip(), "".join(ch for ch in str(x.get("contact") or "") if ch.isdigit())[-10:]))
+            self._emp_cache = (time.time(), emps)
+        for emp_id, name, contact in emps:
+            if contact == want:
+                return emp_id, name
+        return None
+
+    def start_inbound_call(self, employee_id: str, employee_name: str, caller: str) -> str:
+        """A voiceCalls doc for a call someone made to us, so the CRM shows it live like the ones we place."""
+        ref = self.db.collection("voiceCalls").document()
+        ref.set({
+            "employeeId": employee_id or None,
+            "employeeName": employee_name or None,
+            "phoneNumber": caller,
+            "source": "inbound",
+            "direction": "inbound",
+            "provider": "galaxy",
+            "status": "in-progress",
+            "createdAt": firestore.SERVER_TIMESTAMP,
+            "updatedAt": firestore.SERVER_TIMESTAMP,
+        })
+        return ref.id
+
+    def save_unmatched_call(self, *, call_id: str, caller: str, started_at: datetime | None, ended_at: datetime,
+                            ended_reason: str, transcript: str, recording_url: str, report: dict | None) -> None:
+        """An incoming call from a number no employee has: kept (Employees page > Unrecognized inbound calls)."""
+        self.db.collection("unmatchedCalls").document(call_id).set({
+            "startedAt": started_at.isoformat() if started_at else None,
+            "endedAt": ended_at.isoformat(),
+            "endedReason": ended_reason,
+            "transcript": transcript,
+            "recordingUrl": recording_url,
+            "summary": (report or {}).get("summary", ""),
+            "analysis": report,
+            "direction": "inbound",
+            "provider": "galaxy-voice",
+            "voiceCallId": call_id,
+            "callerNumber": caller,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        })
+
     def save_call(self, *, call_id: str, employee_id: str, started_at: datetime | None, ended_at: datetime,
                   ended_reason: str, answered: bool, transcript: str, recording_url: str, report: dict | None,
-                  source: str, recording_error: str = "") -> None:
+                  source: str, recording_error: str = "", direction: str = "outbound") -> None:
         record = {
             "startedAt": started_at.isoformat() if started_at else None,
             "endedAt": ended_at.isoformat(),
@@ -98,6 +158,7 @@ class Crm:
             "provider": "galaxy-voice",
             "voiceCallId": call_id,
             "source": source,
+            "direction": direction,
             "createdAt": firestore.SERVER_TIMESTAMP,
         }
         emp = self.db.collection("employees").document(employee_id)

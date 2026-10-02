@@ -182,7 +182,7 @@ def _build_tts():
     return EdgeTTSService(voice=os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"), sample_rate=SAMPLE_RATE)
 
 
-async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None) -> list[dict]:
+async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None, greeting: str | None = None) -> list[dict]:
     """Run Karishma until she ends the call, the employee hangs up, or time runs out.
 
     Returns the transcript as [{"role": "assistant"|"user", "text": str}].
@@ -248,7 +248,7 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         },
         required=["goodbye", "reason"],
     )
-    greeting = opening_line(employee_name)
+    greeting = greeting or opening_line(employee_name)
     # The greeting enters the context by itself once spoken (TTSSpeakFrame).
     context = LLMContext(tools=ToolsSchema(standard_tools=[end_call_fn]))
     user_agg, assistant_agg = LLMContextAggregatorPair(

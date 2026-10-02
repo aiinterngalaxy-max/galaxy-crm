@@ -16,6 +16,16 @@ def opening_line(employee_name: str) -> str:
     )
 
 
+def inbound_opening_line(employee_name: str) -> str:
+    # The employee called the Viva number themselves: same report, same
+    # language question, but she picks up instead of "calling for" it.
+    who = f" {employee_name} जी" if employee_name and employee_name != "there" else " जी"
+    return (
+        f"नमस्ते{who}, Galaxy Home Automation से Karishma बोल रही हूँ। "
+        "आज का site update ले लेती हूँ। Hindi में बात करें या English में?"
+    )
+
+
 def location_reminder_message(employee_name: str) -> str:
     # A one-way announcement (see announcement.py) — spoken once, then the
     # call hangs up. No question is asked, so there's nothing for the
