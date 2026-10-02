@@ -188,11 +188,8 @@ interface Employee {
   /** Written by api/vapi/webhook.ts after each AI follow-up call. */
   lastCallStatus?: 'answered' | 'missed'
   lastCallAt?: unknown
-  /** Opt-in: check-stale-locations calls this employee with a one-way
-   *  "please turn your location back on" reminder the moment they go stale.
-   *  Being trialled on one phone before enabling more broadly. */
-  locationReminderCall?: boolean
-  /** when true no automatic AI call (daily site report / location reminder) is ever placed; "Call Now" still works */
+  /** when true the 9:30 PM daily site-report call skips this employee; "Call Now" still works.
+   *  (The location-reminder call it used to cover too was removed for good on 2026-10-02.) */
   noAutoCalls?: boolean
 }
 
@@ -346,7 +343,7 @@ export function EmployeesPage() {
     window.open(`https://www.google.com/maps?q=${e.lastLocation.lat},${e.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
   }
 
-  async function callNow(e: Employee, source: 'manual' | 'location-reminder' = 'manual') {
+  async function callNow(e: Employee, source: 'manual' = 'manual') {
     if (!e.contact.trim()) {
       toast.error(`Add a phone number for ${e.name} first`)
       return
@@ -376,7 +373,7 @@ export function EmployeesPage() {
         toast.error(data?.error || 'Failed to start call')
         return
       }
-      toast.success(source === 'location-reminder' ? `Calling ${e.name} with the location reminder…` : `Calling ${e.name}…`)
+      toast.success(`Calling ${e.name}…`)
       setLiveStatus(prev => ({ ...prev, [e.id]: 'queued' }))
       if (data.callId) pollCallStatus(e.id, data.callId, idToken, data.provider)
     } catch {
@@ -567,18 +564,6 @@ export function EmployeesPage() {
       .catch(() => toast.error('Could not copy link'))
   }
 
-  async function toggleLocationReminderCall(e: Employee) {
-    const next = !e.locationReminderCall
-    try {
-      await updateDoc(doc(db, 'employees', e.id), { locationReminderCall: next })
-      toast.success(next
-        ? `Galaxy will call ${e.name} if their location disconnects`
-        : `Reminder calls off for ${e.name}`)
-    } catch (err) {
-      toast.error(describeFirestoreError(err, 'Could not update this'))
-    }
-  }
-
   async function toggleNoAutoCalls(e: Employee) {
     const next = !e.noAutoCalls
     try {
@@ -648,7 +633,7 @@ export function EmployeesPage() {
           </div>
           {voiceProvider === 'galaxy' && (
             <p className="text-xs text-gray-500 mt-1.5">
-              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Incoming".
+              Call Now and the 9:30 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Incoming".
             </p>
           )}
         </Card>
@@ -771,20 +756,8 @@ export function EmployeesPage() {
                 )}
                 {canManage && (
                   <button
-                    onClick={() => toggleLocationReminderCall(emp)}
-                    title="When on, Galaxy calls this employee with a one-way voice reminder the moment their location disconnects — currently being trialled on one phone."
-                    className={`mt-1 w-full flex items-center justify-center gap-1.5 text-xs py-1 transition-colors ${
-                      emp.locationReminderCall ? 'text-amber-400 hover:text-amber-300' : 'text-gray-600 hover:text-gray-400'
-                    }`}
-                  >
-                    <Bot className="w-3 h-3 shrink-0" />
-                    {emp.locationReminderCall ? 'Reminder call: ON' : 'Call if disconnected: off'}
-                  </button>
-                )}
-                {canManage && (
-                  <button
                     onClick={() => toggleNoAutoCalls(emp)}
-                    title="When this says 'No automatic AI calls', the 9 PM daily site-report call and the location reminder call skip this employee. Call Now still works."
+                    title="When this says 'No automatic AI calls', the 9:30 PM daily site-report call skips this employee. Call Now still works."
                     className={`mt-1 w-full flex items-center justify-center gap-1.5 text-xs py-1 transition-colors ${
                       emp.noAutoCalls ? 'text-red-400 hover:text-red-300' : 'text-gray-600 hover:text-gray-400'
                     }`}
@@ -828,17 +801,6 @@ export function EmployeesPage() {
                         {openHistoryIds.has(emp.id) ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     </div>
-                    {emp.locationReminderCall && (
-                      <Button
-                        size="sm" variant="secondary" className="w-full mt-2"
-                        icon={<Navigation className="w-3.5 h-3.5" />}
-                        loading={callingId === emp.id}
-                        onClick={() => callNow(emp, 'location-reminder')}
-                        title="Places the exact one-way call the stale-location cron sends automatically, right now, for testing"
-                      >
-                        Test "turn location on" call
-                      </Button>
-                    )}
                     {!liveStatus[emp.id] && emp.lastCallStatus && (
                       <p className="text-[10px] text-white mt-1.5">
                         Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}

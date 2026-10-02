@@ -490,6 +490,14 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="invalid-number")
         return
 
+    # "Turn your location on" reminder calls are switched off for good
+    # (2026-10-02, owner's request) — the CRM no longer queues them, and any
+    # still sitting in the queue are dropped here without dialing.
+    if data.get("source") == "location-reminder":
+        logger.info(f"Job {call_id}: location-reminder calls are disabled — not dialing")
+        await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="location-reminder-disabled")
+        return
+
     # A call queued while this server was down (e.g. the 6 PM batch during a
     # WSL restart) is only worth placing if it's still recent — never ring
     # someone at midnight for a check-in queued in the evening.
