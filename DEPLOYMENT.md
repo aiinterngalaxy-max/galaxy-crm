@@ -73,8 +73,24 @@ answered by the Vapi assistant, so two bots talk.
 
 Employees page → **AI calling** → `Galaxy agent` / `Vapi`. Stored in
 Firestore `settings/voiceAgent.provider`; default is the Galaxy agent. Both
-Call Now and the 9 PM daily calls follow it. Inbound calls to the Viva number
-still go to Vapi (unchanged).
+Call Now and the 9 PM daily calls follow it.
+
+## Employees calling in
+
+The container REGISTERs on the Viva SIP account (refreshed, with 15 s NAT
+keep-alives), so a call TO the Viva number rings here. Karishma picks up,
+greets the caller by name (matched on `employees.contact`, last 10 digits) and
+takes the same daily site report. Transcript, English report and recording are
+saved on the employee (`employees/{id}/calls`, `source: "inbound"`, shown as
+"Employee called in"); it also counts as today's report, so the 9 PM call skips
+them. A number no employee has goes to `unmatchedCalls` (Employees page >
+Unrecognized inbound calls). While a call is in progress a second caller gets
+busy. `INBOUND_CALLS=0` in `.env` turns this off.
+
+Check after a redeploy: `docker compose logs -f` shows
+`Registered on vivap1.vivphone.com: calls to 8071555975 now ring here`.
+If calls still reach Vapi, the number is forwarded to Vapi in Viva's portal -
+remove that forward so it rings the registered SIP account.
 
 ## Swapping parts
 
