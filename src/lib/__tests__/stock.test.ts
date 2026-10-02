@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { closingOf, txnKindOf, isOutwardKind, TXN_LABEL, todayKey, rollLedgerForToday } from '../stock'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  closingOf, txnKindOf, isOutwardKind, TXN_LABEL, todayKey, rollLedgerForToday,
+  movementStamp, formatStockDate, stockDatesOf, datedMovementStamp, STOCK_DATE_HEADERS,
+} from '../stock'
 
 describe('closingOf', () => {
   it('adds imports and subtracts what left', () => {
@@ -97,5 +102,83 @@ describe('rollLedgerForToday', () => {
   it('defaults `today` to the real current date when not passed', () => {
     const l = { openingStock: 1, importedQty: 0, issuedQty: 0, outwardQty: 0, ledgerDate: '2000-01-01' }
     expect(rollLedgerForToday(l).ledgerDate).toBe(todayKey())
+  })
+})
+
+// ─── Stock dates: Date Added / Last In / Last Out ─────────────────────────────
+
+describe('movementStamp', () => {
+  it('stock coming in stamps Last In, stock going out stamps Last Out', () => {
+    expect(movementStamp('import', 'NOW')).toEqual({ lastInAt: 'NOW' })
+    expect(movementStamp('issue', 'NOW')).toEqual({ lastOutAt: 'NOW' })
+  })
+})
+
+describe('formatStockDate', () => {
+  it('formats a Firestore Timestamp, a Date, seconds and an ISO string the same way', () => {
+    const d = new Date(2026, 9, 2, 15, 30)
+    expect(formatStockDate(d)).toBe('02 Oct 2026')
+    expect(formatStockDate({ toDate: () => d })).toBe('02 Oct 2026')
+    expect(formatStockDate({ seconds: Math.floor(d.getTime() / 1000) })).toBe('02 Oct 2026')
+    expect(formatStockDate('2026-10-02T15:30:00')).toBe('02 Oct 2026')
+  })
+
+  it('is empty when the date is unknown (older rows, a pending write)', () => {
+    expect(formatStockDate(undefined)).toBe('')
+    expect(formatStockDate(null)).toBe('')
+    expect(formatStockDate('not a date')).toBe('')
+  })
+})
+
+describe('stockDatesOf', () => {
+  it('gives Date Added, Last In, Last Out in header order', () => {
+    expect(STOCK_DATE_HEADERS).toEqual(['Date Added', 'Last In', 'Last Out'])
+    expect(stockDatesOf({
+      createdAt: new Date(2026, 0, 5),
+      lastInAt: new Date(2026, 8, 1),
+      lastOutAt: undefined,
+    })).toEqual(['05 Jan 2026', '01 Sep 2026', ''])
+  })
+})
+
+describe('datedMovementStamp (Daily Register / Google Sheet entries with their own date)', () => {
+  const today = '2026-10-02'
+  it("an entry for today uses the server time", () => {
+    expect(datedMovementStamp('issue', today, {}, 'NOW', today)).toEqual({ lastOutAt: 'NOW' })
+  })
+  it('a back-dated entry uses that day', () => {
+    const r = datedMovementStamp('import', '2026-09-28', {}, 'NOW', today) as { lastInAt: Date }
+    expect(formatStockDate(r.lastInAt)).toBe('28 Sep 2026')
+  })
+  it('a back-dated entry never hides a newer date already on the item', () => {
+    expect(datedMovementStamp('import', '2026-09-28', { lastInAt: new Date(2026, 9, 1) }, 'NOW', today)).toEqual({})
+    const r = datedMovementStamp('issue', '2026-09-30', { lastOutAt: new Date(2026, 8, 20) }, 'NOW', today) as { lastOutAt: Date }
+    expect(formatStockDate(r.lastOutAt)).toBe('30 Sep 2026')
+  })
+})
+
+// Every place that logs a stock movement must also stamp Last In / Last Out on the
+// item, or that column silently goes stale for movements made from that screen.
+describe('every stock movement write path stamps its date', () => {
+  const root = resolve(__dirname, '../../..')
+  it.each([
+    'src/modules/inventory/InventoryPage.tsx',
+    'src/modules/inventory/ElysiaSpreadsheet.tsx',
+    'src/modules/inventory/ElysiaRegister.tsx',
+    'src/modules/inventory/SheetImportModal.tsx',
+    'src/modules/inventory/CurtainDispatchModal.tsx',
+    'src/modules/projects/ProjectMaterials.tsx',
+  ])('%s', file => {
+    const src = readFileSync(resolve(root, file), 'utf8')
+    const moves = (src.match(/newIssued|newImported|issuedQty:\s*newIssued|stockTransactions/g) ?? []).length
+    expect(moves).toBeGreaterThan(0)
+    expect(src).toMatch(/movementStamp\(|datedMovementStamp\(/)
+  })
+
+  it('the stock table and CSV export put the dates before Item Name', () => {
+    const page = readFileSync(resolve(root, 'src/modules/inventory/InventoryPage.tsx'), 'utf8')
+    expect(page).toContain("'Category', ...STOCK_DATE_HEADERS, 'Item Name'")
+    expect(page).toContain('i.itemCode, i.category, ...stockDatesOf(i), i.itemName')
+    expect(page).toContain('...STOCK_DATE_HEADERS, ...getCsvHeaders(line)')
   })
 })

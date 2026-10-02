@@ -11,7 +11,7 @@ import type { InventoryItem, StockStatus } from '../../types'
 import { formatCurrency } from '../../lib/utils'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
-import { closingOf } from '../../lib/stock'
+import { closingOf, movementStamp } from '../../lib/stock'
 import { extractQuotationPdf, dimensionToFeet, type Dimension, type QuotationExtractionResult, type QuotationItem } from '../../lib/quotationPdfExtraction'
 import { QuotationReviewModal } from './QuotationReviewModal'
 
@@ -528,6 +528,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         tx.update(invRef, {
           issuedQty: newIssued, closingStock: newClosing,
           stockStatus: computeStatus(newClosing, inv.reorderLevel ?? 0),
+          ...movementStamp('issue', serverTimestamp()),
           updatedAt: serverTimestamp(),
         })
         const txRef = doc(collection(db, 'stockTransactions'))
@@ -640,6 +641,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           const newStatus  = newClosing <= 0 ? 'out_of_stock' : newClosing <= (item.reorderLevel ?? 0) ? 'low_stock' : 'in_stock'
           await updateDoc(doc(db, 'inventory', item.id), {
             issuedQty: newIssued, closingStock: newClosing, stockStatus: newStatus, updatedAt: serverTimestamp(),
+            ...movementStamp('issue', serverTimestamp()),
           })
           // Add to project order items so it shows in dispatch log
           await addDoc(collection(db, 'projects', projectId, 'orderItems'), {
@@ -679,6 +681,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           issuedQty: newIssued,
           closingStock: newClosing,
           stockStatus: computeStatus(newClosing, inv.reorderLevel),
+          ...movementStamp('issue', serverTimestamp()),
           updatedAt: serverTimestamp(),
         })
         tx.update(orderRef, { deliveredQty: order.deliveredQty + qty })
@@ -720,6 +723,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           tx.update(doc(db, 'inventory', order.itemId), {
             issuedQty: newIssued, closingStock: newClosing,
             stockStatus: computeStatus(newClosing, inv.reorderLevel),
+            ...movementStamp('issue', serverTimestamp()),
             updatedAt: serverTimestamp(),
           })
           tx.update(doc(db, 'projects', projectId, 'orderItems', order.id), {
