@@ -15,6 +15,7 @@ import {
 import { canManageProjects } from '../../lib/utils'
 import { trashItem } from '../../lib/trash'
 import { describeFirestoreError } from '../../lib/errorMessage'
+import { needsEnglishTranslation } from '../../lib/callTranscript'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import toast from 'react-hot-toast'
 
@@ -23,7 +24,10 @@ interface EmployeeCall {
   startedAt: string | null
   endedAt: string | null
   endedReason: string
+  /** English, whatever language the call was in (see lib/callTranscript.ts) */
   transcript: string
+  /** the call as spoken (Hindi), when `transcript` was translated */
+  transcriptOriginal?: string | null
   recordingUrl: string
   /** why a call has no recording (voice-server/crm.py), when it has none */
   recordingError?: string | null
@@ -87,13 +91,19 @@ function CallProviderBadge({ provider }: { provider?: string }) {
 }
 
 
-/** The conversation as said on the call ("Karishma: …" / "Rahul: …" lines), folded away until opened. */
-function CallTranscript({ text }: { text?: string }) {
+/** The conversation on the call ("Karishma: …" / "Rahul: …" lines) in English, folded away until opened.
+ *  A Hindi transcript (an older call, saved before translation) is being translated by
+ *  translateTranscripts below; `failed` means that didn't work and it's shown as spoken. */
+function CallTranscript({ text, original, failed }: { text?: string; original?: string | null; failed?: boolean }) {
   const lines = (text || '').split('\n').map(l => l.trim()).filter(Boolean)
   if (!lines.length) return null
+  const notEnglish = needsEnglishTranslation(text)
   return (
     <details className="rounded border border-gray-800">
-      <summary className="cursor-pointer select-none px-2 py-1 text-gray-300 hover:text-white">Conversation ({lines.length} lines)</summary>
+      <summary className="cursor-pointer select-none px-2 py-1 text-gray-300 hover:text-white">
+        Conversation ({lines.length} lines)
+        {notEnglish && <span className="ml-2 text-[10px] text-gray-400">{failed ? 'English translation failed — shown as spoken' : 'Translating to English…'}</span>}
+      </summary>
       <div className="px-2 pb-2 pt-1 space-y-1 max-h-72 overflow-y-auto">
         {lines.map((line, i) => {
           const m = line.match(/^([^:]{1,40}):\s*(.*)$/)
@@ -101,6 +111,12 @@ function CallTranscript({ text }: { text?: string }) {
             <p key={i} className="text-white"><span className={m[1].trim() === 'Karishma' || /^(ai|assistant|bot)$/i.test(m[1].trim()) ? 'text-amber-400' : 'text-emerald-400'}>{m[1]}: </span>{m[2]}</p>
           ) : <p key={i} className="text-white">{line}</p>
         })}
+        {original && !notEnglish && (
+          <details className="pt-1">
+            <summary className="cursor-pointer select-none text-[10px] text-gray-400 hover:text-gray-200">As spoken (original language)</summary>
+            <p className="whitespace-pre-wrap text-gray-400 pt-1">{original}</p>
+          </details>
+        )}
       </div>
     </details>
   )
@@ -137,6 +153,7 @@ interface UnmatchedCall {
   endedAt: string | null
   endedReason: string
   transcript: string
+  transcriptOriginal?: string | null
   recordingUrl: string
   summary: string
   analysis: Record<string, unknown> | null
@@ -238,6 +255,8 @@ export function EmployeesPage() {
   const [unmatchedOpen, setUnmatchedOpen] = useState(false)
   const [unmatchedCalls, setUnmatchedCalls] = useState<UnmatchedCall[] | null>(null)
   const [loadingUnmatched, setLoadingUnmatched] = useState(false)
+  // Calls whose Hindi transcript couldn't be translated to English (see translateTranscripts).
+  const [translateFailedIds, setTranslateFailedIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
@@ -406,6 +425,40 @@ export function EmployeesPage() {
     }, 3000)
   }
 
+  /** Older calls (saved before transcripts were translated at save time) can still hold the
+   *  Hindi as spoken. The server translates each once, writes the English back to the call
+   *  (call records are Admin-SDK-only in firestore.rules) and returns it for `apply`. */
+  async function translateTranscripts(
+    calls: { id: string; transcript: string }[],
+    employeeId: string | null,
+    apply: (callId: string, english: string, original: string) => void,
+  ) {
+    const pending = calls.filter(c => needsEnglishTranslation(c.transcript))
+    if (!pending.length) return
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) return
+    const failed: string[] = []
+    await Promise.all(pending.map(async c => {
+      try {
+        const res = await fetch('/api/vapi/translate-transcript', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ employeeId, callId: c.id }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || typeof data?.transcript !== 'string') throw new Error(data?.error || `HTTP ${res.status}`)
+        apply(c.id, data.transcript, c.transcript)
+      } catch (err) {
+        console.error(`translate-transcript ${c.id}`, err)
+        failed.push(c.id)
+      }
+    }))
+    if (failed.length) {
+      setTranslateFailedIds(prev => new Set([...prev, ...failed]))
+      toast.error(`Couldn't translate ${failed.length} call transcript${failed.length > 1 ? 's' : ''} to English`)
+    }
+  }
+
   async function toggleHistory(e: Employee) {
     const isOpen = openHistoryIds.has(e.id)
     setOpenHistoryIds(prev => {
@@ -421,7 +474,13 @@ export function EmployeesPage() {
         const snap = await getDocs(
           query(collection(db, 'employees', e.id, 'calls'), orderBy('createdAt', 'desc'), limit(10)),
         )
-        setCallHistory(prev => ({ ...prev, [e.id]: snap.docs.map(d => ({ id: d.id, ...d.data() }) as EmployeeCall) }))
+        const calls = snap.docs.map(d => ({ id: d.id, ...d.data() }) as EmployeeCall)
+        setCallHistory(prev => ({ ...prev, [e.id]: calls }))
+        void translateTranscripts(calls, e.id, (callId, english, original) =>
+          setCallHistory(prev => ({
+            ...prev,
+            [e.id]: (prev[e.id] ?? []).map(c => c.id === callId ? { ...c, transcript: english, transcriptOriginal: c.transcriptOriginal || original } : c),
+          })))
       } catch {
         toast.error("Couldn't load call history")
       } finally {
@@ -443,7 +502,11 @@ export function EmployeesPage() {
         const snap = await getDocs(
           query(collection(db, 'unmatchedCalls'), orderBy('createdAt', 'desc'), limit(20)),
         )
-        setUnmatchedCalls(snap.docs.map(d => ({ id: d.id, ...d.data() }) as UnmatchedCall))
+        const calls = snap.docs.map(d => ({ id: d.id, ...d.data() }) as UnmatchedCall)
+        setUnmatchedCalls(calls)
+        void translateTranscripts(calls, null, (callId, english, original) =>
+          setUnmatchedCalls(prev => (prev ?? []).map(c =>
+            c.id === callId ? { ...c, transcript: english, transcriptOriginal: c.transcriptOriginal || original } : c)))
       } catch {
         toast.error("Couldn't load unmatched calls")
       } finally {
@@ -650,7 +713,7 @@ export function EmployeesPage() {
                       }
                       return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                     })()}
-                    <CallTranscript text={call.transcript} />
+                    <CallTranscript text={call.transcript} original={call.transcriptOriginal} failed={translateFailedIds.has(call.id)} />
                     <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                   </div>
                 ))
@@ -837,7 +900,7 @@ export function EmployeesPage() {
                                 }
                                 return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                               })()}
-                              <CallTranscript text={call.transcript} />
+                              <CallTranscript text={call.transcript} original={call.transcriptOriginal} failed={translateFailedIds.has(call.id)} />
                               <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                             </div>
                           ))
