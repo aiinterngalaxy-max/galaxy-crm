@@ -9,6 +9,7 @@
     }
   },
   "crons": [
+    { "path": "/api/vapi/daily-calls?run=queue", "schedule": "0 15 * * *" },
     { "path": "/api/vapi/daily-calls", "schedule": "0 16 * * *" }
   ]
 }

@@ -9,9 +9,25 @@ const root = resolve(__dirname, '../../..')
 const read = (f: string) => readFileSync(resolve(root, f), 'utf8')
 
 describe('automatic AI calls: 9:30 PM daily call only', () => {
-  it('Vercel runs exactly one cron: daily-calls at 16:00 UTC = 9:30 PM IST', () => {
+  it('Vercel runs only the daily-calls crons: queue in the 8:30 PM hour, fallback in the 9:30 PM hour (IST)', () => {
     const crons = JSON.parse(read('vercel.json')).crons
-    expect(crons).toEqual([{ path: '/api/vapi/daily-calls', schedule: '0 16 * * *' }])
+    expect(crons).toEqual([
+      { path: '/api/vapi/daily-calls?run=queue', schedule: '0 15 * * *' }, // fires 8:30–9:29 PM IST
+      { path: '/api/vapi/daily-calls', schedule: '0 16 * * *' },           // fires 9:30–10:29 PM IST
+    ])
+  })
+
+  it('daily calls are due at exactly 9:30 PM IST, and never dialed early', () => {
+    const api = read('api/vapi/[action].ts')
+    expect(api).toContain('const CALL_AT = 21 * 60 + 30')
+    // 9:30 PM IST = 16:00 UTC
+    expect(api).toContain('istNow.getUTCDate(), 16, 0, 0)).toISOString()')
+    expect(api).toContain("source: 'daily', notBefore })")
+    // before 9:30 only queue when the voice server will hold the call until notBefore
+    expect(api).toMatch(/istMinutes < CALL_AT && !\(provider === 'galaxy' && voiceServerHonoursNotBefore\(serverVersion\)\)/)
+    const main = read('voice-server/main.py')
+    expect(main).toMatch(/VERSION = "1\.1\.0"/)
+    expect(main).toContain('loop.call_later(wait, jobs.put_nowait, call_id)')
   })
 
   it('the API never queues a location-reminder call', () => {
