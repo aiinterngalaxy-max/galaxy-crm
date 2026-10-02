@@ -82,13 +82,13 @@ keep-alives), so a call TO the Viva number rings here. Karishma picks up,
 greets the caller by name (matched on `employees.contact`, last 10 digits) and
 takes the same daily site report. Transcript, English report and recording are
 saved on the employee (`employees/{id}/calls`, `source: "inbound"`, shown as
-"Employee called in"); it also counts as today's report, so the 9 PM call skips
+"Incoming"); it also counts as today's report, so the 9 PM call skips
 them. A number no employee has goes to `unmatchedCalls` (Employees page >
 Unrecognized inbound calls). While a call is in progress a second caller gets
-busy. `INBOUND_CALLS=0` in `.env` turns this off.
+busy. `INBOUND_CALLS=off` in `.env` turns this off. The agent also removes any other device registered on the Viva account (old Vapi trunk, softphones) so calls reach only it; `EVICT_OTHER_BINDINGS=off` stops that.
 
 Check after a redeploy: `docker compose logs -f` shows
-`Registered on vivap1.vivphone.com: calls to 8071555975 now ring here`.
+`Registered with Viva for incoming calls as <sip:8071555975@...>`.
 If calls still reach Vapi, the number is forwarded to Vapi in Viva's portal -
 remove that forward so it rings the registered SIP account.
 

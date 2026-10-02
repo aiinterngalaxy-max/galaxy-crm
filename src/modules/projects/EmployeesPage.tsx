@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { locationState, signalsOf, stateText, lastSignalText, STATE_DOT } from '../../lib/locationStatus'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, Map, Bot } from 'lucide-react'
+import { ArrowLeft, Plus, Phone, Pencil, Trash2, Navigation, Link as LinkIcon, PhoneCall, ChevronDown, ChevronUp, PlayCircle, PhoneIncoming, PhoneOutgoing, Map, Bot } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -36,8 +36,42 @@ interface EmployeeCall {
   /** 'manual' | 'daily' | 'location-reminder' | 'inbound' (the employee called the Viva number) — written by
    *  voice-server/crm.py's save_call. Absent on older records (before this field existed). */
   source?: string
-  /** 'inbound' when the employee called us (Galaxy agent or Vapi webhook) */
+  /** 'inbound' (the employee called the AI line) | 'outbound' (we called them).
+   *  Absent on older records, which were all outbound. */
   direction?: string
+}
+
+function isInboundCall(call: { direction?: string; source?: string }) {
+  return call.direction === 'inbound' || call.source === 'inbound'
+}
+
+/** Incoming (they called the AI line) vs Outgoing (the AI called them). */
+function CallDirectionBadge({ inbound }: { inbound: boolean }) {
+  const Icon = inbound ? PhoneIncoming : PhoneOutgoing
+  return (
+    <span
+      className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+        inbound ? 'bg-emerald-500/15 text-emerald-400' : 'bg-sky-500/15 text-sky-400'
+      }`}
+      title={inbound ? 'The employee called the AI line' : 'The AI called the employee'}
+    >
+      <Icon className="w-3 h-3" /> {inbound ? 'Incoming' : 'Outgoing'}
+    </span>
+  )
+}
+
+/** Playable recording (or why there is none), shared by both call lists. */
+function CallRecording({ recordingUrl, recordingError }: { recordingUrl: string; recordingError?: string | null }) {
+  if (!recordingUrl) return recordingError ? <p className="text-gray-400">No recording: {recordingError}</p> : null
+  return (
+    <div className="space-y-1">
+      <audio controls preload="none" src={recordingUrl} className="w-full h-9" />
+      <a href={recordingUrl} target="_blank" rel="noreferrer"
+        className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
+        <PlayCircle className="w-3.5 h-3.5" /> Open recording in a new tab
+      </a>
+    </div>
+  )
 }
 
 /** Small badge naming which engine placed a call — Galaxy's own agent or Vapi. */
@@ -52,13 +86,6 @@ function CallProviderBadge({ provider }: { provider?: string }) {
   )
 }
 
-function InboundBadge() {
-  return (
-    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-emerald-500/15 text-emerald-400 inline-flex items-center gap-1">
-      <PhoneIncoming className="w-3 h-3" /> Employee called in
-    </span>
-  )
-}
 
 /** The conversation as said on the call ("Karishma: …" / "Rahul: …" lines), folded away until opened. */
 function CallTranscript({ text }: { text?: string }) {
@@ -563,7 +590,7 @@ export function EmployeesPage() {
           </div>
           {voiceProvider === 'galaxy' && (
             <p className="text-xs text-gray-500 mt-1.5">
-              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Employee called in".
+              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Incoming".
             </p>
           )}
         </Card>
@@ -592,6 +619,7 @@ export function EmployeesPage() {
                         {formatCallTime(call.startedAt, call.createdAt)}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
+                        <CallDirectionBadge inbound />
                         <CallProviderBadge provider={call.provider} />
                         <span className="text-white">{call.callerNumber ?? 'Unknown number'}</span>
                         <button
@@ -620,15 +648,10 @@ export function EmployeesPage() {
                           </div>
                         )
                       }
-                      return <p className="text-gray-400">No site report captured for this call.</p>
+                      return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                     })()}
                     <CallTranscript text={call.transcript} />
-                    {call.recordingUrl && (
-                      <a href={call.recordingUrl} target="_blank" rel="noreferrer"
-                        className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
-                        <PlayCircle className="w-3.5 h-3.5" /> Play recording
-                      </a>
-                    )}
+                    <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                   </div>
                 ))
               )}
@@ -777,9 +800,9 @@ export function EmployeesPage() {
                                 <span className="text-white font-medium">
                                   {formatCallTime(call.startedAt, call.createdAt)}
                                 </span>
-                                <div className="flex items-center gap-2 shrink-0">
+                                <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                                  <CallDirectionBadge inbound={isInboundCall(call)} />
                                   <CallProviderBadge provider={call.provider} />
-                                  {(call.source === 'inbound' || call.direction === 'inbound') && <InboundBadge />}
                                   {call.source === 'location-reminder' && (
                                     <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-amber-500/15 text-amber-400">
                                       Location reminder
@@ -812,17 +835,10 @@ export function EmployeesPage() {
                                     </div>
                                   )
                                 }
-                                return <p className="text-gray-400">No site report captured for this call.</p>
+                                return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                               })()}
                               <CallTranscript text={call.transcript} />
-                              {call.recordingUrl ? (
-                                <a href={call.recordingUrl} target="_blank" rel="noreferrer"
-                                  className="flex items-center gap-1 text-indigo-400 hover:text-indigo-300">
-                                  <PlayCircle className="w-3.5 h-3.5" /> Play recording
-                                </a>
-                              ) : call.recordingError ? (
-                                <p className="text-gray-400">No recording: {call.recordingError}</p>
-                              ) : null}
+                              <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                             </div>
                           ))
                         )}

@@ -52,7 +52,7 @@ from pipecat.workers.runner import WorkerRunner
 from edge_tts_service import EdgeTTSService
 from groq_keys import groq_http_client, load_keys
 from report import audit_report
-from prompts import karishma_system_prompt, opening_line
+from prompts import karishma_system_prompt, opening_line, reception_opening_line, reception_system_prompt
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
 
@@ -67,6 +67,22 @@ STT_PROMPT = (
     "Galaxy Home Automation site report. आज site पर wiring, switch, panel, sensor, "
     "curtain motor का काम हुआ। Material, client, payment, installation, tomorrow."
 )
+
+
+def _norm(text: str) -> str:
+    return " ".join("".join(ch for ch in text.lower() if ch.isalnum() or ch.isspace() or "ऀ" <= ch <= "ॿ").split())
+
+
+_PROMPT_SENTENCES = [_norm(s) for s in STT_PROMPT.replace("।", ".").split(".") if len(_norm(s)) >= 20]
+
+
+def _echoes_stt_prompt(text: str) -> bool:
+    """True if a transcript is (almost) a sentence of STT_PROMPT — a Whisper
+    hallucination, not something the employee said."""
+    from difflib import SequenceMatcher
+
+    t = _norm(text)
+    return len(t) >= 20 and any(SequenceMatcher(None, t, s).ratio() >= 0.85 for s in _PROMPT_SENTENCES)
 
 
 class DropNoiseTranscripts(FrameProcessor):
@@ -111,25 +127,44 @@ class DropNoiseTranscripts(FrameProcessor):
             if letters < 2:
                 logger.info(f"Dropped noise transcript: {frame.text!r}")
                 return
+            if _echoes_stt_prompt(frame.text):
+                # On silence / a dying line Whisper "transcribes" its own prompt
+                # (seen on a real call: "आज site पर wiring, switch, panel, sensor,
+                # curtain motor का काम हुआ।" twice while the audio was dropping).
+                logger.info(f"Dropped STT-prompt echo: {frame.text!r}")
+                return
             busy = self.bot_speaking or time.monotonic() < self.reply_pending_until
             if self._language_set and busy and self._is_backchannel(frame.text):
                 logger.info(f"Ignored backchannel while Karishma is talking: {frame.text!r}")
                 return
             logger.info(f"Employee said: {frame.text!r}")
             self.last_employee_speech = time.monotonic()
-            if not self._language_set:
-                # The first real answer is the reply to "Hindi या English?".
-                # Decided here, not by an LLM tool call — that cost a whole
-                # extra LLM round-trip (~1 s) on the first turn.
-                self._language_set = True
-                t = frame.text.lower()
-                if "english" in t or "इंग्लिश" in t or "अंग्रेज" in t:
-                    self.language = "english"
-                    logger.info("Employee chose English — speech recognition now en-IN")
-                    await self.push_frame(
-                        STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.EN_IN)),
-                        FrameDirection.UPSTREAM,
-                    )
+            # The first real answer is the reply to "Hindi या English?"; after
+            # that, a short "English में बात करो" / "Hindi please" switches too
+            # (on a real call the caller asked for English later, Karishma
+            # switched, but Whisper stayed on Hindi and turned their English
+            # into Devanagari gibberish). Decided here, not by an LLM tool
+            # call — that cost a whole extra LLM round-trip (~1 s).
+            first = not self._language_set
+            self._language_set = True
+            t = frame.text.lower()
+            short = len(t.split()) <= 6
+            wants_en = any(w in t for w in ("english", "इंग्लिश", "इंग्लीश", "अंग्रेज"))
+            wants_hi = any(w in t for w in ("hindi", "हिंदी", "हिन्दी"))
+            if (first or short) and wants_en and not wants_hi and self.language != "english":
+                self.language = "english"
+                logger.info("Caller wants English — speech recognition now en-IN")
+                await self.push_frame(
+                    STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.EN_IN)),
+                    FrameDirection.UPSTREAM,
+                )
+            elif not first and short and wants_hi and not wants_en and self.language != "hindi":
+                self.language = "hindi"
+                logger.info("Caller wants Hindi — speech recognition now hi")
+                await self.push_frame(
+                    STTUpdateSettingsFrame(delta=GroqSTTService.Settings(language=Language.HI)),
+                    FrameDirection.UPSTREAM,
+                )
         await self.push_frame(frame, direction)
 
 
@@ -182,8 +217,11 @@ def _build_tts():
     return EdgeTTSService(voice=os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"), sample_rate=SAMPLE_RATE)
 
 
-async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None, greeting: str | None = None) -> list[dict]:
+async def run_conversation(audio: CallAudio, employee_name: str, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event, greeting_pcm_task: "asyncio.Task[bytes] | None" = None, known_sites: list[str] | None = None, reception: bool = False, caller_number: str = "", greeting_text: str = "") -> list[dict]:
     """Run Karishma until she ends the call, the employee hangs up, or time runs out.
+
+    reception=True: an incoming call from someone who isn't an employee —
+    Karishma takes a message for the team instead of the daily site report.
 
     Returns the transcript as [{"role": "assistant"|"user", "text": str}].
     """
@@ -226,7 +264,11 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         api_key=load_keys()[0],
         settings=GroqLLMService.Settings(
             model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
-            system_instruction=karishma_system_prompt(employee_name, today, sites_text[:1500]),
+            system_instruction=(
+                reception_system_prompt(caller_number, today)
+                if reception
+                else karishma_system_prompt(employee_name, today, sites_text[:1500])
+            ),
             temperature=0.4,
             max_completion_tokens=200,
         ),
@@ -235,7 +277,12 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
 
     end_call_fn = FunctionSchema(
         name="end_call",
-        description="Say a short goodbye and hang up. Only once every report question is answered (reason report_complete), or when the employee is busy, or nobody responds.",
+        description=(
+            "Say a short goodbye and hang up. Only once you have the caller's purpose, name and details "
+            "(reason message_taken), when they are done, or nobody responds."
+            if reception
+            else "Say a short goodbye and hang up. Only once every report question is answered (reason report_complete), or when the employee is busy, or nobody responds."
+        ),
         properties={
             "goodbye": {
                 "type": "string",
@@ -243,12 +290,13 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             },
             "reason": {
                 "type": "string",
-                "enum": ["report_complete", "employee_busy", "no_response"],
+                "enum": ["message_taken", "caller_done", "no_response"] if reception
+                else ["report_complete", "employee_busy", "no_response"],
             },
         },
         required=["goodbye", "reason"],
     )
-    greeting = greeting or opening_line(employee_name)
+    greeting = greeting_text or (reception_opening_line() if reception else opening_line(employee_name))
     # The greeting enters the context by itself once spoken (TTSSpeakFrame).
     context = LLMContext(tools=ToolsSchema(standard_tools=[end_call_fn]))
     user_agg, assistant_agg = LLMContextAggregatorPair(
@@ -300,8 +348,8 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             await worker.queue_frames([TTSSpeakFrame("लगता है आवाज़ नहीं आ रही, मैं बाद में call करती हूँ।"), EndTaskFrame()])
             return
         note = (
-            "(The employee has been silent for 7 seconds. Ask your next report question now in one short "
-            "sentence — or if you just asked it, repeat it simply.)"
+            f"(The {'caller' if reception else 'employee'} has been silent for 7 seconds. Ask your next "
+            "question now in one short sentence — or if you just asked it, repeat it simply.)"
             if idle["n"] <= 3
             else "(The employee has not responded for a long time. Call end_call with reason no_response.)"
         )
@@ -337,7 +385,9 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
             )
             return
         employee_spoke = sum(1 for t in transcript if t["role"] == "user") >= 2
-        if gate["refusals"] < 2 and (reason != "no_response" or employee_spoke):
+        # The completeness audit is for the site report; a caller leaving a
+        # message may end whenever they like.
+        if not reception and gate["refusals"] < 2 and (reason != "no_response" or employee_spoke):
             audit = await audit_report(transcript, employee_name)
             logger.info(f"end_call reason={reason} audit={audit}")
             problem = None
