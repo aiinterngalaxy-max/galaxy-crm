@@ -145,17 +145,28 @@ class Crm:
         is small; cached 10 min so repeat callers cost no reads."""
         import time
 
+        fetched_at, rows = self._employees_cache
+        if not rows or time.time() - fetched_at > 600:
+            try:
+                fresh = []
+                for d in self.db.collection("employees").select(["name", "contact"]).stream():
+                    x = d.to_dict() or {}
+                    fresh.append((d.id, str(x.get("name") or ""), "".join(ch for ch in str(x.get("contact") or "") if ch.isdigit())[-10:]))
+                self._employees_cache = (time.time(), fresh)
+            except Exception:
+                # The office line drops Google often; a stale roster beats treating an
+                # employee as a stranger (2 Oct: Tengen got the receptionist this way).
+                if not rows:
+                    raise
+                logger.warning("employee roster refresh failed — using the cached roster")
+        return self.find_employee_in_cache(number)
+
+    def find_employee_in_cache(self, number: str) -> tuple[str, str] | None:
+        """Same match against the last roster fetched — no network, never blocks."""
         target = "".join(ch for ch in number if ch.isdigit())[-10:]
         if len(target) < 10:
             return None
-        fetched_at, rows = self._employees_cache
-        if not rows or time.time() - fetched_at > 600:
-            rows = []
-            for d in self.db.collection("employees").select(["name", "contact"]).stream():
-                x = d.to_dict() or {}
-                rows.append((d.id, str(x.get("name") or ""), "".join(ch for ch in str(x.get("contact") or "") if ch.isdigit())[-10:]))
-            self._employees_cache = (time.time(), rows)
-        for emp_id, name, contact in rows:
+        for emp_id, name, contact in self._employees_cache[1]:
             if contact == target:
                 return emp_id, name
         return None

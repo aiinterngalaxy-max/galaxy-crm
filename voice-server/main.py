@@ -496,18 +496,19 @@ async def handle_incoming(crm, call: InboundCall):
     try:
         match = await asyncio.wait_for(asyncio.to_thread(crm.find_employee_by_phone, call.caller), 1.5)
     except Exception as exc:
-        logger.warning(f"employee lookup failed: {exc}")
-        match = None
+        logger.warning(f"employee lookup failed ({exc!r}) — matching against the cached roster")
+        match = crm.find_employee_in_cache(call.caller)
     employee_id, name = match if match else ("", "")
     name = name.strip() or ("there" if match else "Caller")
     reception = not match
     logger.info(f"Incoming call from {call.caller}: {'employee ' + name if match else 'not an employee — reception'}")
     sites: list[str] = []
     if not reception:
+        # Cached for 6 h; never hold the ringing caller on a slow refresh.
         try:
-            sites = await asyncio.to_thread(crm.site_vocabulary)
+            sites = await asyncio.wait_for(asyncio.to_thread(crm.site_vocabulary), 0.5)
         except Exception as exc:
-            logger.warning(f"couldn't load site names: {exc}")
+            logger.warning(f"couldn't load site names in time: {exc!r}")
 
     res = await answer_call(call, name, reception, sites)
     if not res.answered:
