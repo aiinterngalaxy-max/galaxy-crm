@@ -41,6 +41,11 @@ which restarts the container within ~30 s. A call in progress at that exact
 moment drops; queued calls are kept and dialed when it's back (calls queued
 more than 2 hours earlier are skipped, so nobody gets a 9:30 PM check-in in the middle of the night).
 
+The 9:30 PM daily calls ring at 9:30 sharp: a Vercel cron in the 8:30–9:29 PM
+hour queues them with `notBefore` = 9:30 PM IST and this server (1.1.0+) holds
+them until then. A second cron in the 9:30–10:29 PM hour is the fallback (older
+server, or Vapi); each employee is still called only once a night.
+
 ## Config (already done on the server PC)
 
 - `voice-server/.env` — from `.env.example`: Viva SIP user/password (Viva

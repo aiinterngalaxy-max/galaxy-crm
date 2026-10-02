@@ -35,7 +35,7 @@ from bot import run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"  # 1.1.0: honours voiceCalls notBefore (exact 9:30 PM daily calls)
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 120
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -70,6 +70,21 @@ class CallResult:
 
 
 CALL_FLAG = DATA_DIR / "call-active"
+
+
+def not_before_of(data: dict) -> datetime | None:
+    """voiceCalls.notBefore (ISO-8601 UTC, written by api/vapi daily-calls):
+    the 9:30 PM daily calls are queued earlier in the evening — Vercel's daily
+    cron can fire anywhere in its hour — and held here until that moment, so
+    they ring at 9:30 PM sharp."""
+    raw = data.get("notBefore")
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 async def _touch_call_flag():
@@ -341,9 +356,20 @@ async def serve(phone: SipPhone, sip_account: str):
     seen: set[str] = set()
     active: dict[str, str | None] = {"id": None}
 
-    def on_job(call_id: str, _data: dict):
-        if call_id not in seen:
-            seen.add(call_id)
+    def on_job(call_id: str, data: dict):
+        if call_id in seen:
+            return
+        seen.add(call_id)
+        # Held until its notBefore (9:30 PM for the daily call). If this server
+        # restarts meanwhile, the queued doc is seen again and re-held.
+        wait = 0.0
+        nb = not_before_of(data)
+        if nb:
+            wait = (nb - datetime.now(timezone.utc)).total_seconds()
+        if wait > 0:
+            logger.info(f"Job {call_id}: holding {wait / 60:.1f} min until {nb.isoformat()}")
+            loop.call_later(wait, jobs.put_nowait, call_id)
+        else:
             jobs.put_nowait(call_id)
 
     crm.listen_for_queued(loop, on_job)
@@ -501,7 +527,8 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     # A call queued while this server was down (e.g. the 6 PM batch during a
     # WSL restart) is only worth placing if it's still recent — never ring
     # someone at midnight for a check-in queued in the evening.
-    created = data.get("createdAt")
+    # Age counts from when the call was due (notBefore), not when it was queued.
+    created = not_before_of(data) or data.get("createdAt")
     if created is not None and (datetime.now(timezone.utc) - created).total_seconds() > MAX_QUEUE_AGE_S:
         logger.info(f"Job {call_id}: queued at {created}, too old — skipping")
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="expired")

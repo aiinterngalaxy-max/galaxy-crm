@@ -92,12 +92,19 @@ async function getVoiceAgentSettings(db: FirebaseFirestore.Firestore) {
     // Default to our own agent; Vapi stays one click away in the Employees page.
     provider: (data.provider === 'vapi' ? 'vapi' : 'galaxy') as VoiceProvider,
     serverOnline: beat > 0 && Date.now() - beat < VOICE_SERVER_STALE_MS,
+    serverVersion: typeof data.serverVersion === 'string' ? data.serverVersion : '',
   }
+}
+
+/** voice-server 1.1.0+ holds a queued call until its `notBefore` (main.py on_job). */
+function voiceServerHonoursNotBefore(version: string): boolean {
+  const [maj, min] = version.split('.').map(n => Number(n) || 0)
+  return maj > 1 || (maj === 1 && min >= 1)
 }
 
 async function queueGalaxyCall(
   db: FirebaseFirestore.Firestore,
-  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' },
+  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily'; notBefore?: string },
 ): Promise<string> {
   // The "turn your location on" reminder call was switched off for good
   // (2026-10-02, at the owner's request): the only automatic AI call is the
@@ -560,16 +567,29 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'unauthorized' })
   }
 
-  // The daily site-report call happens ONLY at night, once, 9:30 PM IST — never in the morning or afternoon, whatever triggers
-  // this (a late cron run, a manual hit). Vercel's daily cron can fire anywhere in its hour, hence the window to 10:45.
+  // The daily site-report call rings at 9:30 PM IST sharp, once a night — never in the morning or afternoon,
+  // whatever triggers this. Vercel Hobby's daily cron fires anywhere within its hour, so two crons run
+  // (vercel.json): one in the 8:30–9:29 PM hour queues the calls with notBefore = 9:30 PM and the office voice
+  // server holds them until then (exact time); one in the 9:30–10:29 PM hour is the fallback when the early one
+  // couldn't (an older voice server, or Vapi, which dials the moment it's asked). Each employee is still called
+  // at most once a day (dailyCallAttempts), so whichever runs second finds nothing left to do.
   const istNow = new Date(Date.now() + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
-  if (istMinutes < 21 * 60 + 30 || istMinutes > 22 * 60 + 45) {
-    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out between 9:30 and 10:45 PM IST' })
+  const CALL_AT = 21 * 60 + 30
+  if (istMinutes < CALL_AT - 60 || istMinutes > 22 * 60 + 45) {
+    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out at 9:30 PM IST (queued from 8:30, fallback until 10:45)' })
   }
+  // 9:30 PM IST today = 16:00 UTC on the same IST calendar day.
+  const notBefore = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 16, 0, 0)).toISOString()
 
   const db = getAdminDb()
-  const { provider } = await getVoiceAgentSettings(db)
+  const { provider, serverVersion } = await getVoiceAgentSettings(db)
+  if (istMinutes < CALL_AT && !(provider === 'galaxy' && voiceServerHonoursNotBefore(serverVersion))) {
+    return res.status(200).json({
+      skipped: true,
+      reason: `too early to dial and ${provider === 'vapi' ? 'Vapi' : `voice server ${serverVersion || '(unknown version)'}`} can't hold a call until 9:30 PM — the 9:30 PM cron will place them`,
+    })
+  }
   if (provider === 'vapi' && !isVapiConfigured()) {
     return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
   }
@@ -605,7 +625,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-answered' })
       continue
     }
-    // one site-report call per employee per day, at 9 PM
+    // one site-report call per employee per day, at 9:30 PM
     if (attemptsSoFar >= 1) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-called-today' })
       continue
@@ -613,7 +633,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 
     try {
       if (provider === 'galaxy') {
-        await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily' })
+        await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily', notBefore })
       } else {
         await startVapiCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
       }
