@@ -7,9 +7,11 @@ import { UNASSIGNED, parsePriceTables, quotationTotals, quotationLineItems } fro
 
 /** Every real quotation in fixtures/ must be readable by the CRM's "Upload quotation" — none may be rejected. */
 const dir = path.join(__dirname, 'fixtures')
+/** The fixtures are real customers' quotations, kept out of git (see .gitignore), so CI has none: skip there. */
+const describeIfFixtures = fs.existsSync(dir) ? describe : describe.skip
 const read = (f: string) => readQuotationMatrix(new Blob([fs.readFileSync(path.join(dir, f))]), pdfjs as never)
 
-describe('readQuotationMatrix on real quotations', () => {
+describeIfFixtures('readQuotationMatrix on real quotations', () => {
   it('reads a room table whose total column is called "Qty" (Harsh Shah)', async () => {
     const { matrix } = await read('harsh_shah.pdf')
     expect(matrix!.columns).toEqual(['Living', 'Master Bed', 'Bedroom 2', 'Passage', 'Toilet'])
@@ -36,7 +38,7 @@ describe('readQuotationMatrix on real quotations', () => {
   }, 120000)
 })
 
-describe('product pictures from the price list', () => {
+describeIfFixtures('product pictures from the price list', () => {
   /** Sr. number -> picture box on each page, as readQuotationMatrix matches them (cropping itself needs a browser) */
   async function pictures(f: string, srs: number[]) {
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(path.join(dir, f))) }).promise
@@ -69,7 +71,7 @@ describe('product pictures from the price list', () => {
   })
 })
 
-describe('the quotation price table shown in the CRM', () => {
+describeIfFixtures('the quotation price table shown in the CRM', () => {
   it('reads Harsh Shah\'s table as printed: columns, rows and totals', async () => {
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(path.join(dir, 'harsh_shah.pdf'))) }).promise
     const page = await pdf.getPage(2)
@@ -93,7 +95,7 @@ describe('the quotation price table shown in the CRM', () => {
   })
 })
 
-describe('totals saved for a quote made from an uploaded quotation', () => {
+describeIfFixtures('totals saved for a quote made from an uploaded quotation', () => {
   it('reads Harsh Shah\'s Subtotal, Installation and Quote Value, and one line per product', async () => {
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(path.join(dir, 'harsh_shah.pdf'))) }).promise
     const page = await pdf.getPage(2)
