@@ -86,12 +86,15 @@ class Crm:
 
     def save_call(self, *, call_id: str, employee_id: str, started_at: datetime | None, ended_at: datetime,
                   ended_reason: str, answered: bool, transcript: str, recording_url: str, report: dict | None,
-                  source: str, direction: str = "outbound", recording_error: str = "") -> None:
+                  source: str, direction: str = "outbound", recording_error: str = "",
+                  transcript_original: str = "") -> None:
         record = {
             "startedAt": started_at.isoformat() if started_at else None,
             "endedAt": ended_at.isoformat(),
             "endedReason": ended_reason,
-            "transcript": transcript,
+            "transcript": transcript,  # always English (main.english_transcript)
+            # the call as spoken (Hindi), when the transcript above was translated
+            "transcriptOriginal": transcript_original or None,
             "recordingUrl": recording_url,
             # why there is no recording, when there is none (shown on the Employees page)
             "recordingError": recording_error or None,
@@ -118,7 +121,7 @@ class Crm:
 
     def save_unmatched_call(self, *, call_id: str, caller_number: str, started_at: datetime | None,
                             ended_at: datetime, ended_reason: str, transcript: str, recording_url: str,
-                            report: dict | None, recording_error: str = "") -> None:
+                            report: dict | None, recording_error: str = "", transcript_original: str = "") -> None:
         """An incoming call from a number that isn't an employee — shown in the
         Employees page's "Unrecognized inbound calls" panel (same shape the Vapi
         webhook writes)."""
@@ -129,6 +132,7 @@ class Crm:
                 "endedAt": ended_at.isoformat(),
                 "endedReason": ended_reason,
                 "transcript": transcript,
+                "transcriptOriginal": transcript_original or None,
                 "recordingUrl": recording_url,
                 "recordingError": recording_error or None,
                 "summary": (report or {}).get("summary", ""),

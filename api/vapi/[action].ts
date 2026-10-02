@@ -203,6 +203,60 @@ async function translateReportsToEnglish(reports: ClientReport[]): Promise<Clien
   }
 }
 
+// Call transcripts are shown in English in the CRM whatever language the call
+// was in (voice-server/report.py translate_transcript does the same for the
+// self-hosted agent). Same rule as there: a line with any Devanagari/Indic
+// script (U+0900–U+0DFF) gets translated; Latin-letter lines are left alone.
+// Kept in sync with src/lib/callTranscript.ts (no local imports in api/ —
+// see the header comment).
+const INDIC_SCRIPT = /[\u0900-\u0DFF]/
+
+/** "Speaker: text" transcript → the same transcript with Hindi lines in
+ *  English. Returns the input unchanged when nothing needs translating;
+ *  throws when Groq fails, so callers decide whether that's fatal. */
+async function translateTranscriptToEnglish(transcript: string): Promise<string> {
+  const lines = transcript.split('\n')
+  const todo: { i: number; label: string; text: string }[] = []
+  lines.forEach((line, i) => {
+    if (!INDIC_SCRIPT.test(line)) return
+    const m = line.match(/^([^:]{1,40}):\s*(.*)$/)
+    if (m && !INDIC_SCRIPT.test(m[1])) todo.push({ i, label: m[1], text: m[2] })
+    else todo.push({ i, label: '', text: line })
+  })
+  if (!todo.length) return transcript
+
+  const groqKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY
+  if (!groqKey) throw new Error('GROQ_API_KEY not configured')
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'openai/gpt-oss-120b',
+      reasoning_effort: 'low',
+      temperature: 0,
+      max_completion_tokens: 4000,
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'system',
+          content: 'You translate lines of a phone-call transcript (Hindi, Hinglish or mixed Hindi/English, from a home-automation company\'s site-report call) into natural, plain English for the office CRM. Translate meaning faithfully — keep names, site/client names, numbers and technical words (switch, wiring, panel, etc.) as they are; never add, summarise or drop anything. If a line is garbled or unintelligible, give your best literal English rendering. Input is JSON {"lines": [...]}. Respond with JSON only, exactly {"lines": [...]}, with the same number of lines in the same order.',
+        },
+        { role: 'user', content: JSON.stringify({ lines: todo.map(t => t.text) }) },
+      ],
+    }),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(data?.error?.message || `Groq ${r.status}`)
+  const out = JSON.parse(data?.choices?.[0]?.message?.content || '{}')?.lines
+  if (!Array.isArray(out) || out.length !== todo.length) throw new Error('translation came back with the wrong number of lines')
+  const translated = [...lines]
+  todo.forEach((t, k) => {
+    const en = String(out[k] ?? '').trim()
+    if (en) translated[t.i] = t.label ? `${t.label}: ${en}` : en
+  })
+  return translated.join('\n')
+}
+
 async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<boolean> {
   try {
     const r = await fetch(
@@ -346,6 +400,11 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     }
 
     const clientReports = await translateReportsToEnglish(extractClientReports(message.artifact))
+    const spokenTranscript: string = message.transcript ?? ''
+    const englishTranscript = await translateTranscriptToEnglish(spokenTranscript).catch(err => {
+      console.error('transcript translation failed', err)
+      return spokenTranscript // the CRM retries via /api/vapi/translate-transcript when it's shown
+    })
 
     const callRecord = {
       // Vapi sends these at the top level of `message`, not under
@@ -354,7 +413,8 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       startedAt: message.startedAt ?? message.call?.startedAt ?? null,
       endedAt: message.endedAt ?? message.call?.endedAt ?? null,
       endedReason: message.endedReason ?? message.call?.endedReason ?? 'unknown',
-      transcript: message.transcript ?? '',
+      transcript: englishTranscript,
+      transcriptOriginal: englishTranscript !== spokenTranscript ? spokenTranscript : null,
       recordingUrl: message.recordingUrl ?? message.artifact?.recordingUrl ?? '',
       summary: message.summary ?? '',
       analysis: { ...(message.analysis ?? {}), clientReports },
@@ -425,6 +485,48 @@ async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ ok: true })
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to delete call' })
+  }
+}
+
+// ── /api/vapi/translate-transcript — English transcript for an older call ──
+// Calls saved before transcripts were translated at save time (or whose
+// translation failed then) still hold the Hindi as spoken. The Employees page
+// calls this when it shows one; the English is written back once, with the
+// original kept in transcriptOriginal, so each call is translated only once.
+// Admin SDK for the same reason as delete-call: client writes to call records
+// are denied by firestore.rules.
+
+async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
+
+  const idToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  if (!idToken) return res.status(401).json({ error: 'missing auth' })
+  const firebaseApiKey = process.env.FIREBASE_API_KEY || 'AIzaSyDkf5CBWbAtISfbo5bWIRJvi9qX88DyogU'
+  if (!(await verifyFirebaseUser(idToken, firebaseApiKey))) {
+    return res.status(403).json({ error: 'not signed in' })
+  }
+
+  const { employeeId, callId } = req.body ?? {}
+  if (!callId || typeof callId !== 'string' || (employeeId != null && typeof employeeId !== 'string')) {
+    return res.status(400).json({ error: 'callId required' })
+  }
+
+  try {
+    const db = getAdminDb()
+    const ref = employeeId
+      ? db.collection('employees').doc(employeeId).collection('calls').doc(callId)
+      : db.collection('unmatchedCalls').doc(callId)
+    const snap = await ref.get()
+    if (!snap.exists) return res.status(404).json({ error: 'call not found' })
+    const spoken = String(snap.get('transcript') ?? '')
+    const english = await translateTranscriptToEnglish(spoken)
+    if (english !== spoken) {
+      await ref.update({ transcript: english, transcriptOriginal: snap.get('transcriptOriginal') || spoken })
+    }
+    return res.status(200).json({ transcript: english })
+  } catch (err: any) {
+    console.error('translate-transcript failed', err)
+    return res.status(502).json({ error: err?.message || 'Failed to translate transcript' })
   }
 }
 
@@ -945,6 +1047,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
     case 'delete-call': return handleDeleteCall(req, res)
+    case 'translate-transcript': return handleTranslateTranscript(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
     case 'check-stale-locations': return handleCheckStaleLocations(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)

@@ -32,7 +32,7 @@ from loguru import logger
 load_dotenv()
 
 from bot import run_conversation  # noqa: E402
-from report import build_report, encode_mp3, transcript_text  # noqa: E402
+from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
 VERSION = "1.0.0"
@@ -468,6 +468,14 @@ async def upload_recording(crm, res: CallResult, owner_id: str, call_id: str) ->
     return rec_url, rec_error
 
 
+async def english_transcript(transcript: list[dict], name: str) -> dict:
+    """save_call's transcript fields: the conversation in English (what the CRM
+    shows), plus the as-spoken Hindi when it was translated."""
+    original = transcript_text(transcript, name)
+    english = transcript_text(await translate_transcript(transcript), name)
+    return {"transcript": english, "transcript_original": original if english != original else ""}
+
+
 async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     employee_id = data.get("employeeId") or ""
     name = (data.get("employeeName") or "").strip() or "there"
@@ -511,7 +519,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         ended_at=res.ended_at or datetime.now(timezone.utc),
         ended_reason=res.ended_reason,
         answered=res.answered,
-        transcript=transcript_text(res.transcript, name),
+        **await english_transcript(res.transcript, name),
         recording_url=rec_url,
         recording_error=rec_error,
         report=res.report,
@@ -553,7 +561,7 @@ async def handle_incoming(crm, call: InboundCall):
         started_at=res.started_at,
         ended_at=res.ended_at or datetime.now(timezone.utc),
         ended_reason=res.ended_reason,
-        transcript=transcript_text(res.transcript, name),
+        **await english_transcript(res.transcript, name),
         recording_url=rec_url,
         recording_error=rec_error,
         report=res.report,
@@ -628,6 +636,7 @@ async def amain():
                 "endedReason": res.ended_reason,
                 "answered": res.answered,
                 "transcript": transcript_text(res.transcript, args.name),
+                "transcriptEnglish": transcript_text(await translate_transcript(res.transcript), args.name),
                 "report": res.report,
                 "recording": f"test-{stamp}.mp3" if res.mp3 else None,
             }

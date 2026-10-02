@@ -194,3 +194,6 @@ COVERAGE_CHECK_PROMPT = """You audit a daily site-report phone call (Hindi, Engl
 An item is MISSING only if Karishma NEVER ASKED about it. If she asked and the employee replied with anything at all — including "don't know", "नहीं पता", "not decided", "no", "nothing", "कुछ नहीं", or an unclear/garbled reply — it is ANSWERED, not missing. Never list an item that was already asked. Plan for tomorrow and management are asked once per call, not per site.
 
 Respond with JSON only: {"missing": ["short item, e.g. 'site 2 (Andheri): work pending'", ...], "employee_asked_to_stop": true|false} — "missing" is an empty list when nothing is missing; "employee_asked_to_stop" is true only if the employee clearly said they are busy, driving, or want to talk later."""
+
+
+TRANSLATE_TRANSCRIPT_PROMPT = """You translate lines of a phone-call transcript (Hindi, Hinglish or mixed Hindi/English, from a home-automation company's site-report call) into natural, plain English for the office CRM. Translate meaning faithfully — keep names, site/client names, numbers and technical words (switch, wiring, panel, etc.) as they are; never add, summarise or drop anything. If a line is garbled or unintelligible, give your best literal English rendering. Input is JSON {"lines": [...]}. Respond with JSON only, exactly {"lines": [...]}, with the same number of lines in the same order."""
