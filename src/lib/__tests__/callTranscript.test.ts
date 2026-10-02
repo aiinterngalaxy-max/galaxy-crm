@@ -53,4 +53,11 @@ describe('English-transcript rule stays in sync', () => {
     expect(api).toContain('transcript: englishTranscript,')
     expect(api).toContain("case 'translate-transcript'")
   })
+
+  it('the Employees page never shows the Hindi original, only the English transcript', () => {
+    const page = readFileSync(resolve(root, 'src/modules/projects/EmployeesPage.tsx'), 'utf8')
+    expect(page).not.toMatch(/\{\s*(call\.|c\.)?transcriptOriginal\s*\}/)
+    expect(page).not.toMatch(/original=\{/)
+    expect(page).not.toContain('As spoken')
+  })
 })

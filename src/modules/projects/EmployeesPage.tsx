@@ -92,9 +92,10 @@ function CallProviderBadge({ provider }: { provider?: string }) {
 
 
 /** The conversation on the call ("Karishma: …" / "Rahul: …" lines) in English, folded away until opened.
+ *  English only — the Hindi as spoken stays in Firestore (transcriptOriginal) but is never shown.
  *  A Hindi transcript (an older call, saved before translation) is being translated by
  *  translateTranscripts below; `failed` means that didn't work and it's shown as spoken. */
-function CallTranscript({ text, original, failed }: { text?: string; original?: string | null; failed?: boolean }) {
+function CallTranscript({ text, failed }: { text?: string; failed?: boolean }) {
   const lines = (text || '').split('\n').map(l => l.trim()).filter(Boolean)
   if (!lines.length) return null
   const notEnglish = needsEnglishTranslation(text)
@@ -111,12 +112,6 @@ function CallTranscript({ text, original, failed }: { text?: string; original?: 
             <p key={i} className="text-white"><span className={m[1].trim() === 'Karishma' || /^(ai|assistant|bot)$/i.test(m[1].trim()) ? 'text-amber-400' : 'text-emerald-400'}>{m[1]}: </span>{m[2]}</p>
           ) : <p key={i} className="text-white">{line}</p>
         })}
-        {original && !notEnglish && (
-          <details className="pt-1">
-            <summary className="cursor-pointer select-none text-[10px] text-gray-400 hover:text-gray-200">As spoken (original language)</summary>
-            <p className="whitespace-pre-wrap text-gray-400 pt-1">{original}</p>
-          </details>
-        )}
       </div>
     </details>
   )
@@ -713,7 +708,7 @@ export function EmployeesPage() {
                       }
                       return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                     })()}
-                    <CallTranscript text={call.transcript} original={call.transcriptOriginal} failed={translateFailedIds.has(call.id)} />
+                    <CallTranscript text={call.transcript} failed={translateFailedIds.has(call.id)} />
                     <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                   </div>
                 ))
@@ -900,7 +895,7 @@ export function EmployeesPage() {
                                 }
                                 return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                               })()}
-                              <CallTranscript text={call.transcript} original={call.transcriptOriginal} failed={translateFailedIds.has(call.id)} />
+                              <CallTranscript text={call.transcript} failed={translateFailedIds.has(call.id)} />
                               <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                             </div>
                           ))
