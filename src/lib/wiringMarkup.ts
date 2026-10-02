@@ -883,28 +883,33 @@ export interface WiringPdfInput {
 export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
   const autoTable = (await import('jspdf-autotable')).default
-  const W = 1191, H = 842, M = 40
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: [W, H] })
+  const W = 595, H = 842, M = 32
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' })
   const { matrix, plan } = inp
   const GOLD: [number, number, number] = [176, 137, 34]
 
-  // 1. the marked layout
-  if (inp.marked) {
-    const s = Math.min(W / inp.marked.width, H / inp.marked.height)
-    const iw = inp.marked.width * s, ih = inp.marked.height * s
-    doc.addImage(inp.marked.dataUrl, 'JPEG', (W - iw) / 2, (H - ih) / 2, iw, ih)
-    doc.addPage([W, H], 'landscape')
-  }
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(20)
-  doc.text(`${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}`, M, 50)
+  // A4 portrait throughout (reads on a phone like the quotation itself): title, then the marked layout across the
+  // page width, then the tables flowing on below it
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(20)
+  const titleLines = doc.splitTextToSize(`${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}`, W - 2 * M) as string[]
+  doc.text(titleLines, M, 50)
+  let y = 50 + titleLines.length * 17
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(110)
-  doc.text(`${matrix.date ? `Quotation dated ${matrix.date}. ` : ''}Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.`, M, 68)
-  let y = 90
+  const subLines = doc.splitTextToSize(`${matrix.date ? `Quotation dated ${matrix.date}. ` : ''}Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.`, W - 2 * M) as string[]
+  doc.text(subLines, M, y)
+  y += subLines.length * 11 + 10
+
+  // 1. the marked layout: full width; a tall drawing is capped to what is left of the page
+  if (inp.marked) {
+    const s = Math.min((W - 2 * M) / inp.marked.width, (H - 40 - y) / inp.marked.height)
+    const iw = inp.marked.width * s, ih = inp.marked.height * s
+    doc.addImage(inp.marked.dataUrl, 'JPEG', (W - iw) / 2, y, iw, ih)
+    y += ih + 30
+  }
   const lastY = () => ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y)
   const heading = (text: string, size = 13) => {
     let at = y
-    if (at > H - 90) { doc.addPage([W, H], 'landscape'); at = 50 }
+    if (at > H - 90) { doc.addPage([W, H], 'portrait'); at = 50 }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(size); doc.setTextColor(20)
     doc.text(text, M, at)
     y = at + 8
@@ -953,7 +958,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   heading('Device placement')
   y += 6
   const roomTable = (title: string, rows: PlacedDevice[]) => {
-    if (y > H - 140) { doc.addPage([W, H], 'landscape'); y = 50 }
+    if (y > H - 140) { doc.addPage([W, H], 'portrait'); y = 50 }
     heading(title, 11)
     if (!rows.length) {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(120)
@@ -965,7 +970,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
       ...tableStyle, startY: y,
       head: [['', 'Device', 'Qty', 'Placement']],
       body: rows.map(d => ['', d.device, String(d.qty), d.placement]),
-      columnStyles: { 0: { cellWidth: 40, minCellHeight: 34 }, 1: { cellWidth: 300 }, 2: { cellWidth: 40, halign: 'center' } },
+      columnStyles: { 0: { cellWidth: 40, minCellHeight: 34 }, 1: { cellWidth: 190 }, 2: { cellWidth: 32, halign: 'center' } },
       didDrawCell: data => { if (data.section === 'body' && data.column.index === 0) pictureIn(imageOf(rows[data.row.index]), data.cell) },
     })
     y = lastY() + 24
@@ -981,8 +986,10 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     head: [['Sr.', 'Part code', 'Image', 'Description', ...matrix.columns, 'Total']],
     body: matrix.rows.map(r => [String(r.sr), r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : ''), '', rowDescription(r), ...r.counts.map(c => (c ? String(c) : '-')), String(r.counts.reduce((a, b) => a + b, 0))]),
     foot: [['', '', '', 'TOTAL PANELS / ITEMS', ...colTotals.map(String), String(colTotals.reduce((a, b) => a + b, 0))]],
+    // many room columns on a portrait page: smaller text so every column still fits the width
+    styles: { ...tableStyle.styles, fontSize: matrix.columns.length > 5 ? 7 : 8, cellPadding: 3 },
     footStyles: { fillColor: [240, 240, 240], textColor: 20, fontStyle: 'bold' },
-    columnStyles: { 0: { cellWidth: 34, halign: 'center' }, 2: { cellWidth: 40, minCellHeight: 34 } },
+    columnStyles: { 0: { cellWidth: 26, halign: 'center' }, 2: { cellWidth: 36, minCellHeight: 32 } },
     didParseCell: data => {
       if (data.section === 'body' && data.column.index === 0) {
         const hex = rowColor(matrix, matrix.rows[data.row.index]?.sr)
@@ -998,16 +1005,17 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   // 5. the quotation's price tables
   if (matrix.priceTables?.length) {
     // a table and its heading start together: no heading left alone at the foot of a page
-    if (y > H - 230) { doc.addPage([W, H], 'landscape'); y = 50 }
+    if (y > H - 230) { doc.addPage([W, H], 'portrait'); y = 50 }
     heading('Quotation')
     y += 6
     for (const t of matrix.priceTables) {
-      if (y > H - 200) { doc.addPage([W, H], 'landscape'); y = 50 }
+      if (y > H - 200) { doc.addPage([W, H], 'portrait'); y = 50 }
       if (t.title) heading(t.title, 11)
       const imgCol = t.columns.findIndex(c => /image/i.test(c))
       const nRows = t.rows.length
       autoTable(doc, {
         ...tableStyle, startY: y,
+        styles: { ...tableStyle.styles, fontSize: t.columns.length > 7 ? 7 : 8, cellPadding: 3 },
         head: [t.columns],
         // a totals line: its label spans the empty columns up to its first figure (as the quotation prints it)
         body: [...t.rows.map(r => r.cells.map((c, k) => (k === imgCol ? '' : c))), ...t.summary.map(s => {
@@ -1043,7 +1051,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     y += 6
     for (const note of notes) {
       const lines = doc.splitTextToSize(note, W - 2 * M) as string[]
-      if (y + lines.length * 12 > H - 30) { doc.addPage([W, H], 'landscape'); y = 50 }
+      if (y + lines.length * 12 > H - 30) { doc.addPage([W, H], 'portrait'); y = 50 }
       doc.text(lines, M, y); y += lines.length * 12 + 6
     }
   }
