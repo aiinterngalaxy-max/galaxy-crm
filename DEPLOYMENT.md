@@ -7,7 +7,7 @@ and the call recording on the employee in the CRM.
 
 ```
 CRM Employees page "Call Now"  ─┐
-Vercel cron 9 PM daily-calls   ─┴→ /api/vapi/call|daily-calls
+Vercel cron 9:30 PM daily-calls   ─┴→ /api/vapi/call|daily-calls
                                     → Firestore voiceCalls/{id} (status: queued)
                                         ↓ (listener)
                      voice-server/ container on the office server PC
@@ -39,7 +39,7 @@ after a reboot). Its status shows in the CRM: **Employees → AI calling**
 The PC's WSL memory-cap task (`wsl-dynamic-cap.ps1`) occasionally restarts WSL,
 which restarts the container within ~30 s. A call in progress at that exact
 moment drops; queued calls are kept and dialed when it's back (calls queued
-more than 2 hours earlier are skipped, so nobody gets a 9 PM check-in in the middle of the night).
+more than 2 hours earlier are skipped, so nobody gets a 9:30 PM check-in in the middle of the night).
 
 ## Config (already done on the server PC)
 
@@ -73,7 +73,7 @@ answered by the Vapi assistant, so two bots talk.
 
 Employees page → **AI calling** → `Galaxy agent` / `Vapi`. Stored in
 Firestore `settings/voiceAgent.provider`; default is the Galaxy agent. Both
-Call Now and the 9 PM daily calls follow it.
+Call Now and the 9:30 PM daily calls follow it.
 
 ## Employees calling in
 
@@ -82,7 +82,7 @@ keep-alives), so a call TO the Viva number rings here. Karishma picks up,
 greets the caller by name (matched on `employees.contact`, last 10 digits) and
 takes the same daily site report. Transcript, English report and recording are
 saved on the employee (`employees/{id}/calls`, `source: "inbound"`, shown as
-"Incoming"); it also counts as today's report, so the 9 PM call skips
+"Incoming"); it also counts as today's report, so the 9:30 PM call skips
 them. A number no employee has goes to `unmatchedCalls` (Employees page >
 Unrecognized inbound calls). While a call is in progress a second caller gets
 busy. `INBOUND_CALLS=off` in `.env` turns this off. The agent also removes any other device registered on the Viva account (old Vapi trunk, softphones) so calls reach only it; `EVICT_OTHER_BINDINGS=off` stops that.
@@ -101,7 +101,7 @@ remove that forward so it rings the registered SIP account.
 
 ## Known limits
 
-- One call at a time (keeps within the Viva account's channels); the 9 PM
+- One call at a time (keeps within the Viva account's channels); the 9:30 PM
   batch is dialed back-to-back.
 - Edge TTS is the endpoint Edge's Read Aloud uses — free and long-stable, but
   not a contracted API. If it ever breaks, switch `TTS_PROVIDER`.

@@ -428,7 +428,7 @@ async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
   }
 }
 
-// ── /api/vapi/daily-calls — Vercel Cron, 9:00 PM IST (15:30 UTC) ────────────────────────
+// ── /api/vapi/daily-calls — Vercel Cron, 9:30 PM IST (16:00 UTC) ────────────────────────
 
 /**
  * Employees who must never get an AUTOMATIC AI call (the 9 PM daily site-report call or the
@@ -453,12 +453,12 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'unauthorized' })
   }
 
-  // The daily site-report call happens ONLY at night, 9 PM IST — never in the morning or afternoon, whatever triggers
-  // this (a late cron run, a manual hit). Vercel's daily cron can fire anywhere in its hour, hence the window to 10:15.
+  // The daily site-report call happens ONLY at night, once, 9:30 PM IST — never in the morning or afternoon, whatever triggers
+  // this (a late cron run, a manual hit). Vercel's daily cron can fire anywhere in its hour, hence the window to 10:45.
   const istNow = new Date(Date.now() + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
-  if (istMinutes < 21 * 60 || istMinutes > 22 * 60 + 15) {
-    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out between 9:00 and 10:15 PM IST' })
+  if (istMinutes < 21 * 60 + 30 || istMinutes > 22 * 60 + 45) {
+    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out between 9:30 and 10:45 PM IST' })
   }
 
   const db = getAdminDb()
