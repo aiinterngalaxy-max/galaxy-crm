@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import audioop  # stdlib on 3.12 (G.711 codecs)
 import hashlib
+import os
 import random
 import re
 import socket
@@ -38,6 +39,9 @@ SAMPLE_RATE = 8000
 FRAME_BYTES = 320  # 20 ms of 16-bit mono at 8 kHz
 SILENCE = bytes(FRAME_BYTES)
 T1 = 0.5  # SIP retransmit base
+# Remove every other device's registration on the Viva account (approved by Krish, 2 Oct 2026).
+# EVICT_OTHER_BINDINGS=off leaves them alone.
+EVICT_OTHER_BINDINGS = os.getenv("EVICT_OTHER_BINDINGS", "on").lower() != "off"
 
 
 @dataclass
@@ -795,14 +799,17 @@ class SipPhone:
     def _reg_contact(self) -> str:
         return f"<sip:{self.cfg.user}@{self.public_ip or self.local_ip}:{self.public_port or self.local_port}>"
 
-    async def _register(self, expires: int) -> int:
-        """One REGISTER (with digest auth). Returns the granted expiry in seconds, 0 on failure."""
+    async def _register(self, expires: int, remove: str = "") -> int:
+        """One REGISTER (with digest auth). Returns the granted expiry in seconds, 0 on failure.
+        remove="sip:...": instead drop that (another device's) binding from the account; 1 on success."""
         aor = f"<sip:{self.cfg.user}@{self.cfg.domain}>"
         auth: list[str] = []
+        if remove:
+            expires = 0
         for _ in range(4):
             self._reg_cseq += 1
             branch = "z9hG4bK" + uuid.uuid4().hex[:16]
-            contact = self._reg_contact()
+            contact = f"<{remove}>;expires=0" if remove else self._reg_contact()
             lines = [
                 f"REGISTER sip:{self.cfg.domain} SIP/2.0",
                 f"Via: SIP/2.0/UDP {self.local_ip}:{self.local_port};rport;branch={branch}",
@@ -830,6 +837,10 @@ class SipPhone:
                 auth = [f"{name}: {_digest(self.cfg.user, self.cfg.password, 'REGISTER', f'sip:{self.cfg.domain}', challenge)}"]
                 continue
             if 200 <= resp.status < 300:
+                if remove:
+                    ours = _uri(self._reg_contact())
+                    self._other_bindings = [_uri(c) for c in resp.get_all("contact") if _uri(c) != ours]
+                    return 0 if remove in self._other_bindings else 1
                 if contact != self._reg_contact():
                     continue  # learnt our public address just now: register that instead
                 # The 200 lists EVERY binding on the account (Vapi's and a LAN
@@ -878,8 +889,25 @@ class SipPhone:
                 elif not granted and self.registered:
                     logger.warning("Lost the Viva registration — incoming calls won't reach us until it's back")
                 self.registered = bool(granted)
+                # Viva forks an incoming call to EVERY binding on the account and the first to
+                # answer wins. The old Vapi SIP trunk and a LAN softphone were still registered,
+                # so they took employees' calls ("person not found") before we could. Drop them;
+                # they re-register on their own refresh, so check back often while they persist.
+                evicted = bool(granted and self._other_bindings and EVICT_OTHER_BINDINGS)
+                if evicted:
+                    for uri in list(self._other_bindings):
+                        try:
+                            ok = await self._register(0, remove=uri)
+                        except Exception as exc:
+                            ok = 0
+                            logger.warning(f"couldn't remove binding {uri}: {exc}")
+                        if ok:
+                            logger.info(f"Removed another device's registration {uri} — incoming calls reach only us")
+                        else:
+                            logger.warning(f"Viva did not remove binding {uri}")
                 # A refused password: retry slowly, repeated failures can lock the account.
-                await asyncio.sleep(max(20, granted * 0.8) if granted else 600 if self._reg_refused else 60)
+                await asyncio.sleep(30 if evicted else max(20, granted * 0.8) if granted
+                                    else 600 if self._reg_refused else 60)
                 self._reg_refused = False
         finally:
             ka.cancel()
