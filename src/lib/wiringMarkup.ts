@@ -8,7 +8,7 @@
  * the region nearer to its label than to any other room's label. A quotation room that is not on the layout at all is drawn
  * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
-import type { AllocationMatrix, LayoutFacts, LayoutRoom, PlacedDevice, WiringPlan } from './wiringPlan'
+import type { AllocationMatrix, LayoutFacts, LayoutRoom, MatrixRow, PlacedDevice, PriceRow, PriceTable, WiringPlan } from './wiringPlan'
 import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, roomRegions, localBox, type Box, type Gap, type Region, type Side, type WallMap } from './wiringGeometry'
 
 export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string }
@@ -871,65 +871,62 @@ export interface WiringPdfInput {
 }
 
 /**
- * The device placement plan as a PDF — everything the page shows:
- *  1. the layout with every device badge on it
- *  2. which layout room each quotation column is, and whether it has a TV point
- *  3. every room's devices (picture, name, qty, where it goes), the main entrance included
- *  4. the room-wise quantities of the quotation
- *  5. the quotation's own price tables (Automation, Curtain, Smart Locks ...) with pictures, Subtotal, Installation
- *     and Quote Value, as printed
- *  6. the notes
+ * The device placement plan as a PDF, short and with nothing printed twice:
+ *  page 1, A4 landscape: the layout with every device badge on it
+ *  then A4 portrait (reads on a phone like the quotation):
+ *  1. where every device goes, room by room, in one table (a heading row per room, with its TV point)
+ *  2. the quotation in one table: each item with its picture, its room-wise quantities and, beside them, its Qty,
+ *     rate, discount and amount, then the Subtotal / Installation / Quote Value lines as the quotation prints them.
+ *     A price table of another shape (its own columns) prints as it is, below.
+ *  3. the notes
  */
-/** the same picture turned a quarter-turn clockwise (a canvas redraw; needs a browser) */
-async function turnClockwise(m: { dataUrl: string; width: number; height: number }): Promise<{ dataUrl: string; width: number; height: number }> {
-  const img = new Image()
-  await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error('layout image')); img.src = m.dataUrl })
-  const c = document.createElement('canvas')
-  c.width = m.height; c.height = m.width
-  const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height)
-  ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2)
-  ctx.drawImage(img, 0, 0)
-  return { dataUrl: c.toDataURL('image/jpeg', 0.92), width: c.width, height: c.height }
-}
-
 export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
   const autoTable = (await import('jspdf-autotable')).default
-  // A4 portrait, the same shape as the quotation's own portrait PDF
   const W = 595.28, H = 841.89, M = 30
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: [W, H] })
   const { matrix, plan } = inp
   const GOLD: [number, number, number] = [176, 137, 34]
+  const doc = new jsPDF({ orientation: inp.marked ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' })
+  const portraitPage = () => doc.addPage([W, H], 'portrait')
 
-  // 1. the marked layout
-  if (inp.marked) {
-    // the drawing is wide and the page is tall: turn it 90 degrees clockwise so it fills the page and stays readable
-    const turned = await turnClockwise(inp.marked)
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(60)
-    doc.text('Layout with the devices marked (turned sideways to fill the page)', M, 22)
-    const box = { x: M / 2, y: 30, w: W - M, h: H - 40 }
-    const k = Math.min(box.w / turned.width, box.h / turned.height)
-    const iw = turned.width * k, ih = turned.height * k
-    doc.addImage(turned.dataUrl, 'JPEG', box.x + (box.w - iw) / 2, box.y, iw, ih)
-    doc.addPage([W, H], 'portrait')
+  const title = `${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}`
+  const subtitle = `${matrix.date ? `Quotation dated ${matrix.date}. ` : ''}Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.`
+  /** title and subtitle across a page `w` wide from `top`; returns where the content below starts */
+  const header = (w: number, top: number) => {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(20)
+    const t = doc.splitTextToSize(title, w - 2 * M) as string[]
+    doc.text(t, M, top)
+    let at = top + t.length * 15
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(110)
+    const sub = doc.splitTextToSize(subtitle, w - 2 * M) as string[]
+    doc.text(sub, M, at)
+    at += sub.length * 10
+    return at
   }
 
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(20)
-  doc.text(`${matrix.title || 'GALAXY AUTOMATION SETUP'} - ${inp.customer || 'Client'}`, M, 50)
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(110)
-  const sub = doc.splitTextToSize(`${matrix.date ? `Quotation dated ${matrix.date}. ` : ''}Item names and quantities exactly as in the quotation. Positions on the plan are indicative; final positions are set on site.`, W - 2 * M) as string[]
-  doc.text(sub, M, 68)
-  let y = 68 + sub.length * 11 + 14
+  let y: number
+  if (inp.marked) {
+    // page 1, landscape: the (wide) drawing as large as the page allows
+    const LW = H, LH = W
+    const top = header(LW, 30) + 4
+    const box = { x: M / 2, y: top, w: LW - M, h: LH - top - 12 }
+    const k = Math.min(box.w / inp.marked.width, box.h / inp.marked.height)
+    const iw = inp.marked.width * k, ih = inp.marked.height * k
+    doc.addImage(inp.marked.dataUrl, 'JPEG', box.x + (box.w - iw) / 2, box.y, iw, ih)
+    portraitPage()
+    y = 44
+  } else {
+    y = header(W, 44) + 16
+  }
+
   const lastY = () => ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y)
   const heading = (text: string, size = 13) => {
     let at = y
-    if (at > H - 90) { doc.addPage([W, H], 'portrait'); at = 50 }
+    if (at > H - 120) { portraitPage(); at = 44 }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(size); doc.setTextColor(20)
     doc.text(text, M, at)
     y = at + 8
   }
-
   /** draws a picture fitted into a table cell */
   const pictureIn = (img: string | undefined, cell: { x: number; y: number; width: number; height: number }) => {
     if (!img) return
@@ -942,136 +939,210 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   }
   const tableStyle = {
     theme: 'grid' as const,
-    styles: { fontSize: 8, cellPadding: 3, textColor: 30, lineColor: 200, lineWidth: 0.5, valign: 'middle' as const },
+    styles: { fontSize: 7.5, cellPadding: 2.5, textColor: 30, lineColor: 200, lineWidth: 0.5, valign: 'middle' as const },
     headStyles: { fillColor: GOLD, textColor: 255, fontStyle: 'bold' as const },
-    margin: { left: M, right: M },
+    margin: { left: M, right: M, top: 40 },
     rowPageBreak: 'avoid' as const,
   }
-  // a device's picture: its quotation row's; the curtain motor / main door lock (quoted on their own pages) take the
-  // picture of the matching row in the quotation's price tables
-  const priceRows = (matrix.priceTables || []).flatMap(t => t.rows)
-  const imageOf = (d: PlacedDevice | undefined) => {
-    if (!d) return undefined
-    const own = d.sr == null ? undefined : matrix.rows.find(r => r.sr === d.sr)?.image
-    if (own) return own
-    const want = d.kind === 'curtain' ? /curtain/i : d.kind === 'lock' ? /lock/i : d.kind === 'vdp' ? /video\s*door|vdp/i : null
-    return want ? priceRows.find(r => r.image && r.cells.some(c => want.test(c)))?.image : undefined
-  }
+  const isNum = (s: string | undefined) => !!s && /^[\d,.]+%?$/.test(s.trim())
+  const ROOM_FILL: [number, number, number] = [246, 239, 220]
 
-  // 2. room set-up
-  if (plan.rooms.length) {
-    heading('Rooms on the layout')
-    autoTable(doc, {
-      ...tableStyle, startY: y,
-      head: [['Quotation column', 'Layout room', 'TV point in this room']],
-      body: plan.rooms.map(r => [r.column, r.layoutRoomId ? r.name.split(' · ')[0] : 'not matched', r.hasTv ? `Yes (${r.tvSource === 'layout' ? 'from layout' : r.tvSource === 'manual' ? 'set by you' : 'assumed'})` : 'No']),
-    })
-    y = lastY() + 30
-  }
-
-  // 3. each room's devices
+  // 1. device placement: one table, a heading row per room
   heading('Device placement')
-  y += 6
-  const roomTable = (title: string, rows: PlacedDevice[]) => {
-    if (y > H - 140) { doc.addPage([W, H], 'portrait'); y = 50 }
-    heading(title, 11)
-    if (!rows.length) {
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(120)
-      doc.text('Nothing quoted for this room.', M, y + 10)
-      y += 28
-      return
-    }
-    autoTable(doc, {
-      ...tableStyle, startY: y,
-      head: [['', 'Device', 'Qty', 'Placement']],
-      body: rows.map(d => ['', d.device, String(d.qty), d.placement]),
-      columnStyles: { 0: { cellWidth: 38, minCellHeight: 32 }, 1: { cellWidth: 165 }, 2: { cellWidth: 28, halign: 'center' } },
-      didDrawCell: data => { if (data.section === 'body' && data.column.index === 0) pictureIn(imageOf(rows[data.row.index]), data.cell) },
-    })
-    y = lastY() + 24
+  const groups: Array<{ title: string; rows: PlacedDevice[] }> = [
+    { title: 'Main entrance', rows: plan.entrance },
+    ...plan.rooms.map(r => ({ title: `${r.name}${r.type === 'bedroom' || r.hasTv ? (r.hasTv ? '  (TV point marked)' : '  (no TV point)') : ''}`, rows: r.devices })),
+  ]
+  const placeBody: Array<Array<string | { content: string; colSpan: number }>> = []
+  const roomRowIdx = new Set<number>()
+  for (const g of groups) {
+    roomRowIdx.add(placeBody.length)
+    placeBody.push([{ content: g.title, colSpan: 3 }])
+    if (!g.rows.length) placeBody.push([{ content: 'Nothing quoted for this room.', colSpan: 3 }])
+    for (const d of g.rows) placeBody.push([d.device, String(d.qty), d.placement])
   }
-  roomTable('Main entrance', plan.entrance)
-  for (const r of plan.rooms) roomTable(`${r.name}${r.type === 'bedroom' ? (r.hasTv ? '  (TV point marked)' : '  (no TV point)') : ''}`, r.devices)
-
-  // 4. room-wise quantities
-  heading('Room-wise quantities (as in the quotation)')
-  const colTotals = matrix.columns.map((_, i) => matrix.rows.reduce((a, r) => a + (r.counts[i] || 0), 0))
   autoTable(doc, {
     ...tableStyle, startY: y,
-    head: [['Sr.', 'Part code', 'Image', 'Description', ...matrix.columns, 'Total']],
-    body: matrix.rows.map(r => [String(r.sr), r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : ''), '', rowDescription(r), ...r.counts.map(c => (c ? String(c) : '-')), String(r.counts.reduce((a, b) => a + b, 0))]),
-    foot: [['', '', '', 'TOTAL PANELS / ITEMS', ...colTotals.map(String), String(colTotals.reduce((a, b) => a + b, 0))]],
-    footStyles: { fillColor: [240, 240, 240], textColor: 20, fontStyle: 'bold' },
-    columnStyles: {
-      0: { cellWidth: 24, halign: 'center' }, 1: { cellWidth: 50 }, 2: { cellWidth: 34, minCellHeight: 32 },
-      // one narrow, centred column per room, then the total
-      ...Object.fromEntries(matrix.columns.map((_, i) => [4 + i, { cellWidth: matrix.columns.length > 6 ? 32 : 38, halign: 'center' as const }])),
-      [4 + matrix.columns.length]: { cellWidth: 30, halign: 'center' as const },
-    },
-    styles: { fontSize: 7.5, cellPadding: 2.5, textColor: 30, lineColor: 200, lineWidth: 0.5, valign: 'middle' },
+    head: [['Device', 'Qty', 'Placement']],
+    body: placeBody,
+    columnStyles: { 0: { cellWidth: 170 }, 1: { cellWidth: 28, halign: 'center' } },
     didParseCell: data => {
-      if (data.section === 'body' && data.column.index === 0) {
-        const hex = rowColor(matrix, matrix.rows[data.row.index]?.sr)
+      if (data.section === 'body' && roomRowIdx.has(data.row.index)) {
+        data.cell.styles.fillColor = ROOM_FILL
+        data.cell.styles.fontStyle = 'bold'
+        data.cell.styles.fontSize = 8.5
+      }
+    },
+  })
+  y = lastY() + 26
+
+  // 2. the quotation, in one table with the room-wise quantities
+  const tables = matrix.priceTables || []
+  const shape = (t: PriceTable) => {
+    const q = t.columns.findIndex(c => /^\s*qty/i.test(c))
+    return { q, tail: q >= 0 ? t.columns.slice(q + 1) : [] }
+  }
+  const tail = tables.map(shape).find(s => s.q >= 0 && s.tail.length)?.tail || []
+  const merged = tail.length ? tables.filter(t => { const s = shape(t); return s.q >= 0 && s.tail.length === tail.length }) : []
+  const separate = tables.filter(t => !merged.includes(t))
+
+  const norm = (s: string | undefined) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  const codeOf = (r: MatrixRow) => r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : '')
+  const used = new Set<MatrixRow>()
+  /** the room-table row a price row is: same Sr. (unless both carry part codes that differ), else the same part code */
+  const matrixRowOf = (t: PriceTable, pr: PriceRow): MatrixRow | undefined => {
+    const srCol = t.columns.findIndex(c => /^\s*s(r|\.?\s*no)/i.test(c))
+    const codeCol = t.columns.findIndex(c => /part|code/i.test(c))
+    const sr = srCol >= 0 ? parseInt(pr.cells[srCol], 10) : NaN
+    const code = codeCol >= 0 ? norm(pr.cells[codeCol]) : ''
+    const free = matrix.rows.filter(r => !used.has(r))
+    return free.find(r => Number.isFinite(sr) && r.sr === sr && !(code && r.code && norm(r.code) !== code))
+      || (code ? free.find(r => r.code && norm(r.code) === code) : undefined)
+  }
+  const cellOf = (t: PriceTable, pr: PriceRow, re: RegExp) => { const k = t.columns.findIndex(c => re.test(c)); return k >= 0 ? pr.cells[k] || '' : '' }
+
+  type Line =
+    | { kind: 'item'; sr: string; code: string; desc: string; image?: string; counts: number[] | null; qty: string; tail: string[]; color?: string }
+    | { kind: 'title'; text: string }
+    | { kind: 'sum'; label: string; rooms: string[]; qty: string; tail: string[]; last: boolean }
+  const nRooms = matrix.columns.length
+  const colTotals = matrix.columns.map((_, i) => matrix.rows.reduce((a, r) => a + (r.counts[i] || 0), 0))
+  const fromMatrix = (r: MatrixRow, qty?: string, rest?: string[]): Line => ({
+    kind: 'item', sr: String(r.sr), code: codeOf(r), desc: rowDescription(r), image: r.image, counts: r.counts,
+    qty: qty || String(r.counts.reduce((a, b) => a + b, 0)), tail: rest || tail.map(() => ''), color: rowColor(matrix, r.sr),
+  })
+  const lines: Line[] = []
+  let roomTotalsShown = false
+  merged.forEach((t, ti) => {
+    const { q } = shape(t)
+    if (merged.length > 1 && t.title) lines.push({ kind: 'title', text: t.title })
+    let hasRoomItems = false
+    for (const pr of t.rows) {
+      const rest = pr.cells.slice(q + 1, q + 1 + tail.length)
+      const m = matrixRowOf(t, pr)
+      if (m) {
+        used.add(m); hasRoomItems = true
+        lines.push({ ...fromMatrix(m, pr.cells[q], rest), image: m.image || pr.image } as Line)
+      } else {
+        lines.push({
+          kind: 'item', sr: cellOf(t, pr, /^\s*s(r|\.?\s*no)/i), code: cellOf(t, pr, /part|code/i),
+          desc: cellOf(t, pr, /spec|desc|item|product(?!\s*image)/i), image: pr.image, counts: null, qty: pr.cells[q] || '', tail: rest,
+        })
+      }
+    }
+    // room-table rows the quotation's price list does not show still print, without prices
+    if (ti === 0) for (const r of matrix.rows.filter(r => !used.has(r))) { used.add(r); hasRoomItems = true; lines.push(fromMatrix(r)) }
+    t.summary.forEach((s, si) => {
+      const showRooms = hasRoomItems && !roomTotalsShown && si === 0
+      if (showRooms) roomTotalsShown = true
+      lines.push({
+        kind: 'sum',
+        label: s.cells.filter((c, k) => c && !(k >= q && isNum(c))).join(' '),
+        rooms: showRooms ? colTotals.map(String) : matrix.columns.map(() => ''),
+        qty: isNum(s.cells[q]) ? s.cells[q] : '',
+        tail: s.cells.slice(q + 1, q + 1 + tail.length).map(c => (isNum(c) ? c : '')),
+        last: si === t.summary.length - 1,
+      })
+    })
+  })
+  // no price list in the shape above: the room-wise quantities alone, with their totals
+  if (!merged.length) {
+    for (const r of matrix.rows) lines.push(fromMatrix(r))
+    lines.push({ kind: 'sum', label: 'TOTAL PANELS / ITEMS', rooms: colTotals.map(String), qty: String(colTotals.reduce((a, b) => a + b, 0)), tail: [], last: false })
+  } else if (!roomTotalsShown && matrix.rows.length) {
+    lines.push({ kind: 'sum', label: 'TOTAL PANELS / ITEMS', rooms: colTotals.map(String), qty: String(colTotals.reduce((a, b) => a + b, 0)), tail: tail.map(() => ''), last: false })
+  }
+
+  const nCols = 4 + nRooms + 1 + tail.length
+  const body = lines.map(l => {
+    if (l.kind === 'title') return [{ content: l.text, colSpan: nCols }]
+    if (l.kind === 'sum') return [{ content: l.label, colSpan: 4 }, ...l.rooms, l.qty, ...l.tail]
+    return [l.sr, l.code, '', l.desc, ...(l.counts ? l.counts.map(c => (c ? String(c) : '-')) : matrix.columns.map(() => '')), l.qty, ...l.tail]
+  })
+  heading(merged.length === 1 && merged[0].title ? `Quotation - ${merged[0].title}` : 'Quotation')
+  autoTable(doc, {
+    ...tableStyle, startY: y,
+    head: [['Sr.', 'Part code', 'Image', 'Description', ...matrix.columns, tail.length ? 'Qty' : 'Total', ...tail]],
+    body,
+    styles: { ...tableStyle.styles, fontSize: nCols > 12 ? 6.5 : 7 },
+    headStyles: { ...tableStyle.headStyles, halign: 'center' },
+    columnStyles: {
+      0: { cellWidth: 20, halign: 'center' }, 1: { cellWidth: 46 }, 2: { cellWidth: 32, minCellHeight: 30 },
+      // one narrow, centred column per room, then the quantity
+      ...Object.fromEntries(matrix.columns.map((_, i) => [4 + i, { cellWidth: nRooms > 7 ? 23 : 28, halign: 'center' as const }])),
+      [4 + nRooms]: { cellWidth: 24, halign: 'center' as const },
+    },
+    didParseCell: data => {
+      // room names in a smaller type so a narrow room column keeps them whole ("Living", not "Livin g")
+      if (data.section === 'head' && data.column.index >= 4 && data.column.index < 4 + nRooms) { data.cell.styles.fontSize = nRooms > 7 ? 5 : 6; data.cell.styles.cellPadding = 1.5 }
+      if (data.section !== 'body') return
+      const l = lines[data.row.index]
+      if (!l) return
+      if (data.column.index > 4 + nRooms && isNum(String(data.cell.raw ?? ''))) data.cell.styles.halign = 'right'
+      if (l.kind === 'title') { data.cell.styles.fillColor = ROOM_FILL; data.cell.styles.fontStyle = 'bold'; data.cell.styles.fontSize = 8.5; return }
+      if (l.kind === 'sum') {
+        data.cell.styles.fontStyle = 'bold'
+        data.cell.styles.minCellHeight = 16
+        if (data.column.index === 0) data.cell.styles.halign = 'right'
+        if (l.last) data.cell.styles.fillColor = [253, 243, 214]
+        return
+      }
+      if (data.column.index === 0 && l.color) {
+        const hex = l.color
         data.cell.styles.fillColor = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
         data.cell.styles.textColor = 255
         data.cell.styles.fontStyle = 'bold'
       }
     },
-    didDrawCell: data => { if (data.section === 'body' && data.column.index === 2) pictureIn(matrix.rows[data.row.index]?.image, data.cell) },
+    didDrawCell: data => {
+      const l = lines[data.row.index]
+      if (data.section === 'body' && data.column.index === 2 && l?.kind === 'item') pictureIn(l.image, data.cell)
+    },
   })
-  y = lastY() + 30
+  y = lastY() + 26
 
-  // 5. the quotation's price tables
-  if (matrix.priceTables?.length) {
-    // a table and its heading start together: no heading left alone at the foot of a page
-    if (y > H - 230) { doc.addPage([W, H], 'portrait'); y = 50 }
-    heading('Quotation')
-    y += 6
-    for (const t of matrix.priceTables) {
-      if (y > H - 200) { doc.addPage([W, H], 'portrait'); y = 50 }
-      if (t.title) heading(t.title, 11)
-      const imgCol = t.columns.findIndex(c => /image/i.test(c))
-      const nRows = t.rows.length
-      autoTable(doc, {
-        ...tableStyle, startY: y,
-        head: [t.columns],
-        // a totals line: its label spans the empty columns up to its first figure (as the quotation prints it)
-        body: [...t.rows.map(r => r.cells.map((c, k) => (k === imgCol ? '' : c))), ...t.summary.map(s => {
-          const first = s.cells.findIndex(c => /^[\d,.]+%?$/.test(c))
-          const label = s.cells.filter(c => c && !/^[\d,.]+%?$/.test(c)).join(' ')
-          if (first <= 0) return s.cells
-          return [{ content: label, colSpan: first, styles: { halign: 'right' as const } }, ...s.cells.slice(first)]
-        })],
-        styles: { fontSize: 7.5, cellPadding: 2.5, textColor: 30, lineColor: 200, lineWidth: 0.5, valign: 'middle' },
-        columnStyles: imgCol >= 0 ? { [imgCol]: { cellWidth: 40, minCellHeight: 36 } } : {},
-        didParseCell: data => {
-          if (data.section !== 'body') return
-          const txt = String(data.cell.raw ?? '')
-          if (/^[\d,.]+%?$/.test(txt)) data.cell.styles.halign = 'right'
-          if (data.row.index >= nRows) {
-            data.cell.styles.fontStyle = 'bold'
-            data.cell.styles.minCellHeight = 18
-            if (data.row.index === nRows + t.summary.length - 1) data.cell.styles.fillColor = [253, 243, 214]
-          }
-        },
-        didDrawCell: data => {
-          if (data.section === 'body' && data.column.index === imgCol && data.row.index < nRows) pictureIn(t.rows[data.row.index]?.image, data.cell)
-        },
-      })
-      y = lastY() + 26
-    }
+  // price tables of another shape, as the quotation prints them
+  for (const t of separate) {
+    if (y > H - 200) { portraitPage(); y = 44 }
+    heading(t.title || 'Quotation', 11)
+    const imgCol = t.columns.findIndex(c => /image/i.test(c))
+    const nRows = t.rows.length
+    autoTable(doc, {
+      ...tableStyle, startY: y,
+      head: [t.columns],
+      // a totals line: its label spans the empty columns up to its first figure
+      body: [...t.rows.map(r => r.cells.map((c, k) => (k === imgCol ? '' : c))), ...t.summary.map(s => {
+        const first = s.cells.findIndex(c => isNum(c))
+        const label = s.cells.filter(c => c && !isNum(c)).join(' ')
+        if (first <= 0) return s.cells
+        return [{ content: label, colSpan: first, styles: { halign: 'right' as const } }, ...s.cells.slice(first)]
+      })],
+      columnStyles: imgCol >= 0 ? { [imgCol]: { cellWidth: 32, minCellHeight: 30 } } : {},
+      didParseCell: data => {
+        if (data.section !== 'body') return
+        if (isNum(String(data.cell.raw ?? ''))) data.cell.styles.halign = 'right'
+        if (data.row.index >= nRows) {
+          data.cell.styles.fontStyle = 'bold'
+          if (data.row.index === nRows + t.summary.length - 1) data.cell.styles.fillColor = [253, 243, 214]
+        }
+      },
+      didDrawCell: data => {
+        if (data.section === 'body' && data.column.index === imgCol && data.row.index < nRows) pictureIn(t.rows[data.row.index]?.image, data.cell)
+      },
+    })
+    y = lastY() + 26
   }
 
-  // 6. notes
+  // 3. notes
   const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.extraNotes || [])]
   if (notes.length) {
     heading('Notes', 11)
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(60)
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(60)
     y += 6
     for (const note of notes) {
-      const lines = doc.splitTextToSize(note, W - 2 * M) as string[]
-      if (y + lines.length * 12 > H - 30) { doc.addPage([W, H], 'portrait'); y = 50 }
-      doc.text(lines, M, y); y += lines.length * 12 + 6
+      const ls = doc.splitTextToSize(note, W - 2 * M) as string[]
+      if (y + ls.length * 11 > H - 30) { portraitPage(); y = 44 }
+      doc.text(ls, M, y); y += ls.length * 11 + 5
     }
   }
   return doc.output('blob')
