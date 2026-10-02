@@ -10,6 +10,7 @@ import {
   type SheetItem, type SheetMovement,
 } from '../../lib/sheetImport'
 import { parseCsv } from '../../lib/csv'
+import { datedMovementStamp } from '../../lib/stock'
 import toast from 'react-hot-toast'
 
 /**
@@ -179,11 +180,22 @@ export function SheetImportModal({
         if (force || queued >= 400) { await batch.commit(); batch = writeBatch(db); queued = 0 }
       }
 
+      // Latest dated movement per product in each direction, for its Last In / Last Out.
+      const latest = { import: new Map<string, string>(), issue: new Map<string, string>() }
+      for (const m of parsed.movements) {
+        if (!m.date) continue
+        const dir = latest[m.kind === 'sent' ? 'issue' : 'import']
+        if ((dir.get(m.itemKey) ?? '') < m.date) dir.set(m.itemKey, m.date)
+      }
+
       let updated = 0, created = 0
       for (const s of parsed.items) {
         const closing = s.opening + s.imported - s.issued
         const existing = existingByKey.get(s.key)
+        const lastIn = latest.import.get(s.key), lastOut = latest.issue.get(s.key)
         const common = {
+          ...(lastIn ? datedMovementStamp('import', lastIn, existing ?? {}, serverTimestamp()) : {}),
+          ...(lastOut ? datedMovementStamp('issue', lastOut, existing ?? {}, serverTimestamp()) : {}),
           category: s.category || 'OTHER',
           itemName: s.itemName,
           location: s.location,

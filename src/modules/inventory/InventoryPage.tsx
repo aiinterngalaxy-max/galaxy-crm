@@ -15,7 +15,7 @@ import {
 } from '../../lib/firebase'
 import type { InventoryItem, StockTransaction, StockStatus } from '../../types'
 import { ElysiaSpreadsheet } from './ElysiaSpreadsheet'
-import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind, movementStamp, STOCK_DATE_HEADERS, stockDatesOf } from '../../lib/stock'
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
 import { ScannerModal } from './ScannerModal'
@@ -113,6 +113,13 @@ function formatRack(value: string): string {
 // ─── CSV Import/Export ──────────────────────────────────────────────────────────
 
 const CSV_INPUT_HEADERS_BASE = ['Item Code', 'Category', 'Item Name', 'Rack', 'Opening Stock', 'Imported Qty', 'Issued Qty', 'Reorder Level']
+
+/** Export only: the Date Added / Last In / Last Out columns go right before Item Name.
+ *  (Import ignores them — it looks columns up by name.) */
+function withDatesBeforeName(headers: string[], dates: string[]): string[] {
+  const at = headers.indexOf('Item Name')
+  return at === -1 ? [...dates, ...headers] : [...headers.slice(0, at), ...dates, ...headers.slice(at)]
+}
 
 function getCsvHeaders(line?: string): string[] {
   return line === 'elysia'
@@ -260,6 +267,7 @@ async function mergeAsStockIn(existingId: string, quantity: number, itemCode: st
       importedQty: newImported,
       closingStock: newClosing,
       stockStatus: computeStatus(newClosing, data.reorderLevel),
+      ...movementStamp('import', serverTimestamp()),
       updatedAt: serverTimestamp(),
     })
     const txRef = doc(collection(db, 'stockTransactions'))
@@ -1075,6 +1083,7 @@ function StockModal({ item, type, onClose, userId, userName }: StockModalProps) 
           outwardQty:  rolled.outwardQty ?? 0,
           closingStock: newClosing,
           stockStatus: computeStatus(newClosing, data.reorderLevel),
+          ...movementStamp(type, serverTimestamp()),
           updatedAt: serverTimestamp(),
         })
         const txRef = doc(collection(db, 'stockTransactions'))
@@ -1413,8 +1422,9 @@ export function InventoryPage() {
   const handleExport = () => {
     if (line === 'elysia') {
       const rows = [
-        [...getCsvHeaders(line), 'Closing Stock', 'Stock Status'],
+        [...STOCK_DATE_HEADERS, ...getCsvHeaders(line), 'Closing Stock', 'Stock Status'],
         ...lineItems.map(i => [
+          ...stockDatesOf(i),
           getItemType(i), getItemModule(i), i.material || '', getItemColor(i) || '',
           extractRackNumber(i.location), String(i.openingStock),
           String(i.closingStock), STATUS_CONFIG[i.stockStatus].label,
@@ -1425,9 +1435,9 @@ export function InventoryPage() {
     }
 
     const rows = [
-      [...getCsvHeaders(line), 'Closing Stock', 'Stock Status'],
+      [...withDatesBeforeName(getCsvHeaders(line), [...STOCK_DATE_HEADERS]), 'Closing Stock', 'Stock Status'],
       ...lineItems.map(i => [
-        i.itemCode, i.category, i.itemName,
+        i.itemCode, i.category, ...stockDatesOf(i), i.itemName,
         extractRackNumber(i.location),
         String(i.openingStock), String(i.importedQty), String(i.issuedQty), String(i.reorderLevel),
         String(i.closingStock), STATUS_CONFIG[i.stockStatus].label,
@@ -1596,6 +1606,8 @@ export function InventoryPage() {
             category, itemName, location, material, color,
             importedQty, issuedQty, reorderLevel: reorder,
             closingStock, stockStatus: computeStatus(closingStock, reorder), updatedAt: serverTimestamp(),
+            ...(csvImported > 0 ? movementStamp('import', serverTimestamp()) : {}),
+            ...(csvIssued > 0 ? movementStamp('issue', serverTimestamp()) : {}),
           })
           updated++
         } else {
@@ -1604,6 +1616,8 @@ export function InventoryPage() {
             itemCode, category, itemName, location, material, color, productLine: line,
             openingStock: csvOpening, importedQty: csvImported, issuedQty: csvIssued, reorderLevel: reorder,
             closingStock, stockStatus: computeStatus(closingStock, reorder),
+            ...(csvImported > 0 ? movementStamp('import', serverTimestamp()) : {}),
+            ...(csvIssued > 0 ? movementStamp('issue', serverTimestamp()) : {}),
             createdBy: user?.id ?? 'import', createdByName: user?.name ?? 'CSV Import',
             createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
           })
@@ -1897,7 +1911,7 @@ export function InventoryPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-gray-800">
-                      {['Code', 'Category', 'Item Name', 'Color', 'Material', 'Rack', 'Opening', 'Imported', 'Issued', 'Closing', 'Reorder', 'Status', ''].map(h => (
+                      {['Code', 'Category', ...STOCK_DATE_HEADERS, 'Item Name', 'Color', 'Material', 'Rack', 'Opening', 'Imported', 'Issued', 'Closing', 'Reorder', 'Status', ''].map(h => (
                         <th
                           key={h}
                           className={cn(
@@ -1919,6 +1933,9 @@ export function InventoryPage() {
                           <td className="px-4 py-3">
                             <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-medium">{item.category}</span>
                           </td>
+                          {stockDatesOf(item).map((d, k) => (
+                            <td key={STOCK_DATE_HEADERS[k]} className={cn('px-4 py-3 text-xs whitespace-nowrap', k === 0 ? 'text-gray-300' : k === 1 ? 'text-green-400' : 'text-red-400')}>{d || '—'}</td>
+                          ))}
                           <td className="px-4 py-3 text-xs font-medium text-gray-200 max-w-[200px]">{item.itemName}</td>
                           <td className="px-4 py-3 text-xs text-gray-100">{getItemColor(item) || '—'}</td>
                           <td className="px-4 py-3 text-xs text-gray-100">{item.material || '—'}</td>

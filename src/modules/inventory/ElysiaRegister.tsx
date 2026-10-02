@@ -7,7 +7,7 @@ import {
 import { Button } from '../../components/ui/Button'
 import type { InventoryItem, StockStatus } from '../../types'
 import { cn } from '../../lib/utils'
-import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind, datedMovementStamp } from '../../lib/stock'
 import { describeFirestoreError } from '../../lib/errorMessage'
 import toast from 'react-hot-toast'
 
@@ -274,6 +274,7 @@ function NewTransactionModal({
           stockStatus: computeStatus(closing, rolled.reorderLevel),
           // Keep the sheet's Client column showing who the stock last went to.
           ...(kind === 'sent' ? { clientName: customer.trim() } : {}),
+          ...datedMovementStamp(kind === 'sent' ? 'issue' : 'import', date, cur, serverTimestamp()),
           updatedAt: serverTimestamp(),
         })
 
