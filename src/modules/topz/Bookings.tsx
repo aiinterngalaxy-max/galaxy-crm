@@ -42,7 +42,7 @@ function groupByMonth<T extends { pickupDate: string }>(items: T[]): { key: stri
 }
 
 const EMPTY_NEW_BOOKING = {
-  clientName: '', clientPhone: '', supplier: '', takenBy: '' as string, vehicleName: '',
+  bookingDoneDate: '', clientName: '', clientPhone: '', supplier: '', takenBy: '' as string, vehicleName: '',
   pickupDate: '', dropDate: '', pickupLocation: '', dropLocation: '',
   totalAmount: '', advancePaid: '', tripType: 'outstation' as Booking['tripType'], notes: '',
 }
@@ -107,6 +107,7 @@ export function Bookings() {
         advancePaid: advance,
         status: 'confirmed',
         notes: newB.notes.trim(),
+        bookingDoneDate: newB.bookingDoneDate,
         tripType: newB.tripType,
         supplier: newB.supplier.trim(),
         commission: 0,
@@ -256,6 +257,7 @@ export function Bookings() {
                 <button onClick={() => setAddOpen(false)}><X className="w-4 h-4 text-gray-500" /></button>
               </div>
               <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2">{lbl('Booking Done')}<input type="date" value={newB.bookingDoneDate} onChange={set('bookingDoneDate')} className={inputCls} style={{ ...inputStyle, color: '#ffffff', colorScheme: 'dark' }} /></div>
                 <div>{lbl('Client Name *')}<input autoFocus value={newB.clientName} onChange={set('clientName')} className={inputCls} style={inputStyle} /></div>
                 <div>{lbl('Phone')}<input value={newB.clientPhone} onChange={set('clientPhone')} className={inputCls} style={inputStyle} /></div>
                 <div>{lbl('Vehicle')}<input value={newB.vehicleName} onChange={set('vehicleName')} placeholder="e.g. 13 Seater AC TT" className={inputCls} style={inputStyle} /></div>
