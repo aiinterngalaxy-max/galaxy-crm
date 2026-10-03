@@ -643,6 +643,21 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  // A record of tonight's run, so a missed call can always be explained (who was called, who was skipped and why):
+  // dailyCallRuns/{date}. Written with the admin SDK, so it needs no Firestore rule.
+  try {
+    await db.collection('dailyCallRuns').doc(today).set({
+      date: today,
+      provider,
+      lastRunAt: FieldValue.serverTimestamp(),
+      lastRunIstMinutes: istMinutes,
+      runs: FieldValue.increment(1),
+      results,
+    }, { merge: true })
+  } catch (err) {
+    console.error('could not write dailyCallRuns', err)
+  }
+
   return res.status(200).json({ date: today, provider, results })
 }
 
