@@ -603,7 +603,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   const results: { employeeId: string; name: string; result: string }[] = []
 
   for (const doc of snap.docs) {
-    const emp = doc.data() as { name?: string; contact?: string; dailyCallDate?: string; dailyCallAttempts?: number; dailyCallAnswered?: boolean; noAutoCalls?: boolean }
+    const emp = doc.data() as { name?: string; contact?: string; dailyCallDate?: string; dailyCallAttempts?: number; noAutoCalls?: boolean }
     const name = emp.name || 'Unknown'
     const phone = (emp.contact || '').trim()
 
@@ -619,12 +619,11 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 
     const isNewDay = emp.dailyCallDate !== today
     const attemptsSoFar = isNewDay ? 0 : (emp.dailyCallAttempts ?? 0)
-    const alreadyAnswered = isNewDay ? false : Boolean(emp.dailyCallAnswered)
 
-    if (alreadyAnswered) {
-      results.push({ employeeId: doc.id, name, result: 'skipped-already-answered' })
-      continue
-    }
+    // NOTE: `dailyCallAnswered` is not looked at here. Any answered call (a location reminder, an incoming call, a
+    // manual "Call Now") sets it, so it used to make this job skip people who had simply picked up an earlier call that
+    // day — and they got no 9:30 PM call and no record at all (2 Oct: Amit, Dheeraj and Majid). Only this job's own
+    // attempt (dailyCallAttempts, set below) counts as "the daily call was made".
     // one site-report call per employee per day, at 9:30 PM
     if (attemptsSoFar >= 1) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-called-today' })
