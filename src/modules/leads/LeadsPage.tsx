@@ -197,9 +197,18 @@ export function LeadsPage() {
   }, [leads])
 
   const employeeOptions = useMemo(() => {
-    const seen = new Set<string>()
-    leads.forEach(l => { if (l.assignedToName && !HIDDEN_EMPLOYEE_OPTIONS.has(l.assignedToName)) seen.add(l.assignedToName) })
-    return Array.from(seen).sort()
+    // De-duplicated case-insensitively ("ketan shah" / "Ketan Shah " are one person).
+    // The "Ketan Shah" tier is also a valid employee filter value.
+    const seen = new Map<string, string>()
+    const add = (name?: string | null) => {
+      const t = name?.trim()
+      if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t)
+    }
+    leads.forEach(l => {
+      if (l.assignedToName && !HIDDEN_EMPLOYEE_OPTIONS.has(l.assignedToName)) add(l.assignedToName)
+      if (l.tier === 'Ketan Shah') add(l.tier)
+    })
+    return Array.from(seen.values()).sort()
   }, [leads])
 
   // Month options derived from createdAt of all leads, sorted newest first
@@ -227,7 +236,11 @@ export function LeadsPage() {
     let list = leads.filter(l => {
       const matchStage = filterStage === 'all' || l.status === filterStage
       const matchPlatform = filterPlatform.length === 0 || filterPlatform.includes(l.source)
-      const matchEmployee = filterEmployee === 'all' || l.assignedToName === filterEmployee
+      const emp = filterEmployee.trim().toLowerCase()
+      // Assigned-to OR tier, so leads tagged "(Ketan Shah)" show up too
+      const matchEmployee = filterEmployee === 'all'
+        || l.assignedToName?.trim().toLowerCase() === emp
+        || l.tier?.trim().toLowerCase() === emp
       const matchDate = !filterDate || (() => {
         const ts = l.createdAt as any
         const d: Date = ts?.toDate ? ts.toDate() : new Date(ts)
@@ -326,7 +339,7 @@ export function LeadsPage() {
 
         {/* Employee dropdown */}
         <select
-          value={filterEmployee}
+          value={employeeOptions.find(o => o.toLowerCase() === filterEmployee.trim().toLowerCase()) ?? filterEmployee}
           onChange={e => setFilterEmployee(e.target.value)}
           className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
         >
