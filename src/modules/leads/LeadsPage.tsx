@@ -11,7 +11,8 @@ import { LeadForm } from './LeadForm'
 import { useAuth } from '../../contexts/AuthContext'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { useFollowUpDue } from '../../hooks/useFollowUpDue'
-import { db, collection, query, orderBy, onSnapshot } from '../../lib/firebase'
+import { db, collection, query, orderBy, onSnapshot, doc, updateDoc } from '../../lib/firebase'
+import toast from 'react-hot-toast'
 import { trashItem } from '../../lib/trash'
 import {
   cn, LEAD_STATUS_CONFIG, getScoreColor, formatRelative, formatDate,
@@ -190,6 +191,25 @@ export function LeadsPage() {
     return unsub
   }, [user, role])
 
+  // Leads whose assignee is a differently-spelled "Ketan Shah" (e.g. capitalised)
+  // — one click renames them to the canonical lowercase "ketan shah".
+  const KETAN = 'ketan shah'
+  const ketanVariants = useMemo(
+    () => leads.filter(l => l.assignedToName && l.assignedToName.trim().toLowerCase() === KETAN && l.assignedToName !== KETAN),
+    [leads],
+  )
+  const [mergingKetan, setMergingKetan] = useState(false)
+  async function mergeKetan() {
+    setMergingKetan(true)
+    try {
+      for (const l of ketanVariants) await updateDoc(doc(db, 'leads', l.id), { assignedToName: KETAN })
+      toast.success(`${ketanVariants.length} leads renamed to "ketan shah"`)
+    } catch (e) {
+      console.error(e)
+      toast.error('Failed to update — try again')
+    } finally { setMergingKetan(false) }
+  }
+
   const platformOptions = useMemo(() => {
     const seen = new Set<string>()
     leads.forEach(l => { if (l.source) seen.add(l.source) })
@@ -297,6 +317,15 @@ export function LeadsPage() {
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#3b82f6' }} />Follow-up scheduled</span>
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#22c55e' }} />Demo given</span>
       </div>
+
+      {role === 'super_admin' && ketanVariants.length > 0 && (
+        <div className="flex items-center gap-3 rounded-lg border border-amber-600/40 bg-amber-900/20 px-4 py-2 text-sm text-amber-200">
+          <span>{ketanVariants.length} leads are assigned to "Ketan Shah" (capital letters) instead of "ketan shah".</span>
+          <Button variant="secondary" onClick={mergeKetan} disabled={mergingKetan}>
+            {mergingKetan ? 'Updating…' : 'Merge into "ketan shah"'}
+          </Button>
+        </div>
+      )}
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
