@@ -121,6 +121,19 @@ TOOLS = [
                    properties={"question": {"type": "string"}}, required=["question"]),
     FunctionSchema(name="ask_claude", description="Hard thinking or anything needing deep analysis. Costs about 34 cents; use when it matters.",
                    properties={"task": {"type": "string"}}, required=["task"]),
+    FunctionSchema(name="session_new", description="Open a new parallel Claude session (becomes the active one). Optionally start it on a task.",
+                   properties={"name": {"type": "string", "description": "Short name, optional"},
+                               "task": {"type": "string", "description": "What it should start working on, optional"}}, required=[]),
+    FunctionSchema(name="session_send", description="Give real work to a session (build, fix, research, write, run). It runs in the background. Omit session for the active one.",
+                   properties={"message": {"type": "string", "description": "The full task, self-contained"},
+                               "session": {"type": "string", "description": "first, second, third, a name, or empty for active"}}, required=["message"]),
+    FunctionSchema(name="session_list", description="Status of all sessions: what each is doing or has finished.", properties={}, required=[]),
+    FunctionSchema(name="session_status", description="Update on one session.",
+                   properties={"session": {"type": "string", "description": "first, second, third, a name, or empty for active"}}, required=[]),
+    FunctionSchema(name="session_switch", description="Make a session the active one.",
+                   properties={"session": {"type": "string"}}, required=["session"]),
+    FunctionSchema(name="session_details", description="The longer result of a finished session.",
+                   properties={"session": {"type": "string"}}, required=[]),
     FunctionSchema(name="add_todo", description="Add a to-do to Krish's list.",
                    properties={"text": {"type": "string"}}, required=["text"]),
     FunctionSchema(name="end_call", description="Say goodbye and hang up, only when Krish says he is done.",
@@ -128,19 +141,59 @@ TOOLS = [
 ]
 FILLER = {"search_files": "Let me look through your files.", "ask_ceo_twin": "One second, checking your records.",
           "ask_claude": "Give me a moment, I'm thinking this through properly.", "add_todo": "Adding that."}
+SESSION_TOOLS = ("session_new", "session_send", "session_list", "session_status", "session_switch", "session_details")
 TOOL_ARG = {"search_files": "query", "ask_ceo_twin": "question", "ask_claude": "task", "add_todo": "text"}
 TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "deep", "add_todo": "todo"}
+
+
+CONTEXT_CACHE = "/data/twin_context.json"
+_ctx: dict = {"system": None}
+
+
+def _refresh_context() -> bool:
+    """Pull the live HQ context (slow: 3-12 s) and keep it for the next call. Never called on the call path."""
+    try:
+        system = _hq("GET", "/api/voice/phone-context", None, 90).get("system")
+        if not system:
+            return False
+        _ctx["system"] = system
+        try:
+            with open(CONTEXT_CACHE, "w", encoding="utf-8") as f:
+                json.dump({"system": system, "at": time.time()}, f)
+        except OSError:
+            pass
+        return True
+    except Exception as exc:
+        logger.warning(f"Twin: context refresh failed ({exc})")
+        return False
+
+
+def _load_cached_context() -> str | None:
+    if _ctx["system"]:
+        return _ctx["system"]
+    try:
+        with open(CONTEXT_CACHE, encoding="utf-8") as f:
+            _ctx["system"] = json.load(f).get("system")
+    except (OSError, ValueError):
+        pass
+    return _ctx["system"]
+
+
+async def context_refresher() -> None:
+    """Started once by main.py: keeps the twin's context warm so answering a call never waits on HQ."""
+    while True:
+        await asyncio.to_thread(_refresh_context)
+        await asyncio.sleep(600)
 
 
 async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Event, remote_ended: asyncio.Event,
                                 answered: asyncio.Event) -> list[dict]:
     call_id = "phone" + uuid.uuid4().hex[:10]
-    try:
-        system = (await asyncio.to_thread(_hq, "GET", "/api/voice/phone-context", None, 15)).get("system") or FALLBACK_PROMPT
-        hq_up = True
-    except Exception as exc:
-        logger.warning(f"Twin: HQ unreachable ({exc}) — running without tools")
-        system, hq_up = FALLBACK_PROMPT, False
+    # Never block the greeting on HQ: on 6 Oct 2026 the context fetch took 12-15 s, the line was silent and Krish hung up.
+    system = _load_cached_context() or FALLBACK_PROMPT
+    hq_up = True   # tools fail soft per call, so keep them on even if the context was not cached yet
+    if system is FALLBACK_PROMPT:
+        asyncio.create_task(asyncio.to_thread(_refresh_context))
 
     transport = SipTransport(audio, TransportParams(audio_in_enabled=True, audio_out_enabled=True,
                                                     audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
@@ -176,9 +229,11 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     async def tool(params: FunctionCallParams):
         name = params.function_name
         arg = (params.arguments or {}).get(TOOL_ARG.get(name, ""), "")
-        await params.llm.push_frame(TTSSpeakFrame(FILLER.get(name, "One second.")))
+        if name not in SESSION_TOOLS:
+            await params.llm.push_frame(TTSSpeakFrame(FILLER.get(name, "One second.")))
         try:
-            r = await asyncio.to_thread(_hq, "POST", "/api/voice/phone-tool", {"name": TOOL_NAME[name], "arg": arg}, 300)
+            body = {"name": name, "args": params.arguments or {}} if name in SESSION_TOOLS else {"name": TOOL_NAME[name], "arg": arg}
+            r = await asyncio.to_thread(_hq, "POST", "/api/voice/phone-tool", body, 300)
             await params.result_callback({"ok": True, "result": (r.get("result") or "")[:3000]})
         except Exception as exc:
             await params.result_callback({"ok": False, "error": f"HQ tool failed: {exc}"})
@@ -190,7 +245,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
         await params.llm.push_frame(EndTaskFrame(), FrameDirection.UPSTREAM)
         hangup_requested.set()
 
-    for n in TOOL_ARG:
+    for n in list(TOOL_ARG) + list(SESSION_TOOLS):
         llm.register_function(n, tool)
     llm.register_function("end_call", end_call)
 

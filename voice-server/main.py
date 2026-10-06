@@ -418,6 +418,10 @@ async def serve(phone: SipPhone, sip_account: str):
 
     roster = asyncio.create_task(employee_cache_loop()) if INBOUND_ENABLED else None
 
+    if INBOUND_ENABLED and os.getenv("TWIN_CALLS", "on").lower() != "off":
+        from twin_call import context_refresher
+        twin_ctx = asyncio.create_task(context_refresher())   # keeps Krish's twin context warm so answering is instant
+
     # One call at a time: the Viva account's channel count is small, and a
     # queue of daily calls finishing a few minutes apart is fine.
     try:
