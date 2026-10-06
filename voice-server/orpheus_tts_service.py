@@ -28,6 +28,28 @@ MODEL = os.getenv("TWIN_ORPHEUS_MODEL", "canopylabs/orpheus-v1-english")
 VOICE = os.getenv("TWIN_ORPHEUS_VOICE", "hannah")
 MAX_CHARS = 190          # Groq limits one Orpheus request to about 200 characters
 _state = {"ok": None, "at": 0.0}
+_bad: dict[int, float] = {}       # key index -> time until which it is skipped (terms not accepted on that org, or rate-limited)
+_next = [0]
+
+
+def _request_any(text: str) -> bytes:
+    """Try the Groq keys in rotation: a key whose org has not accepted the Orpheus terms (400) is skipped for 10 minutes, a rate-limited key
+    (429) for 20 seconds. Raises only when no key can serve the request."""
+    keys = load_keys()
+    last: Exception | None = None
+    for _ in range(len(keys)):
+        i = _next[0] % len(keys)
+        _next[0] += 1
+        if _bad.get(i, 0) > time.time():
+            continue
+        try:
+            return _request(text, keys[i])
+        except urllib.error.HTTPError as exc:
+            _bad[i] = time.time() + (600 if exc.code in (400, 403) else 20)
+            last = exc
+        except Exception as exc:       # network blip: try the next key, do not park this one
+            last = exc
+    raise last or RuntimeError("no Groq key is enabled for Orpheus")
 
 
 def _request(text: str, key: str) -> bytes:
@@ -44,7 +66,7 @@ def orpheus_ready() -> bool:
     if _state["ok"] is not None and now - _state["at"] < (600 if _state["ok"] else 60):
         return _state["ok"]
     try:
-        _request("Hi.", load_keys()[0])
+        _request_any("Hi.")
         _state.update(ok=True, at=now)
         logger.info("Orpheus TTS is available - the twin will use it")
     except urllib.error.HTTPError as exc:
@@ -98,11 +120,10 @@ class OrpheusTTSService(EdgeTTSService):
             async for pcm in super()._stream_pcm(text):
                 yield pcm
             return
-        key = load_keys()[0]
         got = False
         try:
             for piece in _pieces(text):
-                wav = await asyncio.to_thread(_request, piece, key)
+                wav = await asyncio.to_thread(_request_any, piece)
                 pcm = await asyncio.to_thread(_wav_to_8k, wav)
                 got = True
                 yield pcm
