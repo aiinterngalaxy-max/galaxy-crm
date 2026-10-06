@@ -44,6 +44,14 @@ def docker(*args: str, timeout: int = 60) -> bool:
         return False
 
 
+def docker_running() -> bool:
+    try:
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER], capture_output=True, text=True, timeout=20)
+        return r.stdout.strip() == "true"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def native_env() -> dict[str, str]:
     env = dict(os.environ)
     for line in (HERE / ".env").read_text(encoding="utf-8").splitlines():
@@ -89,8 +97,13 @@ def run_native() -> str:
     proc = start_native()
     started = time.time()
     log(f"native started pid={proc.pid}")
+    ticks = 0
     while True:
         time.sleep(15)
+        ticks += 1
+        if ticks % 4 == 0 and docker_running():   # Docker Desktop restarts can revive the container and steal the registration
+            log("docker container was running while native is active: stopping it")
+            docker("stop", CONTAINER, timeout=60)
         if proc.poll() is not None:
             return f"native exited code={proc.returncode}"
         if time.time() - started > GRACE_S and heartbeat_age() > STALE_S:
