@@ -31,7 +31,7 @@ from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.frames.frames import (EndTaskFrame, Frame, FunctionCallResultProperties, InterimTranscriptionFrame, LLMMessagesAppendFrame,
+from pipecat.frames.frames import (EndTaskFrame, ErrorFrame, Frame, LLMRunFrame, FunctionCallResultProperties, InterimTranscriptionFrame, LLMMessagesAppendFrame,
                                    TranscriptionFrame, TTSSpeakFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -51,6 +51,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from bot import RotatingGroqLLMService, _transcript
 from edge_tts_service import ACKS, EdgeTTSService, warm_phrase_cache
+from orpheus_tts_service import OrpheusTTSService, orpheus_ready
 from groq_keys import groq_http_client, load_keys
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
@@ -165,6 +166,7 @@ class Pulse(FrameProcessor):
         self.speaking = False
         self.last = time.monotonic()
         self.heard = 0   # transcripts since the last nudge
+        self.llm_error = None   # last LLM failure (e.g. a tool call the model invented), handled by the announcer loop
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -175,6 +177,8 @@ class Pulse(FrameProcessor):
         elif isinstance(frame, TranscriptionFrame):
             self.last = time.monotonic()
             self.heard += 1
+        elif isinstance(frame, ErrorFrame) and "completion" in str(frame.error).lower():
+            self.llm_error = str(frame.error)
         await self.push_frame(frame, direction)
 
 
@@ -200,24 +204,17 @@ TOOLS = [
                    properties={"session": {"type": "string"}}, required=["session"]),
     FunctionSchema(name="session_details", description="The longer result of a finished session.",
                    properties={"session": {"type": "string"}}, required=[]),
-    FunctionSchema(name="board_brief", description="Open a business: each of its chiefs' short status line, ready in advance. Use for 'open Galaxy / EarthSay / TOPZCAB / Galaxy OS / electronics / group'.",
-                   properties={"business": {"type": "string", "description": "galaxy, topzcab, electronics, earthsay, galaxyos or group"}}, required=["business"]),
-    FunctionSchema(name="board_ask", description="Put a question to one chief (runs in the background; the answer is announced when ready).",
-                   properties={"business": {"type": "string"}, "role": {"type": "string", "description": "cfo, cmo, coo or cso"},
-                               "question": {"type": "string"}}, required=["business", "role", "question"]),
-    FunctionSchema(name="board_meet", description="Hold a full board meeting of a business's chiefs on a question (background, 1-2 minutes).",
-                   properties={"business": {"type": "string"}, "question": {"type": "string"}}, required=["business", "question"]),
     FunctionSchema(name="cabins_overview", description="Where every business's cabin stands: who is working, who has news, how many questions wait for Krish.",
                    properties={}, required=[]),
     FunctionSchema(name="cabin_enter", description="Walk Krish into one business's cabin: each chief's latest result and their questions for him.",
                    properties={"business": {"type": "string", "description": "galaxy, topzcab, electronics, earthsay, galaxyos or group"}}, required=["business"]),
     FunctionSchema(name="cabin_convene", description="Start the board meeting of a cabin: every chief prepares position, plan and questions in parallel, in the background.",
                    properties={"business": {"type": "string"}, "agenda": {"type": "string", "description": "What the board should work on; optional"},
-                               "mode": {"type": "string", "description": "think (free, default) or work (Claude sessions with tools)"}}, required=["business"]),
+                               "mode": {"type": "string", "description": "think (free pool, default for a meeting) or work (Claude sessions with tools)"}}, required=["business"]),
     FunctionSchema(name="chief_task", description="Give one chief a task in their business. They work in the background and write questions for Krish.",
                    properties={"business": {"type": "string"}, "role": {"type": "string", "description": "cfo, cmo, coo, cso, chro (hiring), cxo (customers) or cto"},
                                "task": {"type": "string", "description": "Self-contained task"},
-                               "mode": {"type": "string", "description": "think (free pool, default) or work (full Claude session with files, images, research, Telegram)"}},
+                               "mode": {"type": "string", "description": "auto (default: HQ picks), think (free pool) or work (full Claude session: files, images, research, Telegram, building). Every chief can use work."}},
                    required=["business", "role", "task"]),
     FunctionSchema(name="chief_answer", description="Krish's answer to a chief's question; the chief then continues their work.",
                    properties={"business": {"type": "string"}, "role": {"type": "string"}, "answer": {"type": "string"},
@@ -232,7 +229,6 @@ TOOLS = [
 FILLER = {"search_files": "Let me look through your files.", "ask_ceo_twin": "One second, checking your records.",
           "ask_claude": "Give me a moment, I'm thinking this through properly.", "add_todo": "Adding that."}
 SESSION_TOOLS = ("session_new", "session_send", "session_list", "session_status", "session_switch", "session_details",
-                 "board_brief", "board_ask", "board_meet",
                  "cabins_overview", "cabin_enter", "cabin_convene", "chief_task", "chief_answer", "chief_status")
 TOOL_ARG = {"search_files": "query", "ask_ceo_twin": "question", "ask_claude": "task", "add_todo": "text"}
 TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "deep", "add_todo": "todo"}
@@ -293,13 +289,16 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                                                       params=VADParams(confidence=0.6, start_secs=0.15, stop_secs=0.4, min_volume=0.4)))
     stt = GroqSTTService(api_key=load_keys()[0], http_client=groq_http_client(),
                          settings=GroqSTTService.Settings(model=os.getenv("TWIN_STT_MODEL", "whisper-large-v3-turbo"),
-                                                          prompt="Krish, Galaxy, Galaxy blue, Vitrum, Elysia, Ketan, Smita, TOPZCAB, GTM, LinkedIn.",
+                                                          prompt="Krish, Galaxy, Galaxy blue, Galaxy OS, EarthSay, TOPZCAB, Electronics, cabin, board meeting, CFO, CMO, COO, CSO, CHRO, CXO, CTO, Vitrum, Elysia, Ketan, Smita, GTM, LinkedIn, Instagram.",
                                                           language=Language.EN))
     llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
         model=os.getenv("TWIN_MODEL", "openai/gpt-oss-120b"), system_instruction=system, temperature=0.5, max_completion_tokens=500,
         reasoning_effort="low"))
-    tts = EdgeTTSService(voice=TWIN_VOICE, sample_rate=SAMPLE_RATE)
-    asyncio.create_task(warm_phrase_cache(TWIN_VOICE, SAMPLE_RATE))
+    if await asyncio.to_thread(orpheus_ready):     # ~0.3 s a sentence; Edge needs 1.4-6 s. Falls back by itself.
+        tts = OrpheusTTSService(voice=TWIN_VOICE, sample_rate=SAMPLE_RATE)
+    else:
+        tts = EdgeTTSService(voice=TWIN_VOICE, sample_rate=SAMPLE_RATE)
+        asyncio.create_task(warm_phrase_cache(TWIN_VOICE, SAMPLE_RATE))
 
     context = LLMContext(tools=ToolsSchema(standard_tools=TOOLS if hq_up else [TOOLS[-1]]))
     user_agg, assistant_agg = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
@@ -365,7 +364,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
 
     async def _announcer():
         """Jarvis behaviour: finished work is said out loud at the next pause; long silence -> the twin carries on."""
-        nudges, queue = 0, []
+        nudges, queue, retries = 0, [], 0
         while True:
             await asyncio.sleep(3)
             if not gate.ok:
@@ -377,7 +376,17 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             if pulse.speaking:
                 continue
             if pulse.heard:
-                nudges, pulse.heard = 0, 0
+                nudges, pulse.heard, retries = 0, 0, 0
+            if pulse.llm_error:
+                err, pulse.llm_error = pulse.llm_error, None
+                if retries < 2:                      # the model sometimes calls a tool that does not exist (container.exec): just ask again
+                    retries += 1
+                    logger.info(f"Twin: LLM error, retry {retries}: {err[:120]}")
+                    await worker.queue_frames([LLMRunFrame()])
+                else:
+                    retries = 0
+                    await worker.queue_frames([TTSSpeakFrame("Sorry, I lost that one. Could you say it again?")])
+                continue
             r = await asyncio.to_thread(_safe_hq, "GET", "/api/voice/phone-events", None, 8)
             queue += [e["text"] for e in (r or {}).get("events", [])]
             if queue and now - pulse.last > 1.5:

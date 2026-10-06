@@ -77,8 +77,13 @@ class Line:
         self.last_krish_end = time.monotonic()
 
     async def wait_bot_done(self, max_s=40, settle=2.0):
+        """Wait for the twin to START answering (up to 30 s), then for it to finish. Without the first wait, the next scripted line was
+        said while the twin was still working and two requests merged into one turn."""
         t0 = time.monotonic()
-        await asyncio.sleep(1.0)
+        started = self.bot_talking
+        while not started and time.monotonic() - t0 < min(30, max_s):
+            await asyncio.sleep(0.2)
+            started = self.bot_talking
         while time.monotonic() - t0 < max_s:
             if not self.bot_talking:
                 await asyncio.sleep(settle)
@@ -139,4 +144,5 @@ async def main():
         print(f"{t:6.1f}s  {w}")
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

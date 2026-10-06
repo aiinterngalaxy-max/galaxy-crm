@@ -4,6 +4,9 @@ services:
     image: galaxy-voice-agent
     container_name: galaxy-voice-agent
     restart: unless-stopped
+    dns: [1.1.1.1, 8.8.8.8]          # the Docker resolver failed for minutes at a time (6 Oct 2026: STT and HQ unreachable, calls cut)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # static entry, not resolved through DNS
     env_file: .env
     volumes:
       # Firebase service-account key: kept outside the repo (see DEPLOYMENT.md).
