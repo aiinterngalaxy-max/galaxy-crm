@@ -64,6 +64,8 @@ TURN_SECS = float(os.getenv("TWIN_TURN_SECS", "1.1"))
 PATIENT_SECS = float(os.getenv("TWIN_PATIENT_SECS", "1.6"))   # extra wait after a long statement: he is still collecting his thoughts      # he is an over-explainer: 0.7 s cut him off mid-thought
 IDLE_SECS = float(os.getenv("TWIN_IDLE_SECS", "35"))       # quiet this long -> the twin carries on by itself
 MAX_NUDGES = 3
+GOODBYE = re.compile(r"\b(bye|goodbye|good bye|that'?s all|that is all|i'?m done|we'?re done|hang up|end the call|end call|talk (to you )?later|"
+                     r"call you later|disconnect|cut the call|chalo bye|theek hai bye|rakhta hoon|rakhti hoon|phone rakh)\b", re.I)
 TWIN_VOICE = os.getenv("TWIN_VOICE", "en-US-AvaMultilingualNeural")
 OPENERS = ["Right.", "Okay.", "Got it.", "Sure.", "Mm-hm."]   # pre-rendered, so he hears the twin the instant he stops talking
 ACKS[TWIN_VOICE] = OPENERS
@@ -309,6 +311,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     worker_ref: dict = {}
 
     async def locked_out():
+        logger.warning("Twin: hangup requested: passphrase failed 3 times")
         hangup_requested.set()
         await asyncio.sleep(2.5)
         await worker_ref["w"].queue_frames([EndTaskFrame()])
@@ -334,9 +337,20 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             await params.result_callback({"ok": False, "error": f"HQ tool failed: {exc}"})
 
     async def end_call(params: FunctionCallParams):
+        # 7 Oct 2026: the model hung up on Krish mid-call (after reading six questions) without being told to. Only honour
+        # end_call when Krish's own last words were a goodbye; otherwise tell the model to carry on.
+        said = [t["text"] for t in _transcript(context) if t["role"] == "user" and not t["text"].startswith("[")]
+        last = said[-1] if said else ""
+        if not GOODBYE.search(last):
+            logger.warning(f"Twin: end_call REFUSED (Krish did not say goodbye; last words: {last[-80:]!r})")
+            await params.result_callback({"ok": False, "error": "Krish has not said he is done. Do NOT end the call. Carry on: "
+                                                                  "ask what he wants next or wait for him."})
+            return
         goodbye = (params.arguments or {}).get("goodbye") or "Talk soon, Krish."
+        logger.info(f"Twin: hangup requested by end_call after Krish said {last[-60]!r}")
         await params.result_callback({"ok": True}, properties=FunctionCallResultProperties(run_llm=False))
         await params.llm.push_frame(TTSSpeakFrame(goodbye))
+        await asyncio.sleep(max(3.0, len(goodbye) / 12))   # let the goodbye be heard before the line drops
         await params.llm.push_frame(EndTaskFrame(), FrameDirection.UPSTREAM)
         hangup_requested.set()
 
@@ -358,6 +372,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
         try:
             await asyncio.wait_for(asyncio.shield(done), timeout=MAX_SECONDS)
         except asyncio.TimeoutError:
+            logger.warning(f"Twin: hangup requested by the {MAX_SECONDS}s call limit")
             hangup_requested.set()
         finally:
             done.cancel()
@@ -403,6 +418,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                 if nudges > MAX_NUDGES:
                     await worker.queue_frames([TTSSpeakFrame("I'll let you go. Call me whenever you want to carry on.")])
                     await asyncio.sleep(5)
+                    logger.warning("Twin: hangup requested: Krish silent through all nudges")
                     hangup_requested.set()
                     await worker.queue_frames([EndTaskFrame()])
                     return

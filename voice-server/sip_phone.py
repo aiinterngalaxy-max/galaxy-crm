@@ -494,6 +494,8 @@ class SipCall:
 
     async def hangup(self) -> None:
         if self.state == "confirmed":
+            import traceback
+            logger.warning("WE are sending BYE (hang up). Caller:\n" + "".join(traceback.format_stack(limit=5)[:-1]))
             self.state = "ending"
             self.cseq += 1
             branch = "z9hG4bK" + uuid.uuid4().hex[:16]

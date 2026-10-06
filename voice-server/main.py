@@ -323,6 +323,7 @@ async def answer_twin(call: InboundCall) -> None:
         return
     hang = asyncio.create_task(hangup_requested.wait())
     await asyncio.wait({convo, hang, asyncio.create_task(ended_evt.wait())}, return_when=asyncio.FIRST_COMPLETED)
+    logger.info(f"Twin call over: conversation_done={convo.done()} hangup_requested={hangup_requested.is_set()} far_end_ended={ended_evt.is_set()}")
     if hangup_requested.is_set() and not ended_evt.is_set():
         await call.hangup()
     try:
