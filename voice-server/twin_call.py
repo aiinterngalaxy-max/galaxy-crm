@@ -207,6 +207,23 @@ TOOLS = [
                                "question": {"type": "string"}}, required=["business", "role", "question"]),
     FunctionSchema(name="board_meet", description="Hold a full board meeting of a business's chiefs on a question (background, 1-2 minutes).",
                    properties={"business": {"type": "string"}, "question": {"type": "string"}}, required=["business", "question"]),
+    FunctionSchema(name="cabins_overview", description="Where every business's cabin stands: who is working, who has news, how many questions wait for Krish.",
+                   properties={}, required=[]),
+    FunctionSchema(name="cabin_enter", description="Walk Krish into one business's cabin: each chief's latest result and their questions for him.",
+                   properties={"business": {"type": "string", "description": "galaxy, topzcab, electronics, earthsay, galaxyos or group"}}, required=["business"]),
+    FunctionSchema(name="cabin_convene", description="Start the board meeting of a cabin: every chief prepares position, plan and questions in parallel, in the background.",
+                   properties={"business": {"type": "string"}, "agenda": {"type": "string", "description": "What the board should work on; optional"},
+                               "mode": {"type": "string", "description": "think (free, default) or work (Claude sessions with tools)"}}, required=["business"]),
+    FunctionSchema(name="chief_task", description="Give one chief a task in their business. They work in the background and write questions for Krish.",
+                   properties={"business": {"type": "string"}, "role": {"type": "string", "description": "cfo, cmo, coo, cso, chro (hiring), cxo (customers) or cto"},
+                               "task": {"type": "string", "description": "Self-contained task"},
+                               "mode": {"type": "string", "description": "think (free pool, default) or work (full Claude session with files, images, research, Telegram)"}},
+                   required=["business", "role", "task"]),
+    FunctionSchema(name="chief_answer", description="Krish's answer to a chief's question; the chief then continues their work.",
+                   properties={"business": {"type": "string"}, "role": {"type": "string"}, "answer": {"type": "string"},
+                               "question_id": {"type": "string", "description": "Optional, e.g. cmo1"}}, required=["business", "role", "answer"]),
+    FunctionSchema(name="chief_status", description="Status and open questions of one chief.",
+                   properties={"business": {"type": "string"}, "role": {"type": "string"}}, required=["business", "role"]),
     FunctionSchema(name="add_todo", description="Add a to-do to Krish's list.",
                    properties={"text": {"type": "string"}}, required=["text"]),
     FunctionSchema(name="end_call", description="Say goodbye and hang up, only when Krish says he is done.",
@@ -215,7 +232,8 @@ TOOLS = [
 FILLER = {"search_files": "Let me look through your files.", "ask_ceo_twin": "One second, checking your records.",
           "ask_claude": "Give me a moment, I'm thinking this through properly.", "add_todo": "Adding that."}
 SESSION_TOOLS = ("session_new", "session_send", "session_list", "session_status", "session_switch", "session_details",
-                 "board_brief", "board_ask", "board_meet")
+                 "board_brief", "board_ask", "board_meet",
+                 "cabins_overview", "cabin_enter", "cabin_convene", "chief_task", "chief_answer", "chief_status")
 TOOL_ARG = {"search_files": "query", "ask_ceo_twin": "question", "ask_claude": "task", "add_todo": "text"}
 TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "deep", "add_todo": "todo"}
 
