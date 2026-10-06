@@ -28,6 +28,12 @@ describe('employee location state', () => {
     expect(countsAsLost(s, now)).toBe(true)
   })
 
+  it('a fresh position beats an "off" report (a second phone set up as the same employee)', () => {
+    const s = { lastLocationMs: now - 30_000, heartbeatMs: now - 10_000, locationOff: true }
+    expect(locationState(s, now)).toBe('live')
+    expect(countsAsLost(s, now)).toBe(false)
+  })
+
   it('a stuck "location off" from a phone that went silent becomes not connected after 15 min', () => {
     const s = { lastLocationMs: now - 30 * min, heartbeatMs: now - 20 * min, locationOff: true }
     expect(locationState(s, now)).toBe('lost')

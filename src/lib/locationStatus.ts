@@ -5,7 +5,7 @@
  *  - live     a fresh position in the last 90 s
  *  - idle     the app is alive and location is on (its "still here" heartbeat, app 1.4+), but the phone is lying idle so
  *             Android gives no new fix — not lost
- *  - off      the phone reported its Location switch off
+ *  - off      the phone reported its Location switch off (and no fresh position since)
  *  - lost     nothing from the phone for 15 min (app killed, no internet, phone off) — or, for an app without the
  *             heartbeat (before 1.4), no position for 90 s as before
  *  - offHours outside tracking hours (10 AM – 9 PM)
@@ -43,9 +43,11 @@ export function locationState(s: LocationSignals, now: number): LocationState {
   if (!isTrackingHours(now)) return freshFix && !s.locationOff ? 'live' : 'offHours'
   // "location off" is only believed while the phone is still checking in: an app that reported "off" and was then killed
   // can never report "on again", so after 15 min of silence it is "not connected" instead of a stuck "off"
+  // a real position in the last 90 s always wins over an "off" report: the phone that wrote it plainly has location on,
+  // and the "off" can only come from a second phone set up as the same employee (or a switch flipped seconds ago)
+  if (freshFix) return 'live'
   const heartbeatFresh = s.heartbeatMs != null && now - s.heartbeatMs < HEARTBEAT_WINDOW_MS
   if (s.locationOff && (heartbeatFresh || s.heartbeatMs == null)) return 'off'
-  if (freshFix) return 'live'
   if (s.heartbeatMs != null && now - s.heartbeatMs < HEARTBEAT_WINDOW_MS) return 'idle'
   return 'lost'
 }
