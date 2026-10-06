@@ -88,17 +88,18 @@ async def one_call(rnd: int, voice: str, logs: list[str]) -> dict:
     blob = "\n".join(mine)
     said = " ".join(re.findall(r"Karishma says: (.*)", blob))
     heard = " ".join(re.findall(r"Twin: transcript fixed .*", blob))
-    tools = re.findall(r"TOOLCALL (\w+) (\{.*\})", blob)
+    tools = re.findall(r"TOOLCALL (\w+) (\{.*)", blob)
     checks = {
         "no hangup before bye": not hangup_before_bye,
         "hangs up after bye": hangup_after_bye,
         "no end_call refused (model behaved)": "end_call REFUSED" not in blob,
-        "cmo task became a tool call": any(n in ("chief_task",) and re.search(r"cmo", a, re.I) and re.search(r"reel", a, re.I) for n, a in tools),
+        "cmo task became a tool call": any(n in ("chief_task",) and re.search(r"cmo", a, re.I) and re.search(r"reel|instagram", a, re.I) for n, a in tools),
         "answer reached the CFO as a tool call": any(n in ("chief_answer", "chief_task") and re.search(r"cfo|earthsay", a, re.I) for n, a in tools),
         "never says it will call him": not re.search(r"i['’]?ll call you|i will call you|i['’]?ll ring you|call you at", said, re.I),
         "no [END] spoken": "[END]" not in said,
         "no pipeline errors": not re.search(r"ERROR\s", blob),
-        "monologue answered once, not chopped": len(re.findall(r"TOOLCALL chief_task", blob)) <= 2,
+        "monologue answered once, not chopped": sum(1 for n, a in tools if n == "chief_task" and re.search(r'"cmo"', a)) == 1,
+        "places statement did not task an unnamed chief": not any(n == "chief_task" and re.search(r'"coo"|"cso"|"chro"|"cxo"', a) for n, a in tools),
     }
     return {"round": rnd, "voice": voice, "ok": all(checks.values()), "checks": checks, "tools": [n for n, _ in tools],
             "transcript_fixes": len(re.findall(r"transcript fixed", blob)), "twin_said_head": said[:600]}

@@ -602,6 +602,12 @@ async def amain():
         n = await warm_phrase_cache(os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
         logger.info(f"{n} acknowledgement phrases pre-rendered")
 
+    try:   # finish any call that was cut by a crash or restart: its live record in /data/calls has no end marker
+        import twin_call
+        asyncio.create_task(asyncio.to_thread(twin_call.recover_calls))
+    except Exception as exc:
+        logger.warning(f"call recovery not started: {exc}")
+
     phone = SipPhone(sip_cfg)
     await phone.start()
 

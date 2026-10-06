@@ -280,6 +280,81 @@ TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "dee
 
 _DATA = os.getenv("DATA_DIR", "/data")
 CONTEXT_CACHE = os.path.join(_DATA, "twin_context.json")
+CALLS_DIR = os.path.join(_DATA, "calls")
+ACTION_TOOLS = {"chief_task", "chief_answer", "cabin_convene", "add_todo", "session_new", "session_send"}
+
+
+class CallRecord:
+    """Live record of one call. Every turn goes to /data/calls/<id>.jsonl and to HQ AS IT HAPPENS (about every 3 s), so a cut call, a
+    crash or a restart loses almost nothing. Before 7 Oct 2026 the transcript was saved only at hang-up."""
+
+    def __init__(self, call_id: str, enabled: bool = True):
+        self.call_id, self.enabled, self.n, self.unsent, self.extra = call_id, enabled, 0, [], []
+        self.path = os.path.join(CALLS_DIR, f"{call_id}.jsonl")
+        if enabled:
+            try:
+                os.makedirs(CALLS_DIR, exist_ok=True)
+            except OSError:
+                self.enabled = False
+
+    def _write(self, obj: dict) -> None:
+        try:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def action(self, text: str) -> None:
+        if self.enabled:
+            self.extra.append({"role": "assistant", "text": "[ACTION STARTED] " + text})
+
+    async def flush(self, context) -> None:
+        if not self.enabled:
+            return
+        turns = []
+        for t in _transcript(context):
+            x = t["text"]
+            if t["role"] == "user" and x.startswith("[UPDATE from the background work"):
+                turns.append({"role": "assistant", "text": "[background update] " + x.split("now:", 1)[-1].strip(" ]")})
+            elif t["role"] == "user" and x.startswith("["):
+                continue
+            else:
+                turns.append(t)
+        new, self.n = turns[self.n:], len(turns)
+        new += self.extra
+        self.extra = []
+        for x in new:
+            ok = await asyncio.to_thread(_safe_hq, "POST", "/api/voice/phone-turn", {"call": self.call_id, "role": x["role"], "text": x["text"]}, 15)
+            self._write({"t": round(time.time()), "role": x["role"], "text": x["text"], "sent": ok is not None})
+            if ok is None:
+                self.unsent.append(x)
+
+    def end(self) -> None:
+        if self.enabled:
+            self._write({"end": True})
+
+
+def recover_calls() -> None:
+    """At agent start: a call whose process died mid-call has no end marker. Send what HQ never got and let HQ write the summary."""
+    try:
+        files = sorted(f for f in os.listdir(CALLS_DIR) if f.endswith(".jsonl"))
+    except OSError:
+        return
+    for fn in files:
+        p = os.path.join(CALLS_DIR, fn)
+        try:
+            if time.time() - os.path.getmtime(p) < 120:
+                continue
+            rows = [json.loads(l) for l in open(p, encoding="utf-8") if l.strip()]
+            if not rows or any(r.get("end") for r in rows):
+                continue
+            unsent = [{"role": r["role"], "text": r["text"]} for r in rows if r.get("text") and not r.get("sent")]
+            logger.warning(f"Twin: recovering interrupted call {fn} ({len(rows)} turns, {len(unsent)} unsent)")
+            if _safe_hq("POST", "/api/voice/phone-log", {"call": fn[:-6], "turns": unsent, "seconds": 0}, 180) is not None:
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"end": True, "recovered": True}) + "\n")
+        except Exception as exc:
+            logger.warning(f"Twin: could not recover {fn}: {exc}")
 _ctx: dict = {"system": None}
 
 
@@ -322,6 +397,7 @@ async def context_refresher() -> None:
 async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Event, remote_ended: asyncio.Event,
                                 answered: asyncio.Event) -> list[dict]:
     call_id = "phone" + uuid.uuid4().hex[:10]
+    record = CallRecord(call_id, enabled=not os.getenv("TWIN_DRYRUN"))
     # Never block the greeting on HQ: on 6 Oct 2026 the context fetch took 12-15 s, the line was silent and Krish hung up.
     system = _load_cached_context() or FALLBACK_PROMPT
     hq_up = True   # tools fail soft per call, so keep them on even if the context was not cached yet
@@ -389,6 +465,8 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                 return
             body = {"name": name, "args": params.arguments or {}} if name in SESSION_TOOLS else {"name": TOOL_NAME[name], "arg": arg}
             r = await asyncio.to_thread(_hq, "POST", "/api/voice/phone-tool", body, 300)
+            if name in ACTION_TOOLS:   # real work that was started: it goes into the transcript and the call summary
+                record.action(f"{name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:260]} -> {(r.get('result') or '')[:160]}")
             await params.result_callback({"ok": True, "result": (r.get("result") or "")[:3000]})
         except Exception as exc:
             await params.result_callback({"ok": False, "error": f"HQ tool failed: {exc}"})
@@ -443,6 +521,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             await asyncio.sleep(3)
             if not gate.ok:
                 continue
+            await record.flush(context)   # live transcript: saved within ~3 s, so a cut call or a restart loses almost nothing
             now = time.monotonic()
             if audio.tx_buffer:                      # the twin is talking: that is activity, not silence
                 pulse.last = max(pulse.last, now)
@@ -498,12 +577,17 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
         wd.cancel()
         an.cancel()
 
+    await record.flush(context)
     turns = _transcript(context)
+    if os.getenv("TWIN_DRYRUN"):   # regression-test calls must never be logged as real calls (they were, on 7 Oct 2026)
+        return turns
     if hq_up and gate.ok and turns:
-        payload = {"call": call_id, "turns": turns, "seconds": int(time.time() - started)}
+        # every turn was already streamed to HQ as it happened; only the ones that failed to send go with the end-of-call log
+        payload = {"call": call_id, "turns": record.unsent, "seconds": int(time.time() - started)}
         for attempt in range(4):   # the PC's DNS dropped at the end of a long call on 6 Oct 2026; do not lose the transcript
             try:
                 await asyncio.to_thread(_hq, "POST", "/api/voice/phone-log", payload, 120)
+                record.end()
                 break
             except Exception as exc:
                 logger.warning(f"Twin: could not save the call to HQ (try {attempt + 1}): {exc}")
