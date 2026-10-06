@@ -27,6 +27,11 @@ import urllib.request
 import uuid
 
 from loguru import logger
+
+try:   # container logs vanish on every rebuild; the 03:42 call on 7 Oct 2026 could not be diagnosed. Keep them in /data (mounted).
+    logger.add("/data/twin.log", level="INFO", rotation="5 MB", retention=6, enqueue=True, encoding="utf-8")
+except Exception:
+    pass
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -103,6 +108,38 @@ def passphrase_matches(text: str) -> bool:
     return False
 
 
+DRYRUN_WRITES = {"chief_task", "chief_answer", "cabin_convene", "add_todo", "session_new", "session_send", "ask_claude"}
+STT_PROMPT_TWIN = ("Krish, Galaxy, Galaxy blue, Galaxy's boardroom, Galaxy OS, EarthSay, TOPZCAB, Electronics, cabin, board meeting, CFO, CMO, COO, CSO, "
+                   "CHRO, CXO, CTO, Vitrum, Elysia, Ketan, Smita, GTM, LinkedIn, Instagram, reels, TOFU, MOFU, BOFU, funnel, HNI, lookalike audience, "
+                   "custom audience, Advantage Plus, CRM, leads, creative, tonne, Mumbai, Western suburbs, Central line, Thane, Navi Mumbai, Borivali, "
+                   "Kandivali, Malad, Andheri, Bandra, Colaba, Vasai Virar, Nalasopara, Kalyan, Powai, Worli, Juhu, Jev, Jev council, OpenJev, Telegram, "
+                   "carousel, Meta ads, Facebook, WhatsApp, Drive folder, transcript.")
+
+# Words Whisper keeps getting wrong on Krish's calls (7 Oct 2026): fixed after the transcript, before the model sees it.
+_FIXES = [
+    (r"\b(?:kalexy|kalaxy|galexy|gallaxy|galaksi)\b", "Galaxy"),
+    (r"\bearth[\s,.\-]*(?:say|se|sey)\b", "EarthSay"),
+    (r"\btop[\s\-]*(?:scab|cab|z cab|zed cab)\b", "TOPZCAB"),
+    (r"\b(?:h\s*&\s*i|h and i|hn i|h\.n\.i\.?)(?=\W|$)", "HNI"),
+    (r"\b(?:mofo|moffu|mo fu|mofood|mo food|mofoo)\b", "MOFU"), (r"\b(?:dofus|dofu|bofo|bo fu|sofu|sofo|bofood|bo food)\b", "BOFU"),
+    (r"\b(?:tofo|to fu|ufo|u f o|tofood|to food|tofoo)\b", "TOFU"),
+    (r"\b(?:j[\s\-]*1|j[\s\-]*one|jay[\s\-]*one|jev|j[\s\-]*e[\s\-]*v)(?=\s*(?:council|and|,|\.|$))", "Jev"),
+    (r"\bkolaba\b", "Colaba"), (r"\b(?:boriwali|borivli|borevali|boriwli)\b", "Borivali"), (r"\bkandivli\b", "Kandivali"),
+    (r"\b(?:nala\s*(?:supara|sopara)|nalla\s*sopara)\b", "Nalasopara"), (r"\b(?:vasei|vasay)\b", "Vasai"), (r"\bviraar\b", "Virar"),
+    (r"\b(?:surborns?|suburbans?)\b", "suburbs"),
+    (r"\b(?:competent|competitor)\s+audience\b", "custom audience"),
+    (r"\b(\d+|six|five|seven|eight|nine|ten)[\s\-]*(?:stone|stones|ton|tons|tones)\b(?=\s*(?:per|a|/)\s*day)", r"\1 tonne"),
+    (r"\b(?:reeds|reads)\b(?=.{0,40}\b(?:instagram|posted|download|ads?|best|content)\b)", "reels"),
+]
+_FIXES = [(re.compile(p, re.I), r) for p, r in _FIXES]
+
+
+def fix_transcript(text: str) -> str:
+    for rx, rep in _FIXES:
+        text = rx.sub(rep, text)
+    return text
+
+
 class PassphraseGate(FrameProcessor):
     """Nothing reaches the model until the passphrase is heard. 3 misses -> goodbye and hang up."""
 
@@ -130,6 +167,11 @@ class PassphraseGate(FrameProcessor):
                 else:
                     await self.push_frame(TTSSpeakFrame("Sorry, I didn't get that. Please say the passphrase again."))
             return
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, TranscriptionFrame) and not isinstance(frame, InterimTranscriptionFrame):
+            fixed = fix_transcript(frame.text)
+            if fixed != frame.text:
+                logger.info(f"Twin: transcript fixed {frame.text[:90]!r} -> {fixed[:90]!r}")
+                frame.text = fixed
         await self.push_frame(frame, direction)
 
 
@@ -290,9 +332,10 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                                                     audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(sample_rate=SAMPLE_RATE,
                                                       params=VADParams(confidence=0.6, start_secs=0.15, stop_secs=0.4, min_volume=0.4)))
+    # 7 Oct 2026 stt_test (Indian-English speech, 8 kHz): turbo + short prompt 56/68 keywords, large-v3 + this prompt 64/68.
     stt = GroqSTTService(api_key=load_keys()[0], http_client=groq_http_client(),
-                         settings=GroqSTTService.Settings(model=os.getenv("TWIN_STT_MODEL", "whisper-large-v3-turbo"),
-                                                          prompt="Krish, Galaxy, Galaxy blue, Galaxy OS, EarthSay, TOPZCAB, Electronics, cabin, board meeting, CFO, CMO, COO, CSO, CHRO, CXO, CTO, Vitrum, Elysia, Ketan, Smita, GTM, LinkedIn, Instagram.",
+                         settings=GroqSTTService.Settings(model=os.getenv("TWIN_STT_MODEL", "whisper-large-v3"),
+                                                          prompt=STT_PROMPT_TWIN,
                                                           language=Language.EN))
     llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
         model=os.getenv("TWIN_MODEL", "openai/gpt-oss-120b"), system_instruction=system, temperature=0.5, max_completion_tokens=500,
@@ -324,12 +367,26 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
 
+    tool_hist: list = []
+
     async def tool(params: FunctionCallParams):
         name = params.function_name
         arg = (params.arguments or {}).get(TOOL_ARG.get(name, ""), "")
+        logger.info(f"TOOLCALL {name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:300]}")
+        now_t = time.monotonic()
+        recent = [t for t, n in tool_hist if n == name and now_t - t < 60]
+        tool_hist.append((now_t, name))
+        if len(recent) >= 2:   # 7 Oct 2026: search_files ran six times in a row and the twin said "Let me look through your files" six times
+            logger.warning(f"Twin: {name} called {len(recent) + 1}x in 60 s, refused; model told to answer from what it has")
+            await params.result_callback({"ok": False, "error": f"You already called {name} twice just now. Do not call it again. Answer Krish "
+                                                                  "with what you have, or say plainly what you could not find."})
+            return
         if name not in SESSION_TOOLS:
             await params.llm.push_frame(TTSSpeakFrame(FILLER.get(name, "One second.")))
         try:
+            if os.getenv("TWIN_DRYRUN") and name in DRYRUN_WRITES:   # test calls must not task the real chiefs or edit the to-do list
+                await params.result_callback({"ok": True, "result": "(test mode) done"})
+                return
             body = {"name": name, "args": params.arguments or {}} if name in SESSION_TOOLS else {"name": TOOL_NAME[name], "arg": arg}
             r = await asyncio.to_thread(_hq, "POST", "/api/voice/phone-tool", body, 300)
             await params.result_callback({"ok": True, "result": (r.get("result") or "")[:3000]})
@@ -347,7 +404,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                                                                   "ask what he wants next or wait for him."})
             return
         goodbye = (params.arguments or {}).get("goodbye") or "Talk soon, Krish."
-        logger.info(f"Twin: hangup requested by end_call after Krish said {last[-60]!r}")
+        logger.info(f"Twin: hangup requested by end_call after Krish said {last[-60:]!r}")
         await params.result_callback({"ok": True}, properties=FunctionCallResultProperties(run_llm=False))
         await params.llm.push_frame(TTSSpeakFrame(goodbye))
         await asyncio.sleep(max(3.0, len(goodbye) / 12))   # let the goodbye be heard before the line drops
@@ -381,6 +438,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     async def _announcer():
         """Jarvis behaviour: finished work is said out loud at the next pause; long silence -> the twin carries on."""
         nudges, queue, retries = 0, [], 0
+        said_at: dict[str, float] = {}
         while True:
             await asyncio.sleep(3)
             if not gate.ok:
@@ -404,9 +462,14 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                     await worker.queue_frames([TTSSpeakFrame("Sorry, I lost that one. Could you say it again?")])
                 continue
             r = await asyncio.to_thread(_safe_hq, "GET", "/api/voice/phone-events", None, 8)
-            queue += [e["text"] for e in (r or {}).get("events", [])]
-            if queue and now - pulse.last > 1.5:
+            for e in (r or {}).get("events", []):   # the same cabin-ready line arrived twice in one call on 7 Oct: say each once
+                if e["text"] not in queue and now - said_at.get(e["text"], -999) > 300:
+                    queue.append(e["text"])
+            # 4 s of quiet, not 1.5: an update dropped in while Krish was still collecting his thoughts split his sentence in two
+            if queue and now - pulse.last > 4.0:
                 note = " ".join(queue)
+                for q in queue:
+                    said_at[q] = now
                 queue.clear()
                 pulse.last = time.monotonic()
                 logger.info(f"Twin: announcing {note[:100]!r}")
