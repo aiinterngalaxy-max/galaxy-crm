@@ -40,7 +40,7 @@ RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 120
 MAX_QUEUE_AGE_S = 2 * 60 * 60
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
-HEALTH_FILE = Path("/tmp/voice-agent-alive")
+HEALTH_FILE = Path(os.getenv("HEALTH_FILE", "/tmp/voice-agent-alive"))
 STATUS_WRITER = ThreadPoolExecutor(max_workers=1)
 INBOUND_ENABLED = os.getenv("INBOUND_CALLS", "on").lower() != "off"
 # Callers Karishma never picks up for — the owner's own phone (he asked to be
@@ -422,6 +422,9 @@ async def serve(phone: SipPhone, sip_account: str):
     if INBOUND_ENABLED and os.getenv("TWIN_CALLS", "on").lower() != "off":
         from twin_call import context_refresher
         twin_ctx = asyncio.create_task(context_refresher())   # keeps Krish's twin context warm so answering is instant
+
+    from netwatch import watch as netwatch
+    net_task = asyncio.create_task(netwatch())   # logs the exact second internet / DNS / HQ drops
 
     # One call at a time: the Viva account's channel count is small, and a
     # queue of daily calls finishing a few minutes apart is fine.

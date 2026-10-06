@@ -1,2 +1,9 @@
 data/
 __pycache__/
+
+# native run artefacts
+.venv-native/
+.nltk_data/
+data/*.log
+data/voice-agent-alive
+data/offline_line_*.pcm

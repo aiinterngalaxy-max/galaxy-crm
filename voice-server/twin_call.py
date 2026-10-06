@@ -234,7 +234,8 @@ TOOL_ARG = {"search_files": "query", "ask_ceo_twin": "question", "ask_claude": "
 TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "deep", "add_todo": "todo"}
 
 
-CONTEXT_CACHE = "/data/twin_context.json"
+_DATA = os.getenv("DATA_DIR", "/data")
+CONTEXT_CACHE = os.path.join(_DATA, "twin_context.json")
 _ctx: dict = {"system": None}
 
 
@@ -428,7 +429,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             except Exception as exc:
                 logger.warning(f"Twin: could not save the call to HQ (try {attempt + 1}): {exc}")
                 try:
-                    with open(f"/data/twin_unsaved_{call_id}.json", "w", encoding="utf-8") as f:
+                    with open(os.path.join(_DATA, f"twin_unsaved_{call_id}.json"), "w", encoding="utf-8") as f:
                         json.dump(payload, f, ensure_ascii=False)
                 except OSError:
                     pass

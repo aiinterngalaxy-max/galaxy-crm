@@ -13,7 +13,9 @@ TTS_PROVIDER=sarvam (paid, Indian voices) in .env; bot.py switches over.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
+from pathlib import Path
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
@@ -26,6 +28,42 @@ from pipecat.services.settings import TTSSettings
 from pipecat.services.tts_service import TTSService
 
 CHUNK_BYTES = 3200  # 200 ms at 8 kHz / 16-bit
+
+# Line played when every TTS engine fails (network blip), so the caller hears
+# something and the call survives. Rendered once while the network is up and
+# kept on disk, because it must work exactly when the network does not.
+OFFLINE_TEXT = {"hi": "नेटवर्क थोड़ा धीमा है, एक पल रुकिए।", "en": "The network is a bit shaky, one moment please."}
+_OFFLINE_DIR = Path(os.getenv("DATA_DIR", "/data"))
+_OFFLINE: dict[str, bytes] = {}
+
+
+def _offline_path(kind: str, sample_rate: int) -> Path:
+    return _OFFLINE_DIR / f"offline_line_{kind}_{sample_rate}.pcm"
+
+
+async def ensure_offline_lines(voice: str = "hi-IN-SwaraNeural", sample_rate: int = 8000) -> None:
+    """Load the offline lines from disk; render and save any that are missing."""
+    for kind, text in OFFLINE_TEXT.items():
+        path = _offline_path(kind, sample_rate)
+        key = f"{kind}{sample_rate}"
+        if key in _OFFLINE:
+            continue
+        try:
+            if path.exists() and path.stat().st_size > 1000:
+                _OFFLINE[key] = path.read_bytes()
+                continue
+            pcm = await synthesize_pcm(text, voice if kind == "hi" else "en-IN-NeerjaNeural", sample_rate=sample_rate)
+            if pcm:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(pcm)
+                _OFFLINE[key] = pcm
+        except Exception as exc:
+            logger.warning(f"Offline line ({kind}) not prepared: {exc}")
+
+
+def offline_line(text: str, sample_rate: int) -> bytes | None:
+    kind = "hi" if any("ऀ" <= ch <= "ॿ" for ch in text) else "en"
+    return _OFFLINE.get(f"{kind}{sample_rate}") or _OFFLINE.get(f"hi{sample_rate}") or _OFFLINE.get(f"en{sample_rate}")
 
 
 @dataclass
@@ -67,6 +105,7 @@ async def warm_phrase_cache(voice: str = "hi-IN-SwaraNeural", sample_rate: int =
     for p, r in zip(todo, results):
         if isinstance(r, bytes) and r:
             cache[p] = r
+    await ensure_offline_lines(voice, sample_rate)
     return len(cache)
 
 
@@ -146,6 +185,12 @@ class EdgeTTSService(TTSService):
                     return
                 logger.warning(f"Edge TTS attempt {attempt + 1} failed: {exc}")
             await asyncio.sleep(0.3 * (attempt + 1))
+        fallback = offline_line(text, self._out_rate)
+        if fallback:
+            logger.warning("TTS failed on every try; playing the offline fallback line")
+            for i in range(0, len(fallback), CHUNK_BYTES):
+                yield TTSAudioRawFrame(fallback[i : i + CHUNK_BYTES], self._out_rate, 1, context_id=context_id)
+            return
         yield ErrorFrame(error="Edge TTS produced no audio")
 
     async def _stream_pcm(self, text: str) -> AsyncGenerator[bytes, None]:
