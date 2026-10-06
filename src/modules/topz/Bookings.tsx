@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Trash2, CalendarCheck, Loader2, Banknote, X, ChevronDown, ChevronUp, Plus } from 'lucide-react'
-import { getBookings, saveBooking, deleteBooking, type Booking } from './data/storage'
+import { getBookings, saveBooking, deleteBooking, TOPZ_TEAM, type Booking } from './data/storage'
 import toast from 'react-hot-toast'
 
 // Where the lead came from — repurposes the "Taken By" field/column for
@@ -42,7 +42,7 @@ function groupByMonth<T extends { pickupDate: string }>(items: T[]): { key: stri
 }
 
 const EMPTY_NEW_BOOKING = {
-  bookingDoneDate: '', clientName: '', clientPhone: '', supplier: '', takenBy: '' as string, vehicleName: '',
+  bookingDoneDate: '', clientName: '', clientPhone: '', supplier: '', takenBy: '' as string, doneBy: '' as string, vehicleName: '',
   pickupDate: '', dropDate: '', pickupLocation: '', dropLocation: '',
   totalAmount: '', advancePaid: '', tripType: 'outstation' as Booking['tripType'], notes: '',
 }
@@ -50,6 +50,7 @@ const EMPTY_NEW_BOOKING = {
 export function Bookings() {
   const [addOpen, setAddOpen] = useState(false)
   const [newSource, setNewSource] = useState('')
+  const [newDoneBy, setNewDoneBy] = useState('')
   const [saving, setSaving] = useState(false)
   const [newB, setNewB] = useState(EMPTY_NEW_BOOKING)
   const [bookings, setBookings] = useState<Booking[]>([])
@@ -80,8 +81,17 @@ export function Bookings() {
   async function handleTakenBy(id: string, takenBy: string) {
     const b = bookings.find(x => x.id === id)
     if (!b) return
-    try { await saveBooking({ ...b, takenBy }); refresh() }
-    catch { toast.error('Failed to update') }
+    setBookings(prev => prev.map(x => x.id === id ? { ...x, takenBy } : x))
+    try { await saveBooking({ ...b, takenBy }) }
+    catch { toast.error('Failed to update'); refresh() }
+  }
+
+  async function handleDoneBy(id: string, doneBy: string) {
+    const b = bookings.find(x => x.id === id)
+    if (!b) return
+    setBookings(prev => prev.map(x => x.id === id ? { ...x, doneBy } : x))
+    try { await saveBooking({ ...b, doneBy }) }
+    catch { toast.error('Failed to update'); refresh() }
   }
 
   async function handleAddBooking() {
@@ -89,6 +99,7 @@ export function Bookings() {
     const total = parseInt(newB.totalAmount) || 0
     const advance = parseInt(newB.advancePaid) || 0
     if (advance > total) { toast.error('Advance cannot exceed total amount'); return }
+    if (newB.doneBy === '__new__' && !newDoneBy.trim()) { toast.error('Enter the name of who did the booking'); return }
     if (newB.takenBy === '__new__' && !newSource.trim()) { toast.error('Enter the new source name'); return }
     setSaving(true)
     try {
@@ -112,9 +123,10 @@ export function Bookings() {
         supplier: newB.supplier.trim(),
         commission: 0,
         takenBy: newB.takenBy === '__new__' ? newSource.trim().toUpperCase() : newB.takenBy,
+        doneBy: newB.doneBy === '__new__' ? newDoneBy.trim() : newB.doneBy,
       })
       toast.success('Booking added')
-      setAddOpen(false); setNewB(EMPTY_NEW_BOOKING); setNewSource(''); refresh()
+      setAddOpen(false); setNewB(EMPTY_NEW_BOOKING); setNewSource(''); setNewDoneBy(''); refresh()
     } catch { toast.error('Failed to add booking') }
     finally { setSaving(false) }
   }
@@ -155,6 +167,12 @@ export function Bookings() {
     .filter(b => takenByFilter === 'all' || b.takenBy === takenByFilter)
     .filter(b => monthFilter === 'all' || (hasDate(b.pickupDate) && monthKey(b.pickupDate) === monthFilter))
   const groups = groupByMonth(filtered)
+  // Team members plus any custom names already used as "booking done by"
+  const allDoneBy: string[] = [
+    ...TOPZ_TEAM,
+    ...Array.from(new Set(bookings.map(b => b.doneBy).filter((t): t is string => !!t && !(TOPZ_TEAM as readonly string[]).includes(t)))).sort(),
+  ]
+
   // Built-in sources plus any custom names already used on bookings
   const allSources: string[] = [
     ...BOOKING_SOURCES,
@@ -276,6 +294,17 @@ export function Bookings() {
                   </select>
                   {newB.takenBy === '__new__' && (
                     <input value={newSource} onChange={e => setNewSource(e.target.value)} placeholder="Type new source name"
+                      className={inputCls + ' mt-2'} style={inputStyle} />
+                  )}
+                </div>
+                <div>{lbl('Booking Done By')}
+                  <select value={newB.doneBy} onChange={set('doneBy')} className={inputCls} style={inputStyle}>
+                    <option value="">—</option>
+                    {allDoneBy.map(s => <option key={s} value={s}>{s}</option>)}
+                    <option value="__new__">+ Add new name…</option>
+                  </select>
+                  {newB.doneBy === '__new__' && (
+                    <input value={newDoneBy} onChange={e => setNewDoneBy(e.target.value)} placeholder="Type name"
                       className={inputCls + ' mt-2'} style={inputStyle} />
                   )}
                 </div>
@@ -456,7 +485,7 @@ export function Bookings() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr style={{ background: 'var(--glass-bg)', borderBottom: '1px solid var(--glass-border)' }}>
-                          {['Client', 'Supplier', 'Source', 'Vehicle', 'Pickup → Return', 'Route', 'Paid', 'Pending', 'P&L', 'Status', ''].map(h => (
+                          {['Client', 'Supplier', 'Source', 'Done By', 'Vehicle', 'Pickup → Return', 'Route', 'Paid', 'Pending', 'P&L', 'Status', ''].map(h => (
                             <th key={h} className="text-left px-4 py-2.5 text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{h}</th>
                           ))}
                         </tr>
@@ -477,11 +506,29 @@ export function Bookings() {
                                 </td>
                                 <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: 'var(--text-muted)' }}>{b.supplier || <span className="opacity-30">—</span>}</td>
                                 <td className="px-4 py-3 whitespace-nowrap">
-                                  <select value={b.takenBy || ''} onChange={e => handleTakenBy(b.id, e.target.value)}
+                                  <select value={b.takenBy || ''} onChange={e => {
+                                      if (e.target.value !== '__new__') return handleTakenBy(b.id, e.target.value)
+                                      const name = window.prompt('Type the source name')?.trim().toUpperCase()
+                                      if (name) handleTakenBy(b.id, name)
+                                    }}
                                     className="text-xs rounded-lg px-2 py-1.5 border focus:outline-none"
                                     style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: b.takenBy ? 'var(--text-base)' : 'var(--text-muted)' }}>
                                     <option value="">—</option>
                                     {allSources.map(name => <option key={name} value={name}>{name}</option>)}
+                                    <option value="__new__">+ Add new source…</option>
+                                  </select>
+                                </td>
+                                <td className="px-4 py-3 whitespace-nowrap">
+                                  <select value={b.doneBy || ''} onChange={e => {
+                                      if (e.target.value !== '__new__') return handleDoneBy(b.id, e.target.value)
+                                      const name = window.prompt('Type the name')?.trim()
+                                      if (name) handleDoneBy(b.id, name)
+                                    }}
+                                    className="text-xs rounded-lg px-2 py-1.5 border focus:outline-none"
+                                    style={{ background: 'var(--glass-bg)', borderColor: 'var(--glass-border)', color: b.doneBy ? 'var(--text-base)' : 'var(--text-muted)' }}>
+                                    <option value="">—</option>
+                                    {allDoneBy.map(name => <option key={name} value={name}>{name}</option>)}
+                                    <option value="__new__">+ Add new name…</option>
                                   </select>
                                 </td>
                                 <td className="px-4 py-3 whitespace-nowrap text-xs" style={{ color: 'var(--text-base)' }}>{b.vehicleName}</td>
@@ -548,7 +595,7 @@ export function Bookings() {
                               </tr>
                               {isExpanded && (
                                 <tr key={b.id + '-exp'} style={{ borderBottom: '1px solid var(--glass-border)' }}>
-                                  <td colSpan={12} className="px-6 py-3" style={{ background: 'rgba(240,192,64,0.03)' }}>
+                                  <td colSpan={13} className="px-6 py-3" style={{ background: 'rgba(240,192,64,0.03)' }}>
                                     <div className="flex items-center gap-8 text-xs flex-wrap">
                                       <div>
                                         <span style={{ color: 'var(--text-muted)' }}>Total Amount </span>
@@ -586,7 +633,7 @@ export function Bookings() {
                       </tbody>
                       <tfoot>
                         <tr style={{ background: 'rgba(240,192,64,0.05)', borderTop: '1px solid var(--glass-border)' }}>
-                          <td colSpan={6} className="px-4 py-2 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{group.label} total</td>
+                          <td colSpan={7} className="px-4 py-2 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{group.label} total</td>
                           <td className="px-4 py-2 font-bold text-sm" style={{ color: '#f0c040' }}>{fmt(monthRevenue)}</td>
                           <td className="px-4 py-2 text-xs font-semibold" style={{ color: '#34d399' }}>{fmt(monthAdvance)}</td>
                           <td className="px-4 py-2 text-xs font-semibold text-red-400">{monthDue > 0 ? fmt(monthDue) : '—'}</td>
