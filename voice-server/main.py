@@ -309,6 +309,7 @@ async def answer_twin(call: InboundCall) -> None:
             ended_evt.set()
 
     call.on_event = on_event
+    call.media_timeout = 150   # Krish talks for minutes and the PC's network blips; do not hang up on a short drop
     call.ring()
     convo = asyncio.create_task(run_twin_conversation(audio, hangup_requested, ended_evt, answered_evt))
     await asyncio.sleep(float(os.getenv("INBOUND_RING_SECONDS", "0.3")))

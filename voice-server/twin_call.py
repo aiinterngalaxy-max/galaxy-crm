@@ -31,7 +31,8 @@ from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.frames.frames import EndTaskFrame, Frame, FunctionCallResultProperties, InterimTranscriptionFrame, TranscriptionFrame, TTSSpeakFrame
+from pipecat.frames.frames import (EndTaskFrame, Frame, FunctionCallResultProperties, InterimTranscriptionFrame, LLMMessagesAppendFrame,
+                                   TranscriptionFrame, TTSSpeakFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -49,7 +50,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from bot import RotatingGroqLLMService, _transcript
-from edge_tts_service import EdgeTTSService
+from edge_tts_service import ACKS, EdgeTTSService, warm_phrase_cache
 from groq_keys import groq_http_client, load_keys
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
@@ -57,7 +58,14 @@ from sip_transport import SipTransport
 HQ_URL = os.getenv("HQ_URL", "http://host.docker.internal:8095").rstrip("/")
 HQ_KEY = os.getenv("HQ_SERVICE_KEY", "")
 PASSPHRASE = os.getenv("TWIN_PASSPHRASE", "galaxy blue").lower().split()
-MAX_SECONDS = int(os.getenv("TWIN_MAX_CALL_SECONDS", "1800"))
+MAX_SECONDS = int(os.getenv("TWIN_MAX_CALL_SECONDS", "3600"))
+TURN_SECS = float(os.getenv("TWIN_TURN_SECS", "1.1"))
+PATIENT_SECS = float(os.getenv("TWIN_PATIENT_SECS", "1.6"))   # extra wait after a long statement: he is still collecting his thoughts      # he is an over-explainer: 0.7 s cut him off mid-thought
+IDLE_SECS = float(os.getenv("TWIN_IDLE_SECS", "35"))       # quiet this long -> the twin carries on by itself
+MAX_NUDGES = 3
+TWIN_VOICE = os.getenv("TWIN_VOICE", "en-US-AvaMultilingualNeural")
+OPENERS = ["Right.", "Okay.", "Got it.", "Sure.", "Mm-hm."]   # pre-rendered, so he hears the twin the instant he stops talking
+ACKS[TWIN_VOICE] = OPENERS
 
 FALLBACK_PROMPT = (
     "You are Krish Shah's digital twin and mentor on a phone call. Galaxy HQ (his data and tools) is offline right "
@@ -70,6 +78,14 @@ def _hq(method: str, path: str, body: dict | None = None, timeout: float = 30):
                                  headers={"Content-Type": "application/json", "X-HQ": "1", "X-HQ-Service": HQ_KEY})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
+
+
+def _safe_hq(method: str, path: str, body: dict | None = None, timeout: float = 30):
+    try:
+        return _hq(method, path, body, timeout)
+    except Exception as exc:
+        logger.debug(f"Twin: HQ {path} failed: {exc}")
+        return None
 
 
 def passphrase_matches(text: str) -> bool:
@@ -114,6 +130,54 @@ class PassphraseGate(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+class PatientTurnStop(SpeechTimeoutUserTurnStopStrategy):
+    """Quick on questions and short commands ("Open Galaxy."), patient on long statements, so a rambling explanation is not
+    cut at the first pause (Whisper punctuates every sentence, so punctuation alone cannot tell a pause from the end)."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._extended = False
+
+    def _wants_more_time(self) -> bool:
+        t = self._text.strip()
+        return bool(t) and not t.endswith("?") and len(t.split()) > 6
+
+    async def _discard_pending_end_of_turn(self):
+        self._extended = False
+        await super()._discard_pending_end_of_turn()
+
+    async def _maybe_trigger_user_turn_stopped(self):
+        if (self._user_speech_wait_done and self._stt_wait_done and not self._vad_user_speaking and not self._extended
+                and self._wants_more_time()):
+            self._extended = True
+            self._user_speech_wait_done = False
+            self._user_speech_timeout_task = self.task_manager.create_task(
+                self._user_speech_timeout_handler(PATIENT_SECS), f"{self}::_patient_timeout")
+            return
+        await super()._maybe_trigger_user_turn_stopped()
+
+
+class Pulse(FrameProcessor):
+    """Passive: when did Krish last speak, and is he speaking now. Used for announcements and the silence rule."""
+
+    def __init__(self):
+        super().__init__()
+        self.speaking = False
+        self.last = time.monotonic()
+        self.heard = 0   # transcripts since the last nudge
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            self.speaking, self.last = True, time.monotonic()
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self.speaking, self.last = False, time.monotonic()
+        elif isinstance(frame, TranscriptionFrame):
+            self.last = time.monotonic()
+            self.heard += 1
+        await self.push_frame(frame, direction)
+
+
 TOOLS = [
     FunctionSchema(name="search_files", description="Find a file, video, sheet or document on Krish's PC. Use for any 'where is' question.",
                    properties={"query": {"type": "string", "description": "What to look for, in a few words"}}, required=["query"]),
@@ -123,7 +187,9 @@ TOOLS = [
                    properties={"task": {"type": "string"}}, required=["task"]),
     FunctionSchema(name="session_new", description="Open a new parallel Claude session (becomes the active one). Optionally start it on a task.",
                    properties={"name": {"type": "string", "description": "Short name, optional"},
-                               "task": {"type": "string", "description": "What it should start working on, optional"}}, required=[]),
+                               "task": {"type": "string", "description": "What it should start working on, optional"},
+                               "business": {"type": "string", "description": "galaxy, topzcab, electronics, earthsay or galaxyos, optional: gives the session that business's own facts"}},
+                   required=[]),
     FunctionSchema(name="session_send", description="Give real work to a session (build, fix, research, write, run). It runs in the background. Omit session for the active one.",
                    properties={"message": {"type": "string", "description": "The full task, self-contained"},
                                "session": {"type": "string", "description": "first, second, third, a name, or empty for active"}}, required=["message"]),
@@ -134,6 +200,13 @@ TOOLS = [
                    properties={"session": {"type": "string"}}, required=["session"]),
     FunctionSchema(name="session_details", description="The longer result of a finished session.",
                    properties={"session": {"type": "string"}}, required=[]),
+    FunctionSchema(name="board_brief", description="Open a business: each of its chiefs' short status line, ready in advance. Use for 'open Galaxy / EarthSay / TOPZCAB / Galaxy OS / electronics / group'.",
+                   properties={"business": {"type": "string", "description": "galaxy, topzcab, electronics, earthsay, galaxyos or group"}}, required=["business"]),
+    FunctionSchema(name="board_ask", description="Put a question to one chief (runs in the background; the answer is announced when ready).",
+                   properties={"business": {"type": "string"}, "role": {"type": "string", "description": "cfo, cmo, coo or cso"},
+                               "question": {"type": "string"}}, required=["business", "role", "question"]),
+    FunctionSchema(name="board_meet", description="Hold a full board meeting of a business's chiefs on a question (background, 1-2 minutes).",
+                   properties={"business": {"type": "string"}, "question": {"type": "string"}}, required=["business", "question"]),
     FunctionSchema(name="add_todo", description="Add a to-do to Krish's list.",
                    properties={"text": {"type": "string"}}, required=["text"]),
     FunctionSchema(name="end_call", description="Say goodbye and hang up, only when Krish says he is done.",
@@ -141,7 +214,8 @@ TOOLS = [
 ]
 FILLER = {"search_files": "Let me look through your files.", "ask_ceo_twin": "One second, checking your records.",
           "ask_claude": "Give me a moment, I'm thinking this through properly.", "add_todo": "Adding that."}
-SESSION_TOOLS = ("session_new", "session_send", "session_list", "session_status", "session_switch", "session_details")
+SESSION_TOOLS = ("session_new", "session_send", "session_list", "session_status", "session_switch", "session_details",
+                 "board_brief", "board_ask", "board_meet")
 TOOL_ARG = {"search_files": "query", "ask_ceo_twin": "question", "ask_claude": "task", "add_todo": "text"}
 TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "deep", "add_todo": "todo"}
 
@@ -198,18 +272,20 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     transport = SipTransport(audio, TransportParams(audio_in_enabled=True, audio_out_enabled=True,
                                                     audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(sample_rate=SAMPLE_RATE,
-                                                      params=VADParams(confidence=0.6, start_secs=0.15, stop_secs=0.2, min_volume=0.4)))
+                                                      params=VADParams(confidence=0.6, start_secs=0.15, stop_secs=0.4, min_volume=0.4)))
     stt = GroqSTTService(api_key=load_keys()[0], http_client=groq_http_client(),
-                         settings=GroqSTTService.Settings(model=os.getenv("GROQ_STT_MODEL", "whisper-large-v3"),
+                         settings=GroqSTTService.Settings(model=os.getenv("TWIN_STT_MODEL", "whisper-large-v3-turbo"),
                                                           prompt="Krish, Galaxy, Galaxy blue, Vitrum, Elysia, Ketan, Smita, TOPZCAB, GTM, LinkedIn.",
                                                           language=Language.EN))
     llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
-        model=os.getenv("TWIN_MODEL", "openai/gpt-oss-120b"), system_instruction=system, temperature=0.5, max_completion_tokens=400))
-    tts = EdgeTTSService(voice=os.getenv("TWIN_VOICE", "en-US-AvaMultilingualNeural"), sample_rate=SAMPLE_RATE)
+        model=os.getenv("TWIN_MODEL", "openai/gpt-oss-120b"), system_instruction=system, temperature=0.5, max_completion_tokens=500,
+        reasoning_effort="low"))
+    tts = EdgeTTSService(voice=TWIN_VOICE, sample_rate=SAMPLE_RATE)
+    asyncio.create_task(warm_phrase_cache(TWIN_VOICE, SAMPLE_RATE))
 
     context = LLMContext(tools=ToolsSchema(standard_tools=TOOLS if hq_up else [TOOLS[-1]]))
     user_agg, assistant_agg = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
-        user_turn_strategies=UserTurnStrategies(stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.7)]),
+        user_turn_strategies=UserTurnStrategies(stop=[PatientTurnStop(user_speech_timeout=TURN_SECS)]),
         user_mute_strategies=[MuteUntilFirstBotCompleteUserMuteStrategy()]))
 
     worker_ref: dict = {}
@@ -220,7 +296,8 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
         await worker_ref["w"].queue_frames([EndTaskFrame()])
 
     gate = PassphraseGate(locked_out)
-    pipeline = Pipeline([transport.input(), vad, stt, gate, user_agg, llm, tts, transport.output(), assistant_agg])
+    pulse = Pulse()
+    pipeline = Pipeline([transport.input(), vad, pulse, stt, gate, user_agg, llm, tts, transport.output(), assistant_agg])
     worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     worker_ref["w"] = worker
     runner = WorkerRunner(handle_sigint=False)
@@ -252,6 +329,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     async def _greet():
         await answered.wait()
         await worker.queue_frames([TTSSpeakFrame("Hi, Galaxy here. Please say your passphrase.")])
+        asyncio.create_task(asyncio.to_thread(_safe_hq, "POST", "/api/voice/phone-call-start", {}, 20))   # chiefs' briefs get ready now
 
     @worker.event_handler("on_pipeline_started")
     async def _started(_w, _f):
@@ -267,18 +345,65 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             done.cancel()
         await worker.cancel()
 
+    async def _announcer():
+        """Jarvis behaviour: finished work is said out loud at the next pause; long silence -> the twin carries on."""
+        nudges, queue = 0, []
+        while True:
+            await asyncio.sleep(3)
+            if not gate.ok:
+                continue
+            now = time.monotonic()
+            if audio.tx_buffer:                      # the twin is talking: that is activity, not silence
+                pulse.last = max(pulse.last, now)
+                continue
+            if pulse.speaking:
+                continue
+            if pulse.heard:
+                nudges, pulse.heard = 0, 0
+            r = await asyncio.to_thread(_safe_hq, "GET", "/api/voice/phone-events", None, 8)
+            queue += [e["text"] for e in (r or {}).get("events", [])]
+            if queue and now - pulse.last > 1.5:
+                note = " ".join(queue)
+                queue.clear()
+                pulse.last = time.monotonic()
+                logger.info(f"Twin: announcing {note[:100]!r}")
+                await worker.queue_frames([LLMMessagesAppendFrame(messages=[{"role": "user", "content":
+                    "[UPDATE from the background work, not Krish speaking. Tell him briefly, in your own words, now: " + note + "]"}], run_llm=True)])
+            elif now - pulse.last > IDLE_SECS:
+                nudges += 1
+                pulse.last = time.monotonic()
+                if nudges > MAX_NUDGES:
+                    await worker.queue_frames([TTSSpeakFrame("I'll let you go. Call me whenever you want to carry on.")])
+                    await asyncio.sleep(5)
+                    hangup_requested.set()
+                    await worker.queue_frames([EndTaskFrame()])
+                    return
+                await worker.queue_frames([LLMMessagesAppendFrame(messages=[{"role": "user", "content":
+                    "[Krish has been quiet for a while. Carry on naturally: if there is something useful (the next chief's line, a pending update, "
+                    "a suggestion), say it in two sentences; otherwise ask one short question to pick the thread up again.]"}], run_llm=True)])
+
     wd = asyncio.create_task(_watchdog())
+    an = asyncio.create_task(_announcer())
     started = time.time()
     try:
         await runner.run()
     finally:
         wd.cancel()
+        an.cancel()
 
     turns = _transcript(context)
     if hq_up and gate.ok and turns:
-        try:
-            await asyncio.to_thread(_hq, "POST", "/api/voice/phone-log",
-                                    {"call": call_id, "turns": turns, "seconds": int(time.time() - started)}, 120)
-        except Exception as exc:
-            logger.warning(f"Twin: could not save the call to HQ: {exc}")
+        payload = {"call": call_id, "turns": turns, "seconds": int(time.time() - started)}
+        for attempt in range(4):   # the PC's DNS dropped at the end of a long call on 6 Oct 2026; do not lose the transcript
+            try:
+                await asyncio.to_thread(_hq, "POST", "/api/voice/phone-log", payload, 120)
+                break
+            except Exception as exc:
+                logger.warning(f"Twin: could not save the call to HQ (try {attempt + 1}): {exc}")
+                try:
+                    with open(f"/data/twin_unsaved_{call_id}.json", "w", encoding="utf-8") as f:
+                        json.dump(payload, f, ensure_ascii=False)
+                except OSError:
+                    pass
+                await asyncio.sleep(20 * (attempt + 1))
     return turns

@@ -12,6 +12,7 @@ services:
     # No ports published: the agent only makes outbound connections
     # (Viva SIP/RTP, Groq, Edge TTS, Firestore).
     mem_limit: 768m
+    cpu_shares: 2048   # first in line for CPU when the PC is busy: calls must not lag
     healthcheck:
       # Heartbeat file is refreshed every 2 min after a successful Firestore write.
       test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/voice-agent-alive')<400 else 1)"]
