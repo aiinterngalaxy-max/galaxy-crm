@@ -11,6 +11,7 @@
  * Each is a guess the user can change in the "Layout room" picker; nothing here adds or removes a quoted item.
  */
 import { buildWallMap, roomRegions, localBox, type Region } from './wiringGeometry'
+import { lightSpecs, ownPoints, splitOpenPlan, gapBetween, boxArea, overlap } from './lightSpecs'
 import { parseDevice, roomTypeOf, UNASSIGNED, type AllocationMatrix, type LayoutFacts, type LayoutRoom } from './wiringPlan'
 import type { RoomType } from './lightingLayout'
 
@@ -27,6 +28,56 @@ const aspect = (r: Region) => {
 
 /** `facts` plus a room for every quotation room the labels did not cover, found from the walls. Cached per facts. */
 export function withAutoRooms(facts: LayoutFacts, matrix: AllocationMatrix): LayoutFacts {
+  return withLightRooms(autoRoomsBase(facts, matrix), matrix)
+}
+
+const lightCache = new WeakMap<LayoutFacts, Map<string, LayoutFacts>>()
+
+/**
+ * Rooms the lighting page needs that the walls and labels leave open:
+ *  - a kitchen known only from a "KINDLY CONFIRM HOB POSITION" note takes the wall region nearest that note
+ *  - an open-plan living area is cut into living and dining when the lighting page has a dining column: the group of
+ *    ceiling points that has as many points as the dining column has lights, set apart from the rest, is the dining part
+ */
+function withLightRooms(facts: LayoutFacts, matrix: AllocationMatrix): LayoutFacts {
+  if (!facts.walls?.length || !facts.frame) return facts
+  const key = matrix.columns.join('|') + '#' + JSON.stringify((matrix.priceTables || []).map(t => t.rows.map(r => r.cells.join(',')).join(';')))
+  const byKey = lightCache.get(facts) || new Map<string, LayoutFacts>()
+  lightCache.set(facts, byKey)
+  const hit = byKey.get(key)
+  if (hit) return hit
+  const { specs } = lightSpecs(matrix)
+  const sum = (t: string) => specs.filter(s => s.type === t).reduce((a, s) => a + s.count, 0)
+  const hint = facts.rooms.find(r => r.type === 'kitchen' && r.hint && !r.box)
+  const nDining = sum('dining')
+  const needDining = nDining > 0 && !facts.rooms.some(r => r.type === 'dining')
+  let out = facts
+  if (hint || needDining) {
+    const regions = roomRegions(buildWallMap(facts.walls, facts.frame.w, facts.frame.h))
+    let rooms = [...facts.rooms]
+    if (hint) {
+      const largest = Math.max(...regions.map(g => g.area), 1)
+      const at = { x0: hint.x, y0: hint.y, x1: hint.x, y1: hint.y }
+      const taken = (g: Region) => rooms.some(r => r !== hint && r.box && overlap(r.box, g.box) > 0.5 * g.area)
+      const near = regions.filter(g => g.area <= 0.5 * largest && !taken(g)).map(g => ({ g, d: gapBetween(g.box, at) })).filter(c => c.d <= 150).sort((a, b) => a.d - b.d)[0]
+      if (near) rooms = rooms.map(r => (r === hint ? { ...r, box: near.g.box, x: near.g.deep.x, y: near.g.deep.y } : r))
+    }
+    const living = rooms.find(r => r.type === 'living' && r.box)
+    if (needDining && living?.box) {
+      const lb = living.box
+      const cut = splitOpenPlan(lb, ownPoints(lb, (facts.lights || []).map(p => [p[0], p[1]] as [number, number]), [...regions.map(g => g.box), ...rooms.filter(r => r !== living && r.box).map(r => r.box!)]), nDining, sum('living'), null, false)
+      if (cut && boxArea(cut.dining) > 0.05 * boxArea(lb) && boxArea(cut.living) > 0.1 * boxArea(lb)) {
+        rooms = rooms.map(r => (r === living ? { ...r, box: cut.living } : r))
+        rooms.push({ id: 'auto-dining-1', name: 'Dining 1 (from walls)', type: 'dining', x: (cut.dining.x0 + cut.dining.x1) / 2, y: (cut.dining.y0 + cut.dining.y1) / 2, auto: true, box: cut.dining })
+      }
+    }
+    out = { ...facts, rooms }
+  }
+  byKey.set(key, out)
+  return out
+}
+
+function autoRoomsBase(facts: LayoutFacts, matrix: AllocationMatrix): LayoutFacts {
   if (!facts.walls?.length || !facts.frame) return facts
   const key = matrix.columns.join('|') + '#' + matrix.rows.map(r => `${r.name}:${r.counts.join(',')}`).join('|')
   const byKey = cache.get(facts) || new Map<string, LayoutFacts>()
@@ -45,8 +96,11 @@ export function withAutoRooms(facts: LayoutFacts, matrix: AllocationMatrix): Lay
 
   const wm = buildWallMap(facts.walls, facts.frame.w, facts.frame.h)
   // regions holding a named room (any type: passages, kitchens ...) are that room already
+  // a layout that draws light points / switch boards: a real room has at least one (the empty margin and title block do not)
+  const marks = [...(facts.lights || []), ...(facts.boards || [])]
+  const hasMark = (g: Region) => !marks.length || marks.some(([x, y]) => x >= g.box.x0 && x <= g.box.x1 && y >= g.box.y0 && y <= g.box.y1)
   const free = roomRegions(wm)
-    .filter(g => !facts.rooms.some(r => inside(g, r)) && aspect(g) <= 3.2)
+    .filter(g => !facts.rooms.some(r => inside(g, r)) && aspect(g) <= 3.2 && hasMark(g))
     .sort((a, b) => b.area - a.area)
   const added: LayoutRoom[] = []
   const take = (type: RoomType, ok: (g: Region) => boolean) => {
@@ -86,7 +140,7 @@ export function withAutoRooms(facts: LayoutFacts, matrix: AllocationMatrix): Lay
     // bathrooms: the small closed rooms; every one is offered so each room's presence sensor can use its attached one
     const beds = [...facts.rooms, ...added].filter(r => r.type === 'bedroom' && r.box).map(r => (r.box!.x1 - r.box!.x0) * (r.box!.y1 - r.box!.y0))
     const ref = beds.length ? beds.sort((a, b) => a - b)[Math.floor(beds.length / 2)] : largest * 0.5
-    for (const g of [...free]) if (g.area >= 0.06 * ref && g.area <= 0.7 * ref) take('bathroom', x => x === g)
+    for (const g of [...free]) if (g.area >= 0.06 * ref && g.area <= 0.5 * ref) take('bathroom', x => x === g)
   }
   const out = added.length ? { ...facts, rooms: [...facts.rooms, ...added] } : facts
   byKey.set(key, out)

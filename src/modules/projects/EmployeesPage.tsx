@@ -15,6 +15,7 @@ import {
 import { canManageProjects } from '../../lib/utils'
 import { trashItem } from '../../lib/trash'
 import { describeFirestoreError } from '../../lib/errorMessage'
+import { needsEnglishTranslation } from '../../lib/callTranscript'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import toast from 'react-hot-toast'
 
@@ -23,7 +24,10 @@ interface EmployeeCall {
   startedAt: string | null
   endedAt: string | null
   endedReason: string
+  /** English, whatever language the call was in (see lib/callTranscript.ts) */
   transcript: string
+  /** the call as spoken (Hindi), when `transcript` was translated */
+  transcriptOriginal?: string | null
   recordingUrl: string
   /** why a call has no recording (voice-server/crm.py), when it has none */
   recordingError?: string | null
@@ -87,13 +91,20 @@ function CallProviderBadge({ provider }: { provider?: string }) {
 }
 
 
-/** The conversation as said on the call ("Karishma: …" / "Rahul: …" lines), folded away until opened. */
-function CallTranscript({ text }: { text?: string }) {
+/** The conversation on the call ("Karishma: …" / "Rahul: …" lines) in English, folded away until opened.
+ *  English only — the Hindi as spoken stays in Firestore (transcriptOriginal) but is never shown.
+ *  A Hindi transcript (an older call, saved before translation) is being translated by
+ *  translateTranscripts below; `failed` means that didn't work and it's shown as spoken. */
+function CallTranscript({ text, failed }: { text?: string; failed?: boolean }) {
   const lines = (text || '').split('\n').map(l => l.trim()).filter(Boolean)
   if (!lines.length) return null
+  const notEnglish = needsEnglishTranslation(text)
   return (
     <details className="rounded border border-gray-800">
-      <summary className="cursor-pointer select-none px-2 py-1 text-gray-300 hover:text-white">Conversation ({lines.length} lines)</summary>
+      <summary className="cursor-pointer select-none px-2 py-1 text-gray-300 hover:text-white">
+        Conversation ({lines.length} lines)
+        {notEnglish && <span className="ml-2 text-[10px] text-gray-400">{failed ? 'English translation failed — shown as spoken' : 'Translating to English…'}</span>}
+      </summary>
       <div className="px-2 pb-2 pt-1 space-y-1 max-h-72 overflow-y-auto">
         {lines.map((line, i) => {
           const m = line.match(/^([^:]{1,40}):\s*(.*)$/)
@@ -137,6 +148,7 @@ interface UnmatchedCall {
   endedAt: string | null
   endedReason: string
   transcript: string
+  transcriptOriginal?: string | null
   recordingUrl: string
   summary: string
   analysis: Record<string, unknown> | null
@@ -176,11 +188,8 @@ interface Employee {
   /** Written by api/vapi/webhook.ts after each AI follow-up call. */
   lastCallStatus?: 'answered' | 'missed'
   lastCallAt?: unknown
-  /** Opt-in: check-stale-locations calls this employee with a one-way
-   *  "please turn your location back on" reminder the moment they go stale.
-   *  Being trialled on one phone before enabling more broadly. */
-  locationReminderCall?: boolean
-  /** when true no automatic AI call (daily site report / location reminder) is ever placed; "Call Now" still works */
+  /** when true the 9:30 PM daily site-report call skips this employee; "Call Now" still works.
+   *  (The location-reminder call it used to cover too was removed for good on 2026-10-02.) */
   noAutoCalls?: boolean
 }
 
@@ -238,6 +247,8 @@ export function EmployeesPage() {
   const [unmatchedOpen, setUnmatchedOpen] = useState(false)
   const [unmatchedCalls, setUnmatchedCalls] = useState<UnmatchedCall[] | null>(null)
   const [loadingUnmatched, setLoadingUnmatched] = useState(false)
+  // Calls whose Hindi transcript couldn't be translated to English (see translateTranscripts).
+  const [translateFailedIds, setTranslateFailedIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     const q = query(collection(db, 'employees'), orderBy('name', 'asc'))
@@ -332,7 +343,7 @@ export function EmployeesPage() {
     window.open(`https://www.google.com/maps?q=${e.lastLocation.lat},${e.lastLocation.lng}`, '_blank', 'noopener,noreferrer')
   }
 
-  async function callNow(e: Employee, source: 'manual' | 'location-reminder' = 'manual') {
+  async function callNow(e: Employee, source: 'manual' = 'manual') {
     if (!e.contact.trim()) {
       toast.error(`Add a phone number for ${e.name} first`)
       return
@@ -362,7 +373,7 @@ export function EmployeesPage() {
         toast.error(data?.error || 'Failed to start call')
         return
       }
-      toast.success(source === 'location-reminder' ? `Calling ${e.name} with the location reminder…` : `Calling ${e.name}…`)
+      toast.success(`Calling ${e.name}…`)
       setLiveStatus(prev => ({ ...prev, [e.id]: 'queued' }))
       if (data.callId) pollCallStatus(e.id, data.callId, idToken, data.provider)
     } catch {
@@ -406,6 +417,40 @@ export function EmployeesPage() {
     }, 3000)
   }
 
+  /** Older calls (saved before transcripts were translated at save time) can still hold the
+   *  Hindi as spoken. The server translates each once, writes the English back to the call
+   *  (call records are Admin-SDK-only in firestore.rules) and returns it for `apply`. */
+  async function translateTranscripts(
+    calls: { id: string; transcript: string }[],
+    employeeId: string | null,
+    apply: (callId: string, english: string, original: string) => void,
+  ) {
+    const pending = calls.filter(c => needsEnglishTranslation(c.transcript))
+    if (!pending.length) return
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) return
+    const failed: string[] = []
+    await Promise.all(pending.map(async c => {
+      try {
+        const res = await fetch('/api/vapi/translate-transcript', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ employeeId, callId: c.id }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || typeof data?.transcript !== 'string') throw new Error(data?.error || `HTTP ${res.status}`)
+        apply(c.id, data.transcript, c.transcript)
+      } catch (err) {
+        console.error(`translate-transcript ${c.id}`, err)
+        failed.push(c.id)
+      }
+    }))
+    if (failed.length) {
+      setTranslateFailedIds(prev => new Set([...prev, ...failed]))
+      toast.error(`Couldn't translate ${failed.length} call transcript${failed.length > 1 ? 's' : ''} to English`)
+    }
+  }
+
   async function toggleHistory(e: Employee) {
     const isOpen = openHistoryIds.has(e.id)
     setOpenHistoryIds(prev => {
@@ -421,7 +466,13 @@ export function EmployeesPage() {
         const snap = await getDocs(
           query(collection(db, 'employees', e.id, 'calls'), orderBy('createdAt', 'desc'), limit(10)),
         )
-        setCallHistory(prev => ({ ...prev, [e.id]: snap.docs.map(d => ({ id: d.id, ...d.data() }) as EmployeeCall) }))
+        const calls = snap.docs.map(d => ({ id: d.id, ...d.data() }) as EmployeeCall)
+        setCallHistory(prev => ({ ...prev, [e.id]: calls }))
+        void translateTranscripts(calls, e.id, (callId, english, original) =>
+          setCallHistory(prev => ({
+            ...prev,
+            [e.id]: (prev[e.id] ?? []).map(c => c.id === callId ? { ...c, transcript: english, transcriptOriginal: c.transcriptOriginal || original } : c),
+          })))
       } catch {
         toast.error("Couldn't load call history")
       } finally {
@@ -443,7 +494,11 @@ export function EmployeesPage() {
         const snap = await getDocs(
           query(collection(db, 'unmatchedCalls'), orderBy('createdAt', 'desc'), limit(20)),
         )
-        setUnmatchedCalls(snap.docs.map(d => ({ id: d.id, ...d.data() }) as UnmatchedCall))
+        const calls = snap.docs.map(d => ({ id: d.id, ...d.data() }) as UnmatchedCall)
+        setUnmatchedCalls(calls)
+        void translateTranscripts(calls, null, (callId, english, original) =>
+          setUnmatchedCalls(prev => (prev ?? []).map(c =>
+            c.id === callId ? { ...c, transcript: english, transcriptOriginal: c.transcriptOriginal || original } : c)))
       } catch {
         toast.error("Couldn't load unmatched calls")
       } finally {
@@ -507,18 +562,6 @@ export function EmployeesPage() {
     navigator.clipboard.writeText(link)
       .then(() => toast.success(`Check-in link copied — send it to ${e.name}`))
       .catch(() => toast.error('Could not copy link'))
-  }
-
-  async function toggleLocationReminderCall(e: Employee) {
-    const next = !e.locationReminderCall
-    try {
-      await updateDoc(doc(db, 'employees', e.id), { locationReminderCall: next })
-      toast.success(next
-        ? `Galaxy will call ${e.name} if their location disconnects`
-        : `Reminder calls off for ${e.name}`)
-    } catch (err) {
-      toast.error(describeFirestoreError(err, 'Could not update this'))
-    }
   }
 
   async function toggleNoAutoCalls(e: Employee) {
@@ -590,7 +633,7 @@ export function EmployeesPage() {
           </div>
           {voiceProvider === 'galaxy' && (
             <p className="text-xs text-gray-500 mt-1.5">
-              Call Now and the 9 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Incoming".
+              Call Now and the 9:30 PM daily calls dial from the Viva number via the office server PC — Hindi or English, with transcript, English report and recording saved below. Employees can also call the Viva number (080 7155 5975) themselves to give the report; those calls are saved the same way, marked "Incoming".
             </p>
           )}
         </Card>
@@ -650,7 +693,7 @@ export function EmployeesPage() {
                       }
                       return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                     })()}
-                    <CallTranscript text={call.transcript} />
+                    <CallTranscript text={call.transcript} failed={translateFailedIds.has(call.id)} />
                     <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                   </div>
                 ))
@@ -713,20 +756,8 @@ export function EmployeesPage() {
                 )}
                 {canManage && (
                   <button
-                    onClick={() => toggleLocationReminderCall(emp)}
-                    title="When on, Galaxy calls this employee with a one-way voice reminder the moment their location disconnects — currently being trialled on one phone."
-                    className={`mt-1 w-full flex items-center justify-center gap-1.5 text-xs py-1 transition-colors ${
-                      emp.locationReminderCall ? 'text-amber-400 hover:text-amber-300' : 'text-gray-600 hover:text-gray-400'
-                    }`}
-                  >
-                    <Bot className="w-3 h-3 shrink-0" />
-                    {emp.locationReminderCall ? 'Reminder call: ON' : 'Call if disconnected: off'}
-                  </button>
-                )}
-                {canManage && (
-                  <button
                     onClick={() => toggleNoAutoCalls(emp)}
-                    title="When this says 'No automatic AI calls', the 9 PM daily site-report call and the location reminder call skip this employee. Call Now still works."
+                    title="When this says 'No automatic AI calls', the 9:30 PM daily site-report call skips this employee. Call Now still works."
                     className={`mt-1 w-full flex items-center justify-center gap-1.5 text-xs py-1 transition-colors ${
                       emp.noAutoCalls ? 'text-red-400 hover:text-red-300' : 'text-gray-600 hover:text-gray-400'
                     }`}
@@ -770,17 +801,6 @@ export function EmployeesPage() {
                         {openHistoryIds.has(emp.id) ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     </div>
-                    {emp.locationReminderCall && (
-                      <Button
-                        size="sm" variant="secondary" className="w-full mt-2"
-                        icon={<Navigation className="w-3.5 h-3.5" />}
-                        loading={callingId === emp.id}
-                        onClick={() => callNow(emp, 'location-reminder')}
-                        title="Places the exact one-way call the stale-location cron sends automatically, right now, for testing"
-                      >
-                        Test "turn location on" call
-                      </Button>
-                    )}
                     {!liveStatus[emp.id] && emp.lastCallStatus && (
                       <p className="text-[10px] text-white mt-1.5">
                         Last call: {emp.lastCallStatus === 'answered' ? 'Answered' : 'Missed'}
@@ -837,7 +857,7 @@ export function EmployeesPage() {
                                 }
                                 return <p className="text-gray-400">{call.summary || 'No site report captured for this call.'}</p>
                               })()}
-                              <CallTranscript text={call.transcript} />
+                              <CallTranscript text={call.transcript} failed={translateFailedIds.has(call.id)} />
                               <CallRecording recordingUrl={call.recordingUrl} recordingError={(call as { recordingError?: string | null }).recordingError} />
                             </div>
                           ))

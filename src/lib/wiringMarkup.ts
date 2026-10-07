@@ -8,10 +8,12 @@
  * the region nearer to its label than to any other room's label. A quotation room that is not on the layout at all is drawn
  * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
-import type { AllocationMatrix, LayoutFacts, LayoutRoom, MatrixRow, PlacedDevice, PriceRow, PriceTable, WiringPlan } from './wiringPlan'
+import type { AllocationMatrix, LayoutFacts, LayoutRoom, MatrixRow, PlacedDevice, PlanRoom, PriceRow, PriceTable, Slot, WiringPlan } from './wiringPlan'
+import type { LightLine } from './lightPlacement'
 import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, roomRegions, localBox, type Box, type Gap, type Region, type Side, type WallMap } from './wiringGeometry'
 
-export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string }
+/** a device badge, or (shape 'dot') a light of the lighting page: a dot whose top-left corner is (x, y), 14 px across at the 1500 px scale */
+export interface Marker { key: string; x: number; y: number; badge: string; label: string; color: string; shape?: 'dot' }
 
 /** Replace auto positions with the ones the user dragged (stored as fractions of the image). */
 export function applyOverrides(markers: Marker[], pos: Record<string, { x: number; y: number }> | undefined, imgW: number, imgH: number): Marker[] {
@@ -71,18 +73,25 @@ function geometry(facts: LayoutFacts): Geo | null {
     const ratios: number[] = []
     let regions: Region[] | null = null
     for (const r of facts.rooms) {
-      let b = r.box || roomBox(wm, r.x, r.y)
+      let b = r.box || (r.hint ? null : roomBox(wm, r.x, r.y))
       // an open room (living open to the entry, an open kitchen): the wall region its name is in, cut down to the
       // rectangle of open floor around the name so it does not take in the neighbouring room
-      if (!b && r.type !== 'balcony') {
+      if (!b && r.type !== 'balcony' && !r.hint) {
         regions = regions || roomRegions(wm)
         const g = regions.filter(x => r.x >= x.box.x0 && r.x <= x.box.x1 && r.y >= x.box.y0 && r.y <= x.box.y1).sort((p, q) => p.area - q.area)[0]
         if (g) { const lb = localBox(wm, r.x, r.y, g.box); b = (lb.x1 - lb.x0) * (lb.y1 - lb.y0) >= 0.15 * g.area ? lb : g.box }
       }
+      // a box that does not even contain the room's own label is not this room (walls drawn at an angle give one shared
+      // bounding box for every room of a wing): the room is then placed from its label and the layout's boards
+      if (b && !r.box && (r.x < b.x0 - 6 || r.x > b.x1 + 6 || r.y < b.y0 - 6 || r.y > b.y1 + 6)) b = null
       boxes.set(r.id, b)
       // a closed room's area over its printed size gives px per foot squared (open-plan regions come out far too big and are skipped)
       if (b && r.ft) { const ratio = Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / (r.ft.w * r.ft.h)); if (ratio > 12 && ratio < 30) ratios.push(ratio) }
     }
+    // the same box handed to three or more rooms is a region that was never one room
+    const shared = new Map<string, number>()
+    for (const b of boxes.values()) if (b) { const k = [b.x0, b.y0, b.x1, b.y1].map(Math.round).join(','); shared.set(k, (shared.get(k) || 0) + 1) }
+    for (const [id, b] of boxes) if (b && (shared.get([b.x0, b.y0, b.x1, b.y1].map(Math.round).join(',')) || 0) >= 3 && facts.rooms.find(r => r.id === id)?.type !== 'living') boxes.set(id, null)
     carveOverlaps(facts, boxes)
     // no printed sizes: take a bedroom to be about 12 ft x 12.5 ft
     if (!ratios.length) {
@@ -230,6 +239,61 @@ const nearestSide = (b: Box, p: { x: number; y: number }): Side => {
   return d.sort((a, c) => a[1] - c[1])[0][0]
 }
 
+/**
+ * Placement from the switch boards a layout draws, for rooms whose walls cannot be read (a wing drawn at an angle, walls
+ * that do not close). The boards are the layout's own: nothing is invented, and a kitchen's boards are never used.
+ *  - bedroom : the two boards nearest the room's BED mark are the left / right bed-side panels, the board nearest the
+ *              circulation (passage / living) is the entrance panel
+ *  - living  : the board nearest where you enter (ENT / main entry) is the main-door switch, then the two boards furthest
+ *              apart are the two ends of the sofa, the rest the room's own board
+ *  - others  : the room's nearest free boards, in order
+ */
+export function boardSlots(
+  room: PlanRoom, lr: LayoutRoom, facts: LayoutFacts, used: Set<number>, exclude: (x: number, y: number) => boolean, reach: number,
+): Partial<Record<Slot, Array<[number, number]>>> {
+  const boards = facts.boards || []
+  const d2 = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1])
+  const free = () => boards.map((b, i) => ({ b, i })).filter(({ b, i }) => !used.has(i) && !exclude(b[0], b[1]))
+  const take = (i: number) => { used.add(i); return [boards[i][0], boards[i][1]] as [number, number] }
+  const nearest = (to: number[], n: number, within = reach) =>
+    free().map(o => ({ ...o, d: d2(o.b, to) })).filter(o => o.d <= within).sort((p, q) => p.d - q.d).slice(0, n)
+  const out: Partial<Record<Slot, Array<[number, number]>>> = {}
+  const circulation = facts.rooms.filter(r => (r.type === 'passage' || r.type === 'lobby' || r.type === 'living') && r.id !== lr.id)
+  if (room.type === 'bedroom') {
+    const beds = (facts.beds || []).filter(p => {
+      const own = [...facts.rooms].filter(r => r.type === 'bedroom').sort((a, b) => d2([a.x, a.y], p) - d2([b.x, b.y], p))[0]
+      return own?.id === lr.id
+    })
+    const bed = beds.sort((a, b) => d2(a, [lr.x, lr.y]) - d2(b, [lr.x, lr.y]))[0] || [lr.x, lr.y]
+    const pair = nearest(bed, 2, reach * 1.2)
+    if (pair.length === 2) { out.bedLeft = [take(pair[0].i)]; out.bedRight = [take(pair[1].i)]; out.bedSide = [out.bedLeft[0], out.bedRight[0]] }
+    else if (pair.length === 1) { out.bedLeft = [take(pair[0].i)]; out.bedSide = [out.bedLeft[0]] }
+    const door = circulation.sort((a, b) => d2([a.x, a.y], [lr.x, lr.y]) - d2([b.x, b.y], [lr.x, lr.y]))[0]
+    const ent = nearest([lr.x, lr.y], 99, reach * 1.3).sort((p, q) => d2(p.b, door ? [door.x, door.y] : [lr.x, lr.y]) - d2(q.b, door ? [door.x, door.y] : [lr.x, lr.y]))[0]
+    if (ent) out.entrance = [take(ent.i)]
+    out.near = nearest([lr.x, lr.y], 2, reach).map(o => take(o.i))
+    return out
+  }
+  if (room.type === 'living') {
+    const entry = facts.mainEntry
+    const around = nearest([lr.x, lr.y], 99, reach * 1.35)
+    const door = entry ? [...around].sort((p, q) => d2(p.b, [entry.x, entry.y]) - d2(q.b, [entry.x, entry.y]))[0] : around[0]
+    if (door) out.mainDoor = [take(door.i)]
+    // the sofa's two ends: the leftmost and rightmost boards that belong to the living room (a board nearer the dining
+    // room's label is the dining room's)
+    const dinings = facts.rooms.filter(r => r.type === 'dining' && r.id !== lr.id)
+    const rest = around.filter(o => !used.has(o.i) && !dinings.some(r => d2(o.b, [r.x, r.y]) + 20 < d2(o.b, [lr.x, lr.y])))
+    const byX = [...rest].sort((p, q) => p.b[0] - q.b[0])
+    if (byX.length >= 2) out.sofa = [take(byX[0].i), take(byX[byX.length - 1].i)]
+    out.board = nearest([lr.x, lr.y], 3, reach * 1.35).map(o => take(o.i))
+    out.entrance = out.board
+    return out
+  }
+  const mine = nearest([lr.x, lr.y], 4, reach).map(o => take(o.i))
+  out.entrance = mine; out.board = mine; out.near = mine
+  return out
+}
+
 /** Where every device of the plan is drawn on the layout (frame: `imgW` x `imgH`, the same frame the layout labels were read in). */
 export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: AllocationMatrix, imgW: number, imgH: number): Marker[] {
   const k = Math.max(imgW, imgH) / 1500
@@ -247,10 +311,13 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
   const centroid = { x: (bounds.x0 + bounds.x1) / 2, y: (bounds.y0 + bounds.y1) / 2 }
   const markers: Marker[] = []
   const boxes: Array<Rect> = []
+  const boardsUsed = new Set<number>()
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
   const kitchens = kitchenZones(plan, facts)
   const inKitchen = (x: number, y: number) => kitchens.some(z => z.inside(x, y))
+  // a kitchen with no wall box is its label point and the area round it
+  const kitchenSpot = (x: number, y: number) => inKitchen(x, y) || facts.rooms.some(r => r.type === 'kitchen' && !(geo?.boxes.get(r.id) || r.box) && Math.hypot(r.x - x, r.y - y) < 110 * k)
   /** a badge in a kitchen (or against its wall) is moved out of it the shortest way, staying in its own room when known */
   const outOfKitchen = (px: number, py: number, w: number, h: number, room: Box | null): [number, number] => {
     const c = () => [px + w / 2, py + h / 2] as const
@@ -293,9 +360,28 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
     let px = clamp(x, 6 * k, imgW - w - 6 * k)
     let py = clamp(y, 6 * k, imgH - h - 6 * k)
     if (onWall) [px, py] = outOfKitchen(px, py, w, h, room)
+    // a switch or socket goes on a switch board the layout itself draws in its room: the nearest free one
+    let onBoard = false
+    if (onWall && isWallDevice(d) && facts.boards?.length && room) {
+      const cx = px + w / 2, cy = py + h / 2, m = 14 * k
+      let bi = -1, bd = Infinity
+      facts.boards.forEach(([bx, by], i) => {
+        if (boardsUsed.has(i) || bx < room.x0 - m || bx > room.x1 + m || by < room.y0 - m || by > room.y1 + m || inKitchen(bx, by)) return
+        const dist = Math.hypot(bx - cx, by - cy)
+        if (dist < bd) { bd = dist; bi = i }
+      })
+      if (bi >= 0) {
+        const [bx, by] = facts.boards[bi]
+        boardsUsed.add(bi)
+        // the badge sits beside the board, on the room's side of it
+        px = clamp(bx > (room.x0 + room.x1) / 2 ? bx - w - 3 * k : bx + 7 * k, 0, imgW - w)
+        py = clamp(by - h / 2, 0, imgH - h)
+        onBoard = true
+      }
+    }
     // switches, sockets, panels, IR, VDP, locks... are fixed on a wall: never left floating in a room
     // (one already against a wall stays exactly where the placement rules put it)
-    const floating = onWall && isWallDevice(d) && geo && badgeWallGap(geo.wm, px, py, w, h) > 10 * k
+    const floating = !onBoard && onWall && isWallDevice(d) && geo && badgeWallGap(geo.wm, px, py, w, h) > 10 * k
     const wall = floating && geo ? snapToWall(geo.wm, px, py, w, h, room, reach) : null
     if (wall) { px = clamp(wall.x, 0, imgW - w); py = clamp(wall.y, 0, imgH - h) }
     // a badge that would overlap another moves to the nearest free spot — for a wall device, only to a spot that is
@@ -352,6 +438,8 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
       const gx = bounds.x0 + (gi % gridCols) * cw + cw * 0.15, gy = bounds.y0 + Math.floor(gi / gridCols) * ch + ch * 0.15
       let n = 0
       room.devices.forEach((d, di) => {
+        // a presence sensor is never drawn outside a bathroom, not even in this list of items without a room
+        if (d.slot === 'bath') return
         for (let q = 0; q < d.qty; q++) add(`${room.column}|${di}|${q}`, gx, gy + n++ * 22 * k, d, `${room.column}: ${shortLabel(d, room.hasTv, room.type)}`, false)
       })
       continue
@@ -430,10 +518,19 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
       return { sofa: [at(0), at(1), at(0.5)], board: [at(0.5), far], cm: [LB.x0 + 67, LB.y0 - 2] as [number, number], ir }
     })()
 
+    // rooms whose walls give no box (tilted wings): switches and sockets go on the layout's own switch boards
+    const byBoards = !box && facts.boards?.length ? boardSlots(room, lr, facts, boardsUsed, (x, y) => kitchenSpot(x, y), 190 * k) : null
     room.devices.forEach((d, di) => {
       for (let q = 0; q < d.qty; q++) {
         const slot = d.slot || 'near'
         const i = seen[slot] = (seen[slot] ?? -1) + 1
+        const onBoard = byBoards && isWallDevice(d) ? byBoards[slot]?.[Math.min(i, (byBoards[slot]?.length || 1) - 1)] : null
+        if (onBoard) {
+          add(`${room.column}|${di}|${q}`, onBoard[0] - BADGE_W / 2 * k, onBoard[1] - BADGE_H / 2 * k, d, slot === 'mainDoor' ? `${shortLabel(d, room.hasTv, room.type)} (main door)` : shortLabel(d, room.hasTv, room.type), false)
+          continue
+        }
+        // a presence sensor goes only inside a bathroom: with none in the layout it is not drawn (the plan says so)
+        if (slot === 'bath' && !bathOf.get(`${room.column}|${i}`) && room.type !== 'bathroom') continue
         let x = L.x, y = L.y
         let placed = true
         if (bed && slot === 'bedLeft') [x, y] = bed.p1
@@ -543,6 +640,11 @@ function outsideMask(g: Geo): Uint8Array {
   }
   g.outside = out
   return out
+}
+
+/** The box of each layout room (by room id), as the placement sees it; empty without wall data. */
+export function roomBoxes(facts: LayoutFacts): Map<string, { x0: number; y0: number; x1: number; y1: number } | null> {
+  return geometry(facts)?.boxes ?? new Map()
 }
 
 /**
@@ -690,11 +792,10 @@ export function layoutScale(facts: LayoutFacts): number {
   return geometry(facts)?.s ?? 20
 }
 
-/** Kitchens the quotation has no column for: nothing is placed in them or on their walls. */
+/** Every kitchen: nothing is placed in it or on its walls, whatever the quotation says. */
 export function kitchenZones(plan: WiringPlan, facts: LayoutFacts): Array<{ id: string; box: Box; inside: (x: number, y: number) => boolean }> {
   const g = geometry(facts)
-  const used = new Set(plan.rooms.map(r => r.layoutRoomId).filter(Boolean))
-  return facts.rooms.filter(r => r.type === 'kitchen' && !used.has(r.id)).flatMap(r => {
+  return facts.rooms.filter(r => r.type === 'kitchen').flatMap(r => {
     const box = g?.boxes.get(r.id) || r.box
     if (!box) return []
     // its walls count too: a badge within 30 px of the kitchen (against its wall, either side) is "in the kitchen"
@@ -730,6 +831,11 @@ function pickBathrooms(plan: WiringPlan, facts: LayoutFacts, geo: Geo | null): M
     const lb = boxOf(lr)
     const dist = (b: LayoutRoom) => {
       if (b.id === lr.id) return -1
+      // "Bhavik Bath" belongs to "Bhavik Bedroom": a bathroom named with the bedroom's own name word comes first
+      const nm = (t: string) => new Set((t.toLowerCase().match(/[a-z]{3,}/g) || []).filter(w => !/^(bed|room|bedroom|bath|bathroom|toilet|toi|wash|master|closet|dress|dressing|powder|guest|shower)$/.test(w)))
+      const mine = nm(lr.name) , theirs = nm(b.name)
+      if ([...mine].some(w => theirs.has(w))) return -2
+      if (/master/i.test(lr.name) && /master/i.test(b.name)) return -2
       const bb = boxOf(b)
       const near = lb && bb ? boxGap(lb, bb) : Math.hypot(b.x - lr.x, b.y - lr.y)
       // a bathroom column's further sensors go to the bathrooms most like its own (toilet A and toilet B), not just
@@ -800,6 +906,19 @@ export async function renderMarkedLayout(imageUrl: string, build: (w: number, h:
 export function drawMarkers(ctx: CanvasRenderingContext2D, markers: Marker[], w: number, h: number) {
   const k = Math.max(w, h) / 1500
   for (const m of markers) {
+    if (m.shape === 'dot') {
+      const r = 7 * k
+      ctx.beginPath(); ctx.arc(m.x + r, m.y + r, r, 0, Math.PI * 2)
+      ctx.fillStyle = m.color; ctx.fill()
+      ctx.lineWidth = 2 * k; ctx.strokeStyle = '#fff'; ctx.stroke()
+      if (m.label) {
+        // above the dot, so it does not run into the device badges and their names
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.font = `bold ${10 * k}px Arial, sans-serif`
+        ctx.lineWidth = 3 * k; ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.strokeText(m.label, m.x + r, m.y - 2 * k)
+        ctx.fillStyle = m.color; ctx.fillText(m.label, m.x + r, m.y - 2 * k)
+      }
+      continue
+    }
     const bw = Math.max(26, 9 * m.badge.length + 12) * k, bh = 16 * k
     ctx.fillStyle = m.color
     ctx.beginPath()
@@ -868,6 +987,8 @@ export interface WiringPdfInput {
   hasLayout: boolean
   /** extra lines under the notes, e.g. quoted items that have no room */
   extraNotes?: string[]
+  /** the lighting page's lights as placed (and what could not be placed), printed under the device placement */
+  lights?: { lines: LightLine[]; notes: string[] }
 }
 
 /**
@@ -976,6 +1097,23 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   })
   y = lastY() + 26
 
+  // 1b. the lights of the lighting page, room by room; anything not placed says so
+  if (inp.lights?.lines.length) {
+    heading('Lights')
+    const notPlaced = (l: LightLine) => l.placed < l.quoted
+    autoTable(doc, {
+      ...tableStyle, startY: y,
+      head: [['Room', 'Light', 'Qty', 'Placement']],
+      body: inp.lights.lines.map(l => [l.room, l.item, notPlaced(l) ? `${l.placed} of ${l.quoted}` : String(l.quoted), l.placement]),
+      columnStyles: { 0: { cellWidth: 60 }, 1: { cellWidth: 150 }, 2: { cellWidth: 36, halign: 'center' } },
+      didParseCell: data => {
+        const l = inp.lights!.lines[data.row.index]
+        if (data.section === 'body' && l && notPlaced(l)) { data.cell.styles.textColor = [180, 30, 30]; data.cell.styles.fontStyle = 'bold' }
+      },
+    })
+    y = lastY() + 26
+  }
+
   // 2. the quotation, in one table with the room-wise quantities
   const tables = matrix.priceTables || []
   const shape = (t: PriceTable) => {
@@ -996,8 +1134,12 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     const sr = srCol >= 0 ? parseInt(pr.cells[srCol], 10) : NaN
     const code = codeCol >= 0 ? norm(pr.cells[codeCol]) : ''
     const free = matrix.rows.filter(r => !used.has(r))
+    const specCol = t.columns.findIndex(c => /spec|desc|item/i.test(c))
+    const spec = specCol >= 0 ? norm(pr.cells[specCol]) : ''
     return free.find(r => Number.isFinite(sr) && r.sr === sr && !(code && r.code && norm(r.code) !== code))
       || (code ? free.find(r => r.code && norm(r.code) === code) : undefined)
+      // a row with no Sr. of its own (the 8M panel under its part code) is the room-table row of the same name
+      || (!Number.isFinite(sr) && spec ? free.find(r => norm(r.name) === spec) : undefined)
   }
   const cellOf = (t: PriceTable, pr: PriceRow, re: RegExp) => { const k = t.columns.findIndex(c => re.test(c)); return k >= 0 ? pr.cells[k] || '' : '' }
 
@@ -1134,7 +1276,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   }
 
   // 3. notes
-  const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.extraNotes || [])]
+  const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.lights?.notes || []), ...(inp.extraNotes || [])]
   if (notes.length) {
     heading('Notes', 11)
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(60)

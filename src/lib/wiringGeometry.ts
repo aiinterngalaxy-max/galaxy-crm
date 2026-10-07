@@ -39,9 +39,38 @@ function dilate(src: Uint8Array, w: number, h: number, r: number): Uint8Array {
   return out
 }
 
+/**
+ * A drawing's page border (and its title block lines) is drawn like a wall and would turn the empty margin around the plan
+ * into a "room". The frame is a connected set of wall pieces whose outline encloses every other wall piece and is itself
+ * hollow; it is dropped. A plan cropped tight to the flat has no other wall piece outside its outline, so it is kept.
+ */
+export function dropPageFrame(rects: number[][]): number[][] {
+  const n = rects.length
+  if (n < 6) return rects
+  const parent = rects.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  const touch = (a: number[], b: number[]) => a[0] <= b[2] + 3 && b[0] <= a[2] + 3 && a[1] <= b[3] + 3 && b[1] <= a[3] + 3
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (touch(rects[i], rects[j])) parent[find(i)] = find(j)
+  const groups = new Map<number, number[]>()
+  rects.forEach((_, i) => { const r = find(i); groups.set(r, [...(groups.get(r) || []), i]) })
+  if (groups.size < 2) return rects
+  const bbox = (ids: number[]) => ids.reduce((b, i) => [Math.min(b[0], rects[i][0]), Math.min(b[1], rects[i][1]), Math.max(b[2], rects[i][2]), Math.max(b[3], rects[i][3])], [Infinity, Infinity, -Infinity, -Infinity])
+  const area = (b: number[]) => (b[2] - b[0]) * (b[3] - b[1])
+  for (const [root, ids] of groups) {
+    const rest = [...groups.entries()].filter(([r]) => r !== root).flatMap(([, v]) => v)
+    if (!rest.length) continue
+    const fb = bbox(ids), rb = bbox(rest)
+    const encloses = fb[0] <= rb[0] + 2 && fb[1] <= rb[1] + 2 && fb[2] >= rb[2] - 2 && fb[3] >= rb[3] - 2
+    const filled = ids.reduce((a, i) => a + area(rects[i]), 0) / Math.max(1, area(fb))
+    // a hollow outline (thin lines all round) that wraps the rest of the drawing
+    if (encloses && filled < 0.08 && area(fb) > 1.3 * area(rb)) return rects.filter((_, i) => !ids.includes(i))
+  }
+  return rects
+}
+
 export function buildWallMap(rects: number[][], w: number, h: number): WallMap {
   const wall = new Uint8Array(w * h)
-  for (const [x0, y0, x1, y1] of rects) {
+  for (const [x0, y0, x1, y1] of dropPageFrame(rects)) {
     const ax = Math.max(0, Math.floor(x0)), bx = Math.min(w - 1, Math.ceil(x1))
     const ay = Math.max(0, Math.floor(y0)), by = Math.min(h - 1, Math.ceil(y1))
     for (let y = ay; y <= by; y++) wall.fill(1, y * w + ax, y * w + bx + 1)
@@ -249,6 +278,19 @@ function maskToRects(mask: Uint8Array, w: number, h: number): number[][] {
     open = next
   }
   return out
+}
+
+/**
+ * Which walls to trust when a plan gives both: the ones drawn in the PDF (vector) or the ones read from its picture.
+ * CAD layouts draw walls as hatched polygons, double lines or glass strips, so the PDF's own wall shapes can leave rooms
+ * open; the picture's walls (windows bridged) often close them. The set that closes more rooms wins; a tie keeps the PDF's.
+ */
+export function chooseWalls(vector: number[][] | undefined, pixel: number[][] | undefined, w: number, h: number): number[][] {
+  const v = vector || [], p = pixel || []
+  if (!p.length) return v
+  if (!v.length) return p
+  const rooms = (walls: number[][]) => roomRegions(buildWallMap(walls, w, h)).length
+  return rooms(p) > rooms(v) ? p : v
 }
 
 /**

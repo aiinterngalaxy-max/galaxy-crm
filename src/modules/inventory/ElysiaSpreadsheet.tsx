@@ -6,7 +6,7 @@ import {
 import type { InventoryItem, StockStatus } from '../../types'
 import { cn } from '../../lib/utils'
 import { describeFirestoreError } from '../../lib/errorMessage'
-import { closingOf, rollLedgerForToday, todayKey } from '../../lib/stock'
+import { closingOf, rollLedgerForToday, todayKey, movementStamp, STOCK_DATE_HEADERS, stockDatesOf } from '../../lib/stock'
 import { normaliseKey } from '../../lib/sheetImport'
 import { ElysiaRegister } from './ElysiaRegister'
 import toast from 'react-hot-toast'
@@ -221,7 +221,7 @@ function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRo
         className="border-t border-dashed border-gray-800 hover:bg-gray-800/20 cursor-pointer transition-colors"
         onClick={() => setActive(true)}
       >
-        <td colSpan={13} className="px-2 py-2.5 text-xs text-gray-600 hover:text-gray-400 transition-colors">
+        <td colSpan={16} className="px-2 py-2.5 text-xs text-gray-600 hover:text-gray-400 transition-colors">
           <span className="flex items-center gap-1.5">
             <Plus className="w-3.5 h-3.5" /> Add new item…
           </span>
@@ -237,6 +237,10 @@ function NewItemRow({ items, canEdit, userId, userName, productLine }: NewItemRo
       <td className="px-2 py-2 min-w-[150px]">
         <input value={code} onChange={e => setCode(e.target.value)} onKeyDown={onKey} placeholder="Code (optional)" className={input} />
       </td>
+      {/* Date Added is stamped on save; Last In / Last Out once stock moves. */}
+      <td className="px-2 py-2 text-xs text-gray-600 whitespace-nowrap">Today</td>
+      <td className="px-2 py-2 text-xs text-gray-600">—</td>
+      <td className="px-2 py-2 text-xs text-gray-600">—</td>
       <td className="px-2 py-2 min-w-[190px]">
         <input ref={nameRef} value={name} onChange={e => setName(e.target.value)} onKeyDown={onKey} placeholder="Item name *" className={input} />
       </td>
@@ -358,6 +362,16 @@ function SheetGrid({
       const reorder  = field === 'reorderLevel' ? next : rolled.reorderLevel
       const closing  = closingOf({ openingStock: opening, importedQty: imported, issuedQty: issued, outwardQty: outward })
 
+      // Same direction rule as the stockTransactions row written below.
+      const prev = field === 'openingStock' ? rolled.openingStock
+        : field === 'importedQty' ? rolled.importedQty
+        : field === 'issuedQty' ? rolled.issuedQty
+        : field === 'outwardQty' ? (rolled.outwardQty ?? 0) : next
+      const moved = next - prev
+      const leavingField = field === 'issuedQty' || field === 'outwardQty'
+      const stamp = field === 'reorderLevel' || moved === 0 ? {}
+        : movementStamp((leavingField ? moved > 0 : moved < 0) ? 'issue' : 'import', serverTimestamp())
+
       tx.update(ref, {
         openingStock: opening,
         importedQty: imported,
@@ -367,6 +381,7 @@ function SheetGrid({
         closingStock: closing,
         ledgerDate: rolled.ledgerDate,
         stockStatus: computeStatus(closing, reorder),
+        ...stamp,
         updatedAt: serverTimestamp(),
       })
 
@@ -429,15 +444,16 @@ function SheetGrid({
         )
       }
 
+      const delta = target - rolled.closingStock
       tx.update(ref, {
         openingStock: opening,
         closingStock: target,
         ledgerDate: rolled.ledgerDate,
         stockStatus: computeStatus(target, rolled.reorderLevel),
+        ...(delta !== 0 ? movementStamp(delta > 0 ? 'import' : 'issue', serverTimestamp()) : {}),
         updatedAt: serverTimestamp(),
       })
 
-      const delta = target - rolled.closingStock
       if (delta !== 0) {
         const txRef = doc(collection(db, 'stockTransactions'))
         tx.set(txRef, {
@@ -459,7 +475,7 @@ function SheetGrid({
   // "Add new item…" row, and a filter matching nothing is exactly when someone
   // is most likely to be adding the thing that is missing.
 
-  const headers = ['Code', 'Item Name', 'Colour', 'Material', 'Rack', 'Client',
+  const headers = ['Code', ...STOCK_DATE_HEADERS, 'Item Name', 'Colour', 'Material', 'Rack', 'Client',
                    'Opening', 'Imported', 'Issued', 'Outward', 'Closing', 'Reorder', 'Status']
 
   return (
@@ -485,7 +501,7 @@ function SheetGrid({
           <tbody className="divide-y divide-gray-800">
             <NewItemRow items={items} canEdit={canEdit} userId={userId} userName={userName} productLine={productLine} />
             {items.length === 0 && (
-              <tr><td colSpan={13} className="px-4 py-8 text-center text-sm text-gray-600">No items match the filters above.</td></tr>
+              <tr><td colSpan={16} className="px-4 py-8 text-center text-sm text-gray-600">No items match the filters above.</td></tr>
             )}
             {items.map(item => {
               const closing = item.closingStock
@@ -504,6 +520,9 @@ function SheetGrid({
                       onSave={v => saveText(item, 'itemCode', v)}
                       className="font-mono text-[11px] text-gray-100" />
                   </td>
+                  {stockDatesOf(item).map((d, k) => (
+                    <td key={STOCK_DATE_HEADERS[k]} className={cn('px-2 py-2 text-xs whitespace-nowrap', k === 0 ? 'text-gray-300' : k === 1 ? 'text-green-400' : 'text-red-400')}>{d || '—'}</td>
+                  ))}
 
                   <td className="px-2 py-2 min-w-[190px]">
                     <Cell value={item.itemName} readOnly={!canEdit}

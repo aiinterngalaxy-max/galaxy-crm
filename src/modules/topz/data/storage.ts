@@ -79,6 +79,10 @@ export interface Booking {
   commission: number
   /** Which team member took/handled this booking. */
   takenBy?: string
+  /** Team member who actually closed/did this booking (shown beside the source). */
+  doneBy?: string
+  /** Date the booking was confirmed/done (YYYY-MM-DD). */
+  bookingDoneDate?: string
 }
 
 async function call<T>(url: string, opts?: RequestInit): Promise<T> {

@@ -12,9 +12,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { readQuotationMatrix, mergeRuns, extractWallRects } from '../src/lib/planImport'
+import { readQuotationMatrix, mergeRuns, extractWallRects, extractLayoutSymbols, type LayoutSymbols } from '../src/lib/planImport'
 import { layoutFactsFromLabels, packLayoutFacts, type LayoutFacts } from '../src/lib/wiringPlan'
-import { wallRectsFromPixels } from '../src/lib/wiringGeometry'
+import { wallRectsFromPixels, chooseWalls } from '../src/lib/wiringGeometry'
 import { ocrRoomLabels, labelsOnDrawing } from '../src/lib/layoutOcr'
 import Tesseract from 'tesseract.js'
 import { drawMarkers } from '../src/lib/wiringMarkup'
@@ -36,7 +36,7 @@ const caseName = (name || path.basename(layoutPath).replace(/\.[^.]+$/, '')).rep
 type Canvas = ReturnType<typeof createCanvas>
 
 /** Layout page 1 as the CRM reads it: the image (max 1500 px), its text with positions, and its walls. */
-async function readLayout(file: string): Promise<{ canvas: Canvas; facts: LayoutFacts }> {
+async function readLayout(file: string): Promise<{ canvas: Canvas; facts: LayoutFacts; symbols?: LayoutSymbols }> {
   if (/\.pdf$/i.test(file)) {
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(file)) }).promise
     const page = await pdf.getPage(1)
@@ -49,6 +49,7 @@ async function readLayout(file: string): Promise<{ canvas: Canvas; facts: Layout
     await page.render({ canvas: canvas as never, canvasContext: ctx as never, viewport, intent: 'print' }).promise
     const ol = await page.getOperatorList()
     let walls = extractWallRects(ol.fnArray, ol.argsArray, pdfjs.OPS as unknown as Record<string, number>, pdfjs.Util.transform as never, viewport.transform as number[])
+    const symbols = extractLayoutSymbols(ol.fnArray, ol.argsArray, pdfjs.OPS as unknown as Record<string, number>, pdfjs.Util.transform as never, viewport.transform as number[])
     const content = await page.getTextContent()
     const runs = (content.items as Array<{ str: string; transform: number[]; width: number; height: number }>)
       .filter(i => typeof i.str === 'string' && i.transform)
@@ -57,10 +58,10 @@ async function readLayout(file: string): Promise<{ canvas: Canvas; facts: Layout
         const m = pdfjs.Util.transform(viewport.transform, i.transform)
         return { str: i.str, x: px, y: py, w: i.width * scale, h: Math.max(i.height * scale, 4), vertical: Math.abs(m[1]) > Math.abs(m[0]) }
       })
-    // a scanned PDF has no vector walls: read them from the rendered page, as the CRM does
-    if (walls.length < 20) walls = pixelWalls(canvas)
+    // the PDF's own wall shapes or the picture's walls, whichever closes more rooms (a scanned PDF has no vector walls at all)
+    walls = walls.length < 20 ? pixelWalls(canvas) : chooseWalls(walls, pixelWalls(canvas), canvas.width, canvas.height)
     const frame = { w: canvas.width, h: canvas.height }
-    return { canvas, facts: layoutFactsFromLabels(mergeRuns(runs), Math.max(frame.w, frame.h), walls, frame) }
+    return { canvas, facts: layoutFactsFromLabels(mergeRuns(runs), Math.max(frame.w, frame.h), walls, frame, symbols), symbols }
   }
   const img = await loadImage(fs.readFileSync(file))
   const s = Math.min(1, MAX_PX / Math.max(img.width, img.height))
@@ -79,7 +80,7 @@ function pixelWalls(canvas: Canvas): number[][] {
 async function main() {
   const q = await readQuotationMatrix(new Blob([fs.readFileSync(quotePath)]), pdfjs as never)
   if (!q.matrix) throw new Error(`No room-wise table (Living / Bed columns) found in ${quotePath}`)
-  let { canvas, facts: read } = await readLayout(layoutPath)
+  let { canvas, facts: read, symbols } = await readLayout(layoutPath)
   // a picture layout (no room names as text): read them off the image, as the CRM does
   if (!read.rooms.length) {
     const ctx = canvas.getContext('2d')
@@ -94,7 +95,7 @@ async function main() {
     }), read.walls)
     await worker.terminate()
     console.log(`room names read from the picture: ${labels.map(l => l.text).join(', ') || 'none'}`)
-    read = { ...layoutFactsFromLabels(labels, Math.max(canvas.width, canvas.height), read.walls, read.frame), walls: read.walls, frame: read.frame }
+    read = { ...layoutFactsFromLabels(labels, Math.max(canvas.width, canvas.height), read.walls, read.frame, symbols), walls: read.walls, frame: read.frame }
   }
   const facts = unlabelled ? { ...read, rooms: [], tvPoints: [], mainEntry: null } : read
   const c: WiringCase = {

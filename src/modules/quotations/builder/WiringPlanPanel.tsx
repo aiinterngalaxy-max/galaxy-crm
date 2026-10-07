@@ -5,6 +5,7 @@ import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type PriceTable, ty
 import { readRoomLabelsFromImage } from '../../../lib/layoutOcr'
 import { combineFacts, imageKeyOf } from '../../../lib/placementView'
 import { withAutoRooms } from '../../../lib/wiringRooms'
+import { placeLights, LIGHT_COLORS } from '../../../lib/lightPlacement'
 import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, type Marker } from '../../../lib/wiringMarkup'
 
 interface Props {
@@ -32,9 +33,10 @@ const RULES = [
 
 /** Device placement plan: where each module of the quotation goes in each room of the layout. */
 export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, layoutImage }: Props) {
-  // image uploads and scanned PDFs carry no vector walls: read them from the image's pixels instead
+  // the walls are also read from the layout's picture: image uploads and scanned PDFs have no vector walls, and a CAD
+  // layout's own wall shapes can leave rooms open (the better of the two is used)
   const [pixelWalls, setPixelWalls] = useState<{ walls: number[][]; frame: { w: number; h: number } } | null>(null)
-  const needPixels = !!layoutImage && !layoutFacts?.walls?.length
+  const needPixels = !!layoutImage
   useEffect(() => {
     if (!needPixels || !layoutImage) { setPixelWalls(null); return }
     let alive = true
@@ -90,9 +92,22 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   }, [layoutImage])
 
   // auto positions first; anything the user dragged replaces them
+  const autoMarkers = useMemo<Marker[]>(
+    () => (imgSize && facts ? computeMarkers(plan, facts, wiring.matrix, imgSize.w, imgSize.h) : []),
+    [imgSize, facts, plan, wiring.matrix],
+  )
+  const deviceMarkers = useMemo<Marker[]>(
+    () => (imgSize ? applyOverrides(autoMarkers, wiring.pos, imgSize.w, imgSize.h) : []),
+    [imgSize, autoMarkers, wiring.pos],
+  )
+  // the lights of the lighting page (dots), placed by the lighting rules; they can be dragged like the badges
+  const lightPlan = useMemo(
+    () => placeLights({ matrix: wiring.matrix, facts, plan, markers: autoMarkers, imgW: imgSize?.w ?? 1500, imgH: imgSize?.h ?? 1060 }),
+    [wiring.matrix, facts, plan, autoMarkers, imgSize],
+  )
   const markers = useMemo<Marker[]>(
-    () => (imgSize && facts ? applyOverrides(computeMarkers(plan, facts, wiring.matrix, imgSize.w, imgSize.h), wiring.pos, imgSize.w, imgSize.h) : []),
-    [imgSize, facts, plan, wiring.matrix, wiring.pos],
+    () => (imgSize ? [...deviceMarkers, ...applyOverrides(lightPlan.markers, wiring.pos, imgSize.w, imgSize.h)] : []),
+    [imgSize, deviceMarkers, lightPlan, wiring.pos],
   )
 
   const moveMarker = (key: string, x: number, y: number) => onChange({ ...wiring, pos: { ...(wiring.pos || {}), [key]: { x, y } } })
@@ -111,7 +126,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
           toast.error('The layout picture could not be added to the PDF — the rest is included', { duration: 6000 })
         }
       }
-      const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!facts?.rooms.length })
+      const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!facts?.rooms.length, lights: lightPlan })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -138,7 +153,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       wiring: { ...wiring, pos: {} },
       facts: packLayoutFacts(baseFacts),
       frame: imgSize,
-      truth: markers.map(m => [m.key.split('|')[0], m.badge, Math.round(m.x * 10) / 10, Math.round(m.y * 10) / 10]),
+      truth: deviceMarkers.map(m => [m.key.split('|')[0], m.badge, Math.round(m.x * 10) / 10, Math.round(m.y * 10) / 10]),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
     const a = document.createElement('a')
@@ -230,6 +245,25 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
           <RoomTable key={r.column} title={r.name} tag={r.type === 'bedroom' ? (r.hasTv ? 'TV point marked' : 'no TV point') : null} rows={r.devices} images={images} />
         ))}
       </div>
+
+      {lightPlan.lines.length > 0 && (
+        <div className="mt-4 rounded-xl border border-gray-800 bg-gray-950 p-3">
+          <h3 className="text-sm font-semibold text-white mb-2">Lights (lighting page)</h3>
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-white"><th className="py-1 pr-2 font-medium">Room</th><th className="py-1 pr-2 font-medium">Light</th><th className="py-1 pr-2 font-medium">Qty</th><th className="py-1 font-medium">Placement</th></tr></thead>
+            <tbody>
+              {lightPlan.lines.map((l, i) => (
+                <tr key={i} className={`border-t border-gray-800 align-top ${l.placed < l.quoted ? 'text-red-300 font-semibold' : 'text-white'}`}>
+                  <td className="py-1.5 pr-2">{l.room}</td>
+                  <td className="py-1.5 pr-2"><span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5 align-middle" style={{ background: LIGHT_COLORS[l.kind] }} />{l.item}</td>
+                  <td className="py-1.5 pr-2">{l.placed < l.quoted ? `${l.placed} of ${l.quoted}` : l.quoted}</td>
+                  <td className="py-1.5">{l.placement}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-4 mt-4 text-xs text-white">
         <label className="flex items-center gap-2">Curtain motors
@@ -332,8 +366,10 @@ function MarkedLayout({ image, size, markers, onMove }: { image: string; size: {
         <div key={m.key} onPointerDown={e => onDown(e, m)} onPointerMove={onMoveEv} onPointerUp={() => { drag.current = null }}
           className="absolute flex items-center gap-1 cursor-grab active:cursor-grabbing touch-none"
           style={{ left: `${(m.x / size.w) * 100}%`, top: `${(m.y / size.h) * 100}%`, fontSize: fs }}>
-          <span className="rounded font-bold text-white leading-none whitespace-nowrap" style={{ background: m.color, padding: '0.22em 0.45em' }}>{m.badge}</span>
-          <span className="font-bold whitespace-nowrap leading-none" style={{ color: m.color, textShadow: '0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff' }}>{m.label}</span>
+          {m.shape === 'dot'
+            ? <span className="rounded-full shrink-0" style={{ background: m.color, width: 14 * (Math.max(size.w, size.h) / 1500) * k, height: 14 * (Math.max(size.w, size.h) / 1500) * k, border: '1.5px solid #fff' }} />
+            : <span className="rounded font-bold text-white leading-none whitespace-nowrap" style={{ background: m.color, padding: '0.22em 0.45em' }}>{m.badge}</span>}
+          <span className={`font-bold whitespace-nowrap leading-none ${m.shape === 'dot' ? 'absolute left-0 -top-[1.3em]' : ''}`} style={{ color: m.color, textShadow: '0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff' }}>{m.label}</span>
         </div>
       ))}
     </div>

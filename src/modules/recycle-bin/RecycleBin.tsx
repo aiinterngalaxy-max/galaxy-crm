@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { db } from '../../lib/firebase'
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { restoreItem, permanentDelete, type TrashItem } from '../../lib/trash'
+import { formatStockDate } from '../../lib/stock'
 import { Trash2, RotateCcw, AlertTriangle, Inbox } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -177,7 +178,7 @@ export function RecycleBin() {
                     {item.displayName}
                   </p>
                   <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                    Deleted by {item.deletedByName} · {timeAgo(item.deletedAt)}
+                    Deleted by {item.deletedByName} · {formatStockDate(item.deletedAt) ? `${formatStockDate(item.deletedAt)} (${timeAgo(item.deletedAt)})` : timeAgo(item.deletedAt)}
                   </p>
                 </div>
 

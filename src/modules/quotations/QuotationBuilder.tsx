@@ -293,7 +293,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
             fileName: res.pages.length > 1 ? `${file.name} (page ${i + 1})` : file.name,
           }))
           if (res.numPages > res.pages.length) toast(`Only the first ${res.pages.length} pages of ${file.name} were added`)
-          if (!facts) facts = layoutFactsFromLabels(res.labels, res.extent, res.walls, { w: res.pages[0].width, h: res.pages[0].height })
+          if (!facts) facts = layoutFactsFromLabels(res.labels, res.extent, res.walls, { w: res.pages[0].width, h: res.pages[0].height }, res.symbols)
           if (!plan && !hasRooms) {
             plan = { style, rooms: roomsFromLabels(res.labels, res.extent * 0.05, style), extras: [], source: 'pdf' }
           }

@@ -1,0 +1,41 @@
+name: Daily 9:30 PM site-report call
+
+# The daily AI call must reach every employee at 9:30 PM IST (except those switched off: Lavaaa, Tengenn, or the
+# per-employee "Automatic AI calls" switch). Vercel's own cron on the Hobby plan can fire anywhere inside its hour or
+# be skipped, so this workflow is the dependable trigger. It only pings the API route; all the logic lives in
+# api/vapi/[action].ts (handleDailyCalls). Running it several times is safe: an employee who already has tonight's call
+# queued or dialed is skipped (dailyCallAttempts), so extra runs only catch people an earlier run could not reach.
+#
+#   15:05 UTC = 8:35 PM IST  queues every call with notBefore = 9:30 PM; the office voice server holds it until then
+#   16:00 UTC = 9:30 PM IST  places them now if the 8:35 PM run could not queue them
+#   16:12 / 16:30 / 16:50 UTC (9:42 / 10:00 / 10:20 PM IST)  catch-ups
+#   17:20 / 17:30 UTC (10:50 / 11:00 PM IST)  queue Majid's 11:00 PM retry and Dheeraj's 11:30 PM call
+#   18:05 / 18:20 UTC (11:35 / 11:50 PM IST)  queue Dheeraj's 11:45 PM retry (only if the 11:30 call was not answered)
+# Per-employee call times and the "retry only if not answered" rule live in CALL_SLOT_RULES (api/vapi/[action].ts).
+# The API accepts runs from 8:30 PM until midnight IST.
+on:
+  schedule:
+    - cron: '5 15 * * *'
+    - cron: '0 16 * * *'
+    - cron: '12 16 * * *'
+    - cron: '30 16 * * *'
+    - cron: '50 16 * * *'
+    - cron: '20 17 * * *'
+    - cron: '30 17 * * *'
+    - cron: '5 18 * * *'
+    - cron: '20 18 * * *'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger the daily site-report calls
+        run: |
+          for i in 1 2 3; do
+            if curl -sf --max-time 90 "https://galaxy-home-automation-crm.vercel.app/api/vapi/daily-calls" \
+              -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+              -H "x-vercel-protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}"; then exit 0; fi
+            sleep 20
+          done
+          echo "daily-calls did not answer" >&2; exit 1

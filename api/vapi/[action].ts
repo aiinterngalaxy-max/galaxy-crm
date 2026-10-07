@@ -92,13 +92,24 @@ async function getVoiceAgentSettings(db: FirebaseFirestore.Firestore) {
     // Default to our own agent; Vapi stays one click away in the Employees page.
     provider: (data.provider === 'vapi' ? 'vapi' : 'galaxy') as VoiceProvider,
     serverOnline: beat > 0 && Date.now() - beat < VOICE_SERVER_STALE_MS,
+    serverVersion: typeof data.serverVersion === 'string' ? data.serverVersion : '',
   }
+}
+
+/** voice-server 1.1.0+ holds a queued call until its `notBefore` (main.py on_job). */
+function voiceServerHonoursNotBefore(version: string): boolean {
+  const [maj, min] = version.split('.').map(n => Number(n) || 0)
+  return maj > 1 || (maj === 1 && min >= 1)
 }
 
 async function queueGalaxyCall(
   db: FirebaseFirestore.Firestore,
-  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' | 'location-reminder' },
+  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily'; notBefore?: string },
 ): Promise<string> {
+  // The "turn your location on" reminder call was switched off for good
+  // (2026-10-02, at the owner's request): the only automatic AI call is the
+  // 9:30 PM daily report call. Guard here too, so no code path can queue one.
+  if ((job.source as string) === 'location-reminder') throw new Error('Location-reminder calls are disabled')
   const ref = await db.collection('voiceCalls').add({
     ...job,
     status: 'queued',
@@ -203,6 +214,60 @@ async function translateReportsToEnglish(reports: ClientReport[]): Promise<Clien
   }
 }
 
+// Call transcripts are shown in English in the CRM whatever language the call
+// was in (voice-server/report.py translate_transcript does the same for the
+// self-hosted agent). Same rule as there: a line with any Devanagari/Indic
+// script (U+0900–U+0DFF) gets translated; Latin-letter lines are left alone.
+// Kept in sync with src/lib/callTranscript.ts (no local imports in api/ —
+// see the header comment).
+const INDIC_SCRIPT = /[\u0900-\u0DFF]/
+
+/** "Speaker: text" transcript → the same transcript with Hindi lines in
+ *  English. Returns the input unchanged when nothing needs translating;
+ *  throws when Groq fails, so callers decide whether that's fatal. */
+async function translateTranscriptToEnglish(transcript: string): Promise<string> {
+  const lines = transcript.split('\n')
+  const todo: { i: number; label: string; text: string }[] = []
+  lines.forEach((line, i) => {
+    if (!INDIC_SCRIPT.test(line)) return
+    const m = line.match(/^([^:]{1,40}):\s*(.*)$/)
+    if (m && !INDIC_SCRIPT.test(m[1])) todo.push({ i, label: m[1], text: m[2] })
+    else todo.push({ i, label: '', text: line })
+  })
+  if (!todo.length) return transcript
+
+  const groqKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY
+  if (!groqKey) throw new Error('GROQ_API_KEY not configured')
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'openai/gpt-oss-120b',
+      reasoning_effort: 'low',
+      temperature: 0,
+      max_completion_tokens: 4000,
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'system',
+          content: 'You translate lines of a phone-call transcript (Hindi, Hinglish or mixed Hindi/English, from a home-automation company\'s site-report call) into natural, plain English for the office CRM. Translate meaning faithfully — keep names, site/client names, numbers and technical words (switch, wiring, panel, etc.) as they are; never add, summarise or drop anything. If a line is garbled or unintelligible, give your best literal English rendering. Input is JSON {"lines": [...]}. Respond with JSON only, exactly {"lines": [...]}, with the same number of lines in the same order.',
+        },
+        { role: 'user', content: JSON.stringify({ lines: todo.map(t => t.text) }) },
+      ],
+    }),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(data?.error?.message || `Groq ${r.status}`)
+  const out = JSON.parse(data?.choices?.[0]?.message?.content || '{}')?.lines
+  if (!Array.isArray(out) || out.length !== todo.length) throw new Error('translation came back with the wrong number of lines')
+  const translated = [...lines]
+  todo.forEach((t, k) => {
+    const en = String(out[k] ?? '').trim()
+    if (en) translated[t.i] = t.label ? `${t.label}: ${en}` : en
+  })
+  return translated.join('\n')
+}
+
 async function verifyFirebaseUser(idToken: string, apiKey: string): Promise<boolean> {
   try {
     const r = await fetch(
@@ -235,11 +300,12 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
   if (!employeeId || !employeeName || !phoneNumber) {
     return res.status(400).json({ error: 'employeeId, employeeName and phoneNumber are required' })
   }
-  // "Call Now" always sends the normal conversational report call; the
-  // Employees page's "Test location reminder" button sends this instead to
-  // place the same one-way "please turn your location back on" call the
-  // stale-location cron queues automatically, on demand for QA.
-  const source: 'manual' | 'location-reminder' = rawSource === 'location-reminder' ? 'location-reminder' : 'manual'
+  // "Call Now" only ever places the normal conversational report call.
+  // Location-reminder calls are switched off for good (see queueGalaxyCall).
+  if (rawSource === 'location-reminder') {
+    return res.status(410).json({ error: 'location-reminder-disabled', message: 'Location reminder calls are turned off.' })
+  }
+  const source = 'manual' as const
 
   const db = getAdminDb()
   const agent = await getVoiceAgentSettings(db)
@@ -346,6 +412,11 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
     }
 
     const clientReports = await translateReportsToEnglish(extractClientReports(message.artifact))
+    const spokenTranscript: string = message.transcript ?? ''
+    const englishTranscript = await translateTranscriptToEnglish(spokenTranscript).catch(err => {
+      console.error('transcript translation failed', err)
+      return spokenTranscript // the CRM retries via /api/vapi/translate-transcript when it's shown
+    })
 
     const callRecord = {
       // Vapi sends these at the top level of `message`, not under
@@ -354,7 +425,8 @@ async function handleWebhook(req: VercelRequest, res: VercelResponse) {
       startedAt: message.startedAt ?? message.call?.startedAt ?? null,
       endedAt: message.endedAt ?? message.call?.endedAt ?? null,
       endedReason: message.endedReason ?? message.call?.endedReason ?? 'unknown',
-      transcript: message.transcript ?? '',
+      transcript: englishTranscript,
+      transcriptOriginal: englishTranscript !== spokenTranscript ? spokenTranscript : null,
       recordingUrl: message.recordingUrl ?? message.artifact?.recordingUrl ?? '',
       summary: message.summary ?? '',
       analysis: { ...(message.analysis ?? {}), clientReports },
@@ -428,7 +500,49 @@ async function handleDeleteCall(req: VercelRequest, res: VercelResponse) {
   }
 }
 
-// ── /api/vapi/daily-calls — Vercel Cron, 9:00 PM IST (15:30 UTC) ────────────────────────
+// ── /api/vapi/translate-transcript — English transcript for an older call ──
+// Calls saved before transcripts were translated at save time (or whose
+// translation failed then) still hold the Hindi as spoken. The Employees page
+// calls this when it shows one; the English is written back once, with the
+// original kept in transcriptOriginal, so each call is translated only once.
+// Admin SDK for the same reason as delete-call: client writes to call records
+// are denied by firestore.rules.
+
+async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
+
+  const idToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  if (!idToken) return res.status(401).json({ error: 'missing auth' })
+  const firebaseApiKey = process.env.FIREBASE_API_KEY || 'AIzaSyDkf5CBWbAtISfbo5bWIRJvi9qX88DyogU'
+  if (!(await verifyFirebaseUser(idToken, firebaseApiKey))) {
+    return res.status(403).json({ error: 'not signed in' })
+  }
+
+  const { employeeId, callId } = req.body ?? {}
+  if (!callId || typeof callId !== 'string' || (employeeId != null && typeof employeeId !== 'string')) {
+    return res.status(400).json({ error: 'callId required' })
+  }
+
+  try {
+    const db = getAdminDb()
+    const ref = employeeId
+      ? db.collection('employees').doc(employeeId).collection('calls').doc(callId)
+      : db.collection('unmatchedCalls').doc(callId)
+    const snap = await ref.get()
+    if (!snap.exists) return res.status(404).json({ error: 'call not found' })
+    const spoken = String(snap.get('transcript') ?? '')
+    const english = await translateTranscriptToEnglish(spoken)
+    if (english !== spoken) {
+      await ref.update({ transcript: english, transcriptOriginal: snap.get('transcriptOriginal') || spoken })
+    }
+    return res.status(200).json({ transcript: english })
+  } catch (err: any) {
+    console.error('translate-transcript failed', err)
+    return res.status(502).json({ error: err?.message || 'Failed to translate transcript' })
+  }
+}
+
+// ── /api/vapi/daily-calls — Vercel Cron, 9:30 PM IST (16:00 UTC) ────────────────────────
 
 /**
  * Employees who must never get an AUTOMATIC AI call (the 9 PM daily site-report call or the
@@ -447,22 +561,49 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
+/**
+ * When each employee gets the daily site-report call (IST, minutes after midnight). Everyone not listed gets one
+ * call at 9:30 PM. With two times, the second call is a retry: it only goes out if the first one was NOT answered.
+ * Matched on the employee's first name (loose, the CRM spells some names oddly).
+ */
+const DEFAULT_CALL_SLOTS = [21 * 60 + 30]
+const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
+  { name: /^dh?ee?raj/, slots: [23 * 60 + 30, 23 * 60 + 45] },  // 11:30 PM, retry 11:45 PM
+  { name: /^shahi?d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
+  { name: /^suf/, slots: [22 * 60 + 30] },                         // Sufiyan: 10:30 PM only
+  { name: /^majee?d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
+]
+function callSlotsFor(name: string): number[] {
+  const n = name.trim().toLowerCase()
+  return CALL_SLOT_RULES.find(r => r.name.test(n))?.slots ?? DEFAULT_CALL_SLOTS
+}
+const SLOT_LEAD_MIN = 60   // a call may be queued this long before its time (the voice server holds it)
+const SLOT_GRACE_MIN = 75  // and is still placed this long after it if the triggers ran late
+
 async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'unauthorized' })
   }
 
-  // The daily site-report call happens ONLY at night, 9 PM IST — never in the morning or afternoon, whatever triggers
-  // this (a late cron run, a manual hit). Vercel's daily cron can fire anywhere in its hour, hence the window to 10:15.
+  // The daily site-report call rings at 9:30 PM IST sharp, once a night — never in the morning or afternoon,
+  // whatever triggers this. Vercel Hobby's daily cron fires anywhere within its hour, so two crons run
+  // (vercel.json): one in the 8:30–9:29 PM hour queues the calls with notBefore = 9:30 PM and the office voice
+  // server holds them until then (exact time); one in the 9:30–10:29 PM hour is the fallback when the early one
+  // couldn't (an older voice server, or Vapi, which dials the moment it's asked). Each employee is still called
+  // at most once a day (dailyCallAttempts), so whichever runs second finds nothing left to do.
   const istNow = new Date(Date.now() + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
-  if (istMinutes < 21 * 60 || istMinutes > 22 * 60 + 15) {
-    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out between 9:00 and 10:15 PM IST' })
+  const allSlots = [DEFAULT_CALL_SLOTS, ...CALL_SLOT_RULES.map(r => r.slots)].flat()
+  if (istMinutes < Math.min(...allSlots) - SLOT_LEAD_MIN || istMinutes > 23 * 60 + 59) {
+    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out from 8:30 PM to midnight IST' })
   }
+  // 00:00 IST today in epoch ms; a slot's call time is this + slot minutes.
+  const istMidnightUtc = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - 330 * 60_000
 
   const db = getAdminDb()
-  const { provider } = await getVoiceAgentSettings(db)
+  const { provider, serverVersion } = await getVoiceAgentSettings(db)
+  const canHoldCalls = provider === 'galaxy' && voiceServerHonoursNotBefore(serverVersion)
   if (provider === 'vapi' && !isVapiConfigured()) {
     return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
   }
@@ -476,7 +617,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   const results: { employeeId: string; name: string; result: string }[] = []
 
   for (const doc of snap.docs) {
-    const emp = doc.data() as { name?: string; contact?: string; dailyCallDate?: string; dailyCallAttempts?: number; dailyCallAnswered?: boolean; noAutoCalls?: boolean }
+    const emp = doc.data() as { name?: string; contact?: string; dailyCallDate?: string; dailyCallAttempts?: number; noAutoCalls?: boolean }
     const name = emp.name || 'Unknown'
     const phone = (emp.contact || '').trim()
 
@@ -492,29 +633,86 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 
     const isNewDay = emp.dailyCallDate !== today
     const attemptsSoFar = isNewDay ? 0 : (emp.dailyCallAttempts ?? 0)
-    const alreadyAnswered = isNewDay ? false : Boolean(emp.dailyCallAnswered)
+    const slots = callSlotsFor(name)
 
-    if (alreadyAnswered) {
-      results.push({ employeeId: doc.id, name, result: 'skipped-already-answered' })
-      continue
-    }
-    // one site-report call per employee per day, at 9 PM
-    if (attemptsSoFar >= 1) {
+    // NOTE: `dailyCallAnswered` is not looked at here. Any answered call (a location reminder, an incoming call, a
+    // manual "Call Now") sets it, so it used to make this job skip people who had simply picked up an earlier call that
+    // day — and they got no daily call and no record at all (2 Oct: Amit, Dheeraj and Majid). Only this job's own
+    // calls (dailyCallAttempts, set below) count as "the daily call was made".
+    if (attemptsSoFar >= slots.length) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-called-today' })
       continue
     }
 
+    // Retry slots: only if the previous call has finished and was not answered. Still queued / ringing / talking → wait
+    // for the next run; answered → this employee is done for the night.
+    if (attemptsSoFar >= 1) {
+      const prevId = isNewDay ? undefined : (emp as { dailyCallLastVoiceCallId?: string }).dailyCallLastVoiceCallId
+      const prev = provider === 'galaxy' && prevId ? (await db.collection('voiceCalls').doc(prevId).get()).data() : undefined
+      if (!prev) {
+        results.push({ employeeId: doc.id, name, result: 'skipped-no-record-of-previous-call' })
+        continue
+      }
+      if (prev.status !== 'ended') {
+        results.push({ employeeId: doc.id, name, result: 'waiting-for-previous-call' })
+        continue
+      }
+      if (prev.answered === true) {
+        await doc.ref.set({ dailyCallAttempts: slots.length }, { merge: true })
+        results.push({ employeeId: doc.id, name, result: 'skipped-answered-no-retry' })
+        continue
+      }
+    }
+
+    // The next slot still worth placing (one whose time passed more than the grace ago is dropped).
+    let slotIdx = attemptsSoFar
+    while (slotIdx < slots.length && istMinutes > slots[slotIdx] + SLOT_GRACE_MIN) slotIdx++
+    if (slotIdx >= slots.length) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-time-passed' })
+      continue
+    }
+    const slot = slots[slotIdx]
+    if (istMinutes < slot - SLOT_LEAD_MIN) {
+      results.push({ employeeId: doc.id, name, result: 'not-yet-due' })
+      continue
+    }
+    if (istMinutes < slot && !canHoldCalls) {
+      results.push({ employeeId: doc.id, name, result: 'too-early-to-dial-later-run-will-place-it' })
+      continue
+    }
+    const notBefore = new Date(istMidnightUtc + slot * 60_000).toISOString()
+
     try {
+      let voiceCallId: string | undefined
       if (provider === 'galaxy') {
-        await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily' })
+        voiceCallId = await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily', notBefore })
       } else {
         await startVapiCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
       }
-      await doc.ref.set({ dailyCallDate: today, dailyCallAttempts: attemptsSoFar + 1 }, { merge: true })
+      await doc.ref.set({
+        dailyCallDate: today,
+        dailyCallAttempts: slotIdx + 1,
+        ...(voiceCallId ? { dailyCallLastVoiceCallId: voiceCallId } : {}),
+      }, { merge: true })
       results.push({ employeeId: doc.id, name, result: 'call-triggered' })
     } catch (err: any) {
       results.push({ employeeId: doc.id, name, result: `error: ${err?.message || 'unknown'}` })
     }
+  }
+
+  // A record of tonight's run, so a missed call can always be explained (who was called, who was skipped and why):
+  // dailyCallRuns/{date}. Written with the admin SDK, so it needs no Firestore rule.
+  try {
+    await db.collection('dailyCallRuns').doc(today).set({
+      date: today,
+      provider,
+      lastRunAt: FieldValue.serverTimestamp(),
+      lastRunIstMinutes: istMinutes,
+      runs: FieldValue.increment(1),
+      results,
+    }, { merge: true })
+  } catch (err) {
+    console.error('could not write dailyCallRuns', err)
   }
 
   return res.status(200).json({ date: today, provider, results })
@@ -623,20 +821,6 @@ async function handlePushFollowUps(req: VercelRequest, res: VercelResponse) {
 
 const STALE_THRESHOLD_MS = 90 * 1000
 
-// Location-reminder calls only go out Mon-Sat, 10am-7pm IST — nobody wants
-// Karishma ringing them at night or on Sunday just because their phone's
-// GPS glitched. Push notifications to managers aren't restricted, only the
-// phone call. IST has no DST, so a fixed Asia/Kolkata read is exact.
-function isWithinCallWindow(nowMs: number): boolean {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', hourCycle: 'h23',
-  }).formatToParts(new Date(nowMs))
-  const weekday = parts.find(p => p.type === 'weekday')?.value ?? ''
-  const hour = Number(parts.find(p => p.type === 'hour')?.value ?? -1)
-  if (weekday === 'Sun') return false
-  return hour >= 10 && hour < 19
-}
-
 async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
   const isDebug = req.headers['x-debug-secret'] === 'temp-galaxy-debug-2026' // TEMPORARY, remove after diagnosing
@@ -690,8 +874,7 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   // No early-return when this is empty: an empty pushSubscriptions
   // collection only means there's nobody to push a browser notification to
   // (pushToAllSubscribers below is a no-op over zero docs) — it must not
-  // also block the per-employee location-reminder phone call, which is a
-  // separate opt-in feature with no dependency on push subscribers.
+  // also skip the employee bookkeeping below.
   const subsSnap = await db.collection('pushSubscriptions').get()
 
   const employeesSnap = await db.collection('employees').get()
@@ -699,11 +882,12 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
   // individually replaced (renotify) while still stale, and individually
   // closed the moment they reconnect — instead of one combined notification
   // for everyone that can't distinguish "still down" from "back up".
-  const newlyStale: { id: string; name: string; lastMs: number; contact?: string; locationReminderCall?: boolean }[] = []
-  const callCandidates: { id: string; name: string; contact: string }[] = []
+  // Push notifications to managers only. This check used to also queue a
+  // "turn your location on" AI phone call — removed for good on 2026-10-02;
+  // the only automatic AI call now is the 9:30 PM daily report call.
+  const newlyStale: { id: string; name: string; lastMs: number }[] = []
   const recovered: { id: string; name: string }[] = []
   const debugStatus: any[] = []
-  const withinWindow = isWithinCallWindow(now)
   // Phones only track location 10 AM – 9 PM IST (NativeLocationService WORK_START_HOUR / WORK_END_HOUR, src/lib/workHours.ts),
   // plus 15 minutes after 10 for them to wake up: outside that, a silent phone is off duty, not lost — no alerts, no calls.
   const istMin = (() => { const d = new Date(now + 330 * 60_000); return d.getUTCHours() * 60 + d.getUTCMinutes() })()
@@ -745,26 +929,11 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
         if (isDebug) debugStatus.push({ name: emp.name, ageMin, reason: 'NEWLY STALE — will alert' })
         newlyStale.push({
           id: empDoc.id, name: emp.name || 'An employee', lastMs,
-          contact: emp.contact, locationReminderCall: emp.locationReminderCall,
         })
       } else if (isDebug) {
         debugStatus.push({ name: emp.name, ageMin, reason: 'stale but already alerted for this outage' })
       }
 
-      // The call is tracked separately from the push alert above: outside
-      // calling hours (Mon-Sat 10am-7pm IST) it's simply deferred, not
-      // skipped for the whole outage — so someone who goes stale at 8pm
-      // still gets called once 10am rolls around, as long as they're still
-      // disconnected then. locationReminderCallSentAt only gets set once a
-      // call is actually queued, never on a time-window skip.
-      const alreadyCalled = emp.locationReminderCallSentAt && emp.locationReminderCallSentAt.toMillis() > lastMs
-      if (emp.locationReminderCall && emp.contact && !alreadyCalled && !isAutoCallBlocked(emp)) {
-        if (withinWindow) {
-          callCandidates.push({ id: empDoc.id, name: emp.name || 'An employee', contact: emp.contact })
-        } else if (isDebug) {
-          debugStatus.push({ name: emp.name, ageMin, reason: 'stale, call due, but outside calling hours (Mon-Sat 10am-7pm IST) — deferred' })
-        }
-      }
     } else if (emp.staleAlertSentAt || emp.locationReminderCallSentAt) {
       // Fresh again, and there's a pinned notification/call-sent marker out
       // there for them from before — clear both.
@@ -812,23 +981,6 @@ async function handleCheckStaleLocations(req: VercelRequest, res: VercelResponse
     })
     await pushToAllSubscribers(payload)
     await db.collection('employees').doc(emp.id).set({ staleAlertSentAt: FieldValue.serverTimestamp() }, { merge: true })
-  }
-
-  // Opt-in, per employee (Employees page toggle) — trialling on one phone
-  // before turning it on generally. Queues the same way Call Now/daily
-  // calls do; the voice-server picks it up and plays a one-way reminder
-  // (announcement.py), no report or conversation involved. One call per
-  // outage — not one every 5-minute cron tick for as long as someone stays
-  // disconnected — and only inside calling hours (see isWithinCallWindow).
-  for (const emp of callCandidates) {
-    try {
-      await queueGalaxyCall(db, {
-        employeeId: emp.id, employeeName: emp.name, phoneNumber: emp.contact, source: 'location-reminder',
-      })
-      await db.collection('employees').doc(emp.id).set({ locationReminderCallSentAt: FieldValue.serverTimestamp() }, { merge: true })
-    } catch (err: any) {
-      errors.push(`location-reminder call to ${emp.name}: ${err?.message || 'unknown error'}`)
-    }
   }
 
   for (const emp of recovered) {
@@ -945,6 +1097,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
     case 'delete-call': return handleDeleteCall(req, res)
+    case 'translate-transcript': return handleTranslateTranscript(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
     case 'check-stale-locations': return handleCheckStaleLocations(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)

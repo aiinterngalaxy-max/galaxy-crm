@@ -109,3 +109,72 @@ export function txnKindOf(t: { txnKind?: string | null; type?: string | null }):
 export function isOutwardKind(k: TxnKind): boolean {
   return k === 'sent'
 }
+
+/**
+ * When stock last moved, shown before the item name in the stock table, the
+ * Edit Sheet and the CSV export — alongside the item's own createdAt ("Added").
+ *
+ * Kept on the item doc (denormalized) rather than looked up from
+ * stockTransactions, so the table and the export cost no extra reads. Every
+ * write path that logs a stockTransactions row also spreads `movementStamp`
+ * of the same direction into its inventory update, so the two never disagree:
+ * an `import` stamps lastInAt, an `issue` (issued, outward, dispatched, sent
+ * to a site) stamps lastOutAt.
+ *
+ * Rows that haven't moved since this existed simply have no value — shown as "—".
+ */
+export type MovementType = 'import' | 'issue'
+
+export function movementStamp<T>(type: MovementType, now: T): { lastInAt: T } | { lastOutAt: T } {
+  return type === 'import' ? { lastInAt: now } : { lastOutAt: now }
+}
+
+/** Firestore Timestamp, a pending write's null, a Date or an ISO string → Date. */
+export function stockDate(v: unknown): Date | null {
+  if (!v) return null
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v
+  const ts = v as { toDate?: () => Date; seconds?: number }
+  if (typeof ts.toDate === 'function') return ts.toDate()
+  if (typeof ts.seconds === 'number') return new Date(ts.seconds * 1000)
+  if (typeof v === 'string') {
+    const d = new Date(v)
+    return isNaN(d.getTime()) ? null : d
+  }
+  return null
+}
+
+/** "02 Oct 2026" — the same in the table and the CSV, and unambiguous in Excel
+ *  (a bare 02/10/2026 reads as February in a US-locale Excel). "" when unknown. */
+export function formatStockDate(v: unknown): string {
+  const d = stockDate(v)
+  if (!d) return ''
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`
+}
+
+/** The three date columns, in display order, for the table, the sheet and the CSV. */
+export const STOCK_DATE_HEADERS = ['Date Added', 'Last In', 'Last Out'] as const
+
+export function stockDatesOf(item: { createdAt?: unknown; lastInAt?: unknown; lastOutAt?: unknown }): [string, string, string] {
+  return [formatStockDate(item.createdAt), formatStockDate(item.lastInAt), formatStockDate(item.lastOutAt)]
+}
+
+/**
+ * movementStamp for an entry that carries its own date (the Daily Register's
+ * date picker): an entry for today gets `now` (the server time); a back-dated
+ * one gets midday of that day — and only if it is newer than what the item
+ * already shows, so recording last Tuesday's delivery never hides yesterday's.
+ */
+export function datedMovementStamp<T>(
+  type: MovementType,
+  entryDate: string,
+  item: { lastInAt?: unknown; lastOutAt?: unknown },
+  now: T,
+  today: string = todayKey(),
+): { lastInAt: T | Date } | { lastOutAt: T | Date } | Record<string, never> {
+  if (entryDate === today || !/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) return movementStamp(type, now)
+  const at = new Date(`${entryDate}T12:00:00`)
+  const current = stockDate(type === 'import' ? item.lastInAt : item.lastOutAt)
+  if (current && current >= at) return {}
+  return movementStamp<T | Date>(type, at)
+}

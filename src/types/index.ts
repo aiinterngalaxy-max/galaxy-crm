@@ -442,6 +442,10 @@ export interface InventoryItem {
   createdBy?: string
   createdAt: Timestamp
   updatedAt: Timestamp
+  /** When stock last came in / went out — see movementStamp in lib/stock.ts.
+   *  Absent until the item's first movement after these fields existed. */
+  lastInAt?: Timestamp
+  lastOutAt?: Timestamp
 }
 
 export interface StockTransaction {

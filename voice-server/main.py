@@ -32,10 +32,10 @@ from loguru import logger
 load_dotenv()
 
 from bot import run_conversation  # noqa: E402
-from report import build_report, encode_mp3, transcript_text  # noqa: E402
+from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"  # 1.1.0: honours voiceCalls notBefore (exact 9:30 PM daily calls)
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 120
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -70,6 +70,21 @@ class CallResult:
 
 
 CALL_FLAG = DATA_DIR / "call-active"
+
+
+def not_before_of(data: dict) -> datetime | None:
+    """voiceCalls.notBefore (ISO-8601 UTC, written by api/vapi daily-calls):
+    the 9:30 PM daily calls are queued earlier in the evening — Vercel's daily
+    cron can fire anywhere in its hour — and held here until that moment, so
+    they ring at 9:30 PM sharp."""
+    raw = data.get("notBefore")
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 async def _touch_call_flag():
@@ -292,7 +307,7 @@ async def _answer_call(call: InboundCall, name: str, reception: bool, known_site
     return res
 
 
-async def answer_twin(call: InboundCall) -> None:
+async def answer_twin(call: InboundCall, crm=None) -> None:
     """Krish's mobile -> his voice twin (twin_call.py, brain = Galaxy HQ, passphrase first). Until 30 Sep 2026 his
     number was rejected with 486 Busy (INBOUND_IGNORE), so every test call he made was cut at once; the twin routing
     lived only on the unmerged feat/inbound-no-vapi branch. TWIN_CALLS=off restores the old reject."""
@@ -302,8 +317,11 @@ async def answer_twin(call: InboundCall) -> None:
     audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
     answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
+    started: dict = {}
+
     def on_event(kind: str, info: dict):
         if kind == "answered":
+            started["at"] = datetime.now(timezone.utc)
             answered_evt.set()
         elif kind == "ended":
             ended_evt.set()
@@ -326,10 +344,54 @@ async def answer_twin(call: InboundCall) -> None:
     logger.info(f"Twin call over: conversation_done={convo.done()} hangup_requested={hangup_requested.is_set()} far_end_ended={ended_evt.is_set()}")
     if hangup_requested.is_set() and not ended_evt.is_set():
         await call.hangup()
+    turns: list[dict] = []
     try:
-        await asyncio.wait_for(convo, 20)
+        turns = await asyncio.wait_for(convo, 20) or []
     except Exception:
         convo.cancel()
+    if crm is not None and started:
+        try:
+            await save_twin_call(crm, call, audio, turns, started["at"], hangup_requested.is_set())
+        except Exception as exc:
+            logger.exception(f"couldn't save the twin call to the CRM: {exc}")
+
+
+async def save_twin_call(crm, call: InboundCall, audio: CallAudio, turns: list[dict], started_at: datetime,
+                         we_hung_up: bool) -> None:
+    """Test calls from the owner's own phone used to vanish: no recording, no transcript. Save them like any
+    inbound call — on the employee whose contact matches the number, else in the Employees page's
+    "Unrecognized inbound calls" panel."""
+    try:
+        match = await asyncio.wait_for(asyncio.to_thread(crm.find_employee_by_phone, call.caller), 3)
+    except Exception:
+        match = crm.find_employee_in_cache(call.caller)
+    employee_id, name = match if match else ("", "")
+    name = name.strip() or "Krish"
+    res = CallResult()
+    res.answered, res.audio = True, audio
+    try:
+        rec = audio.mixed_recording()
+        if rec:
+            res.mp3 = await asyncio.to_thread(encode_mp3, rec)
+        else:
+            res.recording_error = "no audio was captured on the call"
+    except Exception as exc:
+        res.recording_error = f"encode failed: {exc}"
+    call_id = f"in-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{call.caller[-4:]}"
+    rec_url, rec_error = await upload_recording(crm, res, employee_id or "unmatched", call_id)
+    who = {"assistant": "Galaxy AI", "user": name}
+    text = chr(10).join(f"{who[t['role']]}: {t['text']}" for t in turns)
+    common = dict(
+        call_id=call_id, started_at=started_at, ended_at=datetime.now(timezone.utc),
+        ended_reason="completed" if we_hung_up else "customer-ended-call",
+        transcript=text, transcript_original="", recording_url=rec_url, recording_error=rec_error, report=None,
+    )
+    if match:
+        await asyncio.to_thread(crm.save_call, employee_id=employee_id, answered=True, source="inbound",
+                                direction="inbound", **common)
+    else:
+        await asyncio.to_thread(crm.save_unmatched_call, caller_number=call.caller, **common)
+    logger.info(f"Twin call {call_id} saved: {len(turns)} turns, recording {'yes' if rec_url else 'no'}")
 
 
 # ── serve mode ─────────────────────────────────────────────────────────────
@@ -343,9 +405,20 @@ async def serve(phone: SipPhone, sip_account: str):
     seen: set[str] = set()
     active: dict[str, str | None] = {"id": None}
 
-    def on_job(call_id: str, _data: dict):
-        if call_id not in seen:
-            seen.add(call_id)
+    def on_job(call_id: str, data: dict):
+        if call_id in seen:
+            return
+        seen.add(call_id)
+        # Held until its notBefore (9:30 PM for the daily call). If this server
+        # restarts meanwhile, the queued doc is seen again and re-held.
+        wait = 0.0
+        nb = not_before_of(data)
+        if nb:
+            wait = (nb - datetime.now(timezone.utc)).total_seconds()
+        if wait > 0:
+            logger.info(f"Job {call_id}: holding {wait / 60:.1f} min until {nb.isoformat()}")
+            loop.call_later(wait, jobs.put_nowait, call_id)
+        else:
             jobs.put_nowait(call_id)
 
     crm.listen_for_queued(loop, on_job)
@@ -379,7 +452,7 @@ async def serve(phone: SipPhone, sip_account: str):
             active["id"] = f"inbound-{call.call_id[:12]}"
             try:
                 if call.caller in INBOUND_IGNORE:   # Krish's own mobile -> his voice twin (passphrase first), not Karishma
-                    await answer_twin(call)
+                    await answer_twin(call, crm)
                     return
                 await handle_incoming(crm, call)
             except Exception as exc:
@@ -477,6 +550,14 @@ async def upload_recording(crm, res: CallResult, owner_id: str, call_id: str) ->
     return rec_url, rec_error
 
 
+async def english_transcript(transcript: list[dict], name: str) -> dict:
+    """save_call's transcript fields: the conversation in English (what the CRM
+    shows), plus the as-spoken Hindi when it was translated."""
+    original = transcript_text(transcript, name)
+    english = transcript_text(await translate_transcript(transcript), name)
+    return {"transcript": english, "transcript_original": original if english != original else ""}
+
+
 async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     employee_id = data.get("employeeId") or ""
     name = (data.get("employeeName") or "").strip() or "there"
@@ -491,10 +572,19 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="invalid-number")
         return
 
+    # "Turn your location on" reminder calls are switched off for good
+    # (2026-10-02, owner's request) — the CRM no longer queues them, and any
+    # still sitting in the queue are dropped here without dialing.
+    if data.get("source") == "location-reminder":
+        logger.info(f"Job {call_id}: location-reminder calls are disabled — not dialing")
+        await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="location-reminder-disabled")
+        return
+
     # A call queued while this server was down (e.g. the 6 PM batch during a
     # WSL restart) is only worth placing if it's still recent — never ring
     # someone at midnight for a check-in queued in the evening.
-    created = data.get("createdAt")
+    # Age counts from when the call was due (notBefore), not when it was queued.
+    created = not_before_of(data) or data.get("createdAt")
     if created is not None and (datetime.now(timezone.utc) - created).total_seconds() > MAX_QUEUE_AGE_S:
         logger.info(f"Job {call_id}: queued at {created}, too old — skipping")
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="expired")
@@ -520,7 +610,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         ended_at=res.ended_at or datetime.now(timezone.utc),
         ended_reason=res.ended_reason,
         answered=res.answered,
-        transcript=transcript_text(res.transcript, name),
+        **await english_transcript(res.transcript, name),
         recording_url=rec_url,
         recording_error=rec_error,
         report=res.report,
@@ -562,7 +652,7 @@ async def handle_incoming(crm, call: InboundCall):
         started_at=res.started_at,
         ended_at=res.ended_at or datetime.now(timezone.utc),
         ended_reason=res.ended_reason,
-        transcript=transcript_text(res.transcript, name),
+        **await english_transcript(res.transcript, name),
         recording_url=rec_url,
         recording_error=rec_error,
         report=res.report,
@@ -643,6 +733,7 @@ async def amain():
                 "endedReason": res.ended_reason,
                 "answered": res.answered,
                 "transcript": transcript_text(res.transcript, args.name),
+                "transcriptEnglish": transcript_text(await translate_transcript(res.transcript), args.name),
                 "report": res.report,
                 "recording": f"test-{stamp}.mp3" if res.mp3 else None,
             }

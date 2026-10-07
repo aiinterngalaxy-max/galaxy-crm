@@ -6,7 +6,7 @@
  *
  * pdfjs and tesseract are imported on demand: most pages of the app never need them.
  */
-import type { LabelItem } from './lightingLayout'
+import { classifyRoom, type LabelItem } from './lightingLayout'
 import { parseAllocationMatrix, parsePriceList, parsePriceTables, matchTableImages, type AllocationMatrix, type PriceTable, type TextItem } from './wiringPlan'
 
 export const MAX_PLAN_PAGES = 6
@@ -16,6 +16,8 @@ export interface ImportedPlanPage { dataUrl: string; width: number; height: numb
 export interface ImportedPdf {
   /** wall rectangles of page 1 (drawn thick black strokes / grey fills), in the same frame as pages[0] */
   walls: number[][]
+  /** switch-board boxes and ceiling light points drawn on page 1 (centres, in the same frame), when the layout shows them */
+  symbols?: LayoutSymbols
   pages: ImportedPlanPage[]
   numPages: number
   /** text runs of page 1 in rendered-pixel coordinates (same frame as pages[0]) */
@@ -28,12 +30,18 @@ interface PdfTextItem { str: string; transform: number[]; width: number; height:
 
 /** Join text fragments that sit on one line ("13'-1\"" + " X " + "12'-7\"") into one run. */
 export function mergeRuns(items: Array<{ str: string; x: number; y: number; w: number; h: number; vertical: boolean }>): LabelItem[] {
+  // CAD exports often draw each label twice, one on top of the other: keep one
+  const kept: typeof items = []
+  for (const i of items) if (!kept.some(k => k.str === i.str && k.vertical === i.vertical && Math.abs(k.x - i.x) <= 3 && Math.abs(k.y - i.y) <= 3)) kept.push(i)
+  items = kept
   const horiz = items.filter(i => i.str.trim() && !i.vertical).sort((a, b) => a.y - b.y || a.x - b.x)
   const out: LabelItem[] = []
   let cur: { text: string; x0: number; x1: number; y: number; h: number } | null = null
   const flush = () => { if (cur) out.push({ text: cur.text.trim(), x: (cur.x0 + cur.x1) / 2, y: cur.y }); cur = null }
   for (const it of horiz) {
-    if (cur && Math.abs(it.y - cur.y) <= Math.max(2, cur.h * 0.5) && it.x - cur.x1 <= Math.max(6, cur.h * 1.4) && it.x >= cur.x0) {
+    // a fixture word (BASIN, SHOWER, MIRROR ...) printed right after a room name is its own label, not part of the name
+    const fixture = !!cur && /^(basin|shower|mirror|unit|wc|w\.c\.?|sink|console|dress|puff|table|tv)$/i.test(it.str.trim()) && classifyRoom(cur.text) !== null
+    if (cur && !fixture && Math.abs(it.y - cur.y) <= Math.max(2, cur.h * 0.5) && it.x - cur.x1 <= Math.max(6, cur.h * 1.4) && it.x >= cur.x0) {
       cur.text += (it.x - cur.x1 > cur.h * 0.25 ? ' ' : '') + it.str
       cur.x1 = Math.max(cur.x1, it.x + it.w)
     } else {
@@ -56,6 +64,7 @@ export async function importPdf(file: File): Promise<ImportedPdf> {
   let labels: LabelItem[] = []
   let extent = MAX_PX
   let walls: number[][] = []
+  let symbols: LayoutSymbols | undefined
   const count = Math.min(pdf.numPages, MAX_PLAN_PAGES)
   for (let n = 1; n <= count; n++) {
     const page = await pdf.getPage(n)
@@ -78,6 +87,7 @@ export async function importPdf(file: File): Promise<ImportedPdf> {
       try {
         const ol = await page.getOperatorList()
         walls = extractWallRects(ol.fnArray, ol.argsArray, pdfjsLib.OPS as unknown as Record<string, number>, pdfjsLib.Util.transform, viewport.transform as number[])
+        symbols = extractLayoutSymbols(ol.fnArray, ol.argsArray, pdfjsLib.OPS as unknown as Record<string, number>, pdfjsLib.Util.transform, viewport.transform as number[])
       } catch { walls = [] }
       const content = await page.getTextContent()
       const runs = (content.items as unknown as PdfTextItem[])
@@ -94,7 +104,7 @@ export async function importPdf(file: File): Promise<ImportedPdf> {
     canvas.width = 0
     canvas.height = 0
   }
-  return { pages, numPages: pdf.numPages, labels, extent, walls }
+  return { pages, numPages: pdf.numPages, labels, extent, walls, ...(symbols ? { symbols } : {}) }
 }
 
 /** OCR fallback for PNG/scanned plans. Slow (seconds per page) so the UI runs it only when the user asks. */
@@ -269,6 +279,54 @@ async function cropFromPage(page: { getViewport(o: { scale: number }): unknown; 
   })
   canvas.width = 0; canvas.height = 0
   return out
+}
+
+export interface LayoutSymbols { boards: number[][]; lights: number[][] }
+
+/**
+ * What an electrical / switch-board / ceiling-lighting layout draws on top of the plan, from the PDF's drawing operators:
+ *  - switch boards: small blue square boxes (with an X through them), one per board the architect wants
+ *  - light points: small circles (a downlight is a ~10 px circle; fans and furniture are far bigger)
+ * Both are returned as centres [x, y] in image pixels. Pure over its inputs like extractWallRects.
+ */
+export function extractLayoutSymbols(
+  fnArray: ArrayLike<number>, argsArray: ArrayLike<unknown>,
+  OPS: Record<string, number>, mul: (a: number[], b: number[]) => number[], base: number[],
+): LayoutSymbols {
+  const name: Record<number, string> = {}
+  for (const [k, v] of Object.entries(OPS)) name[v] = k
+  type St = { ctm: number[]; stroke: string }
+  let st: St = { ctm: base.slice(), stroke: '#000000' }
+  const stack: St[] = []
+  const boards: number[][] = [], lights: number[][] = []
+  const near = (list: number[][], x: number, y: number) => list.some(p => Math.hypot(p[0] - x, p[1] - y) < 4)
+  const blue = (c: string) => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c); return !!m && parseInt(m[3], 16) > 200 && parseInt(m[1], 16) < 60 && parseInt(m[2], 16) < 60 }
+  for (let i = 0; i < fnArray.length; i++) {
+    const op = name[fnArray[i]]
+    const a = argsArray[i] as unknown[]
+    if (op === 'save') stack.push({ ...st, ctm: st.ctm.slice() })
+    else if (op === 'restore') { const p = stack.pop(); if (p) st = p }
+    else if (op === 'transform') st.ctm = mul(st.ctm, a as number[])
+    else if (op === 'setStrokeRGBColor') st.stroke = String(a[0])
+    else if (op === 'constructPath') {
+      const mm = a[2] as Record<number, number> | undefined
+      const raw = Array.isArray(a[1]) ? (a[1][0] as ArrayLike<number> | undefined) ?? (a[1] as unknown as ArrayLike<number>) : undefined
+      if (!mm || !raw) continue
+      const d = Array.from(raw)
+      let lines = 0, curves = 0
+      for (let k = 0; k < d.length;) { const o = d[k]; if (o === 0 || o === 1) { lines++; k += 3 } else if (o === 2) { curves++; k += 7 } else k += 1 }
+      const c = st.ctm
+      const xs: number[] = [], ys: number[] = []
+      for (const [x, y] of [[mm[0], mm[1]], [mm[2], mm[1]], [mm[2], mm[3]], [mm[0], mm[3]]]) { xs.push(c[0] * x + c[2] * y + c[4]); ys.push(c[1] * x + c[3] * y + c[5]) }
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+      const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+      if (w < 5 || h < 5 || w > 24 || h > 24) continue
+      // a downlight is a small round symbol; a switch board is a small blue box (not always square: 1-gang to 4-gang)
+      if (curves >= 3 && w <= 14 && Math.abs(w - h) <= 3 && !near(lights, cx, cy)) lights.push([Math.round(cx * 10) / 10, Math.round(cy * 10) / 10])
+      else if (curves === 0 && lines >= 4 && blue(st.stroke) && Math.max(w, h) >= 8 && !near(boards, cx, cy)) boards.push([Math.round(cx * 10) / 10, Math.round(cy * 10) / 10])
+    }
+  }
+  return { boards, lights }
 }
 
 /**
