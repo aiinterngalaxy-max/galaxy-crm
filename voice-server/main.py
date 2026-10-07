@@ -667,6 +667,44 @@ async def handle_incoming(crm, call: InboundCall):
 
 # ── entrypoint ─────────────────────────────────────────────────────────────
 
+PING_DIR = DATA_DIR / "ping_queue"
+PING_ALLOWED = {x.strip() for x in os.getenv("PING_ALLOWED", "919082648901").split(",") if x.strip()}   # Krish's mobile only
+
+
+async def ping_watcher(phone: SipPhone):
+    """Missed-call pings (Krish, 7 Oct 2026: 'you need to call me when it is done'). The twin cannot hold an outbound conversation, but it can make
+    his phone ring: a script drops a small JSON file in /data/ping_queue, this task dials the number, lets it ring a few seconds, and cancels, which
+    shows as a missed call from the twin line. Only numbers in PING_ALLOWED can be dialled. Quiet hours and rate limits are enforced by the sender
+    (galaxy-hq/core/ping_krish.py), which also sends the Telegram message."""
+    import json
+
+    PING_DIR.mkdir(parents=True, exist_ok=True)
+    while True:
+        await asyncio.sleep(2)
+        for p in sorted(PING_DIR.glob("*.json")):
+            try:
+                req = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                req = {}
+            try:
+                p.unlink()
+            except OSError:
+                pass
+            number = to_viva_number(str(req.get("number", "")))
+            if not number or number not in PING_ALLOWED:
+                logger.warning(f"Ping refused: {req.get('number')!r} is not an allowed number")
+                continue
+            ring = max(3.0, min(15.0, float(req.get("ring_seconds", 6))))
+            try:
+                audio = CallAudio(loop=asyncio.get_running_loop(), rx_queue=asyncio.Queue())
+                handle = await phone.dial(number, audio, lambda kind, info: logger.info(f"Ping call: {kind}"))
+                logger.info(f"Ping: ringing {number} for {ring:.0f}s ({str(req.get('reason', ''))[:80]})")
+                await asyncio.sleep(ring)
+                phone.hangup(handle)
+            except Exception as exc:
+                logger.warning(f"Ping failed: {exc!r}")
+
+
 async def amain():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-call", metavar="NUMBER")
@@ -741,8 +779,10 @@ async def amain():
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
             server = asyncio.create_task(serve(phone, sip_cfg.user))
+            pinger = asyncio.create_task(ping_watcher(phone))
             await asyncio.wait({server, asyncio.create_task(stop.wait())}, return_when=asyncio.FIRST_COMPLETED)
             server.cancel()
+            pinger.cancel()
             try:
                 await server
             except (asyncio.CancelledError, Exception):
