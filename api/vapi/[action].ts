@@ -561,6 +561,25 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
+/**
+ * When each employee gets the daily site-report call (IST, minutes after midnight). Everyone not listed gets one
+ * call at 9:30 PM. With two times, the second call is a retry: it only goes out if the first one was NOT answered.
+ * Matched on the employee's first name (loose, the CRM spells some names oddly).
+ */
+const DEFAULT_CALL_SLOTS = [21 * 60 + 30]
+const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
+  { name: /^dh?ee?raj/, slots: [23 * 60 + 30, 23 * 60 + 45] },  // 11:30 PM, retry 11:45 PM
+  { name: /^shahi?d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
+  { name: /^suf/, slots: [22 * 60 + 30] },                         // Sufiyan: 10:30 PM only
+  { name: /^majee?d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
+]
+function callSlotsFor(name: string): number[] {
+  const n = name.trim().toLowerCase()
+  return CALL_SLOT_RULES.find(r => r.name.test(n))?.slots ?? DEFAULT_CALL_SLOTS
+}
+const SLOT_LEAD_MIN = 60   // a call may be queued this long before its time (the voice server holds it)
+const SLOT_GRACE_MIN = 75  // and is still placed this long after it if the triggers ran late
+
 async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
@@ -575,21 +594,16 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   // at most once a day (dailyCallAttempts), so whichever runs second finds nothing left to do.
   const istNow = new Date(Date.now() + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
-  const CALL_AT = 21 * 60 + 30
-  if (istMinutes < CALL_AT - 60 || istMinutes > 22 * 60 + 45) {
-    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out at 9:30 PM IST (queued from 8:30, fallback until 10:45)' })
+  const allSlots = [DEFAULT_CALL_SLOTS, ...CALL_SLOT_RULES.map(r => r.slots)].flat()
+  if (istMinutes < Math.min(...allSlots) - SLOT_LEAD_MIN || istMinutes > 23 * 60 + 59) {
+    return res.status(200).json({ skipped: true, reason: 'daily site-report calls only go out from 8:30 PM to midnight IST' })
   }
-  // 9:30 PM IST today = 16:00 UTC on the same IST calendar day.
-  const notBefore = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 16, 0, 0)).toISOString()
+  // 00:00 IST today in epoch ms; a slot's call time is this + slot minutes.
+  const istMidnightUtc = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - 330 * 60_000
 
   const db = getAdminDb()
   const { provider, serverVersion } = await getVoiceAgentSettings(db)
-  if (istMinutes < CALL_AT && !(provider === 'galaxy' && voiceServerHonoursNotBefore(serverVersion))) {
-    return res.status(200).json({
-      skipped: true,
-      reason: `too early to dial and ${provider === 'vapi' ? 'Vapi' : `voice server ${serverVersion || '(unknown version)'}`} can't hold a call until 9:30 PM — the 9:30 PM cron will place them`,
-    })
-  }
+  const canHoldCalls = provider === 'galaxy' && voiceServerHonoursNotBefore(serverVersion)
   if (provider === 'vapi' && !isVapiConfigured()) {
     return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
   }
@@ -619,24 +633,67 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 
     const isNewDay = emp.dailyCallDate !== today
     const attemptsSoFar = isNewDay ? 0 : (emp.dailyCallAttempts ?? 0)
+    const slots = callSlotsFor(name)
 
     // NOTE: `dailyCallAnswered` is not looked at here. Any answered call (a location reminder, an incoming call, a
     // manual "Call Now") sets it, so it used to make this job skip people who had simply picked up an earlier call that
-    // day — and they got no 9:30 PM call and no record at all (2 Oct: Amit, Dheeraj and Majid). Only this job's own
-    // attempt (dailyCallAttempts, set below) counts as "the daily call was made".
-    // one site-report call per employee per day, at 9:30 PM
-    if (attemptsSoFar >= 1) {
+    // day — and they got no daily call and no record at all (2 Oct: Amit, Dheeraj and Majid). Only this job's own
+    // calls (dailyCallAttempts, set below) count as "the daily call was made".
+    if (attemptsSoFar >= slots.length) {
       results.push({ employeeId: doc.id, name, result: 'skipped-already-called-today' })
       continue
     }
 
+    // Retry slots: only if the previous call has finished and was not answered. Still queued / ringing / talking → wait
+    // for the next run; answered → this employee is done for the night.
+    if (attemptsSoFar >= 1) {
+      const prevId = isNewDay ? undefined : (emp as { dailyCallLastVoiceCallId?: string }).dailyCallLastVoiceCallId
+      const prev = provider === 'galaxy' && prevId ? (await db.collection('voiceCalls').doc(prevId).get()).data() : undefined
+      if (!prev) {
+        results.push({ employeeId: doc.id, name, result: 'skipped-no-record-of-previous-call' })
+        continue
+      }
+      if (prev.status !== 'ended') {
+        results.push({ employeeId: doc.id, name, result: 'waiting-for-previous-call' })
+        continue
+      }
+      if (prev.answered === true) {
+        await doc.ref.set({ dailyCallAttempts: slots.length }, { merge: true })
+        results.push({ employeeId: doc.id, name, result: 'skipped-answered-no-retry' })
+        continue
+      }
+    }
+
+    // The next slot still worth placing (one whose time passed more than the grace ago is dropped).
+    let slotIdx = attemptsSoFar
+    while (slotIdx < slots.length && istMinutes > slots[slotIdx] + SLOT_GRACE_MIN) slotIdx++
+    if (slotIdx >= slots.length) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-time-passed' })
+      continue
+    }
+    const slot = slots[slotIdx]
+    if (istMinutes < slot - SLOT_LEAD_MIN) {
+      results.push({ employeeId: doc.id, name, result: 'not-yet-due' })
+      continue
+    }
+    if (istMinutes < slot && !canHoldCalls) {
+      results.push({ employeeId: doc.id, name, result: 'too-early-to-dial-later-run-will-place-it' })
+      continue
+    }
+    const notBefore = new Date(istMidnightUtc + slot * 60_000).toISOString()
+
     try {
+      let voiceCallId: string | undefined
       if (provider === 'galaxy') {
-        await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily', notBefore })
+        voiceCallId = await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'daily', notBefore })
       } else {
         await startVapiCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
       }
-      await doc.ref.set({ dailyCallDate: today, dailyCallAttempts: attemptsSoFar + 1 }, { merge: true })
+      await doc.ref.set({
+        dailyCallDate: today,
+        dailyCallAttempts: slotIdx + 1,
+        ...(voiceCallId ? { dailyCallLastVoiceCallId: voiceCallId } : {}),
+      }, { merge: true })
       results.push({ employeeId: doc.id, name, result: 'call-triggered' })
     } catch (err: any) {
       results.push({ employeeId: doc.id, name, result: `error: ${err?.message || 'unknown'}` })

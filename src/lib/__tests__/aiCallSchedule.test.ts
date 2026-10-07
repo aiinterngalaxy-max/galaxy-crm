@@ -19,15 +19,26 @@ describe('automatic AI calls: 9:30 PM daily call only', () => {
 
   it('daily calls are due at exactly 9:30 PM IST, and never dialed early', () => {
     const api = read('api/vapi/[action].ts')
-    expect(api).toContain('const CALL_AT = 21 * 60 + 30')
-    // 9:30 PM IST = 16:00 UTC
-    expect(api).toContain('istNow.getUTCDate(), 16, 0, 0)).toISOString()')
+    expect(api).toContain('const DEFAULT_CALL_SLOTS = [21 * 60 + 30]')
     expect(api).toContain("source: 'daily', notBefore })")
-    // before 9:30 only queue when the voice server will hold the call until notBefore
-    expect(api).toMatch(/istMinutes < CALL_AT && !\(provider === 'galaxy' && voiceServerHonoursNotBefore\(serverVersion\)\)/)
+    // a slot's call time = IST midnight + slot minutes (9:30 PM IST = 16:00 UTC)
+    expect(api).toContain('istMidnightUtc + slot * 60_000')
+    // before its time, only queue when the voice server will hold the call until notBefore
+    expect(api).toMatch(/istMinutes < slot && !canHoldCalls/)
     const main = read('voice-server/main.py')
     expect(main).toMatch(/VERSION = "1\.1\.0"/)
     expect(main).toContain('loop.call_later(wait, jobs.put_nowait, call_id)')
+  })
+
+  it('per-employee call times: Dheeraj 11:30+11:45 PM, Shahid/Sufiyan 10:30 PM, Majid 10:30+11:00 PM; retry only if unanswered', () => {
+    const api = read('api/vapi/[action].ts')
+    expect(api).toContain('slots: [23 * 60 + 30, 23 * 60 + 45]')
+    expect(api).toMatch(/shahi\?d\/, slots: \[22 \* 60 \+ 30\] \}/)
+    expect(api).toMatch(/\^suf\/, slots: \[22 \* 60 \+ 30\] \}/)
+    expect(api).toContain('slots: [22 * 60 + 30, 23 * 60]')
+    expect(api).toContain("prev.status !== 'ended'")
+    expect(api).toContain('prev.answered === true')
+    expect(api).toContain("'skipped-answered-no-retry'")
   })
 
   it('the API never queues a location-reminder call', () => {
