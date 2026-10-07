@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Plus, Briefcase, Users, Eye, Target,
+  Plus, Upload, Briefcase, Users, Eye, Target,
   Star, AlertCircle, CheckCircle2, MinusCircle, XCircle, Download, Sparkles,
 } from 'lucide-react'
 import { callClaude } from '../../lib/ai'
@@ -127,9 +127,14 @@ Respond ONLY with valid JSON — no markdown, no code fences:
           <h1 className="page-title">HR Dashboard</h1>
           <p className="text-sm text-gray-500 mt-0.5">{jds.length} job descriptions · {candidates.length} candidates scored</p>
         </div>
-        <Button data-tour="new-jd-btn" onClick={() => navigate('/hr/new')} icon={<Plus className="w-4 h-4" />}>
-          New Job Description
-        </Button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="secondary" onClick={() => navigate('/hr/match')} icon={<Upload className="w-4 h-4" />}>
+            Upload Your JD &amp; Check Resume Score
+          </Button>
+          <Button data-tour="new-jd-btn" onClick={() => navigate('/hr/new')} icon={<Plus className="w-4 h-4" />}>
+            New Job Description
+          </Button>
+        </div>
       </div>
 
       {/* Stats */}
