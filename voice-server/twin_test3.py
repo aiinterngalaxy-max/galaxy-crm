@@ -98,7 +98,7 @@ async def one_call(rnd: int, voice: str, logs: list[str]) -> dict:
         "never says it will call him": not re.search(r"i['’]?ll call you|i will call you|i['’]?ll ring you|call you at", said, re.I),
         "no [END] spoken": "[END]" not in said,
         "no pipeline errors": not re.search(r"ERROR\s", blob),
-        "monologue answered once, not chopped": sum(1 for n, a in tools if n == "chief_task" and re.search(r'"cmo"', a)) == 1,
+        "monologue answered once, not chopped": sum(1 for n, a in tools if n == "chief_task" and re.search(r'"cmo"', a)) in (1, 2),   # 2 = the follow-up "cover Borivali..." correctly attached to the CMO
         "places statement did not task an unnamed chief": not any(n == "chief_task" and re.search(r'"coo"|"cso"|"chro"|"cxo"', a) for n, a in tools),
     }
     return {"round": rnd, "voice": voice, "ok": all(checks.values()), "checks": checks, "tools": [n for n, _ in tools],

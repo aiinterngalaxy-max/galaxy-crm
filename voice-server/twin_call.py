@@ -526,6 +526,14 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             if audio.tx_buffer:                      # the twin is talking: that is activity, not silence
                 pulse.last = max(pulse.last, now)
                 continue
+            # Krish said goodbye and the twin answered in words without calling end_call (seen in the 7 Oct test): hang up once it has
+            # finished speaking. Only a short message of his own that contains a goodbye counts.
+            us = [t["text"] for t in _transcript(context) if t["role"] == "user" and not t["text"].startswith("[")]
+            if us and len(us[-1].split()) <= 12 and GOODBYE.search(us[-1]) and not pulse.speaking and now - pulse.last > 5:
+                logger.info(f"Twin: hangup requested: Krish said goodbye ({us[-1][-50:]!r}) and the twin has finished replying")
+                hangup_requested.set()
+                await worker.queue_frames([EndTaskFrame()])
+                return
             if pulse.speaking:
                 continue
             if pulse.heard:
