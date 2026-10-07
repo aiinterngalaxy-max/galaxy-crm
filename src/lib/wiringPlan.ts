@@ -74,7 +74,7 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
     const byY = [...g].sort((a, b) => a.y - b.y)
     const x0 = Math.min(...g.map(i => i.x)), x1 = Math.max(...g.map(i => i.x + i.w))
     // a word wrapped in a narrow column ("Passag" / "e") carries on without a space
-    return { str: byY.map(i => i.str).reduce((acc, t) => (acc && /[a-z]$/i.test(acc) && /^[a-z]/.test(t) ? acc + t : acc ? `${acc} ${t}` : t), ''), x: x0, y: byY[0].y, w: x1 - x0 }
+    return { str: byY.map(i => i.str).reduce((acc, t) => (acc && /[a-z]$/i.test(acc) && /^[a-z]{1,2}$/.test(t) ? acc + t : acc ? `${acc} ${t}` : t), ''), x: x0, y: byY[0].y, w: x1 - x0 }
   }).sort((a, b) => a.x - b.x)
   // a spreadsheet header that overflowed into the next cell ("Living Bed 1" over two columns) is split at its room words,
   // using the per-room total row printed just above the header to find the columns it covers
@@ -175,6 +175,8 @@ export interface LayoutRoom {
   ft?: { w: number; h: number }
   /** room found from the walls alone (the layout has no name for it); its box is known, its type is a size-based guess */
   auto?: boolean
+  /** a kitchen known only from a note near it ("KINDLY CONFIRM HOB POSITION"): its x, y are that note, not a point inside the room */
+  hint?: boolean
   box?: { x0: number; y0: number; x1: number; y1: number }
 }
 export interface LayoutFacts {
@@ -184,10 +186,16 @@ export interface LayoutFacts {
   /** wall rectangles read from the PDF's drawing, in the layout image frame (absent for image uploads) */
   walls?: number[][]
   frame?: { w: number; h: number }
+  /** switch-board boxes drawn on an electrical / switch-board layout (centres, same frame as the walls) */
+  boards?: number[][]
+  /** ceiling light points drawn on a lighting / ceiling layout (centres) */
+  lights?: number[][]
+  /** "BED" marks of the drawing (centres): a bedroom's bed-side panels go on the boards nearest its bed */
+  beds?: number[][]
 }
 
 /** Room labels, TV marks and the main-entry mark of a PDF layout. `labels` come from planImport's page-1 text with positions. */
-export function layoutFactsFromLabels(labels: LabelItem[], extent: number, walls?: number[][], frame?: { w: number; h: number }): LayoutFacts {
+export function layoutFactsFromLabels(labels: LabelItem[], extent: number, walls?: number[][], frame?: { w: number; h: number }, symbols?: { boards: number[][]; lights: number[][] }): LayoutFacts {
   const radius = extent * 0.05
   const legend = labels.find(l => /^legend$/i.test(l.text.trim()))
   // the drawing's legend lists "TV LED POINT" too; it is a key, not a TV
@@ -199,15 +207,28 @@ export function layoutFactsFromLabels(labels: LabelItem[], extent: number, walls
     const type = classifyRoom(l.text) || (/^\s*(office|study|den|gym|home\s*theat(er|re)|media\s*room)\b/i.test(l.text) ? 'other' : null)
     if (!type) continue
     if (type === 'bathroom' && /^[^a-z]*w\.?\s?c\.?[^a-z]*$/i.test(l.text.replace(/["”'’\d]/g, '').trim())) continue
+    // a bare "SHOWER" / "BASIN" / "POWDER" is a fixture drawn inside a bathroom that has its own name nearby ("BHAVIK BATH")
+    if (type === 'bathroom' && /^\s*(shower|basin|powder|mirror)\s*$/i.test(l.text) && labels.some(o => o !== l && !inLegend(o) && classifyRoom(o.text) === 'bathroom' && !/^\s*(shower|basin|powder|mirror)\s*$/i.test(o.text) && Math.hypot(o.x - l.x, o.y - l.y) < radius * 2)) continue
     if (rooms.some(r => r.type === type && Math.hypot(r.x - l.x, r.y - l.y) < radius)) continue
     const own = parseSizeFt(l.text)
     const near = own ? null : labels.filter(o => o !== l && parseSizeFt(o.text)).sort((a, b) => Math.hypot(a.x - l.x, a.y - l.y) - Math.hypot(b.x - l.x, b.y - l.y))[0]
     const ft = own || (near && Math.hypot(near.x - l.x, near.y - l.y) <= radius ? parseSizeFt(near.text) : null)
     rooms.push({ id: crypto.randomUUID(), name: roomName(l, labels, radius), type, x: l.x, y: l.y, ...(ft ? { ft } : {}) })
   }
-  const tvPoints = labels.filter(l => /tv\s*(led\s*)?point/i.test(l.text) && !inLegend(l)).map(l => ({ x: l.x, y: l.y }))
-  const entry = labels.find(l => /main\s*(door|entry|entrance)/i.test(l.text) && !inLegend(l))
-  return { rooms, tvPoints, mainEntry: entry ? { x: entry.x, y: entry.y } : null, ...(walls && walls.length && frame ? { walls, frame } : {}) }
+  // a layout that never writes "Kitchen" still shows one: the hob, sink or chimney is drawn and labelled in it
+  for (const l of labels) {
+    if (inLegend(l) || !/^\s*(hob|sink|chimney|gas\s*stove|cooking\s*(range|top)|kitchen\s*(platform|counter|slab))\s*$|hob\s*position/i.test(l.text)) continue
+    if (rooms.some(r => r.type === 'kitchen')) continue
+    rooms.push({ id: crypto.randomUUID(), name: 'Kitchen', type: 'kitchen', x: l.x, y: l.y, ...(/hob\s*position/i.test(l.text) ? { hint: true } : {}) })
+  }
+  const tvPoints = labels.filter(l => /(tv\s*(led\s*)?point|^\s*tv\s*(\d{2,3}\s*["”']{0,2})?\s*$)/i.test(l.text) && !inLegend(l)).map(l => ({ x: l.x, y: l.y }))
+  const entry = labels.find(l => /main\s*(door|entry|entrance)/i.test(l.text) && !inLegend(l)) || labels.find(l => /^\s*ent\s*$/i.test(l.text) && !inLegend(l))
+  const bedMarks = labels.filter(l => /^\s*bed\s*$/i.test(l.text) && !inLegend(l)).map(l => [l.x, l.y])
+  // electric layouts that number their switch boards (SB-12 ...) beside a red box: each label is a board
+  const sbLabels = labels.filter(l => /^\s*SB[-\s]?\d{1,3}\s*$/i.test(l.text) && !inLegend(l)).map(l => [l.x, l.y])
+  const boardPts = symbols && symbols.boards.length >= 4 ? symbols.boards : sbLabels.length >= 4 ? sbLabels : []
+  const sym = frame ? { ...(boardPts.length >= 4 ? { boards: boardPts } : {}), ...(boardPts.length >= 4 && bedMarks.length ? { beds: bedMarks } : {}), ...(symbols && symbols.lights.length >= 4 ? { lights: symbols.lights } : {}) } : {}
+  return { rooms, tvPoints, mainEntry: entry ? { x: entry.x, y: entry.y } : null, ...(walls && walls.length && frame ? { walls, frame } : {}), ...sym, ...(sym && !(walls && walls.length) && frame ? { frame } : {}) }
 }
 
 /** Each TV mark is taken to belong to the room label nearest to it. */
@@ -272,7 +293,7 @@ export function parseDevice(name: string): Parsed {
 
 export const roomTypeOf = (col: string): RoomType => {
   if (/living|hall|lounge/i.test(col)) return 'living'
-  if (/bed/i.test(col)) return 'bedroom'
+  if (/bed|master|daughter|\bson\b|kids?\b|child|parents?|guest\s*room|nursery/i.test(col)) return 'bedroom'
   return classifyRoom(col) || 'other'
 }
 
@@ -342,6 +363,14 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
       for (let k = 0; k < q; k++) room.devices.push({ device: row.name, qty: 1, placement: '', sr: row.sr, kind: d.kind })
     })
   })
+  const autoPlaced = distributeLoose(rooms, facts)
+  // nothing is ever placed in the kitchen: whatever the quotation lists for it is left out and said so
+  for (const room of rooms) {
+    if (room.type !== 'kitchen' || !room.devices.length) continue
+    const n = room.devices.reduce((a, d) => a + d.qty, 0)
+    warnings.push(`Kitchen: nothing is placed in the kitchen — ${n} quoted item${n > 1 ? 's' : ''} (${[...new Set(room.devices.map(d => d.device))].join(', ')}) not placed.`)
+    room.devices = []
+  }
   if (inp.lock > 0 && !entrance.some(e => /lock/i.test(e.device))) entrance.push({ device: 'Main Door Smart Lock', qty: inp.lock, placement: 'On the main door, with the VDP.', kind: 'lock', slot: 'main' })
   // a curtain motor read from another page is only added when the room table does not already list one
   const curtainInTable = matrix.rows.some(r => parseDevice(r.name).kind === 'curtain')
@@ -377,7 +406,12 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
           else if (idx === 1) put(dev, 'bedLeft', 'Left side of the bed.')
           else if (idx === 2) put(dev, 'bedRight', 'Right side of the bed.')
           else put(dev, 'bedSide', 'Beside the bed.')
-        } else if (room.type === 'living') put(dev, 'board', 'Main switch board of the room, on the entrance / TV wall.')
+        } else if (room.type === 'living') {
+          // the first two go at both ends of the sofa, like the sockets
+          if (idx === 0) put(dev, 'sofa', 'Left side of the sofa.')
+          else if (idx === 1) put(dev, 'sofa', 'Right side of the sofa.')
+          else put(dev, 'board', 'Main switch board of the room, on the entrance / TV wall.')
+        }
         else put(dev, 'entrance', 'At the room entrance door.')
       } else if (p.kind === 'entrance') put(dev, 'entrance', room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.')
       else if (p.kind === 'ir') {
@@ -406,13 +440,54 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     room.devices = merged
   }
   pickMainDoorSwitch(rooms, warnings)
-  if (facts && rooms.some(r => r.devices.some(d => d.slot === 'bath')) && !facts.rooms.some(r => r.type === 'bathroom'))
-    warnings.push('No bathroom could be found on the layout — drag the presence sensor badge(s) into the bathroom.')
+  if (facts && rooms.some(r => r.devices.some(d => d.slot === 'bath')) && !facts.rooms.some(r => r.type === 'bathroom')) {
+    const n = rooms.reduce((a, r) => a + r.devices.filter(d => d.slot === 'bath').reduce((b, d) => b + d.qty, 0), 0)
+    warnings.push(`No bathroom in the layout — ${n} presence sensor${n > 1 ? 's' : ''} not placed (they go only inside a bathroom).`)
+  }
+  if (autoPlaced) warnings.push(`The quotation does not say which room ${autoPlaced} item${autoPlaced > 1 ? 's go' : ' goes'} in — placed room by room by the placement rules (living and bedrooms, never the kitchen). Drag any badge to move it.`)
   const loose = rooms.find(r => r.column === UNASSIGNED)?.devices.reduce((a, d) => a + d.qty, 0) || 0
   if (loose) warnings.push(`${loose} quoted item${loose > 1 ? 's are' : ' is'} not assigned to a room in the quotation — shown as the "${UNASSIGNED}" group; drag each onto its room.`)
   const lost = facts ? rooms.filter(r => r.column !== UNASSIGNED && !r.layoutRoomId && r.devices.length).map(r => r.column) : []
   if (lost.length) warnings.push(`${lost.join(', ')}: no matching room found on the layout, so ${lost.length > 1 ? 'their' : 'its'} items are drawn as a labelled group — pick the room in the table below or drag the badges into place.`)
   return { entrance, rooms, totals, warnings }
+}
+
+// ── Items the quotation gives no room ─────────────────────────────────────────
+
+/**
+ * Quantities with no room in the quotation (only the Total filled in) are spread over the layout's living room and
+ * bedrooms: the first unit of each row goes to the living room, then round the bedrooms, master first. Presence sensors
+ * go to the bedrooms' attached bathrooms. Nothing goes in the kitchen. Returns how many items were placed this way;
+ * leaves everything alone when the layout shows no living room / bedroom to put them in.
+ */
+function distributeLoose(rooms: PlanRoom[], facts: LayoutFacts | null): number {
+  const loose = rooms.find(r => r.column === UNASSIGNED)
+  if (!loose || !loose.devices.length || !facts) return 0
+  const seen = new Set<string>()
+  const targets = rooms
+    .filter(r => r.column !== UNASSIGNED && r.layoutRoomId && (r.type === 'living' || r.type === 'bedroom'))
+    .sort((a, b) => Number(b.type === 'living') - Number(a.type === 'living'))
+    .filter(r => !seen.has(r.layoutRoomId!) && !!seen.add(r.layoutRoomId!))
+  // layout rooms the quotation has no column for still get their share
+  for (const lr of facts.rooms) {
+    if (seen.has(lr.id) || (lr.type !== 'living' && lr.type !== 'bedroom')) continue
+    seen.add(lr.id)
+    const plan: PlanRoom = { column: lr.name, name: lr.name, type: lr.type, layoutRoomId: lr.id, hasTv: lr.type === 'living', tvSource: 'default', devices: [] }
+    rooms.splice(rooms.indexOf(loose), 0, plan)
+    targets.push(plan)
+  }
+  if (!targets.length) return 0
+  const beds = targets.filter(r => r.type === 'bedroom')
+  const rowsOf = new Map<number | undefined, PlacedDevice[]>()
+  for (const d of loose.devices) rowsOf.set(d.sr, [...(rowsOf.get(d.sr) || []), d])
+  let placed = 0
+  for (const devs of rowsOf.values()) {
+    const pool = parseDevice(devs[0].device).kind === 'presence' && beds.length ? beds : targets
+    devs.forEach((d, i) => { pool[i % pool.length].devices.push({ ...d, qty: 1 }); placed++ })
+  }
+  loose.devices = []
+  rooms.splice(rooms.indexOf(loose), 1)
+  return placed
 }
 
 // ── Main door switch ──────────────────────────────────────────────────────────
@@ -432,21 +507,24 @@ export const MAIN_DOOR_TEXT = 'Main door: where you enter the living room from t
  * plan (dining / passage), else any room's. One unit is split off a merged row when needed.
  */
 function pickMainDoorSwitch(rooms: PlanRoom[], warnings: string[]) {
-  const sw = (r: PlanRoom) => r.devices.filter(d => isSwitchDevice(d))
   const byType = (t: RoomType[]) => rooms.filter(r => t.includes(r.type))
   const living = byType(['living'])
-  const choice =
+  // the main door gets switches only: whoever stands there charging a phone must not find a socket (see below)
+  const find = (sw: (r: PlanRoom) => PlacedDevice[]) =>
     byType(['lobby']).flatMap(sw)[0]
     || living.flatMap(r => sw(r).filter(d => d.slot === 'entrance'))[0]
-    || living.flatMap(r => sw(r).filter(d => d.slot === 'board'))[0]
+    || living.flatMap(r => sw(r).filter(d => d.slot === 'board' || d.slot === 'sofa'))[0]
     || living.flatMap(sw)[0]
     || byType(['dining', 'passage']).flatMap(sw)[0]
     || rooms.filter(r => r.type !== 'bedroom' && r.type !== 'bathroom').flatMap(sw)[0]
     || rooms.flatMap(sw)[0]
+  const pure = find(r => r.devices.filter(d => isSwitchDevice(d) && !parseDevice(d.device).socket))
+  const choice = pure || find(r => r.devices.filter(d => isSwitchDevice(d)))
   if (!choice) {
     if (rooms.some(r => r.devices.length)) warnings.push('The quotation has no switch to put at the main door entrance.')
     return
   }
+  if (!pure) warnings.push(`No switch without a socket is quoted for the main door: the ${choice.device} (it has a socket built in) is used there.`)
   const room = rooms.find(r => r.devices.includes(choice))!
   const one: PlacedDevice = { ...choice, qty: 1, slot: 'mainDoor', placement: MAIN_DOOR_TEXT }
   if (choice.qty > 1) { choice.qty -= 1; room.devices.splice(room.devices.indexOf(choice), 0, one) }
@@ -456,21 +534,25 @@ function pickMainDoorSwitch(rooms: PlanRoom[], warnings: string[]) {
 // ── Saving ────────────────────────────────────────────────────────────────────
 
 /** Firestore cannot store nested arrays, so the wall rectangles are saved as one flat list of x0, y0, x1, y1. */
-export type StoredLayoutFacts = Omit<LayoutFacts, 'walls'> & { wallsFlat?: number[] }
+export type StoredLayoutFacts = Omit<LayoutFacts, 'walls' | 'boards' | 'lights' | 'beds'> & { wallsFlat?: number[]; boardsFlat?: number[]; lightsFlat?: number[]; bedsFlat?: number[] }
 
 export function packLayoutFacts(f: LayoutFacts): StoredLayoutFacts {
-  const { walls, ...rest } = f
+  const { walls, boards, lights, beds, ...rest } = f
   // auto rooms are recomputed from the walls every time, so they are never stored
-  return { ...rest, rooms: rest.rooms.filter(r => !r.auto), ...(walls?.length ? { wallsFlat: walls.flat() } : {}) }
+  return { ...rest, rooms: rest.rooms.filter(r => !r.auto), ...(walls?.length ? { wallsFlat: walls.flat() } : {}), ...(boards?.length ? { boardsFlat: boards.flat() } : {}), ...(lights?.length ? { lightsFlat: lights.flat() } : {}), ...(beds?.length ? { bedsFlat: beds.flat() } : {}) }
 }
+
+const pairs = (flat: number[]) => { const out: number[][] = []; for (let i = 0; i + 1 < flat.length; i += 2) out.push(flat.slice(i, i + 2)); return out }
 
 export function unpackLayoutFacts(s: (StoredLayoutFacts & { walls?: number[][] }) | null | undefined): LayoutFacts | null {
   if (!s) return null
-  const { wallsFlat, ...rest } = s
-  if (!wallsFlat?.length) return rest as LayoutFacts
-  const walls: number[][] = []
-  for (let i = 0; i + 3 < wallsFlat.length; i += 4) walls.push(wallsFlat.slice(i, i + 4))
-  return { ...rest, walls }
+  const { wallsFlat, boardsFlat, lightsFlat, bedsFlat, ...rest } = s
+  const out: LayoutFacts = { ...(rest as LayoutFacts) }
+  if (wallsFlat?.length) { const walls: number[][] = []; for (let i = 0; i + 3 < wallsFlat.length; i += 4) walls.push(wallsFlat.slice(i, i + 4)); out.walls = walls }
+  if (boardsFlat?.length) out.boards = pairs(boardsFlat)
+  if (lightsFlat?.length) out.lights = pairs(lightsFlat)
+  if (bedsFlat?.length) out.beds = pairs(bedsFlat)
+  return out
 }
 
 // ── The quotation's own price tables ──────────────────────────────────────────
@@ -516,7 +598,7 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
   for (const q of qtys) {
     const SECTION = /setup|automation|smart\s|locks?$|curtain|lighting|theat|camera|network|wi-?fi|system/i
     // a section title printed inside the heading band ("Curtain Setup") is the title, not a column
-    const inBandTitle = clean.find(i => Math.abs(i.y - q.y) <= 14 && /setup$/i.test(i.str))
+    const inBandTitle = clean.find(i => Math.abs(i.y - q.y) <= 14 && /setup$|^lightings?$/i.test(i.str))
     const band = clean.filter(i => Math.abs(i.y - q.y) <= 14 && i !== inBandTitle)
     if (!band.some(i => /amount/i.test(i.str))) continue
     // headings: words stacked in one column ("Disc." / "Offer", "Amount" / "(INR)") are one heading
@@ -548,17 +630,52 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
     const firstSummaryY = body.find(i => summaryRe.test(i.str) && !isNumCell(i.str))?.y ?? end
     const srCol = cols.findIndex(c => /^s\.?\s*r\.?|^sr/i.test(c.label))
     const qtyCol = cols.findIndex(c => /qty|quantity|nos/i.test(c.label))
-    // rows: one per Sr. number; a quote without Sr. numbers is anchored on its Qty cells instead
-    let anchors = srCol >= 0 ? body.filter(i => /^\d{1,3}$/.test(i.str) && colOf(i) === srCol && i.y < firstSummaryY) : []
-    if (!anchors.length) anchors = body.filter(i => isNumCell(i.str) && colOf(i) === qtyCol && i.y < firstSummaryY)
+    // rows: one per Sr. number; a quote without Sr. numbers is anchored on its Qty cells instead. A row that carries a
+    // Qty but no Sr. of its own (the 8M row under a part code, the driver under its light) is a row of its own too.
+    let anchors: Array<TextItem & { isSr: boolean }> = srCol >= 0 ? body.filter(i => /^\d{1,3}$/.test(i.str) && colOf(i) === srCol && i.y < firstSummaryY).map(i => ({ ...i, isSr: true })) : []
+    const qtyItems = qtyCol >= 0 ? body.filter(i => isNumCell(i.str) && !i.str.includes('%') && colOf(i) === qtyCol && i.y < firstSummaryY) : []
+    if (!anchors.length) anchors = qtyItems.map(i => ({ ...i, isSr: false }))
+    else {
+      // a Qty with no Sr. is a row of its own only when the Sr. rows around it each carry their own Qty on their line; a Sr.
+      // whose Qty is printed lower (a description wrapped over two lines) owns that Qty
+      const srRows = [...anchors]
+      const owns = (a: TextItem) => qtyItems.some(it => Math.abs(it.y - a.y) <= 6)
+      for (const it of qtyItems) {
+        if (srRows.some(a => Math.abs(a.y - it.y) <= 12)) continue
+        const nearest = srRows.reduce((best, a) => (Math.abs(a.y - it.y) < Math.abs(best.y - it.y) ? a : best))
+        if (owns(nearest)) anchors.push({ ...it, isSr: false })
+      }
+    }
     anchors.sort((a, b) => a.y - b.y)
     if (!anchors.length) continue
+    // the columns after Amount are the room-wise counts (Living / Passage / Dinning / Kitchen): numbers sit at the right
+    // of their cell, under the heading's right half, so a count belongs to the last room heading that starts left of it
+    const amountCol = cols.findIndex(c => /amount/i.test(c.label))
+    const tailFrom = amountCol >= 0 ? amountCol + 1 : cols.length
+    const inTail = (it: TextItem) => cols.length - tailFrom >= 2 && isNumCell(it.str) && it.x + it.w / 2 > cols[amountCol].x1 + 4
+    const tailColOf = (it: TextItem) => { let k = tailFrom; for (let j = tailFrom; j < cols.length; j++) if (cols[j].x0 <= it.x + 4) k = j; return k }
+    // counts printed on one line are one row's counts: the n-th line of counts belongs to the n-th row
+    const tailLines: TextItem[][] = []
+    for (const it of body.filter(i => i.y < firstSummaryY && inTail(i)).sort((a, b) => a.y - b.y)) {
+      const last = tailLines[tailLines.length - 1]
+      if (last && Math.abs(last[0].y - it.y) <= 3) last.push(it); else tailLines.push([it])
+    }
+    const tailOfRow = new Map<number, TextItem[]>()
+    tailLines.forEach((line, n) => {
+      const y = line[0].y
+      const k = tailLines.length === anchors.length ? n : anchors.reduce((best, a, j) => (Math.abs(a.y - y) < Math.abs(anchors[best].y - y) ? j : best), 0)
+      tailOfRow.set(k, [...(tailOfRow.get(k) || []), ...line])
+    })
     const rows: PriceRow[] = anchors.map((a, k) => {
       const top = k === 0 ? headerBottom + 2 : (anchors[k - 1].y + a.y) / 2
       const bottom = k === anchors.length - 1 ? firstSummaryY - 4 : (a.y + anchors[k + 1].y) / 2
       const cells = cols.map(() => [] as string[])
-      for (const it of body) if (it.y > top && it.y <= bottom && it.str !== '-' && it.str !== '- -') cells[colOf(it)].push(it.str)
-      return { sr: srCol >= 0 ? Number(a.str) : null, cells: cells.map(c => c.join(' ').replace(/\s+/g, ' ').trim()), y: a.y }
+      for (const it of body) {
+        if (!(it.y > top && it.y <= bottom) || it.str === '-' || it.str === '- -' || (tailLines.length && inTail(it))) continue
+        cells[colOf(it)].push(it.str)
+      }
+      for (const it of tailOfRow.get(k) || []) cells[tailColOf(it)].push(it.str)
+      return { sr: a.isSr ? Number(a.str) : null, cells: cells.map(c => c.join(' ').replace(/\s+/g, ' ').trim()), y: a.y }
     })
     // summary lines, one per printed line
     const summary: Array<{ cells: string[] }> = []

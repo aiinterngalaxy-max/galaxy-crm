@@ -63,12 +63,12 @@ const SWITCHBOARDS: Record<RoomType, number> = {
 }
 
 const KEYWORDS: Array<[RoomType, RegExp]> = [
-  ['bathroom', /\b(bath\s*room|bathroom|toilet|w\.?\s?c\.?|powder|shower|lavatory|washroom)\b/i],
+  ['bathroom', /\b(bath\s*room|bathroom|bath|toi(?:let)?|w\.?\s?c\.?|powder|shower|lavatory|washroom)\b/i],
   ['bedroom', /\b(bed\s*room|bedroom|master\s*br|guest\s*room|kids?\s*room|nursery)\b/i],
   ['wardrobe', /\b(wardrobe|dressing|walk[\s-]?in|closet)\b/i],
   ['kitchen', /\b(kitchen|pantry|modular\s*kitchen)\b/i],
   ['living', /\b(living|hall|lounge|drawing\s*room|family\s*room)\b/i],
-  ['dining', /\b(dining)\b/i],
+  ['dining', /\b(dinn?ing)\b/i],
   ['mandir', /\b(mandir|pooja|puja|temple|prayer)\b/i],
   ['utility', /\b(utility|laundry|wash\s*area|servant|maid|store\s*room|storeroom)\b/i],
   ['lobby', /\b(lobby|foyer|entrance|entry|vestibule)\b/i],
@@ -87,6 +87,8 @@ export function classifyRoom(label: string): RoomType | null {
   if (!text || text.length > 60) return null
   // "dining area" / "wash area" style names are rooms even though they contain ordinary words
   if (NOT_A_ROOM.test(text.replace(/\b(drawing\s*room)\b/gi, ''))) return null
+  // "Living Room Balcony" is a balcony, not the living room
+  if (/\b(balcony|terrace|sit[\s-]?out|verandah|veranda)\b/i.test(text) && !/\b(bath|toilet)\b/i.test(text)) return 'balcony'
   for (const [type, re] of KEYWORDS) if (re.test(text)) return type
   return null
 }
