@@ -33,9 +33,11 @@ SCRIPT = [
     ("pass", "Galaxy blue."),
     ("boardroom", "Let's start with Galaxy's boardroom."),
     ("monologue", MONOLOGUE),
+    ("yes", "Yes, that is right. Go ahead."),
     ("questions", "What are the questions?"),
     ("onebyone", "Can we go through them one by one?"),
     ("answer", "Tell the EarthSay CFO that a six tonne per day contract is signed for November."),
+    ("yes2", "Yes, send it."),
     ("places", "Cover Borivali, Kandivali, Andheri and Vasai Virar for now."),
     ("bye", "Okay, that's all for now. Bye."),
 ]

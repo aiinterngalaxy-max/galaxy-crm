@@ -108,6 +108,9 @@ def passphrase_matches(text: str) -> bool:
     return False
 
 
+CONFIRM_TOOLS = {"chief_task", "chief_answer", "session_send", "session_new"}
+YES = re.compile(r"\b(yes|yeah|yep|yup|ya|correct|right|exactly|sure|go ahead|do it|go on|send it|confirmed?|haan|han|haanji|theek hai|thik hai|sahi|kar do|ok do it|okay do it)\b", re.I)
+NO = re.compile(r"\b(no|nope|nahi|nahin|wait|stop|not that|don'?t|do not|wrong|change|instead|actually)\b", re.I)
 DRYRUN_WRITES = {"chief_task", "chief_answer", "cabin_convene", "add_todo", "session_new", "session_send", "ask_claude"}
 STT_PROMPT_TWIN = ("Krish, Galaxy, Galaxy blue, Galaxy's boardroom, Galaxy OS, EarthSay, TOPZCAB, Electronics, cabin, board meeting, CFO, CMO, COO, CSO, "
                    "CHRO, CXO, CTO, Vitrum, Elysia, Ketan, Smita, GTM, LinkedIn, Instagram, reels, TOFU, MOFU, BOFU, funnel, HNI, lookalike audience, "
@@ -128,6 +131,10 @@ _FIXES = [
     (r"\b(?:nala\s*(?:supara|sopara)|nalla\s*sopara)\b", "Nalasopara"), (r"\b(?:vasei|vasay)\b", "Vasai"), (r"\bviraar\b", "Virar"),
     (r"\b(?:surborns?|suburbans?)\b", "suburbs"),
     (r"\b(?:competent|competitor)\s+audience\b", "custom audience"),
+    # from Krish's own recording of the 9:12 call (large-v3 on the clean audio vs what the phone line gave the live twin)
+    (r"\bopen[\s\-]*gl(?:o|a)se\b|\bopen[\s\-]*gloss\b|\bjotun\b", "curtain open-close"),
+    (r"\b(using|with|via)\s+(?:cloud|clod|clawed)\b(?!\s+(?:storage|server|servers|service|services|computing|based|backup|platform|app))", r"\1 Claude"),
+    (r"\b(?:glide|light)\s+(?:de\s*mint\s*uning|demintuning|dimintuning)\b", "light dimming and tuning"),
     (r"\b(\d+|six|five|seven|eight|nine|ten)[\s\-]*(?:stone|stones|ton|tons|tones)\b(?=\s*(?:per|a|/)\s*day)", r"\1 tonne"),
     (r"\b(?:reeds|reads)\b(?=.{0,40}\b(?:instagram|posted|download|ads?|best|content)\b)", "reels"),
 ]
@@ -444,11 +451,28 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     await runner.add_workers(worker)
 
     tool_hist: list = []
+    pending_confirm: dict = {"n": None}
 
     async def tool(params: FunctionCallParams):
         name = params.function_name
         arg = (params.arguments or {}).get(TOOL_ARG.get(name, ""), "")
         logger.info(f"TOOLCALL {name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:300]}")
+        if name in CONFIRM_TOOLS:
+            # READ-BACK GATE (7 Oct 2026): the phone line mishears him, and the twin used to send garbled tasks to the chiefs
+            # ("glide demintuning", "OpenGlose, Jotun"). Work is only sent after the twin has read it back and Krish said yes.
+            us = [t["text"] for t in _transcript(context) if t["role"] == "user" and not t["text"].startswith("[")]
+            last = us[-1] if us else ""
+            n_user = len(us)
+            ok_yes = pending_confirm["n"] is not None and n_user > pending_confirm["n"] and len(last.split()) <= 10 and YES.search(last) and not NO.search(last)
+            if not ok_yes:
+                pending_confirm["n"] = n_user
+                logger.info(f"Twin: {name} HELD for read-back (last words: {last[-70:]!r})")
+                await params.result_callback({"ok": False, "error": "NOT SENT YET. Phone lines garble speech, so first read the task back to Krish in one or two "
+                                                                      "short sentences, in your own clear words, with the key details (what, how long, what to include). Then ask "
+                                                                      "'Shall I send it?' and WAIT. Call this tool again only after he says yes. If he corrects you, read the corrected task back."})
+                return
+            pending_confirm["n"] = None
+            logger.info(f"Twin: {name} confirmed by Krish ({last!r}), sending")
         now_t = time.monotonic()
         recent = [t for t, n in tool_hist if n == name and now_t - t < 60]
         tool_hist.append((now_t, name))
