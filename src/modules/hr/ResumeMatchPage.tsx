@@ -1,15 +1,18 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, Upload, FileText, Sparkles, CheckCircle2, AlertCircle, MinusCircle, XCircle, RotateCcw, Check,
+  ArrowLeft, Upload, FileText, Sparkles, CheckCircle2, AlertCircle, MinusCircle, XCircle, RotateCcw, Check, Download,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { callClaude } from '../../lib/ai'
 import { extractRawText } from '../../lib/documentExtraction'
+import { downloadResumeScorePdf } from './downloadResumeScore'
 import type { HireRecommendation, ScoreBreakdown } from '../../types'
 
 interface ScoreResult {
+  candidateName?: string
+  jobTitle?: string
   score: number
   breakdown: ScoreBreakdown
   breakdownReasoning?: { skills: string; experience: string; education: string }
@@ -142,6 +145,8 @@ export function ResumeMatchPage() {
   const [readingResume, setReadingResume] = useState(false)
   const [scoring, setScoring] = useState(false)
   const [result, setResult] = useState<ScoreResult | null>(null)
+  const [showJD, setShowJD] = useState(false)
+  const [downloading, setDownloading] = useState(false)
 
   async function readFile(f: File, kind: 'jd' | 'resume') {
     const set = kind === 'jd' ? setReadingJD : setReadingResume
@@ -177,9 +182,11 @@ RESUME:
 ${trim(resumeText)}
 
 Return this exact JSON:
-{"score":0,"breakdown":{"skills":0,"experience":0,"education":0},"breakdownReasoning":{"skills":"","experience":"","education":""},"strengths":[],"gaps":[],"summary":"","recommendation":"no"}
+{"candidateName":"","jobTitle":"","score":0,"breakdown":{"skills":0,"experience":0,"education":0},"breakdownReasoning":{"skills":"","experience":"","education":""},"strengths":[],"gaps":[],"summary":"","recommendation":"no"}
 
 Where:
+- candidateName: the candidate's full name as written on the resume ("" if not found)
+- jobTitle: the job title / position this job description is for ("" if not found)
 - score: 0-100 overall fit score
 - breakdown.skills / experience / education: 0-100 how well each matches the JD requirements
 - breakdownReasoning.*: 1 sentence explaining exactly why that score was given (mention specific matched/missing items)
@@ -200,6 +207,24 @@ Where:
   function reset(keepJD: boolean) {
     setResumeText(''); setResumeName(''); setResult(null)
     if (!keepJD) { setJdText(''); setJdName('') }
+  }
+
+  const stripExt = (n: string) => n.replace(/\.[^.]+$/, '')
+  const candidate = (result?.candidateName || '').trim() || stripExt(resumeName) || 'Candidate'
+  const jobTitle = (result?.jobTitle || '').trim() || stripExt(jdName) || 'Job description'
+
+  async function downloadPdf() {
+    if (!result) return
+    setDownloading(true)
+    try {
+      await downloadResumeScorePdf({
+        ...result, candidateName: candidate, jobTitle, jdFileName: jdName, resumeFileName: resumeName, jdText,
+      })
+    } catch {
+      toast.error('Could not create the PDF — please try again')
+    } finally {
+      setDownloading(false)
+    }
   }
 
   const rec = result ? REC[result.recommendation] ?? REC.maybe : null
@@ -251,6 +276,27 @@ Where:
 
       {result && rec && (
         <div className="glass-card p-5 space-y-5">
+          <div className="rounded-xl bg-gray-900/60 border border-gray-800 p-4 space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-gray-500">Candidate</p>
+                <p className="text-base font-semibold text-gray-100">{candidate}</p>
+                {resumeName && <p className="text-[11px] text-gray-500 truncate">Resume: {resumeName}</p>}
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-gray-500">Job description</p>
+                <p className="text-base font-semibold text-gray-100">{jobTitle}</p>
+                {jdName && <p className="text-[11px] text-gray-500 truncate">JD file: {jdName}</p>}
+              </div>
+            </div>
+            <button onClick={() => setShowJD(v => !v)} className="text-xs text-gold-400 hover:text-gold-300">
+              {showJD ? 'Hide' : 'View'} the JD you uploaded
+            </button>
+            {showJD && (
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs text-gray-400 bg-gray-950/60 rounded-lg p-3">{jdText}</pre>
+            )}
+          </div>
+
           <div className="flex flex-col sm:flex-row items-center gap-6">
             <ScoreCircle score={result.score} />
             <div className="flex-1 space-y-3 w-full">
@@ -291,6 +337,7 @@ Where:
           </div>
 
           <div className="flex flex-wrap justify-end gap-3">
+            <Button onClick={downloadPdf} loading={downloading} icon={<Download className="w-4 h-4" />}>Download PDF</Button>
             <Button variant="secondary" onClick={() => reset(true)} icon={<RotateCcw className="w-4 h-4" />}>Check another resume (same JD)</Button>
             <Button variant="ghost" onClick={() => reset(false)}>Start over with a new JD</Button>
           </div>
