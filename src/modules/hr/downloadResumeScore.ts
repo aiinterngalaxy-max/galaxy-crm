@@ -24,7 +24,7 @@ function clean(t: string): string {
   return (t || '')
     .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-').replace(/[•●▪‣◦]/g, '-')
-    .replace(/₹/g, 'Rs ').replace(/…/g, '...').replace(/ /g, ' ')
+    .replace(new RegExp(String.fromCharCode(0x20B9),"g"), "Rs ").replace(new RegExp(String.fromCharCode(0x2026),"g"), "...").replace(new RegExp(String.fromCharCode(0xA0),"g"), " ")
     // eslint-disable-next-line no-control-regex
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA1-\xFF]/g, '')
 }
