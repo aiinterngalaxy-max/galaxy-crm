@@ -307,7 +307,7 @@ async def _answer_call(call: InboundCall, name: str, reception: bool, known_site
     return res
 
 
-async def answer_twin(call: InboundCall) -> None:
+async def answer_twin(call: InboundCall, crm=None) -> None:
     """Krish's mobile -> his voice twin (twin_call.py, brain = Galaxy HQ, passphrase first). Until 30 Sep 2026 his
     number was rejected with 486 Busy (INBOUND_IGNORE), so every test call he made was cut at once; the twin routing
     lived only on the unmerged feat/inbound-no-vapi branch. TWIN_CALLS=off restores the old reject."""
@@ -317,8 +317,11 @@ async def answer_twin(call: InboundCall) -> None:
     audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
     answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
+    started: dict = {}
+
     def on_event(kind: str, info: dict):
         if kind == "answered":
+            started["at"] = datetime.now(timezone.utc)
             answered_evt.set()
         elif kind == "ended":
             ended_evt.set()
@@ -339,10 +342,54 @@ async def answer_twin(call: InboundCall) -> None:
     await asyncio.wait({convo, hang, asyncio.create_task(ended_evt.wait())}, return_when=asyncio.FIRST_COMPLETED)
     if hangup_requested.is_set() and not ended_evt.is_set():
         await call.hangup()
+    turns: list[dict] = []
     try:
-        await asyncio.wait_for(convo, 20)
+        turns = await asyncio.wait_for(convo, 20) or []
     except Exception:
         convo.cancel()
+    if crm is not None and started:
+        try:
+            await save_twin_call(crm, call, audio, turns, started["at"], hangup_requested.is_set())
+        except Exception as exc:
+            logger.exception(f"couldn't save the twin call to the CRM: {exc}")
+
+
+async def save_twin_call(crm, call: InboundCall, audio: CallAudio, turns: list[dict], started_at: datetime,
+                         we_hung_up: bool) -> None:
+    """Test calls from the owner's own phone used to vanish: no recording, no transcript. Save them like any
+    inbound call — on the employee whose contact matches the number, else in the Employees page's
+    "Unrecognized inbound calls" panel."""
+    try:
+        match = await asyncio.wait_for(asyncio.to_thread(crm.find_employee_by_phone, call.caller), 3)
+    except Exception:
+        match = crm.find_employee_in_cache(call.caller)
+    employee_id, name = match if match else ("", "")
+    name = name.strip() or "Krish"
+    res = CallResult()
+    res.answered, res.audio = True, audio
+    try:
+        rec = audio.mixed_recording()
+        if rec:
+            res.mp3 = await asyncio.to_thread(encode_mp3, rec)
+        else:
+            res.recording_error = "no audio was captured on the call"
+    except Exception as exc:
+        res.recording_error = f"encode failed: {exc}"
+    call_id = f"in-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{call.caller[-4:]}"
+    rec_url, rec_error = await upload_recording(crm, res, employee_id or "unmatched", call_id)
+    who = {"assistant": "Galaxy AI", "user": name}
+    text = chr(10).join(f"{who[t['role']]}: {t['text']}" for t in turns)
+    common = dict(
+        call_id=call_id, started_at=started_at, ended_at=datetime.now(timezone.utc),
+        ended_reason="completed" if we_hung_up else "customer-ended-call",
+        transcript=text, transcript_original="", recording_url=rec_url, recording_error=rec_error, report=None,
+    )
+    if match:
+        await asyncio.to_thread(crm.save_call, employee_id=employee_id, answered=True, source="inbound",
+                                direction="inbound", **common)
+    else:
+        await asyncio.to_thread(crm.save_unmatched_call, caller_number=call.caller, **common)
+    logger.info(f"Twin call {call_id} saved: {len(turns)} turns, recording {'yes' if rec_url else 'no'}")
 
 
 # ── serve mode ─────────────────────────────────────────────────────────────
@@ -403,7 +450,7 @@ async def serve(phone: SipPhone, sip_account: str):
             active["id"] = f"inbound-{call.call_id[:12]}"
             try:
                 if call.caller in INBOUND_IGNORE:   # Krish's own mobile -> his voice twin (passphrase first), not Karishma
-                    await answer_twin(call)
+                    await answer_twin(call, crm)
                     return
                 await handle_incoming(crm, call)
             except Exception as exc:
