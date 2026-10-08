@@ -288,6 +288,22 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
           )}
       </div>
 
+      {wiring.matrix.terms && wiring.matrix.terms.length > 0 && (
+        <div className="mt-6 rounded-xl border border-gray-800 bg-gray-950/40 p-4 space-y-4">
+          <h3 className="text-sm font-bold text-white">Terms &amp; Conditions</h3>
+          {wiring.matrix.terms.map((sec, i) => (
+            <div key={i}>
+              <p className="text-xs font-semibold text-white underline underline-offset-2 mb-1.5">{sec.title}</p>
+              <ol className="space-y-1">
+                {sec.items.map((it, k) => (
+                  <li key={k} className="flex gap-2 text-xs text-gray-300 leading-relaxed"><span className="shrink-0 w-5 text-right text-gray-500">{k + 1}</span><span>{it}</span></li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      )}
+
       <p className="text-[11px] text-white mt-3">
         Counts reconcile with the quotation: {plan.totals.map(t => `${t.qty}× ${t.name}`).join(', ')}.
         {' '}Rooms are read from the layout's labels, and from its walls where a room has no name (marked "from walls"); TV points only from labels — check the TV column above against the drawing before wiring.

@@ -1276,6 +1276,28 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     y = lastY() + 26
   }
 
+  // the quotation's own Terms & Conditions, right after its tables
+  const terms = matrix.terms || []
+  if (terms.length) {
+    portraitPage(); y = 44
+    heading('Terms & Conditions', 13)
+    y += 10
+    for (const sec of terms) {
+      if (y > H - 90) { portraitPage(); y = 44 }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(20)
+      doc.text(sec.title, M, y); y += 14
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(50)
+      sec.items.forEach((item, n) => {
+        const ls = doc.splitTextToSize(item, W - 2 * M - 18) as string[]
+        if (y + ls.length * 11 > H - 30) { portraitPage(); y = 44 }
+        doc.text(`${n + 1}.`, M, y)
+        doc.text(ls, M + 18, y)
+        y += ls.length * 11 + 3
+      })
+      y += 10
+    }
+  }
+
   // 3. notes
   const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.lights?.notes || []), ...(inp.extraNotes || [])]
   if (notes.length) {

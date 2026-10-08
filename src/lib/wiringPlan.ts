@@ -26,7 +26,11 @@ export interface AllocationMatrix {
   /** product line named on the quotation, e.g. GALAXY ELYSIA AUTOMATION SETUP */ title?: string
   /** the quotation's own price tables (Sr / picture / description / qty / rate / disc / amount + totals), as printed */
   priceTables?: PriceTable[]
+  /** the quotation's Terms & Conditions page, section by section, as printed */
+  terms?: TermsSection[]
 }
+
+export interface TermsSection { title: string; items: string[] }
 
 const num = (s: string) => /^\d{1,3}$/.test(s.trim())
 
@@ -207,6 +211,57 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
   if (rest.some(n => n > 0)) { columns.push(UNASSIGNED); rows.forEach((r, i) => r.counts.push(rest[i])) }
   const usable = rows.filter(r => r.name && r.counts.some(c => c > 0))
   return usable.length ? { columns, rows: usable } : null
+}
+
+/**
+ * The Terms & Conditions page of a quotation: sections ("Financials", "Scope of Works by ...") each with its numbered
+ * points. A point's number sits at the left, vertically centred on the point, so a wrapped point is found by giving each
+ * line to the nearest number; a section title is a line with a blank gap above it and no number beside it.
+ * Only the page(s) from the one headed "Terms & Conditions" on are read. Null when there is none.
+ */
+export function parseTerms(items: TextItem[]): TermsSection[] | null {
+  const clean = items.filter(i => i.str.trim()).map(i => ({ ...i, str: i.str.trim() }))
+  const titleItem = clean.find(i => /^terms\s*&\s*conditions$/i.test(i.str))
+  if (!titleItem) return null
+  const body = clean.filter(i => i.y > titleItem.y + 2)
+  // the number column: small integers left of where the text starts
+  const textX = Math.min(...body.filter(i => !/^\d{1,2}$/.test(i.str) || i.x > titleItem.x + 4).map(i => i.x))
+  const markers = body.filter(i => /^\d{1,2}$/.test(i.str) && i.x + i.w <= textX + 1)
+  const textItems = body.filter(i => !markers.includes(i))
+  // lines: items within a couple of units of each other vertically
+  const lines: Array<{ y: number; items: TextItem[] }> = []
+  for (const it of [...textItems].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const l = lines.find(l => Math.abs(l.y - it.y) <= 3)
+    if (l) l.items.push(it); else lines.push({ y: it.y, items: [it] })
+  }
+  const textOf = (l: { items: TextItem[] }) => [...l.items].sort((a, b) => a.x - b.x).reduce((acc, it, k, arr) => {
+    const prev = arr[k - 1]
+    return acc + (prev && it.x - (prev.x + prev.w) < 2 ? '' : k ? ' ' : '') + it.str
+  }, '')
+  // sections: a title line, then the lines up to the next title
+  const blocks: Array<{ title: string; fromY: number; lines: Array<{ y: number; text: string }> }> = []
+  let prevY = titleItem.y
+  for (const l of lines) {
+    const text = textOf(l)
+    const isTitle = !markers.some(m => Math.abs(m.y - l.y) <= 8) && l.y - prevY > 18
+    prevY = l.y
+    if (isTitle) blocks.push({ title: text, fromY: l.y, lines: [] })
+    else if (blocks.length) blocks[blocks.length - 1].lines.push({ y: l.y, text })
+  }
+  // each line belongs to the number nearest it; a point is its number's lines in order
+  const sections: TermsSection[] = blocks.map((blk, k) => {
+    const toY = blocks[k + 1]?.fromY ?? Infinity
+    const mine = markers.filter(m => m.y > blk.fromY && m.y < toY)
+    const owned = new Map<TextItem, string[]>()
+    for (const l of blk.lines) {
+      const m = mine.reduce<TextItem | null>((best, mk) => (!best || Math.abs(mk.y - l.y) < Math.abs(best.y - l.y) ? mk : best), null)
+      if (m) owned.set(m, [...(owned.get(m) || []), l.text])
+    }
+    const items = [...owned.keys()].sort((x, y) => x.y - y.y).map(m => owned.get(m)!.join(' ').replace(/\s+/g, ' ').trim())
+    return { title: blk.title, items }
+  })
+  const out = sections.filter(s => s.items.length)
+  return out.length ? out : null
 }
 
 /** Column for quoted items that have no room in the quotation. */

@@ -7,7 +7,7 @@
  * pdfjs and tesseract are imported on demand: most pages of the app never need them.
  */
 import { classifyRoom, type LabelItem } from './lightingLayout'
-import { parseAllocationMatrix, parsePriceList, parsePriceTables, matchTableImages, type AllocationMatrix, type PriceTable, type TextItem } from './wiringPlan'
+import { parseAllocationMatrix, parsePriceList, parsePriceTables, parseTerms, matchTableImages, type AllocationMatrix, type PriceTable, type TextItem } from './wiringPlan'
 
 export const MAX_PLAN_PAGES = 6
 const MAX_PX = 1500 // same cap the builder already applies to PNGs, keeps the base64 under Firestore's 1 MB doc limit
@@ -199,6 +199,12 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
     }
     for (const t of tables) for (const r of t.rows) delete r.y
     if (tables.length) matrix.priceTables = tables
+    // the Terms & Conditions page(s), from the page headed "Terms & Conditions" on
+    const first = pages.findIndex(p => p.some(i => /^terms\s*&\s*conditions$/i.test(i.str.trim())))
+    if (first >= 0) {
+      const terms = pages.slice(first).flatMap(p => parseTerms(p) || [])
+      if (terms.length) matrix.terms = terms
+    }
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
     const line = allText.match(/galaxy\s+([a-z]+)\s+automation\s+setup/i)
     if (line) matrix.title = `GALAXY ${line[1].toUpperCase()} AUTOMATION SETUP`

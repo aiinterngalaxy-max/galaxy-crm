@@ -145,3 +145,19 @@ describeIfFixtures('a quotation with a Description column and room columns after
     expect(row(4).cells.slice(9)).toEqual(['', '1', '1', '2', '2'])
   })
 })
+
+describeIfFixtures('the Terms & Conditions page of an uploaded quotation (Rupesh Bende)', () => {
+  it('is read section by section with every point whole and in order', async () => {
+    const { matrix } = await read('rupesh_bende.pdf')
+    const t = matrix!.terms!
+    expect(t.map(s => [s.title, s.items.length])).toEqual([
+      ['Financials', 7],
+      ['Scope of Works by Galaxy Home Automation', 10],
+      ['Scope of Works by Clients', 5],
+      ['Standard Project Schedule', 4],
+    ])
+    expect(t[0].items[0]).toBe('GST @ 18% will be charged extra, as applicable.')
+    expect(t[0].items[2]).toBe('Payment : 15% Advance on Confirmation of Order, 75% Against Proforma Invoice (as Material Ready), Balance against Delivery.')
+    expect(t[1].items[4]).toMatch(/^Alexa, Google Home .* successfully set up\.$/)
+  })
+})
