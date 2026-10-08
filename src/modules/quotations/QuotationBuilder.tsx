@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, Plus, UserPlus, X, Upload, FileImage, Tra
 import { RoomCard } from './builder/RoomCard'
 import { FloorPlanEditor, type FPZone } from './builder/FloorPlanEditor'
 import { LightingLayoutStep } from './builder/LightingLayoutStep'
+import { WiringPlanPanel } from './builder/WiringPlanPanel'
 import { emptyPlan, roomsFromLabels, DEFAULT_STYLE, type LightingPlan } from '../../lib/lightingLayout'
 import { layoutFactsFromLabels, packLayoutFacts, unpackLayoutFacts, quotationTotals, quotationLineItems, type LayoutFacts, type WiringInputs } from '../../lib/wiringPlan'
 import { markedLayoutImage } from '../../lib/placementView'
@@ -415,6 +416,12 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
             </label>
           )}
         </div>
+        {quote.wiring && (
+          <div className="mt-6">
+            <WiringPlanPanel wiring={quote.wiring} layoutFacts={null} customerName={quote.customerName} layoutImage={null}
+              onChange={w => onChange({ ...quote, wiring: w })} />
+          </div>
+        )}
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
           {[['1', 'Upload a PDF or image floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
             <div key={step} className="px-3 py-4 rounded-2xl bg-gray-900 border border-gray-800">
