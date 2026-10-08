@@ -14,6 +14,7 @@ import { useScrollRestoration } from '../../hooks/useScrollRestoration'
 import { LEAD_STATUS_CONFIG, getScoreColor, formatDate, formatDateTime, cn, calculateLeadScore, detectNegativeNote, getLeadFlagColor, LEAD_FLAG_COLOR_STYLES } from '../../lib/utils'
 import { nextLeadCode } from '../../lib/counters'
 import { recalcLeadScore, registerLeadCall, adjustLeadCallCount } from '../../lib/leadScore'
+import { syncStatusFromNote } from '../../lib/leadStatus'
 import { Timestamp } from 'firebase/firestore'
 import { trashQuoteDoc } from '../../lib/trash'
 import { describeFirestoreError } from '../../lib/errorMessage'
@@ -441,6 +442,7 @@ function NoteCell({ leadId, latestNote, leadNotes, canEdit }: {
         flaggedNegative: detectNegativeNote(draft),
         updatedAt: serverTimestamp(),
       })
+      await syncStatusFromNote(leadId, draft, { id: user?.id, name: user?.name })
       setDraft('')
       await loadNotes()
     } catch {

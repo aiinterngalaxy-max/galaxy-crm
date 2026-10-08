@@ -26,6 +26,7 @@ import {
   formatCurrency, canManageLeads, detectNegativeNote
 } from '../../lib/utils'
 import { recalcLeadScore, registerLeadCall } from '../../lib/leadScore'
+import { syncStatusFromNote } from '../../lib/leadStatus'
 import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation, QuoteDoc } from '../../types'
 import toast from 'react-hot-toast'
 
@@ -270,6 +271,17 @@ export function LeadDetail() {
       setLead(prev => prev ? { ...prev, nextFollowUp: newFollowUp as any, flaggedNegative } : null)
 
       setActivities(prev => [optimistic, ...prev])
+
+      // A note like "not required" / "connected" also moves the lead's status, so Update Status below matches it.
+      const moved = await syncStatusFromNote(id, actNote, { id: user?.id, name: user?.name })
+      if (moved) {
+        setLead(prev => prev ? { ...prev, status: moved.status, ...(moved.demoGiven ? { demoGiven: true } : {}), ...(moved.aiScore != null ? { aiScore: moved.aiScore } : {}) } : null)
+        setActivities(prev => [{
+          id: `status-${Date.now()}`, leadId: id, type: 'status_change',
+          description: `Status changed to ${LEAD_STATUS_CONFIG[moved.status].label}`,
+          performedBy: user?.id ?? '', performedByName: user?.name ?? '', createdAt: Timestamp.fromDate(new Date()),
+        } as LeadActivity, ...prev])
+      }
 
       // Only calls count as a "connect" for scoring.
       if (actType === 'call') {

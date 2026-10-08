@@ -9,6 +9,7 @@ import {
   addDoc, updateDoc, doc, serverTimestamp,
 } from '../../lib/firebase'
 import { LEAD_STATUS_CONFIG, detectNegativeNote } from '../../lib/utils'
+import { syncStatusFromNote } from '../../lib/leadStatus'
 import { registerLeadCall } from '../../lib/leadScore'
 import type { Lead } from '../../types'
 import toast from 'react-hot-toast'
@@ -111,6 +112,7 @@ function DoneModal({ lead, onClose, onDone }: DoneModalProps) {
         flaggedNegative: detectNegativeNote(notes),
         updatedAt: serverTimestamp(),
       })
+      await syncStatusFromNote(lead.id, notes, { id: user?.id, name: user?.name })
       // Only calls count as a "connect" for scoring.
       if (actType === 'call') await registerLeadCall(lead.id)
       toast.success('Follow-up marked as done')

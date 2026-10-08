@@ -358,7 +358,25 @@ export function detectNegativeNote(text?: string | null): boolean {
   return NEGATIVE_NOTE_PHRASES.some(phrase => lower.includes(phrase))
 }
 
-export type LeadFlagColor = 'red' | 'orange' | 'blue' | 'green'
+const CONNECTED_NOTE_PHRASES = ['connected', 'contacted', 'spoke to', 'spoke with', 'talked to', 'talked with', 'picked up', 'call received']
+const NOT_CONNECTED_NOTE_PHRASES = ['not connected', 'not connect', "didn't connect", 'didnt connect', 'unable to connect', "couldn't connect", 'couldnt connect', 'not picked', 'not pick', 'no answer', 'not reachable', 'unreachable', 'not contacted']
+
+/**
+ * The status a free-text note implies, or null to leave the lead's status alone. Same plain phrase matching as
+ * detectNegativeNote: "not required" (and the other negative phrases) -> Not Required (never over a Confirmed
+ * lead); "connected" / "spoke to" -> Contacted, but only from New or Not Required, so it never drags a lead that
+ * is already further along (Demo, Quote Sent...) back to Contacted.
+ */
+export function inferStatusFromNote(text: string | null | undefined, current: LeadStatus): LeadStatus | null {
+  if (!text) return null
+  const lower = text.toLowerCase()
+  if (detectNegativeNote(text)) return current === 'won' || current === 'lost' ? null : 'lost'
+  if (NOT_CONNECTED_NOTE_PHRASES.some(p => lower.includes(p))) return null
+  if (CONNECTED_NOTE_PHRASES.some(p => lower.includes(p)) && (current === 'new' || current === 'lost')) return 'contacted'
+  return null
+}
+
+export type LeadFlagColor ='red' | 'orange' | 'blue' | 'green'
 
 export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string; background: string }> = {
   red:    { borderLeft: '3px solid #ef4444', background: 'rgba(239,68,68,0.06)' },

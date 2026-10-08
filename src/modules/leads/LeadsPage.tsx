@@ -14,6 +14,7 @@ import { useFollowUpDue } from '../../hooks/useFollowUpDue'
 import { db, collection, query, orderBy, onSnapshot, doc, updateDoc } from '../../lib/firebase'
 import toast from 'react-hot-toast'
 import { trashItem } from '../../lib/trash'
+import { setLeadStatus } from '../../lib/leadStatus'
 import {
   cn, LEAD_STATUS_CONFIG, getScoreColor, formatRelative, formatDate,
   formatCurrency, canManageLeads, getLeadFlagColor, LEAD_FLAG_COLOR_STYLES,
@@ -22,6 +23,9 @@ import type { Lead, LeadStatus } from '../../types'
 
 const PIPELINE_STAGES: LeadStatus[] = ['new', 'contacted', 'qualified', 'floor_plan', 'quote_sent']
 const ALL_STAGES: LeadStatus[] = ['new', 'contacted', 'qualified', 'floor_plan', 'quote_sent', 'won', 'lost']
+
+// Every status the lead page's Update Status offers, in the same order.
+const STATUS_CHOICES = Object.keys(LEAD_STATUS_CONFIG) as LeadStatus[]
 
 type ViewMode = 'kanban' | 'list' | 'spreadsheet'
 
@@ -539,9 +543,34 @@ export function LeadsPage() {
                         </td>
                         <td className="px-4 py-3 text-gray-400 capitalize">{lead.source?.replace('_', ' ')}</td>
                         <td className="px-4 py-3">
-                          <Badge color={LEAD_STATUS_CONFIG[lead.status]?.color} bg={LEAD_STATUS_CONFIG[lead.status]?.bg}>
-                            {LEAD_STATUS_CONFIG[lead.status]?.label}
-                          </Badge>
+                          {canCreate ? (
+                            <select
+                              value={lead.status}
+                              onClick={e => e.stopPropagation()}
+                              onChange={async e => {
+                                e.stopPropagation()
+                                try {
+                                  await setLeadStatus(lead.id, e.target.value as LeadStatus, { id: user?.id, name: user?.name })
+                                  toast.success('Status updated')
+                                } catch {
+                                  toast.error('Update failed')
+                                }
+                              }}
+                              title="Change status"
+                              className={cn(
+                                'text-xs font-medium rounded px-1.5 py-1 border border-transparent hover:border-gray-600 focus:border-gray-500 focus:outline-none cursor-pointer',
+                                LEAD_STATUS_CONFIG[lead.status]?.color, LEAD_STATUS_CONFIG[lead.status]?.bg,
+                              )}
+                            >
+                              {STATUS_CHOICES.map(s => (
+                                <option key={s} value={s} className="bg-gray-900 text-gray-200">{LEAD_STATUS_CONFIG[s].label}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <Badge color={LEAD_STATUS_CONFIG[lead.status]?.color} bg={LEAD_STATUS_CONFIG[lead.status]?.bg}>
+                              {LEAD_STATUS_CONFIG[lead.status]?.label}
+                            </Badge>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span className={`font-bold ${getScoreColor(lead.aiScore)}`}>{lead.aiScore}</span>
