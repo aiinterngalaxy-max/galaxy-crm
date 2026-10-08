@@ -171,3 +171,29 @@ describeIfFixtures('the price table as shown on screen (room headings printed as
     expect(t.rows[1].cells.slice(9)).toEqual(['1', '', '1', '1'])
   })
 })
+
+// 8 Oct 2026 (Sanjay, Pune): GROUND FLR / FIRST FLOOR bands over the rooms, a per-room totals row, headings that print merged
+// ("Entry Living Dining", "Bed 1 Bed 2") or wrapped ("Family" / "1"). The output must read exactly like the quotation.
+describeIfFixtures('a quotation with floors (Sanjay)', () => {
+  it('reads each room by its own name, the floors over them, and every count in its own room', async () => {
+    const { matrix } = await read('sanjay_floors.pdf')
+    expect(matrix!.columns).toEqual(['Entry', 'Living', 'Dining', 'Pooja', 'Bed 1', 'Bed 2', 'Family 1', 'Passage', 'Family 2', 'Master', 'Master W-W', 'Bed 3', 'Comman Area'])
+    expect(matrix!.floors).toEqual([{ label: 'GROUND FLR', columns: 6 }, { label: 'FIRST FLOOR', columns: 7 }])
+    const counts = (sr: number) => matrix!.rows.find(r => r.sr === sr)!.counts
+    expect(counts(4)).toEqual([1, 2, 1, 1, 3, 3, 1, 1, 1, 5, 2, 4, 0])
+    expect(counts(10)).toEqual([0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0])
+    expect(counts(18)).toEqual([0, 0, 0, 0, 2, 2, 0, 0, 0, 2, 2, 2, 0])
+    expect(counts(14)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    // the room totals the quotation prints above the headings
+    const totals = matrix!.columns.map((_, i) => matrix!.rows.reduce((a, r) => a + r.counts[i], 0))
+    expect(totals).toEqual([2, 5, 4, 1, 8, 8, 4, 1, 4, 9, 5, 9, 0])
+  })
+
+  it('shows the same floors and rooms in the on-screen quotation table', async () => {
+    const { matrix } = await read('sanjay_floors.pdf')
+    const t = withMatrixRooms(matrix!.priceTables![0], matrix!)
+    expect(t.floorBands).toEqual([{ label: 'GROUND FLR', span: 6 }, { label: 'FIRST FLOOR', span: 6 }]) // Comman Area holds nothing
+    expect(t.columns.slice(9)).toEqual(['Entry', 'Living', 'Dining', 'Pooja', 'Bed 1', 'Bed 2', 'Family 1', 'Passage', 'Family 2', 'Master', 'Master W-W', 'Bed 3'])
+    expect(t.rows[0].cells.slice(9)).toEqual(['1', '2', '1', '1', '3', '3', '1', '1', '1', '5', '2', '4'])
+  })
+})

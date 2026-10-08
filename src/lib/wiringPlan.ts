@@ -28,6 +28,8 @@ export interface AllocationMatrix {
   priceTables?: PriceTable[]
   /** the quotation's Terms & Conditions page, section by section, as printed */
   terms?: TermsSection[]
+  /** floor bands printed above the room headings ("GROUND FLR", "FIRST FLOOR"): how many of `columns` each covers, left to right */
+  floors?: Array<{ label: string; columns: number }>
 }
 
 export interface TermsSection { title: string; items: string[] }
@@ -149,8 +151,16 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
     if (parts.length !== inside.length) continue
     colItems.splice(c, 1, ...parts.map((str, k) => ({ str, x: inside[k] - 6, y: it.y, w: 12 })))
   }
+  // A per-room totals row above the headings (2 5 4 1 8 8 ...) gives every room column's exact position, even when the
+  // headings are merged ("Entry Living Dining", "Bed 1 Bed 2") or wrapped over two lines ("Family" / "1")
+  let floors: AllocationMatrix['floors']
+  const byTotals = roomsByTotalsRow(clean, sr, edge)
+  if (byTotals) {
+    colItems.splice(0, colItems.length, ...byTotals.columns.map(c => ({ str: c.name, x: c.c - 6, y: headerY, w: 12 })))
+    floors = byTotals.floors
+  }
   // one heading holding several rooms and no per-room totals row above it: split it using where the counts sit
-  if (colItems.some(c => ROOM_SPLIT.test(c.str))) {
+  if (!byTotals && colItems.some(c => ROOM_SPLIT.test(c.str))) {
     const dataC = clean.filter(i => num(i.str) && i.y > headerY + 8 && i.x + i.w / 2 > edge.x + edge.w + 4).map(i => i.x + i.w / 2)
     const split = splitMergedRoomHeadings(colItems.map(c => ({ str: c.str, c: c.x + c.w / 2 })), dataC)
     if (split) colItems.splice(0, colItems.length, ...split.map(h => ({ str: h.str, x: h.c - 6, y: headerY, w: 12 })))
@@ -201,8 +211,10 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
       const nearest = rowY.reduce((best, y, k) => (Math.abs(y - it.y) < Math.abs(rowY[best] - it.y) ? k : best), 0)
       if (nearest !== i || Math.abs(it.y - r.y) > 13) continue
       const cx = it.x + it.w / 2
-      const col = centers.findIndex(c => Math.abs(c - cx) <= 16)
-      if (col >= 0) counts[col] += Number(it.str)
+      // the nearest room column (columns can be closer together than the old fixed 16 units)
+      const col = centers.reduce((best, c, k) => (Math.abs(c - cx) < Math.abs(centers[best] - cx) ? k : best), 0)
+      const gap = centers.length > 1 ? Math.min(...centers.slice(1).map((c, k) => c - centers[k])) : 32
+      if (centers.length && Math.abs(centers[col] - cx) <= Math.max(6, Math.min(16, gap * 0.6))) counts[col] += Number(it.str)
     }
     return { sr: Number(r.str), name: nameParts.join(' ').replace(/\s+/g, ' ').trim(), total: totalCell ? Number(totalCell.str) : null, counts }
   })
@@ -211,7 +223,69 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
   const rest = rows.map(r => (r.total != null ? Math.max(0, r.total - r.counts.reduce((a, b) => a + b, 0)) : 0))
   if (rest.some(n => n > 0)) { columns.push(UNASSIGNED); rows.forEach((r, i) => r.counts.push(rest[i])) }
   const usable = rows.filter(r => r.name && r.counts.some(c => c > 0))
-  return usable.length ? { columns, rows: usable } : null
+  return usable.length ? { columns, rows: usable, ...(floors?.length ? { floors } : {}) } : null
+}
+
+/**
+ * Room columns from the per-room totals row printed above the headings. Returns each column's centre and its name (headings
+ * assembled from every piece printed over it: "Family" + "1", "Master" + "W-W", merged "Bed 1 Bed 2" split), and the floor bands
+ * above ("GROUND FLR" / "FIRST FLOOR") as how many columns each covers. Null unless the names account for every column.
+ */
+function roomsByTotalsRow(clean: TextItem[], sr: TextItem, edge: { x: number; w: number }): { columns: Array<{ name: string; c: number }>; floors: Array<{ label: string; columns: number }> } | null {
+  const right = clean.filter(i => i.x > edge.x + edge.w - 2)
+  const totals = right.filter(i => num(i.str) && i.y < sr.y - 4 && i.y > sr.y - 30)
+  if (totals.length < 4) return null
+  // the totals sit on one line: the most common y
+  const ys = totals.map(t => Math.round(t.y))
+  const totalsY = ys.sort((a, b) => ys.filter(v => v === b).length - ys.filter(v => v === a).length)[0]
+  const line = totals.filter(t => Math.abs(t.y - totalsY) <= 2).sort((a, b) => a.x - b.x)
+  const centers = line.map(t => t.x + t.w / 2)
+  if (centers.length < 4) return null
+  // heading pieces: below the totals line, down to the line under the headings
+  const pieces = right.filter(i => i.y > totalsY + 3 && i.y <= sr.y + 12 && !/^[-–—\s]+$/.test(i.str) && !/^\(?inr\)?$/i.test(i.str))
+  const nameOf: string[][] = centers.map(() => [])
+  const parts: Array<{ it: TextItem; k: number[] }> = []
+  for (const it of pieces.sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const inside = centers.map((c, k) => (c >= it.x - 3 && c <= it.x + it.w + 3 ? k : -1)).filter(k => k >= 0)
+    const words = it.str.split(ROOM_SPLIT)
+    if (inside.length > 1) {
+      // one printed cell over several columns: one room word each
+      const names = roomWords(it.str)
+      if (names.length !== inside.length) return null
+      inside.forEach((k, j) => nameOf[k].push(names[j]))
+    } else {
+      void words
+      const c = it.x + it.w / 2
+      const k = centers.reduce((best, cc, j) => (Math.abs(cc - c) < Math.abs(centers[best] - c) ? j : best), 0)
+      nameOf[k].push(it.str)
+    }
+    parts.push({ it, k: inside })
+  }
+  const names = nameOf.map(n => n.join(' ').replace(/\s+/g, ' ').trim())
+  if (names.some(n => !n)) return null
+  // floor bands: text above the totals line
+  const bandTexts = right.filter(i => i.y < totalsY - 3 && i.y > totalsY - 30 && !num(i.str) && /[a-z]{3}/i.test(i.str)).sort((a, b) => a.x - b.x)
+  let floors: Array<{ label: string; columns: number }> = []
+  if (bandTexts.length >= 2 && bandTexts.length <= 4) {
+    const labelC = bandTexts.map(b => b.x + b.w / 2)
+    const L = bandTexts.length, n = centers.length
+    // contiguous groups whose middle is nearest each label's middle
+    let best: number[] | null = null, bestCost = Infinity
+    const cuts: number[] = []
+    const tryCuts = (from: number, left: number) => {
+      if (left === 0) {
+        const bounds = [0, ...cuts, n]
+        let cost = 0
+        for (let g = 0; g < L; g++) { const seg = centers.slice(bounds[g], bounds[g + 1]); cost += Math.abs(seg.reduce((a, b) => a + b, 0) / seg.length - labelC[g]) }
+        if (cost < bestCost) { bestCost = cost; best = [...bounds] }
+        return
+      }
+      for (let c = from; c <= n - left; c++) { cuts.push(c); tryCuts(c + 1, left - 1); cuts.pop() }
+    }
+    tryCuts(1, L - 1)
+    if (best) floors = bandTexts.map((b, g) => ({ label: b.str, columns: (best as number[])[g + 1] - (best as number[])[g] }))
+  }
+  return { columns: names.map((name, k) => ({ name, c: centers[k] })), floors }
 }
 
 /**
@@ -284,8 +358,20 @@ export function withMatrixRooms(t: PriceTable, matrix: AllocationMatrix): PriceT
   const totals = matrix.columns.map((_, i) => matrix.rows.reduce((a, r) => a + (r.counts[i] || 0), 0))
   const idx = matrix.columns.map((_, i) => i).filter(i => matrix.columns[i] !== UNASSIGNED && totals[i] > 0)
   const head = (cells: string[]) => cells.slice(0, amount + 1)
+  // the floor bands, counted over the rooms that are shown
+  let floorBands: PriceTable['floorBands']
+  if (matrix.floors?.length) {
+    let start = 0
+    floorBands = []
+    for (const f of matrix.floors) {
+      const span = idx.filter(i => i >= start && i < start + f.columns).length
+      if (span) floorBands.push({ label: f.label, span })
+      start += f.columns
+    }
+  }
   return {
     ...t,
+    ...(floorBands?.length ? { floorBands } : {}),
     columns: [...head(t.columns), ...idx.map(i => matrix.columns[i])],
     rows: t.rows.map(r => {
       const m = bySr.get(Number(r.cells[srCol]))
@@ -724,6 +810,8 @@ export interface PriceRow {
   y?: number
 }
 export interface PriceTable {
+  /** floor bands over the room columns ("GROUND FLR" over 6 of them ...), set when the table is shown with the room-table's rooms */
+  floorBands?: Array<{ label: string; span: number }>
   /** section title printed above the table ("Galaxy Elysia Automation Setup") */
   title?: string
   /** the table's own column headings, in its own order */

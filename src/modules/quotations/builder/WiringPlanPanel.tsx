@@ -409,6 +409,14 @@ function QuotationTable({ table }: { table: PriceTable }) {
       {table.title && <div className="px-3 py-2 text-center text-sm font-semibold text-gray-100 bg-yellow-900/20 border-b border-gray-800">{table.title}</div>}
       <table className="w-full text-xs">
         <thead>
+          {table.floorBands && table.floorBands.length > 0 && (
+            <tr className="text-white bg-gray-950">
+              <th colSpan={table.columns.length - table.floorBands.reduce((a, f) => a + f.span, 0)} />
+              {table.floorBands.map((f, i) => (
+                <th key={i} colSpan={f.span} className="px-2 py-1.5 font-semibold text-center border-x border-gray-800 bg-yellow-900/20">{f.label}</th>
+              ))}
+            </tr>
+          )}
           <tr className="text-white bg-gray-950">
             {table.columns.map((c, k) => (
               <th key={k} className={`px-2 py-2 font-semibold border-b border-gray-800 ${numeric[k] ? 'text-right' : 'text-left'} ${k === imageCol ? 'text-center' : ''}`}>{c}</th>

@@ -1160,6 +1160,16 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   // only the rooms the quotation puts something in (no empty "Entry", no "Not room-wise" column)
   const roomIdx = matrix.columns.map((_, i) => i).filter(i => matrix.columns[i] !== UNASSIGNED && colTotals[i] > 0)
   const nRooms = roomIdx.length
+  // the quotation's floor bands ("GROUND FLR" / "FIRST FLOOR") over the rooms that are shown
+  const floorBands: Array<{ label: string; span: number }> = []
+  {
+    let start = 0
+    for (const f of matrix.floors || []) {
+      const span = roomIdx.filter(i => i >= start && i < start + f.columns).length
+      if (span) floorBands.push({ label: f.label, span })
+      start += f.columns
+    }
+  }
   const fromMatrix = (r: MatrixRow, qty?: string, rest?: string[]): Line => ({
     kind: 'item', sr: String(r.sr), code: codeOf(r), desc: rowDescription(r), image: r.image, counts: r.counts,
     qty: qty || String(r.counts.reduce((a, b) => a + b, 0)), tail: rest || tail.map(() => ''), color: rowColor(matrix, r.sr),
@@ -1215,7 +1225,10 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   heading(merged.length === 1 && merged[0].title ? `Quotation - ${merged[0].title}` : 'Quotation')
   autoTable(doc, {
     ...tableStyle, startY: y,
-    head: [['Sr.', 'Part code', 'Image', 'Description', ...roomIdx.map(i => matrix.columns[i]), tail.length ? 'Qty' : 'Total', ...tail]],
+    head: [
+      ...(floorBands.length ? [[{ content: '', colSpan: 4 }, ...floorBands.map(f => ({ content: f.label, colSpan: f.span })), { content: '', colSpan: 1 + tail.length }]] : []),
+      ['Sr.', 'Part code', 'Image', 'Description', ...roomIdx.map(i => matrix.columns[i]), tail.length ? 'Qty' : 'Total', ...tail],
+    ],
     body,
     styles: { ...tableStyle.styles, fontSize: nCols > 12 ? 6.5 : 7 },
     headStyles: { ...tableStyle.headStyles, halign: 'center' },
