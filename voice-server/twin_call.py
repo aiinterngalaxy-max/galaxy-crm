@@ -109,8 +109,11 @@ def passphrase_matches(text: str) -> bool:
 
 
 CONFIRM_TOOLS = {"chief_task", "chief_answer", "session_send", "session_new"}
-YES = re.compile(r"\b(yes|yeah|yep|yup|ya|correct|right|exactly|sure|go ahead|do it|go on|send it|confirmed?|haan|han|haanji|theek hai|thik hai|sahi|kar do|ok do it|okay do it)\b", re.I)
-NO = re.compile(r"\b(no|nope|nahi|nahin|wait|stop|not that|don'?t|do not|wrong|change|instead|actually)\b", re.I)
+YES = re.compile(r"\b(yes|yeah|yep|yup|ya|correct|right|exactly|sure|go ahead|do it|go on|go for it|proceed|confirmed?|haan|han|haanji|theek hai|thik hai|"
+                 r"sahi|kar do|bhej do|ok do it|okay do it|(?:you can |please |just )?send (?:it|that|this|the task|a task)|you can send)\b", re.I)
+NO = re.compile(r"\b(no|nope|not|nahi|nahin|wait|stop|don'?t|wrong|change|instead|actually|but|except|rather)\b", re.I)
+YES_MAX_WORDS = 25   # was 10: on 8 Oct 2026 "Yeah, you can send a task and also direct to open the discrimination policy" (14 words) was
+                     # refused, so the twin read the same task back four times and never sent it
 DRYRUN_WRITES = {"chief_task", "chief_answer", "cabin_convene", "add_todo", "session_new", "session_send", "ask_claude"}
 STT_PROMPT_TWIN = ("Krish, Galaxy, Galaxy blue, Galaxy's boardroom, Galaxy OS, EarthSay, TOPZCAB, Electronics, cabin, board meeting, CFO, CMO, COO, CSO, "
                    "CHRO, CXO, CTO, Vitrum, Elysia, Ketan, Smita, GTM, LinkedIn, Instagram, reels, TOFU, MOFU, BOFU, funnel, HNI, lookalike audience, "
@@ -463,7 +466,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             us = [t["text"] for t in _transcript(context) if t["role"] == "user" and not t["text"].startswith("[")]
             last = us[-1] if us else ""
             n_user = len(us)
-            ok_yes = pending_confirm["n"] is not None and n_user > pending_confirm["n"] and len(last.split()) <= 10 and YES.search(last) and not NO.search(last)
+            ok_yes = pending_confirm["n"] is not None and n_user > pending_confirm["n"] and len(last.split()) <= YES_MAX_WORDS and YES.search(last) and not NO.search(last)
             if not ok_yes:
                 pending_confirm["n"] = n_user
                 logger.info(f"Twin: {name} HELD for read-back (last words: {last[-70:]!r})")
@@ -564,13 +567,18 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                 nudges, pulse.heard, retries = 0, 0, 0
             if pulse.llm_error:
                 err, pulse.llm_error = pulse.llm_error, None
-                if retries < 2:                      # the model sometimes calls a tool that does not exist (container.exec): just ask again
-                    retries += 1
-                    logger.info(f"Twin: LLM error, retry {retries}: {err[:120]}")
+                # The model sometimes calls a tool that does not exist (container.exec), or Groq fails: ask the model again. What Krish
+                # said is already in the context, so he is never asked to repeat it (8 Oct 2026: "Sorry, I lost that one. Could you say
+                # it again?" five times in a row, and repeating could not have helped). Say what is happening once, keep trying.
+                retries += 1
+                logger.info(f"Twin: LLM error, retry {retries}: {err[:200]}")
+                if retries <= 5:
+                    if retries == 3:
+                        await worker.queue_frames([TTSSpeakFrame("One moment. I heard you. My thinking is slow right now.")])
                     await worker.queue_frames([LLMRunFrame()])
-                else:
-                    retries = 0
-                    await worker.queue_frames([TTSSpeakFrame("Sorry, I lost that one. Could you say it again?")])
+                elif retries == 6:
+                    logger.error(f"Twin: LLM still failing after 5 retries: {err[:300]}")
+                    await worker.queue_frames([TTSSpeakFrame("I still cannot answer. What you said is saved. Give me a minute, then ask again.")])
                 continue
             r = await asyncio.to_thread(_safe_hq, "GET", "/api/voice/phone-events", None, 8)
             for e in (r or {}).get("events", []):   # the same cabin-ready line arrived twice in one call on 7 Oct: say each once
