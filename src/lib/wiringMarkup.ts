@@ -8,6 +8,7 @@
  * the region nearer to its label than to any other room's label. A quotation room that is not on the layout at all is drawn
  * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
+import { isUsefulPriceTable } from './wiringPlan'
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, MatrixRow, PlacedDevice, PlanRoom, PriceRow, PriceTable, Slot, WiringPlan } from './wiringPlan'
 import type { LightLine } from './lightPlacement'
 import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, roomRegions, localBox, type Box, type Gap, type Region, type Side, type WallMap } from './wiringGeometry'
@@ -1115,7 +1116,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   }
 
   // 2. the quotation, in one table with the room-wise quantities
-  const tables = matrix.priceTables || []
+  const tables = (matrix.priceTables || []).filter(isUsefulPriceTable)
   const shape = (t: PriceTable) => {
     const q = t.columns.findIndex(c => /^\s*qty/i.test(c))
     return { q, tail: q >= 0 ? t.columns.slice(q + 1) : [] }

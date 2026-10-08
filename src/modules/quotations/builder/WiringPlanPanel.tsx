@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { buildWiringPlan, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
+import { buildWiringPlan, isUsefulPriceTable, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
 import { readRoomLabelsFromImage } from '../../../lib/layoutOcr'
 import { combineFacts, imageKeyOf } from '../../../lib/placementView'
 import { withAutoRooms } from '../../../lib/wiringRooms'
@@ -74,6 +74,8 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   const plan = useMemo(() => buildWiringPlan(wiring, facts), [wiring, facts])
   // product pictures from the quotation, by Sr. number (only rows the quotation shows a picture for)
   const images = useMemo(() => Object.fromEntries(wiring.matrix.rows.filter(r => r.image).map(r => [r.sr, r.image!])) as Record<number, string>, [wiring.matrix])
+  // tables that are only a box of totals in a heading band (or have nothing priced) are not shown
+  const usefulTables = useMemo(() => (wiring.matrix.priceTables || []).filter(isUsefulPriceTable), [wiring.matrix])
   const layoutRooms = facts?.rooms.filter(r => r.type !== 'passage' && r.type !== 'lobby' && r.type !== 'balcony') || []
 
   const setNum = (key: 'curtain' | 'lock', v: number) => onChange({ ...wiring, [key]: Math.max(0, Math.min(20, Number.isFinite(v) ? Math.round(v) : 0)) })
@@ -276,8 +278,8 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
 
       <div className="mt-6 space-y-5">
         <h3 className="text-sm font-bold text-white">Quotation</h3>
-        {wiring.matrix.priceTables && wiring.matrix.priceTables.length > 0
-          ? wiring.matrix.priceTables.map((t, i) => <QuotationTable key={i} table={t} />)
+        {usefulTables.length > 0
+          ? usefulTables.map((t, i) => <QuotationTable key={i} table={t} />)
           : (
             <p className="text-xs text-white rounded-xl border border-gray-800 px-3 py-3">
               The quotation's price table (rate, discount, amount, totals) is read when the quotation is uploaded.

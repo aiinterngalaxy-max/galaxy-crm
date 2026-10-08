@@ -580,6 +580,19 @@ export interface PriceTable {
 const isNumCell = (s: string) => /^[\d,.]+%?$/.test(s)
 
 /**
+ * A price table worth keeping. Not kept (the owner: "this is of no use, do not fetch it"):
+ *  - a table whose column HEADINGS carry price figures ("Galaxy Selling Price - 10,400-", "Rate After Discount
+ *    6,760-", "Amount (INR) 40,560-"): that is a box of totals printed in a heading band, not a table of items;
+ *  - a table whose Amount column is empty or dashes on every row (nothing was priced in it).
+ */
+export function isUsefulPriceTable(t: PriceTable): boolean {
+  if (t.columns.some(c => /\d{1,3}(?:,\d{3})+|\d{4,}/.test(c))) return false
+  const amount = t.columns.findIndex(c => /amount/i.test(c))
+  if (amount >= 0 && t.rows.length > 0 && !t.rows.some(r => /\d/.test(r.cells[amount] || ''))) return false
+  return true
+}
+
+/**
  * Every price table on a page ("Sr. | Product Image | Item Description | Qty | Rate | Disc. | Amount" and the like):
  * its headings, its rows and its Subtotal / Installation / Quote Value lines, read straight from the PDF text so the
  * CRM can show it the way the quotation does. Pictures are added by the caller (they need a canvas).
@@ -699,7 +712,8 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       .filter(i => SECTION.test(i.str) && !/www\.|@|\.com\b/i.test(i.str))
       .sort((a, b) => b.y - a.y || b.w - a.w)[0]?.str
     const sectionTitle = inBandTitle?.str ?? title
-    tables.push({ title: sectionTitle, columns: cols.map(c => c.label), rows, summary })
+    const table: PriceTable = { title: sectionTitle, columns: cols.map(c => c.label), rows, summary }
+    if (isUsefulPriceTable(table)) tables.push(table)
   }
   return tables
 }
