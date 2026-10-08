@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { reloadIfStaleChunk } from '../../../lib/staleChunk'
 import { buildWiringPlan, isUsefulPriceTable, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
 import { readRoomLabelsFromImage } from '../../../lib/layoutOcr'
 import { combineFacts, imageKeyOf } from '../../../lib/placementView'
@@ -137,6 +138,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       setTimeout(() => URL.revokeObjectURL(url), 5000)
     } catch (err) {
       console.error(err)
+      if (reloadIfStaleChunk(err)) { toast('The CRM was updated — reloading…'); return }
       toast.error(`Could not build the PDF: ${err instanceof Error ? err.message : 'unknown error'}`)
     } finally {
       setDownloading(false)

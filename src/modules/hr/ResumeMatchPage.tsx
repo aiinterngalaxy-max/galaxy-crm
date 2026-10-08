@@ -4,6 +4,7 @@ import {
   ArrowLeft, Upload, FileText, Sparkles, CheckCircle2, AlertCircle, MinusCircle, XCircle, RotateCcw, Check, Download,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { reloadIfStaleChunk } from '../../lib/staleChunk'
 import { Button } from '../../components/ui/Button'
 import { callClaude } from '../../lib/ai'
 import { extractRawText } from '../../lib/documentExtraction'
@@ -220,7 +221,8 @@ Where:
       await downloadResumeScorePdf({
         ...result, candidateName: candidate, jobTitle, jdFileName: jdName, resumeFileName: resumeName, jdText,
       })
-    } catch {
+    } catch (err) {
+      if (reloadIfStaleChunk(err)) { toast('The CRM was updated — reloading…'); return }
       toast.error('Could not create the PDF — please try again')
     } finally {
       setDownloading(false)

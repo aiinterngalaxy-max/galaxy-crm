@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 import * as Sentry from '@sentry/react'
 import App from './App'
 import { nudgeRepaint } from './lib/utils'
+import { installStaleChunkReload } from './lib/staleChunk'
 import './index.css'
 
 // Same laptop/GPU-driver repaint bug nudgeRepaint was written for (see its
@@ -12,6 +13,7 @@ import './index.css'
 // the dialog or the upload itself failing. The window regains focus every
 // time that dialog closes, so nudging there covers those cases too.
 window.addEventListener('focus', nudgeRepaint)
+installStaleChunkReload()
 
 Sentry.init({
   dsn: import.meta.env.VITE_SENTRY_DSN,

@@ -17,6 +17,7 @@ import { db, collection, addDoc, getDocs, serverTimestamp, doc, getDoc, updateDo
 import { nextQuotationCode } from '../../lib/counters'
 import { useAuth } from '../../contexts/AuthContext'
 import toast from 'react-hot-toast'
+import { reloadIfStaleChunk } from '../../lib/staleChunk'
 import type { Customer } from '../../types'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -397,7 +398,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
                 onClick={async () => {
                   setBuildingPdf(true)
                   try { await downloadQuotationPlacement(quote.wiring!, quote.customerName) }
-                  catch (err) { console.error(err); toast.error(`Could not build the PDF: ${err instanceof Error ? err.message : 'unknown error'}`) }
+                  catch (err) { console.error(err); if (reloadIfStaleChunk(err)) { toast('The CRM was updated — reloading…'); return } toast.error(`Could not build the PDF: ${err instanceof Error ? err.message : 'unknown error'}`) }
                   finally { setBuildingPdf(false) }
                 }}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">
