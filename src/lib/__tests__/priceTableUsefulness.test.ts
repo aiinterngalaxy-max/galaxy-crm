@@ -33,3 +33,19 @@ describe('isUsefulPriceTable', () => {
     expect(isUsefulPriceTable(t)).toBe(true)
   })
 })
+
+import { splitMergedRoomHeadings } from '../wiringPlan'
+
+describe('splitMergedRoomHeadings', () => {
+  // Rupesh Bende's quotation: "Entry Living Dining Bed 1" is ONE printed cell over four columns, "Master bed" the fifth;
+  // the counts sit at x = 471.5, 491.5, 511.5, 533.5 (Entry has no count on any row)
+  it('gives each room its own column, an empty Entry column included', () => {
+    const out = splitMergedRoomHeadings([{ str: 'Entry Living Dining Bed 1', c: 486 }, { str: 'Master bed', c: 534 }], [471.5, 491.5, 511.5, 511.5, 533.5, 532])
+    expect(out!.map(h => h.str)).toEqual(['Entry', 'Living', 'Dining', 'Bed 1', 'Master bed'])
+    expect(out!.map(h => Math.round(h.c))).toEqual([453, 472, 492, 512, 533])
+  })
+
+  it('leaves headings that are already one room each alone', () => {
+    expect(splitMergedRoomHeadings([{ str: 'Living', c: 100 }, { str: 'Master bed', c: 130 }], [100, 130])).toBeNull()
+  })
+})

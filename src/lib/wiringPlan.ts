@@ -30,6 +30,52 @@ export interface AllocationMatrix {
 
 const num = (s: string) => /^\d{1,3}$/.test(s.trim())
 
+const ROOM_SPLIT = /\s+(?=(?:living|bed|dining|dinning|entry|kitchen|master|kids?|guest|passage|toilet|bath|study|office|parents?)\b)/i
+
+/**
+ * A spreadsheet header that overflowed into its neighbours' cells prints as ONE text item ("Entry Living Dining Bed 1"
+ * over five columns). Split such headings at their room words and give each room the centre of the column its counts sit
+ * in: the printed counts' x positions, matched from the right (the last heading is the last column), with columns that
+ * hold no count anywhere (an empty "Entry") placed at the same pitch. Null when no heading needs splitting or the counts
+ * do not line up with the headings.
+ */
+/** A heading's rooms: split at each room word, but "Master bed" / "Kids bed" stay one room. */
+function roomWords(str: string): string[] {
+  const out: string[] = []
+  for (const w of str.split(ROOM_SPLIT)) {
+    if (out.length && /^bed\b/i.test(w) && /(^|\s)(master|kids?|guest|parents?)$/i.test(out[out.length - 1])) out[out.length - 1] += ' ' + w
+    else out.push(w)
+  }
+  return out
+}
+
+export function splitMergedRoomHeadings(heads: Array<{ str: string; c: number }>, dataCenters: number[]): Array<{ str: string; c: number }> | null {
+  const parts = heads.map(h => ({ ...h, words: roomWords(h.str) }))
+  if (!parts.some(p => p.words.length > 1)) return null
+  const names = parts.flatMap(p => p.words)
+  const sorted = [...dataCenters].sort((a, b) => a - b)
+  const clusters: number[] = []
+  for (const x of sorted) {
+    const last = clusters[clusters.length - 1]
+    if (last != null && x - last <= 6) clusters[clusters.length - 1] = (last + x) / 2
+    else clusters.push(x)
+  }
+  if (clusters.length < 2 || clusters.length > names.length) return null
+  const gaps = clusters.slice(1).map((c, i) => c - clusters[i]).sort((a, b) => a - b)
+  const pitch = gaps[Math.floor(gaps.length / 2)]
+  if (!(pitch > 8)) return null
+  const lastHead = parts[parts.length - 1]
+  const right = clusters[clusters.length - 1]
+  // the last heading must sit over the last column of counts
+  if (Math.abs(lastHead.c - right) > pitch) return null
+  const out = names.map((str, j) => {
+    const want = right - (names.length - 1 - j) * pitch
+    const hit = clusters.find(c => Math.abs(c - want) <= pitch / 3)
+    return { str, c: hit ?? want }
+  })
+  return out
+}
+
 /**
  * Finds the room-allocation table on a page: a header row with "Sr." and "Panel" then a "Total" column and the room columns,
  * followed by one row per module type whose room cells hold how many of that module go in each room.
@@ -46,8 +92,10 @@ export function parseAllocationMatrix(items: TextItem[]): AllocationMatrix | nul
 }
 
 function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null {
-  const panel = clean.find(i => /^(panels?|products?|items?|particulars?|description)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3 && i.x > sr.x)
+  const panel = clean.filter(i => /^(panels?|products?|items?|particulars?|description)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3 && i.x > sr.x).sort((a, b) => a.x - b.x)[0]
   if (!panel) return null
+  // a separate Description column (Sr. | Product | Description | Image | Qty ...): the product name is the Product column only
+  const descHdr = /^description$/i.test(panel.str) ? undefined : clean.find(i => /^description$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3 && i.x > panel.x)
   // the per-row total column is called "Total", "Rooms" or "Qty" depending on the quotation template; with none, the room
   // columns start after the last of the fixed columns (Module / Touch / Other ...)
   const realTotal = clean.find(i => /^(total|rooms|qty\.?|quantity|nos\.?|total\s*qty)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 14 && i.x > panel.x)
@@ -55,8 +103,14 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
     || clean.filter(i => /^(module|touch|other|type|colou?r|finish)$/i.test(i.str) && Math.abs(i.y - sr.y) <= 3 && i.x > panel.x).sort((a, b) => b.x - a.x)[0]
   if (!total) return null
   const headerY = sr.y
+  // Price-list template (Sr. | Product | Description | Image | Qty | Selling Price | Disc. | Rate | Amount | <rooms>): the room columns
+  // start after the Amount column, not after Qty, or the price headings are read as rooms
+  const amountHdr = realTotal && /^(qty\.?|quantity|nos\.?|total\s*qty)$/i.test(realTotal.str)
+    ? clean.filter(i => /^amount/i.test(i.str) && Math.abs(i.y - sr.y) <= 14 && i.x > realTotal.x).sort((a, b) => a.x - b.x)[0]
+    : undefined
+  const edge = amountHdr ? { x: amountHdr.x, w: Math.max(amountHdr.w, 36) } : { x: total.x, w: total.w }
   // room-name headers: right of the total column, possibly wrapped over two lines ("Bed" / "Room 1")
-  const hdr0 = clean.filter(i => i.y >= sr.y - 14 && i.y <= sr.y + 28 && i.x > total.x + total.w - 2 && !num(i.str)).sort((a, b) => a.y - b.y || a.x - b.x)
+  const hdr0 = clean.filter(i => i.y >= sr.y - 14 && i.y <= sr.y + 28 && i.x > edge.x + edge.w - 2 && !num(i.str) && !/^\(?inr\)?$/i.test(i.str) && !/^[-–—\s]+$/.test(i.str)).sort((a, b) => a.y - b.y || a.x - b.x)
   // fragments of one word that touch on a line ("Passag" "e", "O" "ffi" "ce" - a ligature) are one header word
   const hdr: TextItem[] = []
   for (const it of hdr0) {
@@ -67,7 +121,10 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
   hdr.sort((a, b) => a.x - b.x)
   const groups: TextItem[][] = []
   for (const it of hdr) {
-    const g = groups.find(g => Math.abs(g[0].x + g[0].w / 2 - (it.x + it.w / 2)) <= 22)
+    // words side by side on one line with a real gap between them ("Entry" "Living" "Dining") are separate columns; only
+    // words stacked over two lines ("Master" / "bed") or touching ("Bed" "1") are one heading
+    const g = groups.find(g => Math.abs(g[0].x + g[0].w / 2 - (it.x + it.w / 2)) <= 22
+      && g.every(o => Math.abs(o.y - it.y) > 3 || Math.abs(it.x - (o.x + o.w)) < 4 || Math.abs(o.x - (it.x + it.w)) < 4))
     if (g) g.push(it); else groups.push([it])
   }
   const colItems: TextItem[] = groups.map(g => {
@@ -78,7 +135,7 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
   }).sort((a, b) => a.x - b.x)
   // a spreadsheet header that overflowed into the next cell ("Living Bed 1" over two columns) is split at its room words,
   // using the per-room total row printed just above the header to find the columns it covers
-  const sumX = clean.filter(i => num(i.str) && i.y < sr.y - 4 && i.y > sr.y - 30 && i.x > total.x + total.w - 2).map(i => i.x + i.w / 2)
+  const sumX = clean.filter(i => num(i.str) && i.y < sr.y - 4 && i.y > sr.y - 30 && i.x > edge.x + edge.w - 2).map(i => i.x + i.w / 2)
   for (let c = colItems.length - 1; c >= 0; c--) {
     const it = colItems[c]
     const inside = sumX.filter(x => x >= it.x - 4 && x <= it.x + it.w + 4).sort((a, b) => a - b)
@@ -87,10 +144,19 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
     if (parts.length !== inside.length) continue
     colItems.splice(c, 1, ...parts.map((str, k) => ({ str, x: inside[k] - 6, y: it.y, w: 12 })))
   }
+  // one heading holding several rooms and no per-room totals row above it: split it using where the counts sit
+  if (colItems.some(c => ROOM_SPLIT.test(c.str))) {
+    const dataC = clean.filter(i => num(i.str) && i.y > headerY + 8 && i.x + i.w / 2 > edge.x + edge.w + 4).map(i => i.x + i.w / 2)
+    const split = splitMergedRoomHeadings(colItems.map(c => ({ str: c.str, c: c.x + c.w / 2 })), dataC)
+    if (split) colItems.splice(0, colItems.length, ...split.map(h => ({ str: h.str, x: h.c - 6, y: headerY, w: 12 })))
+  }
   const columns = colItems.map(c => c.str)
   const centers = colItems.map(c => c.x + c.w / 2)
   const moduleHdr = clean.find(i => /^module$/i.test(i.str) && Math.abs(i.y - headerY) <= 3)
   const nameMaxX = moduleHdr ? moduleHdr.x - 5 : panel.x + 60
+  // the Product column's text starts well left of where the Description column's text starts (wrapped description lines
+  // and their fragments all start at or right of the Description text's own left edge)
+  const nameSplitC = descHdr && !moduleHdr ? panel.x + 0.4 * (descHdr.x - panel.x) : null
 
   // one row per serial number in the first column, below the header
   const rowsAt = clean
@@ -99,7 +165,7 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
   if (rowsAt.length === 0) return null
   const rowY = rowsAt.map(r => r.y)
   // product names may be centred or left-aligned: they start right of the serial-number column
-  const nameMinX = Math.max(...rowsAt.map(r => r.x + r.w)) + 4
+  const nameMinX = Math.max(...rowsAt.map(r => r.x + r.w)) + (descHdr ? 1 : 4)
   const lastRowY = rowY[rowY.length - 1]
 
   const rows: MatrixRow[] = rowsAt.map((r, i) => {
@@ -108,7 +174,7 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
     const inBand = (it: TextItem) => it.y >= top && it.y < bottom
     // name: the Panel-column lines, then any non-"2M" text in the Module column ("Wall /" "Table")
     const byPos = (a: TextItem, b: TextItem) => a.y - b.y || a.x - b.x
-    const panelParts = clean.filter(it => inBand(it) && it.x >= nameMinX && it.x < nameMaxX && !num(it.str)).sort(byPos)
+    const panelParts = clean.filter(it => inBand(it) && it.x >= nameMinX && (nameSplitC != null ? it.x < nameSplitC : it.x < nameMaxX) && !num(it.str)).sort(byPos)
     const moduleParts = moduleHdr
       ? clean.filter(it => inBand(it) && it.x >= moduleHdr.x - 5 && it.x < moduleHdr.x + 45 && !num(it.str) && !/^\d+M$/i.test(it.str)).sort(byPos)
       : []
@@ -117,14 +183,18 @@ function parseMatrixAt(clean: TextItem[], sr: TextItem): AllocationMatrix | null
       const prev = parts[i - 1]
       return acc + (prev && Math.abs(prev.y - it.y) <= 2 && it.x - (prev.x + prev.w) < 1.5 ? '' : i ? ' ' : '') + it.str
     }, '')
-    const nameParts = [glue(panelParts), glue(moduleParts)].filter(Boolean)
+    // a row with nothing in the Product column (Sr. 19 "Cob Driver") is named by its Description
+    const descParts = descHdr && !panelParts.length
+      ? clean.filter(it => inBand(it) && nameSplitC != null && it.x >= nameSplitC && it.x < descHdr.x + 90 && !num(it.str)).sort(byPos).filter((it, _k, all) => it.y - all[0].y <= 6)
+      : []
+    const nameParts = [glue(panelParts), glue(moduleParts), glue(descParts)].filter(Boolean)
     const totalCell = realTotal && clean.find(it => num(it.str) && Math.abs(it.x + it.w / 2 - (total.x + total.w / 2)) <= 14 && Math.abs(it.y - r.y) <= 9 && it.x > panel.x)
     const counts = centers.map(() => 0)
     for (const it of clean) {
       if (!num(it.str) || it.y > lastRowY + 9) continue
       // a cell belongs to the row it sits closest to
       const nearest = rowY.reduce((best, y, k) => (Math.abs(y - it.y) < Math.abs(rowY[best] - it.y) ? k : best), 0)
-      if (nearest !== i || Math.abs(it.y - r.y) > 9) continue
+      if (nearest !== i || Math.abs(it.y - r.y) > 13) continue
       const cx = it.x + it.w / 2
       const col = centers.findIndex(c => Math.abs(c - cx) <= 16)
       if (col >= 0) counts[col] += Number(it.str)
@@ -627,10 +697,24 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       return { label: byY.map(i => i.str).join(' '), c: (x0 + x1) / 2, x0, x1 }
     }).sort((a, b) => a.c - b.c)
     const headerBottom = Math.max(...band.map(i => i.y))
+    // room headings after Amount printed as one item ("Entry Living Dining Bed 1"): one column per room
+    const amountAt = cols.findIndex(c => /amount/i.test(c.label))
+    if (amountAt >= 0 && cols.slice(amountAt + 1).some(c => ROOM_SPLIT.test(c.label))) {
+      const dataC = clean.filter(i => /^\d{1,3}$/.test(i.str) && i.y > headerBottom + 2 && i.x + i.w / 2 > cols[amountAt].x1 + 4).map(i => i.x + i.w / 2)
+      const split = splitMergedRoomHeadings(cols.slice(amountAt + 1).map(c => ({ str: c.label, c: c.c })), dataC)
+      if (split) cols.splice(amountAt + 1, cols.length, ...split.map(h => ({ label: h.str, c: h.c, x0: h.c - 8, x1: h.c + 8 })))
+    }
     const colOf = (it: TextItem) => {
       const c = it.x + it.w / 2
       let best = 0
       cols.forEach((col, k) => { if (Math.abs(col.c - c) < Math.abs(cols[best].c - c)) best = k })
+      // Product | Description side by side: text that starts in the Description half is the description's, even when a short
+      // fragment of a wrapped line ("1500 , 300") is centred nearer the Product heading
+      const prod = cols.findIndex(col => /^product/i.test(col.label))
+      const desc = cols.findIndex(col => /^description/i.test(col.label))
+      if (prod >= 0 && desc === prod + 1 && (best === prod || best === desc) && !isNumCell(it.str)) {
+        return it.x >= cols[prod].x0 + 0.4 * (cols[desc].x0 - cols[prod].x0) ? desc : prod
+      }
       return best
     }
     // the table ends at its terms / the next table's heading
@@ -640,7 +724,10 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
     ) - 1
     const body = clean.filter(i => i.y > headerBottom + 2 && i.y < end)
     const summaryRe = /sub\s*total|^total|installation|quote\s*value|grand\s*total|discount|gst|tax/i
-    const firstSummaryY = body.find(i => summaryRe.test(i.str) && !isNumCell(i.str))?.y ?? end
+    // a totals line starts its own line ("Subtotal", "Installation ..."); the words "TOTAL NUMBER OF POINTS" in the middle of a
+    // product's description are not one
+    const startsLine = (i: TextItem) => !body.some(o => o !== i && Math.abs(o.y - i.y) <= 2 && o.x < i.x && !isNumCell(o.str) && o.str !== '-' && o.str !== '- -')
+    const firstSummaryY = body.find(i => summaryRe.test(i.str) && !isNumCell(i.str) && startsLine(i))?.y ?? end
     const srCol = cols.findIndex(c => /^s\.?\s*r\.?|^sr/i.test(c.label))
     const qtyCol = cols.findIndex(c => /qty|quantity|nos/i.test(c.label))
     // rows: one per Sr. number; a quote without Sr. numbers is anchored on its Qty cells instead. A row that carries a
@@ -659,8 +746,39 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
         if (owns(nearest)) anchors.push({ ...it, isSr: false })
       }
     }
+    // a Sr. number is bottom-aligned in some rows (Sr. 19 sits below its own Qty), so a row is anchored on the line its
+    // Qty is printed on, which is the middle of the row
+    anchors = anchors.map(a => {
+      if (!a.isSr) return a
+      const q = qtyItems.filter(it => Math.abs(it.y - a.y) <= 12).sort((x, y) => Math.abs(x.y - a.y) - Math.abs(y.y - a.y))[0]
+      return q ? { ...a, y: q.y } : a
+    })
     anchors.sort((a, b) => a.y - b.y)
     if (!anchors.length) continue
+    // A description wrapped over several lines is vertically centred in its row, so its lines can sit nearer the NEXT row's
+    // Sr. than their own. Text is therefore grouped into blocks of lines (one cell's lines are a line apart, cells are
+    // further apart) and each block goes to the row whose line is nearest the block's middle.
+    const ownerOf = new Map<TextItem, number>()
+    {
+      const perCol: TextItem[][] = cols.map(() => [])
+      for (const it of body) if (it.y < firstSummaryY - 4) perCol[colOf(it)].push(it)
+      for (const list of perCol) {
+        list.sort((a, b) => a.y - b.y)
+        let block: TextItem[] = []
+        const flush = () => {
+          if (!block.length) return
+          const mid = (block[0].y + block[block.length - 1].y) / 2
+          const k = anchors.reduce((best, a, j) => (Math.abs(a.y - mid) < Math.abs(anchors[best].y - mid) ? j : best), 0)
+          for (const it of block) ownerOf.set(it, k)
+          block = []
+        }
+        for (const it of list) {
+          if (block.length && it.y - block[block.length - 1].y > 9.5) flush()
+          block.push(it)
+        }
+        flush()
+      }
+    }
     // the columns after Amount are the room-wise counts (Living / Passage / Dinning / Kitchen): numbers sit at the right
     // of their cell, under the heading's right half, so a count belongs to the last room heading that starts left of it
     const amountCol = cols.findIndex(c => /amount/i.test(c.label))
@@ -684,7 +802,7 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       const bottom = k === anchors.length - 1 ? firstSummaryY - 4 : (a.y + anchors[k + 1].y) / 2
       const cells = cols.map(() => [] as string[])
       for (const it of body) {
-        if (!(it.y > top && it.y <= bottom) || it.str === '-' || it.str === '- -' || (tailLines.length && inTail(it))) continue
+        if (ownerOf.get(it) !== k || it.str === '-' || it.str === '- -' || (tailLines.length && inTail(it))) continue
         cells[colOf(it)].push(it.str)
       }
       for (const it of tailOfRow.get(k) || []) cells[tailColOf(it)].push(it.str)

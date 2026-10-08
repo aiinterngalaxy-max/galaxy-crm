@@ -112,3 +112,36 @@ describeIfFixtures('totals saved for a quote made from an uploaded quotation', (
     ])
   })
 })
+
+// 8 Oct 2026 (Rupesh Bende): a "Sr. | Product | Description | Image | Qty | Galaxy Selling Price | Disc. | Rate | Amount |
+// Entry Living Dining Bed 1 | Master bed" quotation. Its price headings were read as rooms, the room headings that print
+// as ONE cell ("Entry Living Dining Bed 1") were merged, and a product's description ran into its neighbour's row.
+describeIfFixtures('a quotation with a Description column and room columns after Amount (Rupesh Bende)', () => {
+  it('reads every room as its own column and every product room by room, in order', async () => {
+    const { matrix } = await read('rupesh_bende.pdf')
+    expect(matrix!.columns).toEqual(['Entry', 'Living', 'Dining', 'Bed 1', 'Master bed', UNASSIGNED])
+    expect(matrix!.rows.map(r => [r.sr, r.name, r.total, r.counts])).toEqual([
+      [4, '2M - 4 TOUCH', 6, [0, 1, 1, 2, 2, 0]],
+      [9, 'IR', 3, [0, 1, 0, 1, 1, 0]],
+      [12, 'Presence Sensors', 2, [0, 0, 0, 1, 1, 0]],
+      [16, 'HUB', 2, [0, 0, 0, 1, 1, 0]],
+      [18, 'Single Socket - USB', 1, [0, 0, 0, 0, 1, 0]],
+      [19, 'Cob Driver', 12, [0, 0, 0, 0, 0, 12]],
+      [24, 'T1E-TPP01-Z (Built-in Gateway & Alexa) - 4"LCD', 1, [0, 0, 0, 0, 0, 1]],
+      [47, 'Fiber Optic Lights', 1, [0, 0, 0, 0, 0, 1]],
+    ])
+  })
+
+  it('keeps each description with its own row, and does not mistake "TOTAL NUMBER OF POINTS" for the totals line', async () => {
+    const { matrix } = await read('rupesh_bende.pdf')
+    const t = matrix!.priceTables![0]
+    expect(t.columns).toEqual(['Sr.', 'Product', 'Description', 'Image', 'Qty', 'Galaxy Selling Price', 'Disc. Offer', 'Rate After Discount', 'Amount (INR)', 'Entry', 'Living', 'Dining', 'Bed 1', 'Master bed'])
+    const row = (sr: number) => t.rows.find(r => r.sr === sr)!
+    expect(row(19).cells[2]).toBe('Cob Driver')
+    expect(row(24).cells[2]).toMatch(/^T1E - Smart Central Control Panel/)
+    expect(row(24).cells[2]).not.toMatch(/FIBER/)
+    expect(row(47).cells[2]).toMatch(/^FIBER OPTIC LIGHTS/)
+    expect(row(47).cells.slice(4, 9)).toEqual(['1', '98,500', '50%', '49,250', '49,250'])
+    expect(row(4).cells.slice(9)).toEqual(['', '1', '1', '2', '2'])
+  })
+})
