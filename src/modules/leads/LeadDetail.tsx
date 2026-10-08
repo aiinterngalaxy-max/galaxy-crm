@@ -360,11 +360,19 @@ export function LeadDetail() {
         demoFeedback:    (editData.demoGiven ?? lead.demoGiven) ? (editData.demoFeedback ?? lead.demoFeedback ?? null) : null,
         updatedAt:       serverTimestamp(),
       }
-      await updateDoc(doc(db, 'leads', id), update)
+      const notesChanged = (editData.notes ?? '') !== (lead.notes ?? '')
+      await updateDoc(doc(db, 'leads', id), { ...update, ...(notesChanged ? { flaggedNegative: detectNegativeNote(editData.notes) } : {}) })
+      // Notes edited to "not required" / "connected" also move the status, like a logged activity does.
+      const moved = notesChanged && editData.notes ? await syncStatusFromNote(id, editData.notes, { id: user?.id, name: user?.name }) : null
       // source and estimatedBudget both feed the score
       const newScore = await recalcLeadScore(id)
       setLead(prev => prev
-        ? { ...prev, ...update, updatedAt: prev.updatedAt, ...(newScore != null ? { aiScore: newScore } : {}) }
+        ? {
+            ...prev, ...update, updatedAt: prev.updatedAt,
+            ...(notesChanged ? { flaggedNegative: detectNegativeNote(editData.notes) } : {}),
+            ...(moved ? { status: moved.status } : {}),
+            ...(newScore != null ? { aiScore: newScore } : {}),
+          }
         : null)
       toast.success('Lead updated!')
       setShowEditModal(false)

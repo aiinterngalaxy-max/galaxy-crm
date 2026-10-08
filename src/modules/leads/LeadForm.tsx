@@ -11,7 +11,7 @@ import { db, collection, addDoc, getDocs, serverTimestamp, query, where, limit }
 import { Timestamp } from 'firebase/firestore'
 import { describeFirestoreError, stripUndefined } from '../../lib/errorMessage'
 import { nextLeadCode } from '../../lib/counters'
-import { calculateLeadScore } from '../../lib/utils'
+import { calculateLeadScore, detectNegativeNote, inferStatusFromNote } from '../../lib/utils'
 import { parsePhone, sanitizePhoneInput, duplicateCandidates, flagOf, lengthLabel } from '../../lib/phone'
 import type { User, Partner } from '../../types'
 import toast from 'react-hot-toast'
@@ -200,7 +200,9 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       // with a message that names no field the user can do anything about.
       await addDoc(collection(db, 'leads'), stripUndefined({
         leadCode,
-        status: 'new',
+        // A note like "not required" / "connected" on a brand-new lead sets its status straight away.
+        status: inferStatusFromNote(data.notes, 'new') ?? 'new',
+        flaggedNegative: detectNegativeNote(data.notes),
         businessType: data.businessType,
         source: data.source,
         name: data.name,
