@@ -194,14 +194,24 @@ function ClientStep({ quote, onChange, customers, setCustomers }: {
   )
 }
 
-/** Saves the uploaded quotation PDF (a data URL held in the builder) to the user's computer. */
-function downloadPdfAttachment(pdf: { data: string; fileName: string }) {
+/**
+ * The room-wise device placement PDF built from the uploaded quotation alone (no layout needed): every room's
+ * devices and where they go, the quotation table, the lights, and the notes. With a layout uploaded the same PDF
+ * (with the layout marked up) comes from the Device placement plan step.
+ */
+async function downloadQuotationPlacement(wiring: NonNullable<QuoteState['wiring']>, customerName: string) {
+  const [{ buildWiringPlan }, { buildWiringPdf }, { placeLights }] = await Promise.all([
+    import('../../lib/wiringPlan'), import('../../lib/wiringMarkup'), import('../../lib/lightPlacement'),
+  ])
+  const plan = buildWiringPlan(wiring, null)
+  const lights = placeLights({ matrix: wiring.matrix, facts: null, plan, markers: [], imgW: 1500, imgH: 1060 })
+  const blob = await buildWiringPdf({ marked: null, plan, matrix: wiring.matrix, customer: customerName, hasLayout: false, lights })
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  a.href = pdf.data
-  a.download = /\.pdf$/i.test(pdf.fileName) ? pdf.fileName : `${pdf.fileName}.pdf`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+  a.href = url
+  a.download = `${(customerName || 'Quotation').replace(/[^\w-]+/g, '_')}_device_placement.pdf`
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
 // ── Step: Floor Plan ───────────────────────────────────────────────────────────
@@ -215,6 +225,7 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
 
   const [importing, setImporting] = useState(false)
   const [readingQuote, setReadingQuote] = useState(false)
+  const [buildingPdf, setBuildingPdf] = useState(false)
 
   const addQuotation = async (files: FileList | null) => {
     const file = files?.[0]
@@ -378,12 +389,18 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
         </div>
         <div className="mt-4 rounded-2xl border border-gray-800 bg-gray-900/60 p-4 flex flex-wrap items-center justify-center gap-3">
-          {quote.pdfAttachment ? (
+          {quote.wiring ? (
             <>
-              <span className="text-xs text-gray-300 truncate max-w-xs" title={quote.pdfAttachment.fileName}>Quotation: {quote.pdfAttachment.fileName}</span>
-              <button type="button" onClick={() => downloadPdfAttachment(quote.pdfAttachment!)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors">
-                <Download className="w-3.5 h-3.5" /> Download PDF
+              <span className="text-xs text-gray-300 truncate max-w-xs" title={quote.wiring.fileName}>Quotation: {quote.wiring.fileName}</span>
+              <button type="button" disabled={buildingPdf}
+                onClick={async () => {
+                  setBuildingPdf(true)
+                  try { await downloadQuotationPlacement(quote.wiring!, quote.customerName) }
+                  catch (err) { console.error(err); toast.error(`Could not build the PDF: ${err instanceof Error ? err.message : 'unknown error'}`) }
+                  finally { setBuildingPdf(false) }
+                }}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-60">
+                <Download className="w-3.5 h-3.5" /> {buildingPdf ? 'Building…' : 'Download PDF'}
               </button>
               <button type="button" onClick={() => onChange({ ...quote, pdfAttachment: null, wiring: null })}
                 className="p-2 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-900/20 transition-colors" title="Remove the uploaded quotation">
@@ -428,12 +445,6 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {quote.pdfAttachment && (
-            <button onClick={() => downloadPdfAttachment(quote.pdfAttachment!)} title={quote.pdfAttachment.fileName}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 transition-colors">
-              <Download className="w-3.5 h-3.5" /> Download PDF
-            </button>
-          )}
           {quote.wiring ? (
             <button onClick={onOpenPlan} title={quote.wiring.fileName}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 transition-colors">
