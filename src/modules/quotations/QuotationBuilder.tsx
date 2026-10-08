@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate, useSearchParams, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check, Plus, UserPlus, X, Upload, FileImage, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Plus, UserPlus, X, Upload, FileImage, Trash2, Download } from 'lucide-react'
 import { RoomCard } from './builder/RoomCard'
 import { FloorPlanEditor, type FPZone } from './builder/FloorPlanEditor'
 import { LightingLayoutStep } from './builder/LightingLayoutStep'
@@ -194,6 +194,16 @@ function ClientStep({ quote, onChange, customers, setCustomers }: {
   )
 }
 
+/** Saves the uploaded quotation PDF (a data URL held in the builder) to the user's computer. */
+function downloadPdfAttachment(pdf: { data: string; fileName: string }) {
+  const a = document.createElement('a')
+  a.href = pdf.data
+  a.download = /\.pdf$/i.test(pdf.fileName) ? pdf.fileName : `${pdf.fileName}.pdf`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 // ── Step: Floor Plan ───────────────────────────────────────────────────────────
 function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: QuoteState; onChange: (q: QuoteState) => void; products: CRMProduct[]; onOpenPlan: () => void }) {
   type FPImage = { data: string; mimeType: string; fileName: string; zones?: FPZone[] }
@@ -226,7 +236,18 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
         )
         return
       }
-      onChange({ ...quote, wiring: { fileName: file.name, matrix: res.matrix, curtain: res.curtain, lock: res.lock, tv: {}, map: {} } })
+      // Keep the uploaded PDF itself too (it is saved with the quotation), so it can be downloaded again.
+      const pdfData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onerror = () => reject(reader.error)
+        reader.onload = ev => resolve(ev.target!.result as string)
+        reader.readAsDataURL(file)
+      })
+      onChange({
+        ...quote,
+        wiring: { fileName: file.name, matrix: res.matrix, curtain: res.curtain, lock: res.lock, tv: {}, map: {} },
+        pdfAttachment: { data: pdfData, fileName: file.name },
+      })
       toast.success(`Read ${res.matrix.rows.length} module type(s) across ${res.matrix.columns.length} room(s)`)
     } catch (err) {
       console.error(err)
@@ -356,6 +377,27 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
           <input id="fp-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" multiple className="hidden"
             onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
         </div>
+        <div className="mt-4 rounded-2xl border border-gray-800 bg-gray-900/60 p-4 flex flex-wrap items-center justify-center gap-3">
+          {quote.pdfAttachment ? (
+            <>
+              <span className="text-xs text-gray-300 truncate max-w-xs" title={quote.pdfAttachment.fileName}>Quotation: {quote.pdfAttachment.fileName}</span>
+              <button type="button" onClick={() => downloadPdfAttachment(quote.pdfAttachment!)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors">
+                <Download className="w-3.5 h-3.5" /> Download PDF
+              </button>
+              <button type="button" onClick={() => onChange({ ...quote, pdfAttachment: null, wiring: null })}
+                className="p-2 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-900/20 transition-colors" title="Remove the uploaded quotation">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <label className="flex items-center gap-2 px-6 py-2.5 rounded-xl border border-indigo-700/50 text-indigo-300 text-sm font-semibold hover:bg-indigo-900/20 cursor-pointer transition-colors">
+              <Upload className="w-4 h-4" /> {readingQuote ? 'Reading quotation…' : 'Upload Quotation'}
+              <input type="file" accept=".pdf,application/pdf" className="sr-only" disabled={readingQuote}
+                onChange={e => { addQuotation(e.target.files); e.target.value = '' }} />
+            </label>
+          )}
+        </div>
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
           {[['1', 'Upload a PDF or image floor plan'], ['2', 'Draw zones around each room'], ['3', 'Drag products from sidebar into zones']].map(([step, text]) => (
             <div key={step} className="px-3 py-4 rounded-2xl bg-gray-900 border border-gray-800">
@@ -386,6 +428,12 @@ function FloorPlanStep({ quote, onChange, products, onOpenPlan }: { quote: Quote
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {quote.pdfAttachment && (
+            <button onClick={() => downloadPdfAttachment(quote.pdfAttachment!)} title={quote.pdfAttachment.fileName}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 border border-indigo-800/40 hover:bg-indigo-900/20 transition-colors">
+              <Download className="w-3.5 h-3.5" /> Download PDF
+            </button>
+          )}
           {quote.wiring ? (
             <button onClick={onOpenPlan} title={quote.wiring.fileName}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 transition-colors">
