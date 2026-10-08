@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { readQuotationMatrix, imageBoxes, matchRowImages } from '../planImport'
-import { UNASSIGNED, parsePriceTables, quotationTotals, quotationLineItems } from '../wiringPlan'
+import { UNASSIGNED, parsePriceTables, quotationTotals, quotationLineItems, withMatrixRooms } from '../wiringPlan'
 
 /** Every real quotation in fixtures/ must be readable by the CRM's "Upload quotation" — none may be rejected. */
 const dir = path.join(__dirname, 'fixtures')
@@ -159,5 +159,15 @@ describeIfFixtures('the Terms & Conditions page of an uploaded quotation (Rupesh
     expect(t[0].items[0]).toBe('GST @ 18% will be charged extra, as applicable.')
     expect(t[0].items[2]).toBe('Payment : 15% Advance on Confirmation of Order, 75% Against Proforma Invoice (as Material Ready), Balance against Delivery.')
     expect(t[1].items[4]).toMatch(/^Alexa, Google Home .* successfully set up\.$/)
+  })
+})
+
+describeIfFixtures('the price table as shown on screen (room headings printed as one cell)', () => {
+  it('shows one clean column per room that holds something, with each count in its own cell (Rupesh Bende)', async () => {
+    const { matrix } = await read('rupesh_bende.pdf')
+    const t = withMatrixRooms(matrix!.priceTables![0], matrix!)
+    expect(t.columns.slice(9)).toEqual(['Living', 'Dining', 'Bed 1', 'Master bed'])
+    expect(t.rows[0].cells.slice(9)).toEqual(['1', '1', '2', '2'])
+    expect(t.rows[1].cells.slice(9)).toEqual(['1', '', '1', '1'])
   })
 })

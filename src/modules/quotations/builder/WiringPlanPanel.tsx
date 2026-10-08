@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { reloadIfStaleChunk } from '../../../lib/staleChunk'
-import { buildWiringPlan, isUsefulPriceTable, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
+import { buildWiringPlan, isUsefulPriceTable, withMatrixRooms, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
 import { readRoomLabelsFromImage } from '../../../lib/layoutOcr'
 import { combineFacts, imageKeyOf } from '../../../lib/placementView'
 import { withAutoRooms } from '../../../lib/wiringRooms'
@@ -76,7 +76,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   // product pictures from the quotation, by Sr. number (only rows the quotation shows a picture for)
   const images = useMemo(() => Object.fromEntries(wiring.matrix.rows.filter(r => r.image).map(r => [r.sr, r.image!])) as Record<number, string>, [wiring.matrix])
   // tables that are only a box of totals in a heading band (or have nothing priced) are not shown
-  const usefulTables = useMemo(() => (wiring.matrix.priceTables || []).filter(isUsefulPriceTable), [wiring.matrix])
+  const usefulTables = useMemo(() => (wiring.matrix.priceTables || []).filter(isUsefulPriceTable).map(t => withMatrixRooms(t, wiring.matrix)), [wiring.matrix])
   const layoutRooms = facts?.rooms.filter(r => r.type !== 'passage' && r.type !== 'lobby' && r.type !== 'balcony') || []
 
   const setNum = (key: 'curtain' | 'lock', v: number) => onChange({ ...wiring, [key]: Math.max(0, Math.min(20, Number.isFinite(v) ? Math.round(v) : 0)) })

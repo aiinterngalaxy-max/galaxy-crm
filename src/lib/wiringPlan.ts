@@ -265,6 +265,36 @@ export function parseTerms(items: TextItem[]): TermsSection[] | null {
   return out.length ? out : null
 }
 
+/**
+ * A price table as shown on screen: the columns the quotation prints after Amount are its rooms, but a spreadsheet often
+ * prints several of them as one heading ("Entry Living Dining", "Bed 1 Bed 2") with their counts run together. The room-wise
+ * counts were already read cleanly from the room table, so they replace that tail: one column per room that holds something
+ * (no empty "Entry"), one count per cell. Left as it is when the table has no tail, or when its rows do not agree with the
+ * room table (a different table that happens to have Sr. numbers too).
+ */
+export function withMatrixRooms(t: PriceTable, matrix: AllocationMatrix): PriceTable {
+  const amount = t.columns.findIndex(c => /amount/i.test(c))
+  const srCol = t.columns.findIndex(c => /^s\.?\s*r/i.test(c))
+  const qtyCol = t.columns.findIndex(c => /^qty/i.test(c))
+  if (amount < 0 || amount >= t.columns.length - 1 || srCol < 0 || qtyCol < 0) return t
+  const bySr = new Map(matrix.rows.map(r => [r.sr, r]))
+  const sumOf = (r: MatrixRow) => r.counts.reduce((a, b) => a + b, 0)
+  const matched = t.rows.filter(r => { const m = bySr.get(Number(r.cells[srCol])); return m && String(sumOf(m)) === (r.cells[qtyCol] || '').replace(/,/g, '') })
+  if (!t.rows.length || matched.length * 2 < t.rows.length) return t
+  const totals = matrix.columns.map((_, i) => matrix.rows.reduce((a, r) => a + (r.counts[i] || 0), 0))
+  const idx = matrix.columns.map((_, i) => i).filter(i => matrix.columns[i] !== UNASSIGNED && totals[i] > 0)
+  const head = (cells: string[]) => cells.slice(0, amount + 1)
+  return {
+    ...t,
+    columns: [...head(t.columns), ...idx.map(i => matrix.columns[i])],
+    rows: t.rows.map(r => {
+      const m = bySr.get(Number(r.cells[srCol]))
+      return { ...r, cells: [...head(r.cells), ...idx.map(i => (m && m.counts[i] ? String(m.counts[i]) : ''))] }
+    }),
+    summary: t.summary.map(s => ({ cells: [...head(s.cells), ...idx.map(() => '')] })),
+  }
+}
+
 /** Column for quoted items that have no room in the quotation. */
 export const UNASSIGNED = 'Not room-wise'
 
@@ -753,6 +783,8 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       return { label: byY.map(i => i.str).join(' '), c: (x0 + x1) / 2, x0, x1 }
     }).sort((a, b) => a.c - b.c)
     // the room-total row printed just above the room headings lands in them ("2 5 Entry Living Dining"): drop those figures
+    // the section title printed in the heading band ("Galaxy Elysia Automation") is not part of the Image heading
+    cols.forEach(c => { c.label = c.label.replace(/^galaxy\s+\w+\s+automation\s+(?=\S)/i, '') })
     const amountCol0 = cols.findIndex(c => /amount/i.test(c.label))
     cols.forEach((c, k) => { if (k > amountCol0 && amountCol0 >= 0) c.label = c.label.replace(/^(\d+\s+)+(?=[A-Za-z])/, '') })
     const headerBottom = Math.max(...band.map(i => i.y))
