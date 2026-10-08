@@ -252,14 +252,16 @@ export function matchRowImages(items: TextItem[], boxes: number[][], want: Set<n
   const pics = boxes.filter(b => b[2] - b[0] >= 12 && b[3] - b[1] >= 12 && b[2] - b[0] <= 260 && b[3] - b[1] <= 200)
   if (!pics.length) return out
   const srs = items.filter(i => /^\d{1,3}$/.test(i.str.trim()) && i.x < 110 && want.has(Number(i.str)))
+  // closest picture / row pairs first, each used once: a row with no picture of its own (Sr. 19, whose Sr. sits next to the
+  // picture of the row below) must not take its neighbour's
+  const pairs: Array<{ n: number; pic: number[]; d: number }> = []
+  for (const sr of srs) for (const b of pics) {
+    if (b[0] > sr.x + sr.w && sr.y >= b[1] - 8 && sr.y <= b[3] + 8) pairs.push({ n: Number(sr.str), pic: b, d: Math.abs((b[1] + b[3]) / 2 - sr.y) })
+  }
   const used = new Set<number[]>()
-  for (const sr of srs) {
-    const n = Number(sr.str)
-    if (out.has(n)) continue
-    const pic = pics
-      .filter(b => !used.has(b) && b[0] > sr.x + sr.w && sr.y >= b[1] - 8 && sr.y <= b[3] + 8)
-      .sort((a, b) => Math.abs((a[1] + a[3]) / 2 - sr.y) - Math.abs((b[1] + b[3]) / 2 - sr.y))[0]
-    if (pic) { out.set(n, pic); used.add(pic) }
+  for (const p of pairs.sort((a, b) => a.d - b.d)) {
+    if (out.has(p.n) || used.has(p.pic)) continue
+    out.set(p.n, p.pic); used.add(p.pic)
   }
   return out
 }

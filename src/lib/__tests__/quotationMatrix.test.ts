@@ -135,14 +135,14 @@ describeIfFixtures('a quotation with a Description column and room columns after
   it('keeps each description with its own row, and does not mistake "TOTAL NUMBER OF POINTS" for the totals line', async () => {
     const { matrix } = await read('rupesh_bende.pdf')
     const t = matrix!.priceTables![0]
-    expect(t.columns).toEqual(['Sr.', 'Product', 'Description', 'Image', 'Qty', 'Galaxy Selling Price', 'Disc. Offer', 'Rate After Discount', 'Amount (INR)', 'Entry', 'Living', 'Dining', 'Bed 1', 'Master bed'])
+    expect(t.columns).toEqual(['Sr.', 'Product', 'Description', 'Image', 'Qty', 'Galaxy Selling Price', 'Disc. Offer', 'Rate After Discount', 'Amount (INR)', 'Living', 'Dining', 'Bed 1', 'Master bed'])
     const row = (sr: number) => t.rows.find(r => r.sr === sr)!
     expect(row(19).cells[2]).toBe('Cob Driver')
     expect(row(24).cells[2]).toMatch(/^T1E - Smart Central Control Panel/)
     expect(row(24).cells[2]).not.toMatch(/FIBER/)
     expect(row(47).cells[2]).toMatch(/^FIBER OPTIC LIGHTS/)
     expect(row(47).cells.slice(4, 9)).toEqual(['1', '98,500', '50%', '49,250', '49,250'])
-    expect(row(4).cells.slice(9)).toEqual(['', '1', '1', '2', '2'])
+    expect(row(4).cells.slice(9)).toEqual(['1', '1', '2', '2'])
   })
 })
 

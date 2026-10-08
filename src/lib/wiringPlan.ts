@@ -885,7 +885,14 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       .filter(i => SECTION.test(i.str) && !/www\.|@|\.com\b/i.test(i.str))
       .sort((a, b) => b.y - a.y || b.w - a.w)[0]?.str
     const sectionTitle = inBandTitle?.str ?? title
-    const table: PriceTable = { title: sectionTitle, columns: cols.map(c => c.label), rows, summary }
+    // a room column (after Amount) that nothing in the quotation is placed in (an empty "Entry") is left out
+    const amountIx = cols.findIndex(c => /amount/i.test(c.label))
+    const keep = cols.map((_, k) => k <= amountIx || amountIx < 0 || rows.length === 0 || rows.some(r => /\d/.test(r.cells[k] || '')))
+    const pick = <T,>(a: T[]) => a.filter((_, k) => keep[k])
+    const table: PriceTable = {
+      title: sectionTitle, columns: pick(cols.map(c => c.label)),
+      rows: rows.map(r => ({ ...r, cells: pick(r.cells) })), summary: summary.map(s => ({ cells: pick(s.cells) })),
+    }
     if (isUsefulPriceTable(table)) tables.push(table)
   }
   return tables
@@ -895,12 +902,16 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
 export function matchTableImages(tables: PriceTable[], boxes: number[][]): Map<PriceRow, number[]> {
   const out = new Map<PriceRow, number[]>()
   const pics = boxes.filter(b => b[2] - b[0] >= 12 && b[3] - b[1] >= 12 && b[2] - b[0] <= 260 && b[3] - b[1] <= 200)
-  const used = new Set<number[]>()
+  // closest picture / row pairs first, each used once, so a row with no picture of its own does not take its neighbour's
+  const pairs: Array<{ r: PriceRow; pic: number[]; d: number }> = []
   for (const t of tables) for (const r of t.rows) {
     if (r.y == null) continue
-    const pic = pics.filter(b => !used.has(b) && r.y! >= b[1] - 10 && r.y! <= b[3] + 10)
-      .sort((a, b) => Math.abs((a[1] + a[3]) / 2 - r.y!) - Math.abs((b[1] + b[3]) / 2 - r.y!))[0]
-    if (pic) { out.set(r, pic); used.add(pic) }
+    for (const b of pics) if (r.y >= b[1] - 10 && r.y <= b[3] + 10) pairs.push({ r, pic: b, d: Math.abs((b[1] + b[3]) / 2 - r.y) })
+  }
+  const used = new Set<number[]>()
+  for (const p of pairs.sort((a, b) => a.d - b.d)) {
+    if (out.has(p.r) || used.has(p.pic)) continue
+    out.set(p.r, p.pic); used.add(p.pic)
   }
   return out
 }

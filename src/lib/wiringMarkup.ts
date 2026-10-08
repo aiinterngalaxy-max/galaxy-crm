@@ -8,7 +8,7 @@
  * the region nearer to its label than to any other room's label. A quotation room that is not on the layout at all is drawn
  * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
-import { isUsefulPriceTable } from './wiringPlan'
+import { isUsefulPriceTable, UNASSIGNED } from './wiringPlan'
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, MatrixRow, PlacedDevice, PlanRoom, PriceRow, PriceTable, Slot, WiringPlan } from './wiringPlan'
 import type { LightLine } from './lightPlacement'
 import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, roomRegions, localBox, type Box, type Gap, type Region, type Side, type WallMap } from './wiringGeometry'
@@ -1077,7 +1077,8 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   ]
   const placeBody: Array<Array<string | { content: string; colSpan: number }>> = []
   const roomRowIdx = new Set<number>()
-  for (const g of groups) {
+  // a room the quotation puts nothing in (an empty "Entry") is not listed
+  for (const g of groups.filter(g => g.rows.length)) {
     roomRowIdx.add(placeBody.length)
     placeBody.push([{ content: g.title, colSpan: 3 }])
     if (!g.rows.length) placeBody.push([{ content: 'Nothing quoted for this room.', colSpan: 3 }])
@@ -1117,15 +1118,19 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
 
   // 2. the quotation, in one table with the room-wise quantities
   const tables = (matrix.priceTables || []).filter(isUsefulPriceTable)
+  const norm = (s: string | undefined) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
   const shape = (t: PriceTable) => {
     const q = t.columns.findIndex(c => /^\s*qty/i.test(c))
-    return { q, tail: q >= 0 ? t.columns.slice(q + 1) : [] }
+    // the columns after Qty are the price columns; a table that repeats the room columns after Amount (Entry / Living / ...)
+    // would print every room twice, so the tail stops where the first room column starts
+    const after = q >= 0 ? t.columns.slice(q + 1) : []
+    const roomAt = after.findIndex(c => matrix.columns.some(m => m !== UNASSIGNED && norm(m) === norm(c)))
+    return { q, tail: roomAt >= 0 ? after.slice(0, roomAt) : after }
   }
   const tail = tables.map(shape).find(s => s.q >= 0 && s.tail.length)?.tail || []
   const merged = tail.length ? tables.filter(t => { const s = shape(t); return s.q >= 0 && s.tail.length === tail.length }) : []
   const separate = tables.filter(t => !merged.includes(t))
 
-  const norm = (s: string | undefined) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
   const codeOf = (r: MatrixRow) => r.code || (/\bir\b/i.test(r.name) ? 'IR RF' : /\bvdp\b/i.test(r.name) ? 'VDP' : '')
   const used = new Set<MatrixRow>()
   /** the room-table row a price row is: same Sr. (unless both carry part codes that differ), else the same part code */
@@ -1148,8 +1153,10 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     | { kind: 'item'; sr: string; code: string; desc: string; image?: string; counts: number[] | null; qty: string; tail: string[]; color?: string }
     | { kind: 'title'; text: string }
     | { kind: 'sum'; label: string; rooms: string[]; qty: string; tail: string[]; last: boolean }
-  const nRooms = matrix.columns.length
   const colTotals = matrix.columns.map((_, i) => matrix.rows.reduce((a, r) => a + (r.counts[i] || 0), 0))
+  // only the rooms the quotation puts something in (no empty "Entry", no "Not room-wise" column)
+  const roomIdx = matrix.columns.map((_, i) => i).filter(i => matrix.columns[i] !== UNASSIGNED && colTotals[i] > 0)
+  const nRooms = roomIdx.length
   const fromMatrix = (r: MatrixRow, qty?: string, rest?: string[]): Line => ({
     kind: 'item', sr: String(r.sr), code: codeOf(r), desc: rowDescription(r), image: r.image, counts: r.counts,
     qty: qty || String(r.counts.reduce((a, b) => a + b, 0)), tail: rest || tail.map(() => ''), color: rowColor(matrix, r.sr),
@@ -1181,7 +1188,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
       lines.push({
         kind: 'sum',
         label: s.cells.filter((c, k) => c && !(k >= q && isNum(c))).join(' '),
-        rooms: showRooms ? colTotals.map(String) : matrix.columns.map(() => ''),
+        rooms: showRooms ? roomIdx.map(i => String(colTotals[i])) : roomIdx.map(() => ''),
         qty: isNum(s.cells[q]) ? s.cells[q] : '',
         tail: s.cells.slice(q + 1, q + 1 + tail.length).map(c => (isNum(c) ? c : '')),
         last: si === t.summary.length - 1,
@@ -1191,28 +1198,28 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   // no price list in the shape above: the room-wise quantities alone, with their totals
   if (!merged.length) {
     for (const r of matrix.rows) lines.push(fromMatrix(r))
-    lines.push({ kind: 'sum', label: 'TOTAL PANELS / ITEMS', rooms: colTotals.map(String), qty: String(colTotals.reduce((a, b) => a + b, 0)), tail: [], last: false })
+    lines.push({ kind: 'sum', label: 'TOTAL PANELS / ITEMS', rooms: roomIdx.map(i => String(colTotals[i])), qty: String(colTotals.reduce((a, b) => a + b, 0)), tail: [], last: false })
   } else if (!roomTotalsShown && matrix.rows.length) {
-    lines.push({ kind: 'sum', label: 'TOTAL PANELS / ITEMS', rooms: colTotals.map(String), qty: String(colTotals.reduce((a, b) => a + b, 0)), tail: tail.map(() => ''), last: false })
+    lines.push({ kind: 'sum', label: 'TOTAL PANELS / ITEMS', rooms: roomIdx.map(i => String(colTotals[i])), qty: String(colTotals.reduce((a, b) => a + b, 0)), tail: tail.map(() => ''), last: false })
   }
 
   const nCols = 4 + nRooms + 1 + tail.length
   const body = lines.map(l => {
     if (l.kind === 'title') return [{ content: l.text, colSpan: nCols }]
     if (l.kind === 'sum') return [{ content: l.label, colSpan: 4 }, ...l.rooms, l.qty, ...l.tail]
-    return [l.sr, l.code, '', l.desc, ...(l.counts ? l.counts.map(c => (c ? String(c) : '-')) : matrix.columns.map(() => '')), l.qty, ...l.tail]
+    return [l.sr, l.code, '', l.desc, ...(l.counts ? roomIdx.map(i => (l.counts![i] ? String(l.counts![i]) : '-')) : roomIdx.map(() => '')), l.qty, ...l.tail]
   })
   heading(merged.length === 1 && merged[0].title ? `Quotation - ${merged[0].title}` : 'Quotation')
   autoTable(doc, {
     ...tableStyle, startY: y,
-    head: [['Sr.', 'Part code', 'Image', 'Description', ...matrix.columns, tail.length ? 'Qty' : 'Total', ...tail]],
+    head: [['Sr.', 'Part code', 'Image', 'Description', ...roomIdx.map(i => matrix.columns[i]), tail.length ? 'Qty' : 'Total', ...tail]],
     body,
     styles: { ...tableStyle.styles, fontSize: nCols > 12 ? 6.5 : 7 },
     headStyles: { ...tableStyle.headStyles, halign: 'center' },
     columnStyles: {
       0: { cellWidth: 20, halign: 'center' }, 1: { cellWidth: 46 }, 2: { cellWidth: 32, minCellHeight: 30 },
       // one narrow, centred column per room, then the quantity
-      ...Object.fromEntries(matrix.columns.map((_, i) => [4 + i, { cellWidth: nRooms > 7 ? 23 : 28, halign: 'center' as const }])),
+      ...Object.fromEntries(roomIdx.map((_, i) => [4 + i, { cellWidth: nRooms > 7 ? 23 : 28, halign: 'center' as const }])),
       [4 + nRooms]: { cellWidth: 24, halign: 'center' as const },
     },
     didParseCell: data => {
