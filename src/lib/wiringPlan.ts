@@ -70,8 +70,9 @@ export function splitMergedRoomHeadings(heads: Array<{ str: string; c: number }>
   if (!(pitch > 8)) return null
   const lastHead = parts[parts.length - 1]
   const right = clusters[clusters.length - 1]
-  // the last heading must sit over the last column of counts
-  if (Math.abs(lastHead.c - right) > pitch) return null
+  // the counts must sit under the headings: a merged heading is centred over its columns, so the last column of counts is
+  // at or right of its centre, and no further right than the headings can reach
+  if (right < lastHead.c - pitch || right > lastHead.c + pitch * (names.length + 1)) return null
   const out = names.map((str, j) => {
     const want = right - (names.length - 1 - j) * pitch
     const hit = clusters.find(c => Math.abs(c - want) <= pitch / 3)
@@ -751,6 +752,9 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       const x0 = Math.min(...g.map(i => i.x)), x1 = Math.max(...g.map(i => i.x + i.w))
       return { label: byY.map(i => i.str).join(' '), c: (x0 + x1) / 2, x0, x1 }
     }).sort((a, b) => a.c - b.c)
+    // the room-total row printed just above the room headings lands in them ("2 5 Entry Living Dining"): drop those figures
+    const amountCol0 = cols.findIndex(c => /amount/i.test(c.label))
+    cols.forEach((c, k) => { if (k > amountCol0 && amountCol0 >= 0) c.label = c.label.replace(/^(\d+\s+)+(?=[A-Za-z])/, '') })
     const headerBottom = Math.max(...band.map(i => i.y))
     // room headings after Amount printed as one item ("Entry Living Dining Bed 1"): one column per room
     const amountAt = cols.findIndex(c => /amount/i.test(c.label))
@@ -767,6 +771,8 @@ export function parsePriceTables(items: TextItem[]): PriceTable[] {
       // fragment of a wrapped line ("1500 , 300") is centred nearer the Product heading
       const prod = cols.findIndex(col => /^product/i.test(col.label))
       const desc = cols.findIndex(col => /^description/i.test(col.label))
+      // a number printed inside a wrapped description ("LF750 , 270") belongs to it, not to the Image column beside it
+      if (desc >= 0 && /image/i.test(cols[desc + 1]?.label || '') && it.x + it.w <= cols[desc + 1].x0 - 1 && it.x >= cols[desc].x0 - 30) return desc
       if (prod >= 0 && desc === prod + 1 && (best === prod || best === desc) && !isNumCell(it.str)) {
         return it.x >= cols[prod].x0 + 0.4 * (cols[desc].x0 - cols[prod].x0) ? desc : prod
       }

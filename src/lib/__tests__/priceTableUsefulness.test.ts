@@ -49,3 +49,12 @@ describe('splitMergedRoomHeadings', () => {
     expect(splitMergedRoomHeadings([{ str: 'Living', c: 100 }, { str: 'Master bed', c: 130 }], [100, 130])).toBeNull()
   })
 })
+
+describe('splitMergedRoomHeadings with one heading over every room', () => {
+  // an Elysia quotation whose whole room band prints as ONE cell: "Entry Living Dining Bed 1 Bed 2 Bed 3"
+  it('gives Entry, Living, Dining, Bed 1, Bed 2 and Bed 3 a column each', () => {
+    const out = splitMergedRoomHeadings([{ str: 'Entry Living Dining Bed 1 Bed 2 Bed 3', c: 610 }], [580, 600, 620, 640, 660, 600, 620])
+    expect(out!.map(h => h.str)).toEqual(['Entry', 'Living', 'Dining', 'Bed 1', 'Bed 2', 'Bed 3'])
+    expect(out!.map(h => Math.round(h.c))).toEqual([560, 580, 600, 620, 640, 660])
+  })
+})

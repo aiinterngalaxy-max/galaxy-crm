@@ -948,7 +948,7 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
     if (ent.length) parts.push(`${ent.join(', ')} at the entrance`)
     if (sides.length) parts.push(`${sides.join(' and ')} at the two sides of the bed (sockets left and right of the bed)`)
     if (ir) parts.push(`IR-RF (Sr ${ir.sr}) under the TV, or at the side of the bed when the bedroom has no TV`)
-    notes.push(`Placement rules applied in every bedroom: ${parts.join('; ')}.`)
+    if (parts.length) notes.push(`Placement rules applied in every bedroom: ${parts.join('; ')}.`)
   }
   // "Master Bedroom · Bed 1" -> "Master"; "Living Room · Living" -> "Living"
   const base = (r: { name: string; type: string }) => r.name.split(' · ')[0].replace(/\s*bed\s*room$/i, '').replace(/\s+room$/i, '').trim() || r.name
@@ -1124,8 +1124,11 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     // the columns after Qty are the price columns; a table that repeats the room columns after Amount (Entry / Living / ...)
     // would print every room twice, so the tail stops where the first room column starts
     const after = q >= 0 ? t.columns.slice(q + 1) : []
+    // the price columns end at Amount; whatever follows it is the room columns again (however their headings were printed)
+    const amountAt = after.findIndex(c => /amount/i.test(c))
     const roomAt = after.findIndex(c => matrix.columns.some(m => m !== UNASSIGNED && norm(m) === norm(c)))
-    return { q, tail: roomAt >= 0 ? after.slice(0, roomAt) : after }
+    const end = amountAt >= 0 ? amountAt + 1 : roomAt >= 0 ? roomAt : after.length
+    return { q, tail: after.slice(0, end) }
   }
   const tail = tables.map(shape).find(s => s.q >= 0 && s.tail.length)?.tail || []
   const merged = tail.length ? tables.filter(t => { const s = shape(t); return s.q >= 0 && s.tail.length === tail.length }) : []
@@ -1176,7 +1179,7 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
       } else {
         lines.push({
           kind: 'item', sr: cellOf(t, pr, /^\s*s(r|\.?\s*no)/i), code: cellOf(t, pr, /part|code/i),
-          desc: cellOf(t, pr, /spec|desc|item|product(?!\s*image)/i), image: pr.image, counts: null, qty: pr.cells[q] || '', tail: rest,
+          desc: cellOf(t, pr, /spec|desc/i) || cellOf(t, pr, /item|product(?!\s*image)/i), image: pr.image, counts: null, qty: pr.cells[q] || '', tail: rest,
         })
       }
     }
@@ -1217,9 +1220,11 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     styles: { ...tableStyle.styles, fontSize: nCols > 12 ? 6.5 : 7 },
     headStyles: { ...tableStyle.headStyles, halign: 'center' },
     columnStyles: {
-      0: { cellWidth: 20, halign: 'center' }, 1: { cellWidth: 46 }, 2: { cellWidth: 32, minCellHeight: 30 },
+      0: { cellWidth: 20, halign: 'center' }, 1: { cellWidth: nRooms > 8 ? 36 : 46 }, 2: { cellWidth: 32, minCellHeight: 30 },
+      // the description never collapses into a one-letter-wide column, however many rooms there are
+      3: { cellWidth: nRooms > 8 ? 58 : 76 },
       // one narrow, centred column per room, then the quantity
-      ...Object.fromEntries(roomIdx.map((_, i) => [4 + i, { cellWidth: nRooms > 7 ? 23 : 28, halign: 'center' as const }])),
+      ...Object.fromEntries(roomIdx.map((_, i) => [4 + i, { cellWidth: nRooms > 8 ? 18 : nRooms > 7 ? 23 : 28, halign: 'center' as const }])),
       [4 + nRooms]: { cellWidth: 24, halign: 'center' as const },
     },
     didParseCell: data => {
