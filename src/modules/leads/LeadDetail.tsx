@@ -27,6 +27,8 @@ import {
 } from '../../lib/utils'
 import { recalcLeadScore, registerLeadCall } from '../../lib/leadScore'
 import { syncStatusFromNote } from '../../lib/leadStatus'
+import { CallRecordingField } from '../../components/CallRecordingField'
+import { recordingRequiredFor, recordingReady, recordingFields, type RecordingAttachment } from '../../lib/callRecording'
 import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation, QuoteDoc } from '../../types'
 import toast from 'react-hot-toast'
 
@@ -63,6 +65,7 @@ export function LeadDetail() {
   const [quotations, setQuotations] = useState<Quotation[]>([])
   const [loading, setLoading] = useState(true)
   const [showActivityForm, setShowActivityForm] = useState(false)
+  const [actRecording, setActRecording] = useState<RecordingAttachment | null>(null)
   const [showConvertModal, setShowConvertModal] = useState(false)
   const [converting, setConverting] = useState(false)
   const [updating, setUpdating] = useState(false)
@@ -237,6 +240,9 @@ export function LeadDetail() {
 
   const submitActivity = async () => {
     if (!actNote.trim() || !id) return
+    // a call or meeting is saved only with its recording (uploaded; its text may still be retried later)
+    if (recordingRequiredFor(actType) && !recordingReady(actRecording)) { toast.error('Upload the call recording first — a call follow-up cannot be saved without it'); return }
+    if (actRecording && !recordingReady(actRecording)) { toast.error('Wait for the recording to finish uploading'); return }
     setActSubmitting(true)
     try {
       const performer = bdUsers.find(u => u.id === actPerformedBy) ?? { id: user?.id ?? '', name: user?.name ?? '' }
@@ -250,6 +256,7 @@ export function LeadDetail() {
       }
       if (actOutcome) data.outcome = actOutcome as CallOutcome
       if (actFollowUp) data.followUpDate = Timestamp.fromDate(new Date(actFollowUp))
+      if (recordingReady(actRecording)) Object.assign(data, recordingFields(actRecording))
 
       const ref = await addDoc(collection(db, 'leads', id, 'activities'), data)
       // Use current time for optimistic UI — serverTimestamp() can't be rendered locally
@@ -296,6 +303,7 @@ export function LeadDetail() {
       toast.success('Activity logged')
       setShowActivityForm(false)
       setActNote('')
+      setActRecording(null)
       setActOutcome('')
       setActFollowUp('')
       setActPerformedBy('')
@@ -842,7 +850,8 @@ export function LeadDetail() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setShowActivityForm(false)}>Cancel</Button>
-            <Button onClick={submitActivity} loading={actSubmitting}>Save Activity</Button>
+            <Button onClick={submitActivity} loading={actSubmitting}
+              disabled={(recordingRequiredFor(actType) && !recordingReady(actRecording)) || (!!actRecording && !recordingReady(actRecording))}>Save Activity</Button>
           </>
         }
       >
@@ -855,6 +864,7 @@ export function LeadDetail() {
           )}
           <Textarea label="Notes *" placeholder="What happened? Key points discussed…"
             value={actNote} onChange={e => setActNote(e.target.value)} rows={3} />
+          <CallRecordingField value={actRecording} onChange={setActRecording} required={recordingRequiredFor(actType)} />
           <Select
             label="Performed by"
             value={actPerformedBy || user?.id || ''}

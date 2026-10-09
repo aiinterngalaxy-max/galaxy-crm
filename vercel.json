@@ -1,15 +1,30 @@
 {
   "rewrites": [
-    { "source": "/__/auth/:path*", "destination": "https://galaxy-crm-7d4dc.firebaseapp.com/__/auth/:path*" },
-    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
+    {
+      "source": "/__/auth/:path*",
+      "destination": "https://galaxy-crm-7d4dc.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/((?!api/|assets/).*)",
+      "destination": "/index.html"
+    }
   ],
   "functions": {
     "api/ai/chat.ts": {
       "maxDuration": 60
+    },
+    "api/ai/transcribe.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
-    { "path": "/api/vapi/daily-calls?run=queue", "schedule": "0 15 * * *" },
-    { "path": "/api/vapi/daily-calls", "schedule": "0 16 * * *" }
+    {
+      "path": "/api/vapi/daily-calls?run=queue",
+      "schedule": "0 15 * * *"
+    },
+    {
+      "path": "/api/vapi/daily-calls",
+      "schedule": "0 16 * * *"
+    }
   ]
 }

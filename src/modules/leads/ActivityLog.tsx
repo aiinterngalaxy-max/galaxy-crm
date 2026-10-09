@@ -1,4 +1,4 @@
-import { Phone, MessageSquare, Users, FileText, Clock, Mail, AlertCircle, Trash2 } from 'lucide-react'
+import { Phone, MessageSquare, Users, FileText, Clock, Mail, AlertCircle, Trash2, Mic } from 'lucide-react'
 import { formatDateTime } from '../../lib/utils'
 import type { LeadActivity, ActivityType } from '../../types'
 import { cn } from '../../lib/utils'
@@ -70,6 +70,26 @@ export function ActivityLog({ activities, onDelete }: ActivityLogProps) {
                   </div>
                 </div>
                 <p className="text-sm text-gray-300 mt-0.5">{act.description}</p>
+                {act.recordingUrl && (
+                  <div className="mt-2 rounded-lg border border-gray-800 bg-gray-900/60 p-2.5 space-y-2">
+                    <p className="text-[11px] text-gray-500 flex items-center gap-1"><Mic className="w-3 h-3" /> Call recording{act.recordingName ? ` — ${act.recordingName}` : ''}</p>
+                    <audio controls preload="none" src={act.recordingUrl} className="w-full h-9" />
+                    {act.transcript ? (
+                      <details className="text-xs">
+                        <summary className="cursor-pointer text-indigo-300 hover:text-indigo-200">Read the conversation (speech to text)</summary>
+                        <p className="mt-1.5 text-gray-300 whitespace-pre-wrap leading-relaxed max-h-60 overflow-auto">{act.transcript}</p>
+                        {act.transcriptOriginal && (
+                          <details className="mt-2">
+                            <summary className="cursor-pointer text-gray-500 hover:text-gray-300">As spoken</summary>
+                            <p className="mt-1 text-gray-400 whitespace-pre-wrap leading-relaxed max-h-60 overflow-auto">{act.transcriptOriginal}</p>
+                          </details>
+                        )}
+                      </details>
+                    ) : act.transcriptStatus === 'failed' ? (
+                      <p className="text-[11px] text-amber-300">The text of this call could not be made — the recording is saved above.</p>
+                    ) : null}
+                  </div>
+                )}
                 <div className="flex items-center gap-3 mt-1">
                   <span className="text-xs text-gray-600">{act.performedByName}</span>
                   {act.followUpDate && (

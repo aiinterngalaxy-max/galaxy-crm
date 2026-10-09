@@ -10,6 +10,8 @@ import {
 } from '../../lib/firebase'
 import { LEAD_STATUS_CONFIG, detectNegativeNote } from '../../lib/utils'
 import { syncStatusFromNote } from '../../lib/leadStatus'
+import { CallRecordingField } from '../../components/CallRecordingField'
+import { recordingRequiredFor, recordingReady, recordingFields, type RecordingAttachment } from '../../lib/callRecording'
 import { registerLeadCall } from '../../lib/leadScore'
 import type { Lead } from '../../types'
 import toast from 'react-hot-toast'
@@ -93,9 +95,13 @@ function DoneModal({ lead, onClose, onDone }: DoneModalProps) {
   const [notes, setNotes] = useState('')
   const [nextFollowUp, setNextFollowUp] = useState('')
   const [saving, setSaving] = useState(false)
+  const [recording, setRecording] = useState<RecordingAttachment | null>(null)
 
   async function submit() {
     if (!notes.trim()) { toast.error('Please add an update'); return }
+    // a call or meeting follow-up is marked done only with its recording
+    if (recordingRequiredFor(actType) && !recordingReady(recording)) { toast.error('Upload the call recording first — the follow-up cannot be saved without it'); return }
+    if (recording && !recordingReady(recording)) { toast.error('Wait for the recording to finish uploading'); return }
     setSaving(true)
     try {
       await addDoc(collection(db, 'leads', lead.id, 'activities'), {
@@ -105,6 +111,7 @@ function DoneModal({ lead, onClose, onDone }: DoneModalProps) {
         performedBy: user?.id,
         performedByName: user?.name,
         ...(nextFollowUp ? { followUpDate: new Date(nextFollowUp) } : {}),
+        ...(recordingReady(recording) ? recordingFields(recording) : {}),
         createdAt: serverTimestamp(),
       })
       await updateDoc(doc(db, 'leads', lead.id), {
@@ -168,6 +175,8 @@ function DoneModal({ lead, onClose, onDone }: DoneModalProps) {
             />
           </div>
 
+          <CallRecordingField value={recording} onChange={setRecording} required={recordingRequiredFor(actType)} />
+
           <div>
             <p className="text-xs font-medium text-gray-400 mb-2">Next Follow-up <span className="text-gray-600">(optional)</span></p>
             <input
@@ -185,7 +194,7 @@ function DoneModal({ lead, onClose, onDone }: DoneModalProps) {
           </button>
           <button
             onClick={submit}
-            disabled={saving}
+            disabled={saving || (recordingRequiredFor(actType) && !recordingReady(recording)) || (!!recording && !recordingReady(recording))}
             className="text-sm px-5 py-2 rounded-lg bg-green-600 hover:bg-green-500 text-white font-medium disabled:opacity-50"
           >
             {saving ? 'Saving…' : '✓ Mark Done'}

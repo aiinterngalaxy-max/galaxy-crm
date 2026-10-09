@@ -168,6 +168,13 @@ export interface LeadActivity {
   outcome?: CallOutcome
   duration?: number
   followUpDate?: Timestamp
+  /** the call recording uploaded with the follow-up, and its speech-to-text */
+  recordingUrl?: string
+  recordingName?: string
+  transcript?: string | null
+  /** the call as spoken (Hindi), when `transcript` is the English translation */
+  transcriptOriginal?: string | null
+  transcriptStatus?: 'done' | 'failed'
   performedBy: string
   performedByName?: string
   createdAt: Timestamp

@@ -83,15 +83,18 @@ export function uploadToCloudinary(
   file: Blob,
   fileName: string,
   onProgress?: (fraction: number) => void,
+  maxBytes: number = CLOUDINARY_MAX_BYTES,
 ): Promise<CloudinaryResult> & { cancel: () => void } {
   const xhr = new XMLHttpRequest()
 
   const promise = new Promise<CloudinaryResult>((resolve, reject) => {
-    if (file.size > CLOUDINARY_MAX_BYTES) {
+    if (file.size > maxBytes) {
       reject(
         new CloudinaryUploadError(
-          `This file is still ${(file.size / 1024 / 1024).toFixed(1)} MB after compression. ` +
-            'The free storage plan accepts up to 10 MB — re-scan or re-export the quote at a lower quality and try again.',
+          maxBytes > CLOUDINARY_MAX_BYTES
+            ? `This file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is ${Math.round(maxBytes / 1024 / 1024)} MB.`
+            : `This file is still ${(file.size / 1024 / 1024).toFixed(1)} MB after compression. ` +
+              'The free storage plan accepts up to 10 MB — re-scan or re-export the quote at a lower quality and try again.',
         ),
       )
       return
