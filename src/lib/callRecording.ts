@@ -10,8 +10,11 @@ import type { ActivityType, CallAnalysis } from '../types'
 export const RECORDING_MAX_BYTES = 100 * 1024 * 1024
 export const RECORDING_ACCEPT = 'audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.amr,.3gp,.mp4,.wma,.flac'
 
-/** Follow-ups that happen by voice: saving one needs the recording. A written note, e-mail or WhatsApp does not. */
-const RECORDING_REQUIRED: ActivityType[] = ['call', 'meeting']
+/**
+ * Follow-ups that cannot be saved without a recording. None for now: the recording is optional (9 Oct 2026, the owner), but the
+ * rule is kept in one place so it can be switched back on by listing 'call' / 'meeting' here.
+ */
+const RECORDING_REQUIRED: ActivityType[] = []
 export function recordingRequiredFor(type: string): boolean {
   return (RECORDING_REQUIRED as string[]).includes(type)
 }

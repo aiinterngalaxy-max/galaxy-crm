@@ -3,11 +3,9 @@ import { recordingRequiredFor, recordingReady, recordingFields, checkRecordingFi
 import transcribe from '../../../api/ai/transcribe'
 
 // 9 Oct 2026: a follow-up that is a call or a meeting cannot be saved without its recording; the recording is turned into text.
-describe('which follow-ups need a recording', () => {
-  it('calls and meetings do, written notes / e-mail / WhatsApp do not', () => {
-    expect(recordingRequiredFor('call')).toBe(true)
-    expect(recordingRequiredFor('meeting')).toBe(true)
-    for (const t of ['note', 'email', 'whatsapp', 'follow_up', 'status_change']) expect(recordingRequiredFor(t)).toBe(false)
+describe('recording on a follow-up', () => {
+  it('none: the recording is optional, so every follow-up saves with or without one', () => {
+    for (const t of ['call', 'meeting', 'note', 'email', 'whatsapp', 'follow_up']) expect(recordingRequiredFor(t)).toBe(false)
   })
 
   const att = (status: RecordingAttachment['status'], url = 'https://res.cloudinary.com/x/video/upload/a.mp3'): RecordingAttachment => ({ url, fileName: 'a.mp3', transcript: 'hello', status })
