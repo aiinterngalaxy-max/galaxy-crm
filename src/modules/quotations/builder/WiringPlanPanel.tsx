@@ -246,7 +246,7 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
       <div className="grid gap-4 md:grid-cols-2">
         <RoomTable title="Main entrance" tag={null} rows={plan.entrance} images={images} />
         {plan.rooms.map(r => (
-          <RoomTable key={r.column} title={r.name} tag={r.type === 'bedroom' ? (r.hasTv ? 'TV point marked' : 'no TV point') : null} rows={r.devices} images={images} />
+          <RoomTable key={r.column} title={r.column === 'Not room-wise' ? 'Other items' : r.name} tag={r.hasTv ? 'TV point marked' : null} rows={r.devices} images={images} />
         ))}
       </div>
 

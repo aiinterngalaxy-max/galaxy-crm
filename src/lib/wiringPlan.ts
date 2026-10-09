@@ -658,8 +658,8 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
       } else if (p.kind === 'entrance') put(dev, 'entrance', room.type === 'living' ? 'At the room entrance (from the passage / entry side).' : 'At the room entrance door.')
       else if (p.kind === 'ir') {
         if (room.hasTv) put(dev, 'ir', 'Directly under the TV.')
-        else if (room.type === 'bedroom') put(dev, 'bedSide', 'Beside the bed — left or right (no TV point marked in this room).')
-        else put(dev, 'bedSide', 'Beside the seating area (no TV point marked in this room).')
+        else if (room.type === 'bedroom') put(dev, 'bedSide', 'Beside the bed — left or right.')
+        else put(dev, 'bedSide', 'Beside the seating area.')
       } else if (p.kind === 'panel' && !p.modules) put(dev, 'near', 'In this room.')
       else if (p.kind === 'panel' && room.type === 'bedroom') {
         if (p.socket) {

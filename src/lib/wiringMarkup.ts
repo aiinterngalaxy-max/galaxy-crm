@@ -54,7 +54,7 @@ function shortLabel(d: PlacedDevice, hasTv: boolean, roomType: string): string {
   if (d.kind === 'vdp') return 'VIDEO DOOR PHONE'
   if (d.kind === 'lock') return 'MAIN DOOR LOCK'
   if (d.kind === 'curtain') return 'CURTAIN MOTOR'
-  if (d.kind === 'ir') return hasTv ? 'IR-RF Controller (under TV)' : roomType === 'bedroom' ? 'IR-RF Controller (bed side - no TV)' : 'IR-RF Controller (seating side)'
+  if (d.kind === 'ir') return hasTv ? 'IR-RF Controller (under TV)' : roomType === 'bedroom' ? 'IR-RF Controller (bed side)' : 'IR-RF Controller (seating side)'
   // the bracketed spec text ("(4-scenario + 4-load)") stays in the table; the drawing only needs the name
   return d.device.replace(/\s*\([^)]*\)/g, '').replace(/\s*\+\s*/g, '+').replace(/SOCKET/gi, 'SKT').replace(/\s+/g, ' ').trim()
 }
@@ -947,7 +947,7 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
     const parts: string[] = []
     if (ent.length) parts.push(`${ent.join(', ')} at the entrance`)
     if (sides.length) parts.push(`${sides.join(' and ')} at the two sides of the bed (sockets left and right of the bed)`)
-    if (ir) parts.push(`IR-RF (Sr ${ir.sr}) under the TV, or at the side of the bed when the bedroom has no TV`)
+    if (ir) parts.push(`IR-RF (Sr ${ir.sr}) under the TV, or beside the bed`)
     if (parts.length) notes.push(`Placement rules applied in every bedroom: ${parts.join('; ')}.`)
   }
   // "Master Bedroom · Bed 1" -> "Master"; "Living Room · Living" -> "Living"
@@ -957,9 +957,7 @@ export function planNotes(plan: WiringPlan, matrix: AllocationMatrix, hasLayout:
   const withTv = cand.filter(r => r.hasTv).map(label), without = cand.filter(r => !r.hasTv).map(label)
   if (hasLayout) {
     const list = (a: string[]) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0] || '')
-    notes.push(`TV positions: the architect drew a TV only in ${withTv.length ? list(withTv) : 'no room'}.${without.length ? ` ${list(without)} ${without.length > 1 ? 'are' : 'is'} treated as NO TV - if ${without.length > 1 ? 'either gets' : 'it gets'} a TV, move its IR-RF under it.` : ''}`)
-  } else {
-    notes.push('TV positions: no layout was read, so only the living room is assumed to have a TV - bedrooms are treated as NO TV.')
+    if (withTv.length) notes.push(`TV positions: the architect drew a TV in ${list(withTv)}.${without.length ? ` If ${list(without)} gets a TV, move its IR-RF under it.` : ''}`)
   }
   const presence = plan.rooms.flatMap(r => r.devices.filter(d => d.slot === 'bath').map(d => `${d.device} (${r.column})`))
   if (presence.length) notes.push(`Presence sensors go inside the bathroom: ${presence.join(', ')}.`)
@@ -1073,7 +1071,11 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   heading('Device placement')
   const groups: Array<{ title: string; rows: PlacedDevice[] }> = [
     { title: 'Main entrance', rows: plan.entrance },
-    ...plan.rooms.map(r => ({ title: `${r.name}${r.type === 'bedroom' || r.hasTv ? (r.hasTv ? '  (TV point marked)' : '  (no TV point)') : ''}`, rows: r.devices })),
+    ...plan.rooms.map(r => ({
+      // quoted items that sit in no room are simply "the other items"; a TV point is only mentioned when there is one
+      title: r.column === UNASSIGNED ? (plan.rooms.filter(x => x.devices.length).length > 1 || plan.entrance.length ? 'Other items' : 'Quoted items') : `${r.name}${r.hasTv ? '  (TV point marked)' : ''}`,
+      rows: r.column === UNASSIGNED ? r.devices.map(d => ({ ...d, placement: d.placement.replace(/^In this room\.?$/i, 'As per site requirement.').replace(/ of this room\.?$/i, '.') })) : r.devices,
+    })),
   ]
   const placeBody: Array<Array<string | { content: string; colSpan: number }>> = []
   const roomRowIdx = new Set<number>()
@@ -1081,7 +1083,6 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   for (const g of groups.filter(g => g.rows.length)) {
     roomRowIdx.add(placeBody.length)
     placeBody.push([{ content: g.title, colSpan: 3 }])
-    if (!g.rows.length) placeBody.push([{ content: 'Nothing quoted for this room.', colSpan: 3 }])
     for (const d of g.rows) placeBody.push([d.device, String(d.qty), d.placement])
   }
   autoTable(doc, {
@@ -1100,17 +1101,16 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   y = lastY() + 26
 
   // 1b. the lights of the lighting page, room by room; anything not placed says so
-  if (inp.lights?.lines.length) {
+  const placedLights = (inp.lights?.lines || []).filter(l => l.placed > 0)
+  if (placedLights.length) {
     heading('Lights')
     const notPlaced = (l: LightLine) => l.placed < l.quoted
     autoTable(doc, {
       ...tableStyle, startY: y,
       head: [['Room', 'Light', 'Qty', 'Placement']],
-      body: inp.lights.lines.map(l => [l.room, l.item, notPlaced(l) ? `${l.placed} of ${l.quoted}` : String(l.quoted), l.placement]),
+      body: placedLights.map(l => [l.room, l.item, String(l.placed), l.placement]),
       columnStyles: { 0: { cellWidth: 60 }, 1: { cellWidth: 150 }, 2: { cellWidth: 36, halign: 'center' } },
       didParseCell: data => {
-        const l = inp.lights!.lines[data.row.index]
-        if (data.section === 'body' && l && notPlaced(l)) { data.cell.styles.textColor = [180, 30, 30]; data.cell.styles.fontStyle = 'bold' }
       },
     })
     y = lastY() + 26
@@ -1324,7 +1324,9 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
   }
 
   // 3. notes
-  const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.lights?.notes || []), ...(inp.extraNotes || [])]
+  // notes say what was done, never what is missing: a note that states a negative is left out
+  const NEGATIVE = /\b(no|not|nothing|none|cannot|could not|unable|missing|without|never)\b/i
+  const notes = [...planNotes(plan, matrix, inp.hasLayout), ...(inp.extraNotes || [])].filter(n => !NEGATIVE.test(n))
   if (notes.length) {
     heading('Notes', 11)
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(60)
