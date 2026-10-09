@@ -28,7 +28,7 @@ import {
 import { recalcLeadScore, registerLeadCall } from '../../lib/leadScore'
 import { syncStatusFromNote } from '../../lib/leadStatus'
 import { CallRecordingField } from '../../components/CallRecordingField'
-import { recordingRequiredFor, recordingReady, recordingFields, type RecordingAttachment } from '../../lib/callRecording'
+import { recordingRequiredFor, recordingReady, recordingFields, analyzeCall, type RecordingAttachment } from '../../lib/callRecording'
 import type { Lead, LeadStatus, LeadActivity, ActivityType, CallOutcome, Quotation, QuoteDoc } from '../../types'
 import toast from 'react-hot-toast'
 
@@ -457,6 +457,20 @@ export function LeadDetail() {
     }
   }
 
+  /** the sentiment reading for a call that was saved without one (or whose reading failed) */
+  const analyseActivity = async (act: LeadActivity) => {
+    if (!id || !act.transcript) return
+    toast.loading("Reading the customer's mood and interest…", { id: `an-${act.id}` })
+    try {
+      const analysis = await analyzeCall(act.transcript)
+      await updateDoc(doc(db, 'leads', id, 'activities', act.id), { analysis })
+      setActivities(prev => prev.map(a => (a.id === act.id ? { ...a, analysis } : a)))
+      toast.success('Done', { id: `an-${act.id}` })
+    } catch {
+      toast.error('Could not read this call — please try again', { id: `an-${act.id}` })
+    }
+  }
+
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="text-sm text-gray-600">Loading lead…</div></div>
   }
@@ -808,7 +822,7 @@ export function LeadDetail() {
             <div className="p-5 border-b border-gray-800 flex items-center justify-between">
               <h3 className="section-header">Activity Timeline</h3>
             </div>
-            <ActivityLog activities={activities} onDelete={canEdit ? deleteActivity : undefined} />
+            <ActivityLog activities={activities} onDelete={canEdit ? deleteActivity : undefined} onAnalyse={canEdit ? analyseActivity : undefined} />
           </Card>
         </div>
       </div>

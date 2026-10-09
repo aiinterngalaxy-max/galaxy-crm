@@ -23,7 +23,7 @@ describe('which follow-ups need a recording', () => {
 
   it('saves the recording and its text on the activity', () => {
     expect(recordingFields({ ...att('ready'), transcriptOriginal: 'नमस्ते' })).toEqual({
-      recordingUrl: 'https://res.cloudinary.com/x/video/upload/a.mp3', recordingName: 'a.mp3', transcript: 'hello', transcriptOriginal: 'नमस्ते', transcriptStatus: 'done',
+      recordingUrl: 'https://res.cloudinary.com/x/video/upload/a.mp3', recordingName: 'a.mp3', transcript: 'hello', transcriptOriginal: 'नमस्ते', transcriptStatus: 'done', analysis: null,
     })
     expect(recordingFields(att('transcript-failed')).transcriptStatus).toBe('failed')
   })
@@ -69,5 +69,31 @@ describe('/api/ai/transcribe', () => {
     expect(r.code).toBe(200)
     expect(r.body).toEqual({ text: 'Sir, I will send the quotation today.' })
     expect(calls.some(c => c.includes('/video/upload/f_mp3,br_32k/') && c.endsWith('.mp3'))).toBe(true)
+  })
+})
+
+import { parseCallAnalysis } from '../callRecording'
+
+describe('the sentiment reading of a call', () => {
+  const good = '{"sentiment":"mixed","tone":"polite but hesitant","interest":"medium","summary":"Wants a quote.","positives":["likes the touch panels"],"concerns":["price"],"ourMistakes":["quote came 3 days late"],"nextSteps":["send revised quote"]}'
+  it('reads the AI answer, even inside code fences', () => {
+    const a = parseCallAnalysis('```json\n' + good + '\n```')!
+    expect(a.sentiment).toBe('mixed')
+    expect(a.interest).toBe('medium')
+    expect(a.ourMistakes).toEqual(['quote came 3 days late'])
+    expect(a.nextSteps).toEqual(['send revised quote'])
+  })
+  it('keeps the lists empty when the call has no mistakes, and rejects an unusable answer', () => {
+    expect(parseCallAnalysis(good.replace('["quote came 3 days late"]', '[]'))!.ourMistakes).toEqual([])
+    expect(parseCallAnalysis('sorry, I cannot')).toBeNull()
+    expect(parseCallAnalysis('{"sentiment":"angry","interest":"high"}')).toBeNull()
+  })
+  it('is saved on the activity with the recording', () => {
+    const a = parseCallAnalysis(good)!
+    expect(recordingFields({ url: 'https://res.cloudinary.com/x/a.mp3', fileName: 'a.mp3', transcript: 'hi', status: 'ready', analysis: a }).analysis).toEqual(a)
+    expect(recordingFields({ url: 'https://res.cloudinary.com/x/a.mp3', fileName: 'a.mp3', transcript: 'hi', status: 'ready' }).analysis).toBeNull()
+  })
+  it('does not let a follow-up save while the reading is still running', () => {
+    expect(recordingReady({ url: 'u', fileName: 'a', transcript: 'hi', status: 'analysing' })).toBe(false)
   })
 })

@@ -1,10 +1,11 @@
 import { useRef } from 'react'
 import { Mic, Upload, Loader2, RotateCcw, X, AlertCircle, CheckCircle2 } from 'lucide-react'
 import {
-  RECORDING_ACCEPT, checkRecordingFile, uploadRecording, transcribeRecording, toEnglish,
+  RECORDING_ACCEPT, checkRecordingFile, uploadRecording, transcribeRecording, toEnglish, analyzeCall,
   type RecordingAttachment,
 } from '../lib/callRecording'
 import { reloadIfStaleChunk } from '../lib/staleChunk'
+import { CallAnalysisCard } from './CallAnalysisCard'
 
 interface Props {
   value: RecordingAttachment | null
@@ -26,7 +27,14 @@ export function CallRecordingField({ value, onChange, required }: Props) {
       const spoken = await transcribeRecording(url)
       if (!spoken.trim()) throw new Error('No speech was found in this recording.')
       const { english, original } = await toEnglish(spoken)
-      onChange({ url, fileName, transcript: english, ...(original ? { transcriptOriginal: original } : {}), status: 'ready' })
+      const base = { url, fileName, transcript: english, ...(original ? { transcriptOriginal: original } : {}) }
+      onChange({ ...base, status: 'analysing' })
+      try {
+        onChange({ ...base, status: 'ready', analysis: await analyzeCall(english) })
+      } catch {
+        // the text is there; the sentiment reading can be run again later from the timeline
+        onChange({ ...base, status: 'ready' })
+      }
     } catch (err) {
       if (reloadIfStaleChunk(err)) return
       onChange({ url, fileName, transcript: '', status: 'transcript-failed', error: err instanceof Error ? err.message : 'Speech to text failed' })
@@ -99,12 +107,16 @@ export function CallRecordingField({ value, onChange, required }: Props) {
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Converting speech to text… this takes up to a minute for a long call.
             </p>
           )}
-          {value.status === 'ready' && (
+          {value.status === 'analysing' && (
+            <p className="text-xs text-indigo-300 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Reading the customer's mood and interest…</p>
+          )}
+          {(value.status === 'ready' || value.status === 'analysing') && value.transcript && (
             <div>
               <p className="text-[11px] text-emerald-400 flex items-center gap-1 mb-1"><CheckCircle2 className="w-3.5 h-3.5" /> Speech converted to text</p>
               <div className="max-h-40 overflow-auto rounded-lg bg-gray-900/70 p-2.5 text-xs text-gray-300 whitespace-pre-wrap leading-relaxed">{value.transcript}</div>
             </div>
           )}
+          {value.analysis && <CallAnalysisCard analysis={value.analysis} />}
           {value.status === 'transcript-failed' && value.url && (
             <div className="text-xs text-amber-300 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />

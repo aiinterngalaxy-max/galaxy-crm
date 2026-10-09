@@ -4,7 +4,7 @@
  */
 import { uploadToCloudinary } from './cloudinaryUpload'
 import { callClaude } from './ai'
-import type { ActivityType } from '../types'
+import type { ActivityType, CallAnalysis } from '../types'
 
 /** Phone recordings are large (an hour of m4a is ~60 MB); Cloudinary's free plan takes audio up to 100 MB. */
 export const RECORDING_MAX_BYTES = 100 * 1024 * 1024
@@ -23,7 +23,9 @@ export interface RecordingAttachment {
   transcript: string
   /** the call as spoken, when it was translated */
   transcriptOriginal?: string
-  status: 'uploading' | 'transcribing' | 'ready' | 'transcript-failed'
+  status: 'uploading' | 'transcribing' | 'analysing' | 'ready' | 'transcript-failed'
+  /** the sentiment reading of the call (absent when it could not be made) */
+  analysis?: CallAnalysis
   progress?: number
   error?: string
 }
@@ -41,6 +43,7 @@ export function recordingFields(a: RecordingAttachment) {
     transcript: a.transcript || null,
     transcriptOriginal: a.transcriptOriginal || null,
     transcriptStatus: a.status === 'ready' ? 'done' : 'failed',
+    analysis: a.analysis ?? null,
   }
 }
 
@@ -70,6 +73,60 @@ export async function transcribeRecording(audioUrl: string): Promise<string> {
 }
 
 const INDIC = /[ऀ-෿]/
+
+
+
+const SENTIMENTS = ['positive', 'neutral', 'negative', 'mixed']
+const INTERESTS = ['high', 'medium', 'low', 'none']
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean).slice(0, 6) : [])
+
+/** Reads the AI's JSON answer into a CallAnalysis; tolerates code fences and missing fields. Null when it is not usable. */
+export function parseCallAnalysis(raw: string): CallAnalysis | null {
+  const start = raw.indexOf('{'), end = raw.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  let j: Record<string, unknown>
+  try { j = JSON.parse(raw.slice(start, end + 1)) } catch { return null }
+  const sentiment = String(j.sentiment || '').toLowerCase()
+  const interest = String(j.interest || '').toLowerCase()
+  if (!SENTIMENTS.includes(sentiment) || !INTERESTS.includes(interest)) return null
+  return {
+    sentiment: sentiment as CallAnalysis['sentiment'],
+    interest: interest as CallAnalysis['interest'],
+    tone: String(j.tone || '').trim(),
+    summary: String(j.summary || '').trim(),
+    positives: list(j.positives), concerns: list(j.concerns), ourMistakes: list(j.ourMistakes), nextSteps: list(j.nextSteps),
+  }
+}
+
+/**
+ * Sentiment reading of a call from what was said (the words — not the pitch of the voice): the customer's mood, how likely they
+ * are to go ahead or buy again, what worries them, and anything on Galaxy's side that went wrong.
+ */
+export async function analyzeCall(transcript: string): Promise<CallAnalysis> {
+  const text = transcript.length > 12000 ? transcript.slice(0, 12000) : transcript
+  const raw = await callClaude(
+    `Below is the transcript of a phone call between a Galaxy Home Automation team member and a customer / lead (speaker labels may be missing). Judge the CUSTOMER from their words and manner.
+
+TRANSCRIPT:
+${text}
+
+Return ONLY this JSON, no markdown:
+{"sentiment":"positive|neutral|negative|mixed","tone":"a few words on how the customer sounded, e.g. polite but hesitant","interest":"high|medium|low|none","summary":"2 sentences: what the call was about and where it stands","positives":[],"concerns":[],"ourMistakes":[],"nextSteps":[]}
+
+Where:
+- interest: how likely the customer is to go ahead now or buy more products / services in future
+- positives: signs the customer is happy or interested (max 4, short)
+- concerns: what worries or hesitates the customer: price, delay, trust, competitor, family decision (max 4, short)
+- ourMistakes: anything Galaxy did wrong or the customer is unhappy about: delay, wrong item, no callback, poor service. Empty list when there is none. Never invent one
+- nextSteps: what the team should do next (max 3, short)`,
+    'You are a sales-call analyst. Be factual and use only what is in the transcript. Return only a JSON object.',
+    1200,
+    0,
+  )
+  const parsed = parseCallAnalysis(raw)
+  if (!parsed) throw new Error('The AI answer could not be read')
+  return parsed
+}
 
 /** The call in English: text already in Latin letters is kept as it is, Hindi (Devanagari) is translated. */
 export async function toEnglish(text: string): Promise<{ english: string; original?: string }> {

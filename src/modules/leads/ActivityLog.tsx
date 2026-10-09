@@ -2,6 +2,7 @@ import { Phone, MessageSquare, Users, FileText, Clock, Mail, AlertCircle, Trash2
 import { formatDateTime } from '../../lib/utils'
 import type { LeadActivity, ActivityType } from '../../types'
 import { cn } from '../../lib/utils'
+import { CallAnalysisCard } from '../../components/CallAnalysisCard'
 
 const TYPE_CONFIG: Record<ActivityType, { icon: React.ReactNode; color: string; label: string }> = {
   call:               { icon: <Phone className="w-3.5 h-3.5" />,        color: 'text-green-400 bg-green-900/30',   label: 'Call' },
@@ -17,9 +18,11 @@ const TYPE_CONFIG: Record<ActivityType, { icon: React.ReactNode; color: string; 
 interface ActivityLogProps {
   activities: LeadActivity[]
   onDelete?: (activityId: string) => void
+  /** run the sentiment reading on a call that was saved without one */
+  onAnalyse?: (activity: LeadActivity) => void
 }
 
-export function ActivityLog({ activities, onDelete }: ActivityLogProps) {
+export function ActivityLog({ activities, onDelete, onAnalyse }: ActivityLogProps) {
   if (activities.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -87,6 +90,9 @@ export function ActivityLog({ activities, onDelete }: ActivityLogProps) {
                       </details>
                     ) : act.transcriptStatus === 'failed' ? (
                       <p className="text-[11px] text-amber-300">The text of this call could not be made — the recording is saved above.</p>
+                    ) : null}
+                    {act.analysis ? <CallAnalysisCard analysis={act.analysis} /> : act.transcript && onAnalyse ? (
+                      <button type="button" onClick={() => onAnalyse(act)} className="text-xs text-indigo-300 hover:text-indigo-200 underline underline-offset-2">Read the customer's mood and interest from this call</button>
                     ) : null}
                   </div>
                 )}

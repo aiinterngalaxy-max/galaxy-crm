@@ -160,6 +160,20 @@ export type CallOutcome =
   | 'not_interested'
   | 'interested'
 
+export interface CallAnalysis {
+  sentiment: 'positive' | 'neutral' | 'negative' | 'mixed'
+  /** how the customer sounded, in a few words ("polite but hesitant") */
+  tone: string
+  /** how likely the customer is to go ahead / buy more */
+  interest: 'high' | 'medium' | 'low' | 'none'
+  summary: string
+  positives: string[]
+  concerns: string[]
+  /** anything on our side that went wrong or that the customer is unhappy about */
+  ourMistakes: string[]
+  nextSteps: string[]
+}
+
 export interface LeadActivity {
   id: string
   leadId: string
@@ -175,6 +189,8 @@ export interface LeadActivity {
   /** the call as spoken (Hindi), when `transcript` is the English translation */
   transcriptOriginal?: string | null
   transcriptStatus?: 'done' | 'failed'
+  /** what the call says about the customer: mood, how likely they are to go ahead, concerns, anything we got wrong */
+  analysis?: CallAnalysis | null
   performedBy: string
   performedByName?: string
   createdAt: Timestamp
