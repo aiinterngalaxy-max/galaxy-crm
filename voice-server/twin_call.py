@@ -57,7 +57,7 @@ from pipecat.workers.runner import WorkerRunner
 from bot import RotatingGroqLLMService, _transcript
 from edge_tts_service import ACKS, EdgeTTSService, warm_phrase_cache
 from orpheus_tts_service import OrpheusTTSService, orpheus_ready
-from groq_keys import groq_http_client, load_keys
+from groq_keys import _text, groq_http_client, load_keys, set_call_notes
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
 
@@ -69,6 +69,7 @@ TURN_SECS = float(os.getenv("TWIN_TURN_SECS", "1.1"))
 PATIENT_SECS = float(os.getenv("TWIN_PATIENT_SECS", "1.6"))   # extra wait after a long statement: he is still collecting his thoughts      # he is an over-explainer: 0.7 s cut him off mid-thought
 IDLE_SECS = float(os.getenv("TWIN_IDLE_SECS", "35"))       # quiet this long -> the twin carries on by itself
 MAX_NUDGES = 3
+NOTES_KEEP = int(os.getenv("TWIN_NOTES_KEEP_TURNS", "4"))   # Krish's newest turns always reach the model word for word; older ones become notes
 GOODBYE = re.compile(r"\b(bye|goodbye|good bye|that'?s all|that is all|i'?m done|we'?re done|hang up|end the call|end call|talk (to you )?later|"
                      r"call you later|disconnect|cut the call|chalo bye|theek hai bye|rakhta hoon|rakhti hoon|phone rakh)\b", re.I)
 TWIN_VOICE = os.getenv("TWIN_VOICE", "en-US-AvaMultilingualNeural")
@@ -109,6 +110,30 @@ def passphrase_matches(text: str) -> bool:
 
 
 CONFIRM_TOOLS = {"chief_task", "chief_answer", "session_send", "session_new"}
+
+# BOARDROOM REQUESTS (12 Oct 2026). On 8 Oct Krish said "Let's have a boardroom meeting with Galaxy" and the model called search_files and
+# ask_claude instead of cabin_convene, twice. The prompt cannot guarantee a tool choice, so the tool handler decides: when his last words
+# ask for a meeting with the chiefs and the model reaches for any other tool, that call becomes cabin_convene (free pool, think mode).
+_MEETING = re.compile(
+    r"\b(board\s*room|boardroom|board\s+meeting|board\s+of\s+(?:directors|chiefs)|meeting\s+(?:with|of)\s+(?:the\s+)?(?:chiefs?|board|team|cabin|execs?|executives)"
+    r"|(?:meeting|meet)\s+with\s+(?:galaxy|topzcab|topz|electronics|earthsay|earth\s*say|galaxy\s*os|the\s+group)"
+    r"|(?:get|call|bring)\s+(?:all\s+)?(?:the\s+)?(?:chiefs|board|chief\s+officers)(?:\s+together)?|convene|ask\s+all\s+(?:the\s+)?chiefs)\b", re.I)
+_BIZ = [("galaxyos", re.compile(r"galaxy\s*os\b|\bsaas\b", re.I)), ("topzcab", re.compile(r"topz\s*cab|topzcab|\btopz\b|\bcabs?\b", re.I)),
+        ("electronics", re.compile(r"\belectronics\b", re.I)), ("earthsay", re.compile(r"earth\s*say|earthsay", re.I)),
+        ("group", re.compile(r"\b(?:group|family)\b", re.I)), ("galaxy", re.compile(r"\bgalaxy\b", re.I))]
+MEETING_OVERRIDE = {"search_files", "ask_claude", "ask_ceo_twin", "session_new", "session_send", "cabin_enter", "cabins_overview"}
+
+
+def board_meeting_request(text: str):
+    """The business whose board Krish asked to convene, '' when he did not name one (HQ then uses the current cabin), or None when he
+    did not ask for a meeting at all."""
+    t = fix_transcript(text or "")
+    if not _MEETING.search(t) or len(t.split()) > 60:
+        return None
+    for biz, rx in _BIZ:
+        if rx.search(t):
+            return biz
+    return ""
 YES = re.compile(r"\b(yes|yeah|yep|yup|ya|correct|right|exactly|sure|go ahead|do it|go on|go for it|proceed|confirmed?|haan|han|haanji|theek hai|thik hai|"
                  r"sahi|kar do|bhej do|ok do it|okay do it|(?:you can |please |just )?send (?:it|that|this|the task|a task)|you can send)\b", re.I)
 NO = re.compile(r"\b(no|nope|not|nahi|nahin|wait|stop|don'?t|wrong|change|instead|actually|but|except|rather)\b", re.I)
@@ -456,10 +481,75 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     tool_hist: list = []
     pending_confirm: dict = {"n": None}
 
+    # CALL NOTES (Krish, 8 Oct 2026: "I'm an over talker; get the pointers from what I say, then put that to Groq"). The older part of
+    # the call is rewritten as pointers by a summariser in HQ (local qwen, no Groq tokens), in the background, never on the reply path.
+    # groq_keys then sends the notes plus his newest NOTES_KEEP turns word for word. His newest words are never summarised first: the
+    # phone line already garbles them, and a second lossy step on "5,000, not 25,000" is how a wrong figure reaches a chief.
+    notes: dict = {"text": "", "first": "", "n": 0, "busy": False, "task": None}
+    ledger: dict = {"sent": [], "held": None}   # what was REALLY sent or held, from the tool handler, not from any model
+    set_call_notes(None)
+
+    def _publish_notes():
+        """Notes = the summariser's pointers + the task status written by this code. The first test of the summariser on the real
+        8 Oct 09:00 call wrote "Task status: SENT" for a task that was never sent, so a model is not allowed to say it."""
+        if not notes["text"]:
+            return
+        status = "TASK STATUS (written by the phone system; this is the truth, whatever the pointers or the conversation suggest): "
+        status += ("really sent in this call: " + "; ".join(ledger["sent"][-6:])) if ledger["sent"] else "nothing has been sent in this call yet"
+        if ledger["held"]:
+            status += ". HELD, NOT sent, waiting for his yes: " + ledger["held"]
+        set_call_notes(notes["text"] + "\n" + status, notes["first"])
+
+    async def _update_notes():
+        if notes["busy"]:
+            return
+        msgs = [m for m in context.get_messages() if isinstance(m, dict)]
+        mine = [i for i, m in enumerate(msgs) if m.get("role") == "user" and _text(m.get("content")).strip()
+                and not _text(m.get("content")).startswith("[")]
+        if len(mine) <= NOTES_KEEP:
+            return
+        cut = mine[-NOTES_KEEP]                      # the first turn that stays word for word
+        if cut <= notes["n"]:
+            return
+        lines = []
+        for m in msgs[notes["n"]:cut]:
+            role, t = m.get("role"), " ".join(_text(m.get("content")).split())
+            if role == "user" and t:
+                lines.append(("Note: " if t.startswith("[") else "Krish: ") + t[:1500])
+            elif role == "assistant":
+                for c in m.get("tool_calls") or []:
+                    f = c.get("function") or {}
+                    lines.append(f"Twin called {f.get('name')} {str(f.get('arguments'))[:300]}")
+                if t:
+                    lines.append("Twin: " + t[:400])
+            elif role == "tool" and t:
+                lines.append("Tool result: " + t[:260])
+        if sum(map(len, lines)) < 300:               # too little to be worth a pass; it stays word for word for now
+            return
+        notes["busy"] = True
+        try:
+            r = await asyncio.to_thread(_safe_hq, "POST", "/api/voice/phone-notes", {"notes": notes["text"], "turns": "\n".join(lines)[:7000]}, 100)
+            text = ((r or {}).get("notes") or "").strip()
+            if len(text) > 40:
+                notes.update(text=text, n=cut, first=_text(msgs[cut].get("content")))
+                _publish_notes()
+                logger.info(f"Twin: call notes updated ({len(text)} chars, cover {cut} messages, {(r or {}).get('engine')}, {(r or {}).get('ms')} ms)")
+            else:
+                logger.warning("Twin: call notes NOT updated (the summariser gave nothing); older turns stay as they are")
+        finally:
+            notes["busy"] = False
+
     async def tool(params: FunctionCallParams):
         name = params.function_name
         arg = (params.arguments or {}).get(TOOL_ARG.get(name, ""), "")
         logger.info(f"TOOLCALL {name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:300]}")
+        if name in MEETING_OVERRIDE:
+            said = [t["text"] for t in _transcript(context) if t["role"] == "user" and not t["text"].startswith("[")]
+            biz = board_meeting_request(said[-1]) if said else None
+            if biz is not None:
+                logger.warning(f"Twin: {name} replaced by cabin_convene (he asked for a board meeting: {said[-1][-90:]!r}, business {biz or 'current'})")
+                name = "cabin_convene"
+                params.arguments = {"business": biz, "agenda": said[-1][:600], "mode": "think"}
         if name in CONFIRM_TOOLS:
             # READ-BACK GATE (7 Oct 2026): the phone line mishears him, and the twin used to send garbled tasks to the chiefs
             # ("glide demintuning", "OpenGlose, Jotun"). Work is only sent after the twin has read it back and Krish said yes.
@@ -469,6 +559,8 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             ok_yes = pending_confirm["n"] is not None and n_user > pending_confirm["n"] and len(last.split()) <= YES_MAX_WORDS and YES.search(last) and not NO.search(last)
             if not ok_yes:
                 pending_confirm["n"] = n_user
+                ledger["held"] = f"{name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:220]}"
+                _publish_notes()
                 logger.info(f"Twin: {name} HELD for read-back (last words: {last[-70:]!r})")
                 await params.result_callback({"ok": False, "error": "NOT SENT YET. Phone lines garble speech, so first read the task back to Krish in one or two "
                                                                       "short sentences, in your own clear words, with the key details (what, how long, what to include). Then ask "
@@ -487,6 +579,11 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
         if name not in SESSION_TOOLS:
             await params.llm.push_frame(TTSSpeakFrame(FILLER.get(name, "One second.")))
         try:
+            if name in ACTION_TOOLS:
+                ledger["sent"].append(f"{name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:180]}")
+                if name in CONFIRM_TOOLS:
+                    ledger["held"] = None
+                _publish_notes()
             if os.getenv("TWIN_DRYRUN") and name in DRYRUN_WRITES:   # test calls must not task the real chiefs or edit the to-do list
                 await params.result_callback({"ok": True, "result": "(test mode) done"})
                 return
@@ -496,6 +593,9 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                 record.action(f"{name} {json.dumps(params.arguments or {}, ensure_ascii=False)[:260]} -> {(r.get('result') or '')[:160]}")
             await params.result_callback({"ok": True, "result": (r.get("result") or "")[:3000]})
         except Exception as exc:
+            if name in ACTION_TOOLS and ledger["sent"]:
+                ledger["sent"][-1] = "FAILED, not sent: " + ledger["sent"][-1]
+                _publish_notes()
             await params.result_callback({"ok": False, "error": f"HQ tool failed: {exc}"})
 
     async def end_call(params: FunctionCallParams):
@@ -549,6 +649,8 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
             if not gate.ok:
                 continue
             await record.flush(context)   # live transcript: saved within ~3 s, so a cut call or a restart loses almost nothing
+            if not notes["busy"]:
+                notes["task"] = asyncio.create_task(_update_notes())
             now = time.monotonic()
             if audio.tx_buffer:                      # the twin is talking: that is activity, not silence
                 pulse.last = max(pulse.last, now)
@@ -616,6 +718,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     finally:
         wd.cancel()
         an.cancel()
+        set_call_notes(None)
 
     await record.flush(context)
     turns = _transcript(context)

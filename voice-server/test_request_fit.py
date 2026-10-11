@@ -123,5 +123,42 @@ for s, want in [("You're on. Yeah, you can send a task and also direct to open t
                 ("Wait, change the number", False), ("End of.", False), ("maybe next week", False)]:
     check(f"confirm {s[:48]!r} -> {want}", ok(s) == want)
 
+# 7. call notes written by the summariser replace the older turns (Krish's pointers idea)
+def small_convo(n):
+    m = [{"role": "system", "content": SYSTEM}]
+    for i in range(n):
+        m.append({"role": "user", "content": f"Krish turn {i}: budget five thousand first. " * 9})
+        m.append({"role": "assistant", "content": f"Twin reply {i}. Okay."})
+    return m
+
+
+m = small_convo(16)
+b = {"model": "m", "messages": m, "tools": TOOLS, "max_completion_tokens": 500}
+raw_est = sum(map(g._msg_tokens, m)) + int(len(json.dumps(TOOLS)) / 5.5) + 500
+marker = m[1 + 2 * 12]["content"]          # Krish's 13th turn: everything before it is in the notes
+notes = {"text": "Rs 5,000 first instalment.\nWants the CMO to check the funnel.\nTASK STATUS: nothing sent yet", "first_kept": marker}
+check("notes case sits between soft and hard budget", 6600 < raw_est <= 7800, raw_est)
+out, note = g.fit_chat_body(b, 7800, None, 6600)
+check("no notes, under hard budget: untouched", note is None)
+out, note = g.fit_chat_body(b, 7800, notes, 6600)
+ms = out["messages"]
+check("notes replace the older turns", note is not None and "NOTES OF THIS CALL SO FAR" in ms[0]["content"] and "Rs 5,000 first" in ms[0]["content"], note)
+check("notes: first kept message is the marker turn", ms[1]["role"] == "user" and ms[1]["content"] == marker)
+check("notes: newest turns complete", ms[-1] == m[-1] and len(ms) == 1 + 8)
+check("notes: smaller than raw", sum(map(g._msg_tokens, ms)) < sum(map(g._msg_tokens, m)) * 0.9)
+check("notes: valid order", valid(ms) == "")
+out, note = g.fit_chat_body(b, 7800, {"text": "x" * 50, "first_kept": "a turn that is not in this request"}, 6600)
+check("notes that do not match this request are ignored", note is None)
+out, note = g.fit_chat_body({"model": "m", "messages": small_convo(3), "tools": TOOLS, "max_completion_tokens": 500}, 7800, notes, 6600)
+check("under the soft budget: untouched even with notes", note is None)
+big = convo(60)
+marker2 = big[40]["content"] if big[40]["role"] == "user" else next(x["content"] for x in big[40:] if x["role"] == "user")
+out, note = g.fit_chat_body({"model": "m", "messages": big, "tools": TOOLS, "max_completion_tokens": 500}, 7800, {"text": "Pointer one.\nPointer two.", "first_kept": marker2}, 6600)
+ms = out["messages"]
+est = sum(map(g._msg_tokens, ms)) + int(len(json.dumps(TOOLS)) / 5.5) + 500
+check("notes + still too big: fits, notes kept, valid", est <= 7800 and "Pointer one." in ms[0]["content"] and valid(ms) == "" and ms[-1]["content"].startswith("LAST WORDS"), note)
+g.set_call_notes("abc", "first"); check("set_call_notes stores", g._call_notes == {"text": "abc", "first_kept": "first"})
+g.set_call_notes(None); check("set_call_notes clears", g._call_notes is None)
+
 print("\nRESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)

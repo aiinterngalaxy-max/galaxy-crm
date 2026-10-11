@@ -75,7 +75,21 @@ def _digest(dropped: list[dict]) -> str:
     return "...\n" + out[-DIGEST_CHARS:] if len(out) > DIGEST_CHARS else out
 
 
-def fit_chat_body(body: dict, budget: int) -> tuple[dict, str | None]:
+# Call notes (Krish's idea, 8 Oct 2026: "get the pointers from what I say, then put that to Groq"). twin_call keeps running notes
+# of the older part of the live call, written by a summariser on local qwen, and hands them over here. When a request is above
+# the soft budget, everything before `first_kept` is replaced by those notes, so the model gets pointers plus his newest turns
+# word for word, instead of old turns chopped at 240 characters (he usually makes his point at the end). His newest words are
+# never summarised before the model answers: in the 09:00 call all of his speech was 474 tokens against 5,389 of fixed prompt.
+SOFT_BUDGET = int(os.getenv("GROQ_SOFT_BUDGET", "6600"))
+_call_notes: dict | None = None
+
+
+def set_call_notes(text: str | None, first_kept: str = "") -> None:
+    global _call_notes
+    _call_notes = {"text": text, "first_kept": first_kept} if text and first_kept else None
+
+
+def fit_chat_body(body: dict, budget: int, notes: dict | None = None, soft: int | None = None) -> tuple[dict, str | None]:
     """Return (body, note). note is None when the request already fits and was not touched."""
     msgs = body.get("messages")
     if not isinstance(msgs, list) or not msgs or not all(isinstance(m, dict) for m in msgs):
@@ -83,7 +97,7 @@ def fit_chat_body(body: dict, budget: int) -> tuple[dict, str | None]:
     reserve = int(body.get("max_completion_tokens") or body.get("max_tokens") or 500)
     tools_t = int(len(json.dumps(body["tools"])) / 5.5) if body.get("tools") else 0   # measured: 5,687 chars of tool JSON = 860 tokens
     before = sum(map(_msg_tokens, msgs)) + tools_t + reserve
-    if before <= budget:
+    if before <= (min(budget, soft) if notes and soft else budget):
         return body, None
     k = 0
     while k < len(msgs) and msgs[k].get("role") in ("system", "developer"):
@@ -91,11 +105,36 @@ def fit_chat_body(body: dict, budget: int) -> tuple[dict, str | None]:
     head, rest = [dict(m) for m in msgs[:k]], [dict(m) for m in msgs[k:]]
     if not rest:
         return body, None
-    room = budget - reserve - tools_t - sum(map(_msg_tokens, head))
+    # the older part of the call is already written up as notes: use them in place of those turns
+    pre, noted = "", 0
+    if notes:
+        i = max((j for j, m in enumerate(rest) if m.get("role") == "user" and _text(m.get("content")) == notes["first_kept"]), default=0)
+        if i > 0:
+            pre, noted, rest = notes["text"], i, rest[i:]
+    if before <= budget and not pre:   # under the hard limit and no notes that match this request: leave it alone
+        return body, None
+    room = budget - reserve - tools_t - sum(map(_msg_tokens, head)) - (est_tokens(pre) + 60 if pre else 0)
 
-    def done(kept, note):
-        after = sum(map(_msg_tokens, head + kept)) + tools_t + reserve
-        return {**body, "messages": head + kept}, f"{before} -> {after} est. tokens (budget {budget}); {note}"
+    def done(kept, dropped, what):
+        parts = []
+        if pre:
+            parts.append("NOTES OF THIS CALL SO FAR (the older part, as pointers; the messages after this prompt are the newest turns, "
+                         "complete). Rely on them and stay consistent; do not read them out:\n" + pre)
+        if dropped:
+            parts.append(("ALSO EARLIER, shortened:\n" if pre else "EARLIER IN THIS CALL (older turns, shortened to fit; the messages after "
+                          "this prompt are the newest turns, complete). Stay consistent with it; do not read it out:\n") + _digest(dropped))
+        h = head
+        if parts:
+            if h and isinstance(h[-1].get("content"), str):
+                h = h[:-1] + [{**h[-1], "content": h[-1]["content"] + "\n\n" + "\n\n".join(parts)}]
+            else:
+                h = h + [{"role": "system", "content": "\n\n".join(parts)}]
+        after = sum(map(_msg_tokens, h + kept)) + tools_t + reserve
+        return {**body, "messages": h + kept}, f"{before} -> {after} est. tokens (budget {budget}); {what}"
+
+    said = f"{noted} older messages replaced by the call notes" if pre else ""
+    if sum(map(_msg_tokens, rest)) <= room:
+        return done(rest, [], said)
 
     # 1. old tool results first: only the newest one is still needed in full
     last_tool = max((i for i, m in enumerate(rest) if m.get("role") == "tool"), default=-1)
@@ -105,7 +144,7 @@ def fit_chat_body(body: dict, budget: int) -> tuple[dict, str | None]:
             if len(t) > 300:
                 m["content"] = t[:300] + " ...[shortened]"
     if sum(map(_msg_tokens, rest)) <= room:
-        return done(rest, "old tool results shortened")
+        return done(rest, [], "; ".join(x for x in (said, "old tool results shortened") if x))
 
     # 2. newest turns complete, everything older condensed
     room -= est_tokens("x" * DIGEST_CHARS) + 60
@@ -133,17 +172,9 @@ def fit_chat_body(body: dict, budget: int) -> tuple[dict, str | None]:
         t = _text(big.get("content"))
         if len(t) < 400:
             break
-        h = len(t) // 4
-        big["content"] = t[:h] + " ...[shortened]... " + t[-h:]
-    dropped = rest[:cut]
-    if dropped:
-        note = ("EARLIER IN THIS CALL (older turns, shortened to fit; the messages after this prompt are the newest turns, complete). "
-                "Stay consistent with it; do not read it out:\n" + _digest(dropped))
-        if head and isinstance(head[-1].get("content"), str):
-            head[-1]["content"] = head[-1]["content"] + "\n\n" + note
-        else:
-            head.append({"role": "system", "content": note})
-    return done(kept, f"{len(dropped)} older messages condensed, newest {len(kept)} kept")
+        h4 = len(t) // 4
+        big["content"] = t[:h4] + " ...[shortened]... " + t[-h4:]
+    return done(kept, rest[:cut], "; ".join(x for x in (said, f"{cut} older messages condensed, newest {len(kept)} kept") if x))
 
 
 def load_keys() -> list[str]:
@@ -199,10 +230,10 @@ class RotatingKeyTransport(httpx.AsyncBaseTransport):
             body = json.loads(request.content)
         except Exception:
             return request
-        fitted, note = fit_chat_body(body, int(REQUEST_BUDGET * self._fit_scale))
+        fitted, note = fit_chat_body(body, int(REQUEST_BUDGET * self._fit_scale), _call_notes, int(SOFT_BUDGET * self._fit_scale))
         if note is None:
             return request
-        logger.warning(f"Groq request fitted to the size limit: {note}")
+        logger.info(f"Groq request fitted to the size limit: {note}")
         raw = json.dumps(fitted).encode()
         headers = {k: v for k, v in request.headers.items() if k.lower() != "content-length"}
         headers["content-length"] = str(len(raw))
