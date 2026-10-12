@@ -95,11 +95,14 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
   // ...except what is never placed: whatever the quotation lists for a kitchen, and presence sensors when the layout has no bathroom
   const kitchenCols = new Set(matrix.columns.map((col, i) => (roomTypeOf(col) === 'kitchen' ? i : -1)).filter(i => i >= 0))
   const hasBath = facts.rooms.some(r => r.type === 'bathroom')
+  const roomWise = matrix.rows.some(r => r.counts.some((c, i) => c > 0 && matrix.columns[i] !== 'Not room-wise'))
   for (const r of matrix.rows) {
     // lights and their drivers (COB driver, fibre-optic light / engine) are never placed on the device layout
     if (parseDevice(r.name).kind === 'light') continue
     if (parseDevice(r.name).kind === 'presence' && !hasBath) continue
-    want.set(String(r.sr), (want.get(String(r.sr)) || 0) + r.counts.reduce((a, b, i) => a + (kitchenCols.has(i) ? 0 : b), 0))
+    // only what the quotation gives a room is placed (a row with just a Total stays in the quotation) - unless no cell names a room at all
+    const skipLoose = (i: number) => roomWise && matrix.columns[i] === 'Not room-wise'
+    want.set(String(r.sr), (want.get(String(r.sr)) || 0) + r.counts.reduce((a, b, i) => a + (kitchenCols.has(i) || skipLoose(i) ? 0 : b), 0))
   }
   if (c.wiring.curtain > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'curtain')) want.set('CM', c.wiring.curtain)
   if (c.wiring.lock > 0 && !matrix.rows.some(r => parseDevice(r.name).kind === 'lock')) want.set('DL', c.wiring.lock)

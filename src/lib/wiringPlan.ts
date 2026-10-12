@@ -597,6 +597,10 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     }
   })
 
+  // user's rule (2026-10-12): when the quotation fills in room columns, ONLY the products it gives a room are placed on the layout;
+  // everything else (a row with just a Total) stays in the quotation table below. A quote with no room cells at all is the only
+  // case where the loose items are still spread by the placement rules.
+  const roomWise = matrix.rows.some(r => r.counts.some((c, i) => c > 0 && matrix.columns[i] !== UNASSIGNED))
   const entrance: PlacedDevice[] = []
   const totals: WiringPlan['totals'] = []
   matrix.rows.forEach(row => {
@@ -609,6 +613,7 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     // lights and their drivers stay in the quotation table: never a badge on the layout
     if (d.kind === 'light') return
     rooms.forEach((room, ci) => {
+      if (roomWise && room.column === UNASSIGNED) return
       const q = row.counts[ci] || 0
       for (let k = 0; k < q; k++) room.devices.push({ device: row.name, qty: 1, placement: '', sr: row.sr, kind: d.kind })
     })

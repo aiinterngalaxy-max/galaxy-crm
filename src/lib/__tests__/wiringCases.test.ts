@@ -113,8 +113,10 @@ describe('lights are never placed (user rule, 2026-10-12)', () => {
     const placed = r.plan.rooms.flatMap(room => room.devices.map(d => d.device)).concat(r.plan.entrance.map(d => d.device))
     expect(placed.some(n => /cob|driver|fib/i.test(n))).toBe(false)
     expect(placed.some(n => /curtain|lock/i.test(n))).toBe(false)
-    // 6 panels + 3 IR + 2 hubs + 1 socket + 1 T1E panel = 13 badges (the 2 presence sensors need a bathroom on the layout, this case has none); the lights are still in the totals
-    expect(r.markers).toHaveLength(13)
+    // only the products with a room cell: 6 panels + 3 IR + 2 hubs + 1 socket = 12 badges (the 2 presence sensors need a bathroom on the layout, this case has none).
+    // The T1E LCD panel, Cob Driver and Fiber Optic have no room cell: they stay in the quotation, not on the layout.
+    expect(r.markers).toHaveLength(12)
+    expect(placed.some(n => /t1e|lcd/i.test(n))).toBe(false)
     expect(r.plan.totals.find(t => /cob driver/i.test(t.name))?.qty).toBe(12)
   })
 
