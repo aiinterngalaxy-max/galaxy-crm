@@ -3,7 +3,7 @@ import { Download, Tv, AlertTriangle, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { reloadIfStaleChunk } from '../../../lib/staleChunk'
 import { buildWiringPlan, isUsefulPriceTable, withMatrixRooms, packLayoutFacts, type LayoutFacts, type PriceTable, type WiringInputs } from '../../../lib/wiringPlan'
-import { readRoomLabelsFromImage } from '../../../lib/layoutOcr'
+import { readRoomLabelsFromImage, OCR_VERSION } from '../../../lib/layoutOcr'
 import { combineFacts, imageKeyOf } from '../../../lib/placementView'
 import { withAutoRooms } from '../../../lib/wiringRooms'
 import { placeLights, LIGHT_COLORS } from '../../../lib/lightPlacement'
@@ -53,14 +53,14 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
   // a picture layout carries its room names as part of the image: read them once (OCR) and keep them with the quotation
   const imageKey = imageKeyOf(layoutImage)
   const [readingNames, setReadingNames] = useState(false)
-  const needNames = !!layoutImage && !!wallFacts && !wallFacts.rooms.length && wiring.layoutLabels?.image !== imageKey
+  const needNames = !!layoutImage && !!wallFacts && !wallFacts.rooms.length && (wiring.layoutLabels?.image !== imageKey || wiring.layoutLabels?.v !== OCR_VERSION)
   useEffect(() => {
     if (!needNames || !layoutImage) return
     let alive = true
     setReadingNames(true)
     readRoomLabelsFromImage(layoutImage)
-      .then(labels => { if (alive) onChange({ ...wiring, layoutLabels: { image: imageKey, labels }, map: {} }) })
-      .catch(err => { console.error(err); if (alive) onChange({ ...wiring, layoutLabels: { image: imageKey, labels: [] } }) })
+      .then(labels => { if (alive) onChange({ ...wiring, layoutLabels: { image: imageKey, labels, v: OCR_VERSION }, map: {} }) })
+      .catch(err => { console.error(err); if (alive) onChange({ ...wiring, layoutLabels: { image: imageKey, labels: [], v: OCR_VERSION } }) })
       .finally(() => { if (alive) setReadingNames(false) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps

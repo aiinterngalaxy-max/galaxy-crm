@@ -5,7 +5,7 @@
 import { buildWiringPlan, layoutFactsFromLabels, type LayoutFacts, type WiringInputs } from './wiringPlan'
 import { withAutoRooms } from './wiringRooms'
 import { chooseWalls } from './wiringGeometry'
-import { labelsOnDrawing } from './layoutOcr'
+import { labelsOnDrawing, OCR_VERSION } from './layoutOcr'
 import { computeMarkers, applyOverrides, renderMarkedLayout, wallsFromImage } from './wiringMarkup'
 import { placeLights } from './lightPlacement'
 
@@ -25,7 +25,7 @@ export function combineFacts(
   const f0: LayoutFacts = layoutFacts || { rooms: [], tvPoints: [], mainEntry: null }
   // the PDF's own wall shapes or the picture's walls: whichever closes more rooms (see chooseWalls)
   const f = pixelWalls ? { ...f0, walls: chooseWalls(f0.walls, pixelWalls.walls, pixelWalls.frame.w, pixelWalls.frame.h), frame: pixelWalls.frame } : f0
-  const read = layoutLabels?.image === imageKeyOf(layoutImage) ? labelsOnDrawing(layoutLabels.labels, f.walls) : []
+  const read = layoutLabels?.image === imageKeyOf(layoutImage) && layoutLabels.v === OCR_VERSION ? labelsOnDrawing(layoutLabels.labels, f.walls) : []
   if (f.rooms.length || !read.length || !f.frame) return f
   return { ...layoutFactsFromLabels(read, Math.max(f.frame.w, f.frame.h), f.walls, f.frame), walls: f.walls, frame: f.frame }
 }

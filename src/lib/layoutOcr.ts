@@ -108,6 +108,9 @@ export function inkPass(rgba: ArrayLike<number>, w: number, h: number, sat: numb
 
 export const OCR_PASSES = [0, 110, 60, 35]
 
+/** bump when the reader learns new words: quotations that kept labels from an older reader read their layout again (2: "M. BEDROOM", WASHROOM) */
+export const OCR_VERSION = 2
+
 /**
  * Room labels of a picture layout. `recognize` runs Tesseract on one RGBA image and returns its TSV (the browser and the
  * Node scripts each build the image their own way).

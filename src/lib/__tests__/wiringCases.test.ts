@@ -127,3 +127,17 @@ describe('lights are never placed (user rule, 2026-10-12)', () => {
     expect(quotedExtras([[...body, { str: 'Curtain Motor' }, { str: 'Main Door Lock' }], terms])).toEqual({ curtain: 1, lock: 1 })
   })
 })
+
+describe('Aaradhya Parkwood 2BHK picture layout (Rupesh Bende)', () => {
+  it('Bed 1 and Master bed each get their own bedroom and their own washroom', () => {
+    const r = runCase(fromDisk.find(x => x.name === 'rupesh_parkwood_full.json')!)
+    const bed1 = r.plan.rooms.find(x => x.column === 'Bed 1')!, master = r.plan.rooms.find(x => x.column === 'Master bed')!
+    expect(bed1.layoutRoomId).toBeTruthy()
+    expect(master.layoutRoomId).toBeTruthy()
+    expect(bed1.layoutRoomId).not.toBe(master.layoutRoomId)
+    expect(r.facts.rooms.find(x => x.id === master.layoutRoomId)!.name).toMatch(/master/i)
+    const sensors = r.markers.filter(m => m.badge === '12')
+    expect(sensors).toHaveLength(2)
+    expect(Math.hypot(sensors[0].x - sensors[1].x, sensors[0].y - sensors[1].y)).toBeGreaterThan(100)
+  })
+})

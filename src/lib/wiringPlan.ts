@@ -497,7 +497,7 @@ export interface WiringInputs {
   /** badges the user dragged on the marked layout: key -> position as a fraction of the image (0..1) */
   pos?: Record<string, { x: number; y: number }>
   /** room names read off a picture layout (OCR), saved so it is read once; `image` identifies which layout */
-  layoutLabels?: { image: string; labels: LabelItem[] }
+  layoutLabels?: { image: string; labels: LabelItem[]; /** OCR_VERSION it was read with: labels read by an older reader are read again */ v?: number }
 }
 
 /** where in the room a device goes; the marked-layout drawing turns each slot into a position */
