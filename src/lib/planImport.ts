@@ -120,6 +120,17 @@ export async function ocrLabels(dataUrl: string): Promise<{ labels: LabelItem[];
 }
 
 /**
+ * A curtain motor / main-door lock quoted on a page other than the room table. Only the quotation's own pages count: the
+ * Terms & Conditions page and everything after it says "Curtain Motors ... if included in the quotation", which is a promise,
+ * not an item, and must never put a curtain motor on the layout.
+ */
+export function quotedExtras(pages: Array<Array<{ str: string }>>): { curtain: number; lock: number } {
+  const terms = pages.findIndex(p => p.some(i => /^terms\s*&\s*conditions$/i.test(i.str.trim())))
+  const text = pages.slice(0, terms >= 0 ? terms : pages.length).map(p => p.map(i => i.str).join(' ')).join(' ')
+  return { curtain: /curtain\s*motor/i.test(text) ? 1 : 0, lock: /main\s*door\s*lock/i.test(text) ? 1 : 0 }
+}
+
+/**
  * Reads the quotation's room-allocation table (Living / Bed 1 / Bed 2 ... columns) and the extra items quoted on other
  * pages (curtain motor, main-door lock). Text only, so it is fast and needs no AI.
  */
@@ -211,7 +222,8 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
   }
   // no price list or room table at all: is it a floor plan / layout picked by mistake?
   const looksLikeLayout = !matrix && /\b(layout|legend|light(ing)?\s*point|switch\s*board|ceiling|electrical|bed\s*room|kitchen|toilet|living)\b/i.test(allText)
-  return { matrix, curtain: /curtain\s*motor/i.test(allText) ? 1 : 0, lock: /main\s*door\s*lock/i.test(allText) ? 1 : 0, numPages: pdf.numPages, looksLikeLayout, hasText: allText.trim().length > 20 }
+  const extras = quotedExtras(pages)
+  return { matrix, curtain: extras.curtain, lock: extras.lock, numPages: pdf.numPages, looksLikeLayout, hasText: allText.trim().length > 20 }
 }
 
 /**

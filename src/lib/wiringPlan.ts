@@ -512,8 +512,11 @@ export interface WiringPlan {
   warnings: string[]
 }
 
-type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel' | 'keys' | 'socket' | 'presence' | 'sensor'
+type Kind = 'vdp' | 'ir' | 'curtain' | 'lock' | 'entrance' | 'panel' | 'keys' | 'socket' | 'presence' | 'sensor' | 'light'
 interface Parsed { kind: Kind; modules: number; fan: boolean; socket: boolean }
+
+/** A light or a light's driver / engine: COB, LED, fibre optic, spot, downlight, strip, profile ... (not a switch that controls lights). */
+export const isLightItem = (name: string) => /\bcob\b|\bled\b|driver|fib(?:er|re)\s*optic|down\s*light|spot\s*light|strip|profile|\blights?\b/i.test(name)
 
 export function parseDevice(name: string): Parsed {
   const n = name.toLowerCase()
@@ -521,6 +524,9 @@ export function parseDevice(name: string): Parsed {
   const socket = /socket|skt/.test(n)
   const m = n.match(/(\d+)\s*m\b/)
   const modules = m ? Number(m[1]) : 0
+  // lights and what feeds them (COB driver, fibre-optic light / engine, LED ...) are never placed on the device layout: a driver is
+  // only a light's power supply. A switch that merely operates lights ("6M 2 LIGHT 1 FAN", a light dimmer) is still a panel.
+  if (isLightItem(n) && !modules && !/dimm|switch|gang|panel|touch|key|socket|\bfan\b/.test(n)) return { kind: 'light', modules, fan, socket }
   if (/vdp|video\s*door/.test(n)) return { kind: 'vdp', modules, fan, socket }
   if (/\bir\b|ir\s*-\s*rf/.test(n)) return { kind: 'ir', modules, fan, socket }
   if (/curtain/.test(n)) return { kind: 'curtain', modules, fan, socket }
@@ -600,6 +606,8 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
     if (row.total != null && row.total !== qty) warnings.push(`${row.name}: the quotation says ${row.total} but the room columns add up to ${qty}.`)
     if (d.kind === 'vdp') { if (qty) entrance.push({ device: 'Video Door Phone', qty, placement: 'At the entrance of the main door.', sr: row.sr, kind: 'vdp', slot: 'main' }); return }
     if (d.kind === 'lock') { if (qty) entrance.push({ device: row.name, qty, placement: 'On the main door, with the VDP.', sr: row.sr, kind: 'lock', slot: 'main' }); return }
+    // lights and their drivers stay in the quotation table: never a badge on the layout
+    if (d.kind === 'light') return
     rooms.forEach((room, ci) => {
       const q = row.counts[ci] || 0
       for (let k = 0; k < q; k++) room.devices.push({ device: row.name, qty: 1, placement: '', sr: row.sr, kind: d.kind })

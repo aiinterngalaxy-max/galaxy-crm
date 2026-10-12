@@ -1,0 +1,136 @@
+{
+ "name": "rupesh_bende",
+ "quotation": "Mr.Rupesh bende 2bhk galaxy (new).pdf",
+ "wiring": {
+  "fileName": "q.pdf",
+  "matrix": {
+   "columns": [
+    "Entry",
+    "Living",
+    "Dining",
+    "Bed 1",
+    "Master bed",
+    "Not room-wise"
+   ],
+   "rows": [
+    {
+     "sr": 4,
+     "name": "2M - 4 TOUCH",
+     "total": 6,
+     "counts": [
+      0,
+      1,
+      1,
+      2,
+      2,
+      0
+     ]
+    },
+    {
+     "sr": 9,
+     "name": "IR",
+     "total": 3,
+     "counts": [
+      0,
+      1,
+      0,
+      1,
+      1,
+      0
+     ]
+    },
+    {
+     "sr": 12,
+     "name": "Presence Sensors",
+     "total": 2,
+     "counts": [
+      0,
+      0,
+      0,
+      1,
+      1,
+      0
+     ]
+    },
+    {
+     "sr": 16,
+     "name": "HUB",
+     "total": 2,
+     "counts": [
+      0,
+      0,
+      0,
+      1,
+      1,
+      0
+     ]
+    },
+    {
+     "sr": 18,
+     "name": "Single Socket - USB",
+     "total": 1,
+     "counts": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "sr": 19,
+     "name": "Cob Driver",
+     "total": 12,
+     "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      12
+     ]
+    },
+    {
+     "sr": 24,
+     "name": "T1E-TPP01-Z (Built-in Gateway & Alexa) - 4\"LCD",
+     "total": 1,
+     "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+     ]
+    },
+    {
+     "sr": 47,
+     "name": "Fiber Optic Lights",
+     "total": 1,
+     "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  "curtain": 0,
+  "lock": 0,
+  "tv": {},
+  "map": {}
+ },
+ "facts": {
+  "rooms": [],
+  "tvPoints": [],
+  "mainEntry": null
+ },
+ "frame": {
+  "w": 1500,
+  "h": 1060
+ }
+}

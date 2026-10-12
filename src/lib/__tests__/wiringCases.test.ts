@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { parseAllocationMatrix, packLayoutFacts, type AllocationMatrix, type LayoutFacts } from '../wiringPlan'
+import { parseAllocationMatrix, packLayoutFacts, parseDevice, type AllocationMatrix, type LayoutFacts } from '../wiringPlan'
 import { wallRectsFromPixels } from '../wiringGeometry'
+import { quotedExtras } from '../planImport'
 import { runCase, type WiringCase } from './wiring/harness'
 import { layoutRoomBoxes } from '../wiringMarkup'
 import { page } from './wiring/vishalMatrix'
@@ -96,5 +97,31 @@ describe('placement cases', () => {
     const bed1 = r.plan.rooms.find(x => x.column === 'Bed 1')!
     expect(bed1.devices.find(d => /presence/i.test(d.device))!.slot).toBe('bath')
     expect(r.plan.rooms.find(x => x.column === 'Living')!.devices.some(d => /presence/i.test(d.device))).toBe(false)
+  })
+})
+
+describe('lights are never placed (user rule, 2026-10-12)', () => {
+  it('a COB driver, fibre-optic light or engine is a light; a switch that controls lights is not', () => {
+    for (const n of ['Cob Driver', 'COB LIGHT 3in1', 'Fiber Optic Lights', 'fiber optic engine', 'LED Driver 12W', 'Profile Light']) expect(parseDevice(n).kind, n).toBe('light')
+    for (const n of ['2M - 4 TOUCH', '6M 2 LIGHT 1 FAN', 'Light Dimmer', 'Single Socket - USB', 'IR', 'HUB', 'Presence Sensors', 'T1E-TPP01-Z (Built-in Gateway & Alexa) - 4"LCD']) expect(parseDevice(n).kind, n).not.toBe('light')
+  })
+
+  it('Rupesh Bende 2BHK: the 12 COB drivers and the fibre-optic light stay out of the layout, only quoted products are placed', () => {
+    const c = fromDisk.find(x => x.name === 'rupesh_bende.json')!
+    const r = runCase(c)
+    expect(r.problems).toEqual([])
+    const placed = r.plan.rooms.flatMap(room => room.devices.map(d => d.device)).concat(r.plan.entrance.map(d => d.device))
+    expect(placed.some(n => /cob|driver|fib/i.test(n))).toBe(false)
+    expect(placed.some(n => /curtain|lock/i.test(n))).toBe(false)
+    // 6 panels + 3 IR + 2 hubs + 1 socket + 1 T1E panel = 13 badges (the 2 presence sensors need a bathroom on the layout, this case has none); the lights are still in the totals
+    expect(r.markers).toHaveLength(13)
+    expect(r.plan.totals.find(t => /cob driver/i.test(t.name))?.qty).toBe(12)
+  })
+
+  it('the Terms & Conditions page never adds a curtain motor or lock to the layout', () => {
+    const body = [{ str: 'Galaxy Elysia Automation' }, { str: '2M - 4 TOUCH' }]
+    const terms = [{ str: 'Terms & Conditions' }, { str: 'Installation and configuration of Curtain Motors will be carried out by Galaxy Home Automation, if incl. in the quotation.' }]
+    expect(quotedExtras([body, terms])).toEqual({ curtain: 0, lock: 0 })
+    expect(quotedExtras([[...body, { str: 'Curtain Motor' }, { str: 'Main Door Lock' }], terms])).toEqual({ curtain: 1, lock: 1 })
   })
 })

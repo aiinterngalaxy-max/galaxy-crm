@@ -96,6 +96,8 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
   const kitchenCols = new Set(matrix.columns.map((col, i) => (roomTypeOf(col) === 'kitchen' ? i : -1)).filter(i => i >= 0))
   const hasBath = facts.rooms.some(r => r.type === 'bathroom')
   for (const r of matrix.rows) {
+    // lights and their drivers (COB driver, fibre-optic light / engine) are never placed on the device layout
+    if (parseDevice(r.name).kind === 'light') continue
     if (parseDevice(r.name).kind === 'presence' && !hasBath) continue
     want.set(String(r.sr), (want.get(String(r.sr)) || 0) + r.counts.reduce((a, b, i) => a + (kitchenCols.has(i) ? 0 : b), 0))
   }
@@ -107,6 +109,10 @@ function checkRules(c: WiringCase, facts: LayoutFacts, plan: WiringPlan, markers
     const w = want.get(badge) || 0, g = got.get(badge) || 0
     if (w !== g) out.push(`badge ${badge}: the quotation has ${w}, the layout shows ${g}`)
   }
+
+  // 1b. never a light or a driver (user's rule, 2026-10-12: "COB driver is light only - never add light"), and no curtain motor or lock the quotation does not list
+  for (const room of plan.rooms) for (const d of room.devices) if (parseDevice(d.device).kind === 'light') out.push(`${room.column}: ${d.device} is a light - lights are never placed on the device layout`)
+  for (const d of plan.entrance) if (parseDevice(d.device).kind === 'light') out.push(`entrance: ${d.device} is a light - lights are never placed on the device layout`)
 
   // 2. on the drawing
   for (const m of markers) if (m.x < 0 || m.y < 0 || m.x > c.frame.w || m.y > c.frame.h) out.push(`${m.key} (${m.badge}) is off the layout`)
