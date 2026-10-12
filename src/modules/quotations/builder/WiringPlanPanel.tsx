@@ -7,7 +7,7 @@ import { readRoomLabelsFromImage, OCR_VERSION } from '../../../lib/layoutOcr'
 import { combineFacts, imageKeyOf } from '../../../lib/placementView'
 import { withAutoRooms } from '../../../lib/wiringRooms'
 import { placeLights, LIGHT_COLORS } from '../../../lib/lightPlacement'
-import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, type Marker } from '../../../lib/wiringMarkup'
+import { computeMarkers, applyOverrides, renderMarkedLayout, buildWiringPdf, wallsFromImage, calloutsOf, type Marker } from '../../../lib/wiringMarkup'
 
 interface Props {
   wiring: WiringInputs
@@ -120,16 +120,20 @@ export function WiringPlanPanel({ wiring, layoutFacts, onChange, customerName, l
     try {
       // the marked layout is the one part that can fail (the browser refusing to read the layout picture's pixels);
       // the PDF is still made with everything else rather than not at all
+      // on the printed layout every device is a big number; the key beside it names each one and says where it goes
+      const callouts = calloutsOf(plan, wiring.matrix, deviceMarkers)
+      const numberOf = new Map(callouts.map(c => [c.key, c.n]))
+      const forPdf = markers.map(m => (numberOf.has(m.key) ? { ...m, badge: String(numberOf.get(m.key)), label: '' } : m))
       let marked: Awaited<ReturnType<typeof renderMarkedLayout>> | null = null
       if (layoutImage && imgSize && markers.length) {
         try {
-          marked = await renderMarkedLayout(layoutImage, (w, h) => markers.map(m => ({ ...m, x: m.x * (w / imgSize.w), y: m.y * (h / imgSize.h) })))
+          marked = await renderMarkedLayout(layoutImage, (w, h) => forPdf.map(m => ({ ...m, x: m.x * (w / imgSize.w), y: m.y * (h / imgSize.h) })))
         } catch (err) {
           console.error(err)
           toast.error('The layout picture could not be added to the PDF — the rest is included', { duration: 6000 })
         }
       }
-      const blob = await buildWiringPdf({ marked, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!facts?.rooms.length, lights: lightPlan })
+      const blob = await buildWiringPdf({ marked, callouts: marked ? callouts : undefined, plan, matrix: wiring.matrix, customer: customerName, hasLayout: !!facts?.rooms.length, lights: lightPlan })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url

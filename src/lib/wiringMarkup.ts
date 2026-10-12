@@ -897,6 +897,29 @@ export async function wallsFromImage(imageUrl: string): Promise<{ walls: number[
   return { walls: wallRectsFromPixels(data, canvas.width, canvas.height), frame: { w: canvas.width, h: canvas.height } }
 }
 
+export interface Callout { n: number; room: string; device: string; detail: string; where: string; color: string; key: string }
+
+/**
+ * Numbers the placed devices 1, 2, 3 ... room by room (entrance first), the same order on the layout and in the key printed beside
+ * it: the layout then shows only a big number on each badge, and the key says in full type which product it is and where it goes.
+ */
+export function calloutsOf(plan: WiringPlan, matrix: AllocationMatrix, markers: Marker[]): Callout[] {
+  const byKey = new Map(markers.filter(m => m.shape !== 'dot').map(m => [m.key, m]))
+  const out: Callout[] = []
+  const add = (room: string, d: PlacedDevice, keyBase: string) => {
+    for (let q = 0; q < d.qty; q++) {
+      const key = `${keyBase}|${q}`, m = byKey.get(key)
+      if (!m) continue
+      const row = matrix.rows.find(r => r.sr === d.sr)
+      const detail = row?.desc && row.desc.toLowerCase() !== d.device.toLowerCase() ? row.desc : ''
+      out.push({ n: out.length + 1, room, device: d.device, detail, where: d.placement, color: m.color, key })
+    }
+  }
+  plan.entrance.forEach((d, i) => add('Main door', d, `main|${i}`))
+  for (const r of plan.rooms) r.devices.forEach((d, di) => add(r.column === UNASSIGNED ? 'Other items' : r.column, d, `${r.column}|${di}`))
+  return out
+}
+
 /**
  * The layout image with the markers drawn on it (JPEG data URL) plus its pixel size.
  * A layout stored at 800-1500 px looks blurred when it fills an A4 page, so the PDF image is made at about 3200 px on its long
@@ -914,11 +937,32 @@ export async function renderMarkedLayout(imageUrl: string, build: (w: number, h:
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height)
+  if (s > 1.2) sharpen(ctx, canvas.width, canvas.height)
   ctx.save(); ctx.scale(canvas.width / crop.w, canvas.height / crop.h); ctx.translate(-crop.x, -crop.y)
   // badges and their names a third larger than on screen: on a printed A4 the screen size is too small to read
   drawMarkers(ctx, build(w, h), w, h, 1.35)
   ctx.restore()
   return { dataUrl: canvas.toDataURL('image/jpeg', 0.95), width: canvas.width, height: canvas.height }
+}
+
+/** A light unsharp-mask on an enlarged picture, so lines and lettering stay crisp instead of soft. */
+function sharpen(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  try {
+    const src = ctx.getImageData(0, 0, w, h), out = ctx.createImageData(w, h)
+    const a = src.data, o = out.data, amount = 0.9
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = 4 * (y * w + x)
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { o[i] = a[i]; o[i + 1] = a[i + 1]; o[i + 2] = a[i + 2]; o[i + 3] = 255; continue }
+        for (let c = 0; c < 3; c++) {
+          const blur = (a[i + c] * 4 + a[i - 4 + c] + a[i + 4 + c] + a[i - 4 * w + c] + a[i + 4 * w + c]) / 8
+          o[i + c] = Math.max(0, Math.min(255, a[i + c] + amount * (a[i + c] - blur)))
+        }
+        o[i + 3] = 255
+      }
+    }
+    ctx.putImageData(out, 0, 0)
+  } catch { /* a picture the browser will not let us read is left as it is */ }
 }
 
 /**
@@ -1026,6 +1070,60 @@ function rowDescription(r: { name: string; desc?: string }): string {
   return /wall/i.test(r.name) && !/\(|wall/i.test(d) ? `${d} (Wall / Table)` : d
 }
 
+/** The numbered-device key beside the layout: a heading per room, then each number with its product and where it goes. */
+function drawKey(doc: import('jspdf').jsPDF, list: Callout[], x: number, y0: number, w: number, h: number, gold: [number, number, number]) {
+  const rooms: Array<{ room: string; items: Callout[] }> = []
+  for (const c of list) { const g = rooms[rooms.length - 1]; if (g && g.room === c.room) g.items.push(c); else rooms.push({ room: c.room, items: [c] }) }
+  // one size for the whole key, as large as the page allows (never below 6.5 pt)
+  const measure = (fs: number) => {
+    let total = 0
+    for (const g of rooms) {
+      total += fs + 6
+      for (const c of g.items) {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(fs)
+        const nameLines = (doc.splitTextToSize(c.detail ? `${c.device} - ${c.detail}` : c.device, w - 26) as string[]).length
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(fs - 1.2)
+        const whereLines = c.where ? (doc.splitTextToSize(c.where, w - 26) as string[]).length : 0
+        total += nameLines * (fs + 1.5) + whereLines * (fs - 0.2) + 5
+      }
+    }
+    return total
+  }
+  let fs = 10
+  while (fs > 6.5 && measure(fs) > h - 24) fs -= 0.5
+  doc.setDrawColor(200); doc.setLineWidth(0.5); doc.rect(x, y0, w, h)
+  doc.setFillColor(gold[0], gold[1], gold[2]); doc.rect(x, y0, w, 14, 'F')
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9)
+  doc.text('Device key (numbers on the layout)', x + 6, y0 + 10)
+  let y = y0 + 14 + 8
+  for (const g of rooms) {
+    if (y + fs > y0 + h) break
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(fs); doc.setTextColor(20)
+    doc.setFillColor(246, 239, 220); doc.rect(x + 1, y - fs + 1, w - 2, fs + 3, 'F')
+    doc.text(g.room, x + 6, y + 1)
+    y += fs + 5
+    for (const c of g.items) {
+      const hex = c.color.replace('#', '')
+      const rgb = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number]
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(fs)
+      const nameLines = doc.splitTextToSize(c.detail ? `${c.device} - ${c.detail}` : c.device, w - 26) as string[]
+      doc.setFillColor(rgb[0], rgb[1], rgb[2]); doc.roundedRect(x + 5, y - fs + 1, 15, fs + 2, 2, 2, 'F')
+      doc.setTextColor(255); doc.setFontSize(fs - 0.5)
+      doc.text(String(c.n), x + 12.5, y + 0.6, { align: 'center' })
+      doc.setTextColor(20); doc.setFontSize(fs)
+      doc.text(nameLines, x + 24, y + 0.6)
+      y += nameLines.length * (fs + 1.5)
+      if (c.where) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(fs - 1.2); doc.setTextColor(95)
+        const wl = doc.splitTextToSize(c.where, w - 26) as string[]
+        doc.text(wl, x + 24, y - 0.8)
+        y += wl.length * (fs - 0.2)
+      }
+      y += 5
+    }
+  }
+}
+
 export interface WiringPdfInput {
   marked: { dataUrl: string; width: number; height: number } | null
   plan: WiringPlan
@@ -1034,6 +1132,8 @@ export interface WiringPdfInput {
   hasLayout: boolean
   /** extra lines under the notes, e.g. quoted items that have no room */
   extraNotes?: string[]
+  /** the numbered devices of the layout (calloutsOf): printed as a key beside the layout, in type that can be read */
+  callouts?: Callout[]
   /** the lighting page's lights as placed (and what could not be placed), printed under the device placement */
   lights?: { lines: LightLine[]; notes: string[] }
 }
@@ -1077,10 +1177,13 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     // page 1, landscape: the (wide) drawing as large as the page allows
     const LW = H, LH = W
     const top = header(LW, 30) + 4
-    const box = { x: M / 2, y: top, w: LW - M, h: LH - top - 12 }
+    // with numbered devices the key takes the right-hand part of the page; the layout gets the rest
+    const KW = inp.callouts?.length ? 235 : 0
+    const box = { x: M / 2, y: top, w: LW - M - (KW ? KW + 8 : 0), h: LH - top - 12 }
     const k = Math.min(box.w / inp.marked.width, box.h / inp.marked.height)
     const iw = inp.marked.width * k, ih = inp.marked.height * k
     doc.addImage(inp.marked.dataUrl, 'JPEG', box.x + (box.w - iw) / 2, box.y, iw, ih)
+    if (KW && inp.callouts) drawKey(doc, inp.callouts, LW - M / 2 - KW, top, KW, LH - top - 12, GOLD)
     portraitPage()
     y = 44
   } else {
