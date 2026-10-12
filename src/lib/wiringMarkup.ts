@@ -8,7 +8,7 @@
  * the region nearer to its label than to any other room's label. A quotation room that is not on the layout at all is drawn
  * as a labelled group so no quoted item goes missing. Positions are indicative — final positions are set on site.
  */
-import { isUsefulPriceTable, UNASSIGNED } from './wiringPlan'
+import { isUsefulPriceTable, parseDevice, UNASSIGNED } from './wiringPlan'
 import type { AllocationMatrix, LayoutFacts, LayoutRoom, MatrixRow, PlacedDevice, PlanRoom, PriceRow, PriceTable, Slot, WiringPlan } from './wiringPlan'
 import type { LightLine } from './lightPlacement'
 import { buildWallMap, roomBox, rayToWall, doorGaps, wallRectsFromPixels, roomRegions, localBox, type Box, type Gap, type Region, type Side, type WallMap } from './wiringGeometry'
@@ -612,7 +612,12 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
       add(`main|${i}|${q}`, x, y, d, shortLabel(d, false, ''))
     }
   })
-  return markers
+  // every label names its room (Entry / Living / Dining / Bed 1 / Master bed ...) as the quotation's room column does, so a badge is
+  // readable even where the drawing's rooms could not be told apart
+  return markers.map(m => {
+    const col = m.key.split('|')[0]
+    return col === 'main' || m.label.startsWith(`${col}:`) ? m : { ...m, label: `${col}: ${m.label}` }
+  })
 }
 
 export interface MainDoor {
@@ -1099,6 +1104,28 @@ export async function buildWiringPdf(inp: WiringPdfInput): Promise<Blob> {
     },
   })
   y = lastY() + 26
+
+  // 1a. quoted items that are not marked on the layout - the lights and drivers (COB driver, fibre optic ...) and any row the quotation
+  // gives no room - listed here with their quantity, so they are read from the quotation table below
+  {
+    const roomWise = matrix.rows.some(r => r.counts.some((c, i) => c > 0 && matrix.columns[i] !== UNASSIGNED))
+    const off = matrix.rows.filter(r => {
+      const total = r.counts.reduce((a, b) => a + b, 0)
+      if (total <= 0) return false
+      if (parseDevice(r.name).kind === 'light') return true
+      return roomWise && !r.counts.some((c, i) => c > 0 && matrix.columns[i] !== UNASSIGNED)
+    })
+    if (off.length) {
+      heading('Lights and other quoted items (in the quotation table below)')
+      autoTable(doc, {
+        ...tableStyle, startY: y,
+        head: [['Sr', 'Item', 'Qty']],
+        body: off.map(r => [String(r.sr), rowDescription(r), String(r.counts.reduce((a, b) => a + b, 0))]),
+        columnStyles: { 0: { cellWidth: 28, halign: 'center' }, 2: { cellWidth: 36, halign: 'center' } },
+      })
+      y = lastY() + 26
+    }
+  }
 
   // 1b. the lights of the lighting page, room by room; anything not placed says so
   const placedLights = (inp.lights?.lines || []).filter(l => l.placed > 0)
