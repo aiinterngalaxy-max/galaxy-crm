@@ -144,7 +144,9 @@ const toTitle = (s: string) =>
 
 /** Label text without any printed size; a bare "BEDROOM" borrows the word printed just above it ("PARENTS"). */
 export function roomName(l: LabelItem, all: LabelItem[], radius: number): string {
-  const clean = l.text.replace(/\s+/g, ' ').replace(parseSizeRegexGlobal, '').replace(/["”]+$/g, '').trim()
+  const cleaned = l.text.replace(/\s+/g, ' ').replace(parseSizeRegexGlobal, '').replace(/["”]+$/g, '').trim()
+  // "M. BEDROOM" / "M BED" / "MBR" is the master bedroom (the quotation's column says "Master bed")
+  const clean = cleaned.replace(/^m\s*\.\s*(?=bed)|^m\s+(?=bed)/i, 'Master ').replace(/^m\.?\s*b\.?\s*r\.?$/i, 'Master Bedroom')
   const bare = /^(bed\s*room|bedroom|bath\s*room|bathroom|toilet|wardrobe|kitchen|living|dining)( area| room)?$/i.test(clean)
   if (bare) {
     const above = all

@@ -10,7 +10,7 @@ import type { LabelItem } from './lightingLayout'
 export interface OcrWord { text: string; x: number; y: number; w: number; h: number; conf: number }
 
 const ROOM_WORDS = [
-  'BEDROOM', 'BED', 'TOILET', 'BATHROOM', 'BATH', 'WASH', 'POWDER', 'KITCHEN', 'LIVING', 'DINING', 'HALL', 'LOUNGE',
+  'BEDROOM', 'BED', 'TOILET', 'BATHROOM', 'BATH', 'WASH', 'WASHROOM', 'POWDER', 'KITCHEN', 'LIVING', 'DINING', 'HALL', 'LOUNGE',
   'DRAWING', 'PASSAGE', 'CORRIDOR', 'DRESSING', 'WARDROBE', 'BALCONY', 'TERRACE', 'DECK', 'FOYER', 'ENTRY', 'ENTRANCE',
   'LOBBY', 'MAIN', 'DOOR', 'MASTER', 'KIDS', 'GUEST', 'PARENTS', 'POOJA', 'PUJA', 'MANDIR', 'UTILITY', 'STORE',
   'STUDY', 'OFFICE', 'LAUNDRY', 'SERVANT', 'ROOM',
@@ -53,8 +53,11 @@ export function roomLabelsFromWords(words: OcrWord[]): LabelItem[] {
   const hits: Array<{ word: string; x: number; y: number; w: number; h: number }> = []
   // room names are printed large: small text (title-block notes, legend, dimensions) is not a room name
   const big = words.filter(w => w.conf >= 20 && w.h >= 12)
+  const initials: Array<{ x: number; y: number; w: number; h: number }> = []
   for (const w of big) {
     const parts = w.text.split(/[^A-Za-z]+/).filter(Boolean)
+    // a lone "M" ("M. BEDROOM") is read below, once the bedroom word beside it is known
+    if (parts.length === 1 && /^m$/i.test(parts[0])) { initials.push({ x: w.x, y: w.y, w: w.w, h: Math.max(12, Math.min(w.h, 40)) }); continue }
     const step = parts.length > 1 ? w.h * 2.2 : 0
     parts.forEach((p, k) => {
       const word = roomWord(p)
@@ -63,6 +66,11 @@ export function roomLabelsFromWords(words: OcrWord[]): LabelItem[] {
       if (hits.some(o => o.word === word && Math.hypot(o.x - x, o.y - w.y) < 30)) return
       hits.push({ word, x, y: w.y, w: parts.length > 1 ? w.w / parts.length : w.w, h: Math.max(12, Math.min(w.h, 40)) })
     })
+  }
+  // "M. BEDROOM" is the master bedroom: an "M" standing just left of a BED / BEDROOM word on the same line
+  for (const m of initials) {
+    const bed = hits.find(o => (o.word === 'BEDROOM' || o.word === 'BED') && Math.abs(o.y - m.y) <= m.h && o.x > m.x && o.x - m.x - (o.w + m.w) / 2 <= m.h * 2.5)
+    if (bed) hits.push({ word: 'MASTER', x: m.x, y: m.y, w: m.w, h: m.h })
   }
   // group: words of one label are next to each other on a line (a small gap between them) or one under the other
   const together = (a: typeof hits[number], b: typeof hits[number]) => {

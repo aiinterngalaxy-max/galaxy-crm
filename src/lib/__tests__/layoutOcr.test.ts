@@ -29,3 +29,11 @@ describe('room names read off a picture layout', () => {
     expect(kept.map(l => `${l.text}@${l.x}`)).toEqual(['KITCHEN@300', 'MAIN DOOR@120'])
   })
 })
+
+describe('Aaradhya Parkwood brochure layout (Rupesh Bende)', () => {
+  it('"M. BEDROOM" is the master bedroom, "WASHROOM" is a bathroom, a lone M elsewhere is nothing', () => {
+    const labels = roomLabelsFromWords([W('M.', 1285, 440, 22), W('BEDROOM', 1340, 440, 22), W('BEDROOM', 225, 530, 22), W('COMMON', 515, 697, 22), W('WASHROOM', 515, 733, 22), W('M', 300, 900, 22)]).map(l => l.text)
+    expect(labels).toEqual(expect.arrayContaining(['MASTER BEDROOM', 'BEDROOM', 'WASHROOM']))
+    expect(labels.filter(l => /MASTER/.test(l))).toHaveLength(1)
+  })
+})
