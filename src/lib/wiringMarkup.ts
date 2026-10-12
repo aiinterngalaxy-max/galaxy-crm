@@ -897,20 +897,63 @@ export async function wallsFromImage(imageUrl: string): Promise<{ walls: number[
   return { walls: wallRectsFromPixels(data, canvas.width, canvas.height), frame: { w: canvas.width, h: canvas.height } }
 }
 
-/** The layout image with the markers drawn on it (JPEG data URL) plus its pixel size. */
+/**
+ * The layout image with the markers drawn on it (JPEG data URL) plus its pixel size.
+ * A layout stored at 800-1500 px looks blurred when it fills an A4 page, so the PDF image is made at about 3200 px on its long
+ * side: the picture is smoothed up to that size and the badges and their labels are drawn at the full size (sharp text, not an
+ * enlarged bitmap). `build` still works in the layout's own pixels; the markers are scaled when they are drawn.
+ */
 export async function renderMarkedLayout(imageUrl: string, build: (w: number, h: number) => Marker[]): Promise<{ dataUrl: string; width: number; height: number }> {
   const img = await loadImage(imageUrl)
+  const w = img.naturalWidth, h = img.naturalHeight
+  const crop = contentBox(img)
+  const s = Math.min(4, Math.max(1, 3200 / Math.max(crop.w, crop.h)))
   const canvas = document.createElement('canvas')
-  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight
+  canvas.width = Math.round(crop.w * s); canvas.height = Math.round(crop.h * s)
   const ctx = canvas.getContext('2d')!
-  ctx.drawImage(img, 0, 0)
-  drawMarkers(ctx, build(canvas.width, canvas.height), canvas.width, canvas.height)
-  return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), width: canvas.width, height: canvas.height }
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height)
+  ctx.save(); ctx.scale(canvas.width / crop.w, canvas.height / crop.h); ctx.translate(-crop.x, -crop.y)
+  // badges and their names a third larger than on screen: on a printed A4 the screen size is too small to read
+  drawMarkers(ctx, build(w, h), w, h, 1.35)
+  ctx.restore()
+  return { dataUrl: canvas.toDataURL('image/jpeg', 0.95), width: canvas.width, height: canvas.height }
+}
+
+/**
+ * The part of the picture that is the drawing: a screenshot or export often carries a dark (or white) frame round the page, which
+ * only wastes the printed page. Cropped only when all four corners show one flat colour and the frame is a real margin.
+ */
+function contentBox(img: HTMLImageElement): { x: number; y: number; w: number; h: number } {
+  const w = img.naturalWidth, h = img.naturalHeight, whole = { x: 0, y: 0, w, h }
+  try {
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    const cx = c.getContext('2d', { willReadFrequently: true })!
+    cx.drawImage(img, 0, 0)
+    const d = cx.getImageData(0, 0, w, h).data
+    const at = (x: number, y: number) => { const i = 4 * (y * w + x); return [d[i], d[i + 1], d[i + 2]] }
+    const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)]
+    const bg = corners[0]
+    const near = (p: number[], q: number[]) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) <= 45
+    if (!corners.every(p => near(p, bg))) return whole
+    const differs = (x: number, y: number) => !near(at(x, y), bg)
+    const rowHas = (y: number) => { for (let x = 0; x < w; x += 2) if (differs(x, y)) return true; return false }
+    const colHas = (x: number) => { for (let y = 0; y < h; y += 2) if (differs(x, y)) return true; return false }
+    let y0 = 0, y1 = h - 1, x0 = 0, x1 = w - 1
+    while (y0 < y1 && !rowHas(y0)) y0++
+    while (y1 > y0 && !rowHas(y1)) y1--
+    while (x0 < x1 && !colHas(x0)) x0++
+    while (x1 > x0 && !colHas(x1)) x1--
+    const box = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }
+    // only a real frame (at least 3% off the picture) and a drawing that is still most of it
+    return box.w * box.h < 0.97 * w * h && box.w * box.h > 0.3 * w * h ? box : whole
+  } catch { return whole }
 }
 
 /** Badges and labels drawn onto a 2-D context (the browser's, or @napi-rs/canvas in scripts/wiring-case.ts). */
-export function drawMarkers(ctx: CanvasRenderingContext2D, markers: Marker[], w: number, h: number) {
-  const k = Math.max(w, h) / 1500
+export function drawMarkers(ctx: CanvasRenderingContext2D, markers: Marker[], w: number, h: number, boost = 1) {
+  const k = (Math.max(w, h) / 1500) * boost
   for (const m of markers) {
     if (m.shape === 'dot') {
       const r = 7 * k
