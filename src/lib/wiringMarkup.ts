@@ -435,8 +435,15 @@ export function computeMarkers(plan: WiringPlan, facts: LayoutFacts, matrix: All
     if (!lr) {
       const gi = lost.indexOf(room)
       if (gi < 0) continue
-      const cw = (bounds.x1 - bounds.x0) / gridCols, ch = (bounds.y1 - bounds.y0) / gridRows
-      const gx = bounds.x0 + (gi % gridCols) * cw + cw * 0.15, gy = bounds.y0 + Math.floor(gi / gridCols) * ch + ch * 0.15
+      // the group stays inside the flat itself: the room labels' extent (the walls' extent can take in the page frame and
+      // notes around the plan), and the whole column of badges is kept above the bottom edge
+      const gb: Rect = xs.length
+        ? { x0: Math.max(bounds.x0, Math.min(...xs) - pad), y0: Math.max(bounds.y0, Math.min(...ys) - pad), x1: Math.min(bounds.x1, Math.max(...xs) + pad), y1: Math.min(bounds.y1, Math.max(...ys) + pad) }
+        : bounds
+      const cw = (gb.x1 - gb.x0) / gridCols, ch = (gb.y1 - gb.y0) / gridRows
+      const count = room.devices.reduce((a, d) => a + (d.slot === 'bath' ? 0 : d.qty), 0)
+      const gx = gb.x0 + (gi % gridCols) * cw + cw * 0.15
+      const gy = clamp(gb.y0 + Math.floor(gi / gridCols) * ch + ch * 0.15, gb.y0, Math.max(gb.y0, gb.y1 - count * 22 * k))
       let n = 0
       room.devices.forEach((d, di) => {
         // a presence sensor is never drawn outside a bathroom, not even in this list of items without a room

@@ -545,10 +545,13 @@ export const roomTypeOf = (col: string): RoomType => {
   return classifyRoom(col) || 'other'
 }
 
+/** a layout name for the master bedroom: "Master", "M. Bedroom", "M Bed", "MBR" */
+const MASTER_NAME = /master|\bm\.\s*(bed|br)|\bm\s+bed|\bmbr\b/i
+
 /** Bedrooms in layout order: the master first, then top-to-bottom / left-to-right. */
 function bedroomsInOrder(facts: LayoutFacts): LayoutRoom[] {
   const beds = facts.rooms.filter(r => r.type === 'bedroom')
-  const isMaster = (r: LayoutRoom) => /master/i.test(r.name)
+  const isMaster = (r: LayoutRoom) => MASTER_NAME.test(r.name)
   return beds.sort((a, b) => Number(isMaster(b)) - Number(isMaster(a)) || a.y - b.y || a.x - b.x)
 }
 
@@ -566,6 +569,8 @@ export function buildWiringPlan(inp: WiringInputs, facts: LayoutFacts | null): W
   const byName = (col: string, type: RoomType) => {
     const cw = [...words(col)].filter(w => !GENERIC.has(w))
     if (!cw.length || !facts) return null
+    // "Master bed" takes a room the layout abbreviates ("M. BEDROOM")
+    if (cw.includes('master')) { const m = facts.rooms.find(r => !used.has(r.id) && r.type === type && MASTER_NAME.test(r.name)); if (m) return m }
     return facts.rooms.find(r => !used.has(r.id) && (r.type === type || type === 'other') && [...words(r.name)].some(w => cw.includes(w))) || null
   }
 
