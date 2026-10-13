@@ -550,7 +550,9 @@ async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse
  * Two ways in: the per-employee `noAutoCalls` switch on the Employees page, and a built-in list for
  * Lavaaa and Tengenn (the CRM stores them as "Lavaaaaaa" / "Tengennnnnn", hence the loose patterns).
  */
-const NO_AUTO_CALL_NAMES = [/^lava+$/, /^tengen+$/]
+// TEMPORARY (13 Oct 2026): Lavaaa is allowed automatic calls while the owner tests the AI call from that phone.
+// When told to stop: put `/^lava+$/, ` back in front of /^tengen+$/.
+const NO_AUTO_CALL_NAMES = [/^tengen+$/]
 function isAutoCallBlocked(emp: { name?: string; noAutoCalls?: boolean }): boolean {
   if (emp.noAutoCalls) return true
   const n = (emp.name || '').trim().toLowerCase()
