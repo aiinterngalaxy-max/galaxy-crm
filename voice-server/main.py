@@ -214,12 +214,14 @@ async def _after_answer(res: CallResult, convo: asyncio.Task, ended_evt: asyncio
                         hangup_requested: asyncio.Event, hang_up, name: str, report: str | None) -> None:
     """Wait for the conversation to end, hang up if the far end hasn't, then
     build the report ("daily" / "reception" / None) and the recording."""
+    crash = ""
     try:
         res.transcript = await convo
     except Exception as exc:
         logger.exception(f"conversation crashed: {exc}")
         hangup_requested.set()
         res.ended_reason = "bot-error"
+        crash = f"{type(exc).__name__}: {exc}"[:300]
 
     if ended_evt.is_set():
         if res.ended_reason == "unknown":
@@ -246,6 +248,8 @@ async def _after_answer(res: CallResult, convo: asyncio.Task, ended_evt: asyncio
     except Exception as exc:
         res.recording_error = f"encode failed: {exc}"
         logger.warning(f"recording encode failed: {exc}")
+    if crash:  # shown on the call in the CRM, so a "Bot Error" says what broke without opening the server log
+        res.recording_error = f"Bot crashed - {crash}"
 
 
 async def answer_call(call: InboundCall, name: str, reception: bool, known_sites: list[str] | None = None) -> CallResult:
