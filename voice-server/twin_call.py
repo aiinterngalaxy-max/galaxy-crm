@@ -448,9 +448,17 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                          settings=GroqSTTService.Settings(model=os.getenv("TWIN_STT_MODEL", "whisper-large-v3"),
                                                           prompt=STT_PROMPT_TWIN,
                                                           language=Language.EN))
-    llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
+    llm_settings = GroqLLMService.Settings(
         model=os.getenv("TWIN_MODEL", "openai/gpt-oss-120b"), system_instruction=system, temperature=0.5, max_completion_tokens=500,
-        reasoning_effort="low"))
+        reasoning_effort="low")
+    if os.getenv("TWIN_BRAIN", "groq").lower() == "claude-cli":
+        # 13 Oct 2026: warm Haiku session through the claude CLI (Groq free tier cut the call's memory to ~10 exchanges). Any failure
+        # before it speaks hands that turn to Groq. See claude_cli_brain.py and docs/RESEARCH/voice_twin_hearing_and_brain_2026-10-13.md.
+        from claude_cli_brain import ClaudeCliLLMService
+        llm = ClaudeCliLLMService(api_key=load_keys()[0], settings=llm_settings, brain_tools=TOOLS)
+        logger.info("Twin: brain = Haiku via claude CLI (Groq fallback)")
+    else:
+        llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=llm_settings)
     if await asyncio.to_thread(orpheus_ready):     # ~0.3 s a sentence; Edge needs 1.4-6 s. Falls back by itself.
         tts = OrpheusTTSService(voice=TWIN_VOICE, sample_rate=SAMPLE_RATE)
     else:
@@ -622,6 +630,8 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
 
     async def _greet():
         await answered.wait()
+        if hasattr(llm, "warm"):
+            asyncio.create_task(llm.warm())   # Haiku session starts now, so it is ready by the time the passphrase is said
         await worker.queue_frames([TTSSpeakFrame("Hi, Galaxy here. Please say your passphrase.")])
         asyncio.create_task(asyncio.to_thread(_safe_hq, "POST", "/api/voice/phone-call-start", {}, 20))   # chiefs' briefs get ready now
 
