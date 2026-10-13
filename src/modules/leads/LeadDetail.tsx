@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { isHiddenAssignee } from '../../lib/hiddenAssignees'
 import { trashItem } from '../../lib/trash'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
@@ -86,6 +87,8 @@ export function LeadDetail() {
   const [actPerformedBy, setActPerformedBy] = useState<string>('')
   const [bdUsers, setBdUsers] = useState<{ id: string; name: string }[]>([])
 
+  // pickers leave out the hidden team members, except one the lead is already assigned to (so its dropdown does not go blank)
+  const pickable = (keepId?: string) => bdUsers.filter(u => !isHiddenAssignee(u.name) || u.id === keepId)
   const canEdit = role ? canManageLeads(role) : false
   const isWon = lead?.status === 'won'
   const isConverted = !!lead?.convertedToCustomerId
@@ -883,7 +886,7 @@ export function LeadDetail() {
             label="Performed by"
             value={actPerformedBy || user?.id || ''}
             onChange={e => setActPerformedBy(e.target.value)}
-            options={bdUsers.map(u => ({ value: u.id, label: u.name }))}
+            options={pickable(actPerformedBy).map(u => ({ value: u.id, label: u.name }))}
             placeholder={user?.name ?? 'Select team member'}
           />
           <Input label="Schedule Follow-up" type="datetime-local"
@@ -938,7 +941,7 @@ export function LeadDetail() {
               label="Assign To"
               value={editData.assignedTo ?? ''}
               onChange={e => setEditData(d => ({ ...d, assignedTo: e.target.value }))}
-              options={bdUsers.map(u => ({ value: u.id, label: u.name }))}
+              options={pickable(editData.assignedTo).map(u => ({ value: u.id, label: u.name }))}
               placeholder="Select team member"
             />
           </div>
