@@ -552,7 +552,8 @@ async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse
  */
 // TEMPORARY (13 Oct 2026): Lavaaa is allowed automatic calls while the owner tests the AI call from that phone.
 // When told to stop: put `/^lava+$/, ` back in front of /^tengen+$/.
-const NO_AUTO_CALL_NAMES = [/^tengen+$/]
+// Krish (the owner) is never called automatically.
+const NO_AUTO_CALL_NAMES = [/^tengen+$/, /^krish(\s|$)/]
 function isAutoCallBlocked(emp: { name?: string; noAutoCalls?: boolean }): boolean {
   if (emp.noAutoCalls) return true
   const n = (emp.name || '').trim().toLowerCase()
