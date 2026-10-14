@@ -573,7 +573,7 @@ const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
   { name: /^dh?ee?raj/, slots: [23 * 60 + 30, 23 * 60 + 45] },  // 11:30 PM, retry 11:45 PM
   { name: /^shahi?d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
   { name: /^suf/, slots: [22 * 60 + 30] },                         // Sufiyan: 10:30 PM only
-  { name: /^majee?d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
+  { name: /^maj[ie]+d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
 ]
 function callSlotsFor(name: string): number[] {
   const n = name.trim().toLowerCase()

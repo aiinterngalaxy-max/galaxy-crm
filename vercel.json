@@ -25,6 +25,14 @@
     {
       "path": "/api/vapi/daily-calls",
       "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/vapi/daily-calls",
+      "schedule": "0 17 * * *"
+    },
+    {
+      "path": "/api/vapi/daily-calls",
+      "schedule": "0 18 * * *"
     }
   ]
 }
