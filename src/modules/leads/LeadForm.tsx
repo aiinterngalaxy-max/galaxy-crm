@@ -83,7 +83,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
     defaultValues: {
       businessType: 'b2c',
       source: 'referral',
-      assignedTo: user?.id || '',
+      assignedTo: '',   // nobody pre-selected: the person adding the lead picks "Select team member" themselves
       ...defaultValues,
     },
   })
@@ -118,11 +118,6 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       setPartners(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Partner))
     }).catch(console.error)
   }, [])
-
-  // Set assignedTo to logged-in user once user is available
-  useEffect(() => {
-    if (user?.id) setValue('assignedTo', user.id)
-  }, [user?.id, setValue])
 
   // When switching to B2B, auto-set source to 'partner'
   useEffect(() => {
