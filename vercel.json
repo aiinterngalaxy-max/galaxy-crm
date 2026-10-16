@@ -28,6 +28,14 @@
     },
     {
       "path": "/api/vapi/daily-calls",
+      "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/vapi/daily-calls",
+      "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/vapi/daily-calls",
       "schedule": "0 17 * * *"
     },
     {
