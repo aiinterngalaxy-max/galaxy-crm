@@ -15,6 +15,7 @@ import {
 } from '../../lib/firebase'
 import type { InventoryItem, StockTransaction, StockStatus } from '../../types'
 import { ElysiaSpreadsheet } from './ElysiaSpreadsheet'
+import { ElysiaStockReport } from './ElysiaStockReport'
 import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind, movementStamp, STOCK_DATE_HEADERS, stockDatesOf } from '../../lib/stock'
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
@@ -1319,6 +1320,15 @@ export function InventoryPage() {
   const [items, setItems] = useState<InventoryItem[]>([])
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState<'stock' | 'log' | 'sheet'>('stock')
+  // Elysia's Stock Table is shown in the owner's Excel format (ElysiaStockReport). "Old table" brings back the original table
+  // and its data, which are never touched; the choice is remembered in this browser.
+  const [elysiaOldTable, setElysiaOldTable] = useState(() => {
+    try { return localStorage.getItem('elysiaOldTable') === '1' } catch { return false }
+  })
+  const chooseElysiaTable = (old: boolean) => {
+    setElysiaOldTable(old)
+    try { localStorage.setItem('elysiaOldTable', old ? '1' : '0') } catch { /* private window: the choice just is not remembered */ }
+  }
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('ALL')
   const [categoryFilter, setCategoryFilter] = useState('ALL')
@@ -1736,8 +1746,18 @@ export function InventoryPage() {
         <Card padding="none">
           <TransactionLog />
         </Card>
+      ) : (line ?? 'elysia') === 'elysia' && tab === 'stock' && !elysiaOldTable ? (
+        <Card padding="none">
+          <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />
+        </Card>
       ) : (
         <>
+          {(line ?? 'elysia') === 'elysia' && tab === 'stock' && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
+              <span>You are looking at the original stock table.</span>
+              <button onClick={() => chooseElysiaTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
+            </div>
+          )}
           {/* Filters */}
           <div data-tour="filters" className="flex flex-col sm:flex-row gap-3">
             {/* Search */}
