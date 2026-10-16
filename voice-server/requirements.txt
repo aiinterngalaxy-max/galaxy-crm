@@ -1,6 +1,6 @@
 pipecat-ai[groq,silero,sarvam]==1.11.0
 firebase-admin==7.6.0
-edge-tts==7.2.8
+edge-tts==7.3.1
 miniaudio==1.71
 lameenc==1.8.4
 httpx==0.28.1
