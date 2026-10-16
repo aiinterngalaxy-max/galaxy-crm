@@ -504,7 +504,11 @@ async def serve(phone: SipPhone, sip_account: str):
                 await line_free.wait()
             take_line()
             try:
-                data = await asyncio.to_thread(crm.claim, call_id)
+                try:
+                    data = await asyncio.to_thread(crm.claim, call_id)
+                except Exception as exc:   # a failed Firestore read must not end the whole server
+                    logger.exception(f"could not claim job {call_id}: {exc}")
+                    continue
                 if not data:
                     continue
                 active["id"] = call_id
@@ -523,7 +527,10 @@ async def serve(phone: SipPhone, sip_account: str):
             registration.cancel()
         if roster:
             roster.cancel()
-        await asyncio.to_thread(crm.mark_offline)
+        try:
+            await asyncio.to_thread(crm.mark_offline)
+        except Exception as exc:
+            logger.warning(f"could not mark the agent offline: {exc}")
 
 
 async def upload_recording(crm, res: CallResult, owner_id: str, call_id: str) -> tuple[str, str]:
@@ -731,11 +738,19 @@ async def amain():
         else:
             server = asyncio.create_task(serve(phone, sip_cfg.user))
             await asyncio.wait({server, asyncio.create_task(stop.wait())}, return_when=asyncio.FIRST_COMPLETED)
+            died = server.done() and not stop.is_set()   # the loop ended by itself: never leave a silent, dead agent behind
             server.cancel()
             try:
                 await server
-            except (asyncio.CancelledError, Exception):
+            except asyncio.CancelledError:
                 pass
+            except Exception as exc:
+                logger.error(f"voice agent loop crashed: {exc!r}")
+                died = True
+            if died:
+                logger.error("voice agent stopped unexpectedly - exiting with an error so Docker restarts it")
+                phone.stop()
+                sys.exit(1)
     finally:
         phone.stop()
 
