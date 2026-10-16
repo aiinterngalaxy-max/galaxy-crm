@@ -52,7 +52,7 @@ const FROM_EXCEL: Omit<ReportRow, 'id'>[] = [
 ]
 const seedRows = (): ReportRow[] => FROM_EXCEL.map(r => ({ ...r, id: uid() }))
 
-const HEADERS = ['S.N.', 'Date', 'Switch Type', 'Module', 'Description', 'Colour', 'Finish Type', 'Input', 'Output', 'In Stock', 'Remark']
+const HEADERS = ['S.N.', 'Date', 'Module', 'Switch Type', 'Description', 'Colour', 'Finish Type', 'Input', 'Output', 'In Stock', 'Remark']
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 
@@ -154,7 +154,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
 
   const exportExcel = async () => {
     const XLSX = await import('xlsx')
-    const data = rows.map((r, i) => [i + 1, r.date, r.switchType, r.module, r.description, r.colour, r.finish, r.input, r.output, r.input - r.output, r.remark ?? ''])
+    const data = rows.map((r, i) => [i + 1, r.date, r.module, r.switchType, r.description, r.colour, r.finish, r.input, r.output, r.input - r.output, r.remark ?? ''])
     const ws = XLSX.utils.aoa_to_sheet([HEADERS, ...data])
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Import Stock')
@@ -242,8 +242,8 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
                 <tr key={r.id} className="border-b border-gray-800/70 hover:bg-gray-900/40">
                   <td className="px-2 py-2 text-sm text-gray-400 w-12">{n}</td>
                   <td className="w-[130px]"><input type="date" className={cell} disabled={!canEdit} value={r.date} onChange={e => edit(r.id, { date: e.target.value })} /></td>
+                  <td className="w-24">{dropdown(r, 'module', 'Module')}</td>
                   <td>{dropdown(r, 'switchType', 'Switch Type')}</td>
-                  <td className="w-20">{dropdown(r, 'module', 'Module')}</td>
                   <td className="min-w-[160px]">{dropdown(r, 'description', 'Description')}</td>
                   <td>{dropdown(r, 'colour', 'Colour')}</td>
                   <td>{dropdown(r, 'finish', 'Finish Type')}</td>
