@@ -554,9 +554,14 @@ async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse
 // When told to stop: put `/^lava+$/, ` back in front of /^tengen+$/.
 // Krish (the owner) is never called automatically.
 const NO_AUTO_CALL_NAMES = [/^tengen+$/, /^krish(\s|$)/]
+// ALLOWLIST (Krish, 16 Oct 2026): the daily site-report call goes ONLY to these five people. Anyone else (Amit, Lavaaa,
+// Tengen, Krish, new employees) is never called automatically; manual "Call Now" and incoming calls are not affected.
+// To add someone, add their first-name pattern here AND to the harness note (docs/INTER_MODEL_HARNESS.md 13c).
+const DAILY_CALL_ONLY: RegExp[] = [/^dh[ie]+raj/, /^darsh?an/, /^suf/, /^shah[ie]+d/, /^maj[ie]+d/]
 function isAutoCallBlocked(emp: { name?: string; noAutoCalls?: boolean }): boolean {
   if (emp.noAutoCalls) return true
   const n = (emp.name || '').trim().toLowerCase()
+  if (!DAILY_CALL_ONLY.some(re => re.test(n))) return true
   return NO_AUTO_CALL_NAMES.some(re => re.test(n))
 }
 
@@ -571,8 +576,8 @@ function todayKey(): string {
  */
 const DEFAULT_CALL_SLOTS = [21 * 60 + 30]
 const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
-  { name: /^dh?ee?raj/, slots: [18 * 60, 18 * 60 + 30] },        // Dheeraj: 6:00 PM, retry 6:30 PM only if 6:00 was not answered (changed 16 Oct 2026)
-  { name: /^shahi?d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
+  { name: /^dh[ie]+raj/, slots: [18 * 60, 18 * 60 + 30] },        // Dheeraj: 6:00 PM, retry 6:30 PM only if 6:00 was not answered (changed 16 Oct 2026)
+  { name: /^shah[ie]+d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
   { name: /^suf/, slots: [22 * 60 + 30] },                         // Sufiyan: 10:30 PM only
   { name: /^maj[ie]+d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
 ]

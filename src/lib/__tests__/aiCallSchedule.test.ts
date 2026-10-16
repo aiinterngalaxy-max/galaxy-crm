@@ -33,12 +33,18 @@ describe('automatic AI calls: 9:30 PM daily call only', () => {
   it('per-employee call times: Dheeraj 6:00+6:30 PM, Shahid/Sufiyan 10:30 PM, Majid 10:30+11:00 PM; retry only if unanswered', () => {
     const api = read('api/vapi/[action].ts')
     expect(api).toContain('slots: [18 * 60, 18 * 60 + 30]')
-    expect(api).toMatch(/shahi\?d\/, slots: \[22 \* 60 \+ 30\] \}/)
+    expect(api).toMatch(/shah\[ie\]\+d\/, slots: \[22 \* 60 \+ 30\] \}/)
     expect(api).toMatch(/\^suf\/, slots: \[22 \* 60 \+ 30\] \}/)
     expect(api).toContain('slots: [22 * 60 + 30, 23 * 60]')
     expect(api).toContain("prev.status !== 'ended'")
     expect(api).toContain('prev.answered === true')
     expect(api).toContain("'skipped-answered-no-retry'")
+  })
+
+  it('only Dheeraj, Darshan, Sufiyan, Shahid and Majid get the daily call (allowlist, 16 Oct 2026); Amit and everyone else never do', () => {
+    const api = read('api/vapi/[action].ts')
+    expect(api).toContain('const DAILY_CALL_ONLY: RegExp[] = [/^dh[ie]+raj/, /^darsh?an/, /^suf/, /^shah[ie]+d/, /^maj[ie]+d/]')
+    expect(api).toContain('if (!DAILY_CALL_ONLY.some(re => re.test(n))) return true')
   })
 
   it('the API never queues a location-reminder call', () => {
