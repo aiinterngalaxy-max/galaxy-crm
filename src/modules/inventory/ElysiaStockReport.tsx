@@ -4,6 +4,7 @@ import { Plus, Trash2, Download, Upload, Table2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
 import { describeFirestoreError } from '../../lib/errorMessage'
+import { STOCK_FROM_CSV } from './elysiaStockSeed'
 
 /**
  * The Elysia stock table in the owner's own Excel format ("Stock report.xlsx", sheet "Import Stock"):
@@ -39,17 +40,8 @@ const ADD_NEW = '__add_new__'
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 
-/** The rows of Stock report.xlsx exactly as typed there (the first row's date cell was the invalid 04-Jan-1900, left empty). */
-const FROM_EXCEL: Omit<ReportRow, 'id'>[] = [
-  { date: '', switchType: 'Elysia', module: '2M', description: '4 Touch', colour: 'Rose Gold', finish: 'Aluminium', input: 40, output: 30 },
-  { date: '2026-10-16', switchType: 'Vitrum', module: '4M', description: '8 Touch', colour: 'Black', finish: 'Glass', input: 35, output: 30 },
-  { date: '2026-10-16', switchType: 'Ariss', module: '2M', description: '3 Touch', colour: 'Grey', finish: 'Matte', input: 25, output: 15 },
-  { date: '2026-10-16', switchType: 'Vitrum', module: '4M', description: '8 Touch + Socket', colour: 'Black', finish: 'Glass', input: 35, output: 30 },
-  { date: '2026-10-16', switchType: 'Elysia', module: '2M', description: '8 Touch', colour: 'Rose Gold', finish: 'Aluminium', input: 40, output: 30 },
-  { date: '2026-10-16', switchType: 'Elysia', module: '2M', description: 'Single Socket USB+C', colour: 'Rose Gold', finish: 'Aluminium', input: 15, output: 15 },
-  { date: '2026-10-16', switchType: 'Elysia', module: '2M', description: '4T-Knob', colour: 'Rose Gold', finish: 'Aluminium', input: 20, output: 12 },
-  { date: '2026-10-16', switchType: 'Elysia', module: '2M', description: '4T-LCD', colour: 'Rose Gold', finish: 'Aluminium', input: 10, output: 9 },
-]
+/** The 270 rows of the owner's elysia_stock_list_.csv (16 Oct 2026). */
+const FROM_EXCEL = STOCK_FROM_CSV
 const seedRows = (): ReportRow[] => FROM_EXCEL.map(r => ({ ...r, id: uid() }))
 
 const HEADERS = ['S.N.', 'Date', 'Module', 'Switch Type', 'Description', 'Colour', 'Finish Type', 'Input', 'Output', 'In Stock', 'Remark']
@@ -120,7 +112,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
 
   const cell = 'bg-transparent w-full px-2 py-2 text-sm text-gray-100 focus:outline-none focus:bg-gray-800/60 disabled:opacity-100'
   const edit = (id: string, patch: Partial<ReportRow>) => persist(rows.map(r => (r.id === id ? { ...r, ...patch } : r)))
-  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: 'Elysia', module: '', description: '', colour: '', finish: '', input: 0, output: 0, remark: '' }])
+  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: 'Switch-Elysia', module: '', description: '', colour: '', finish: '', input: 0, output: 0, remark: '' }])
   /** choices for one column: the ones added by hand, then every value already in the rows (no repeats, ignoring case) */
   const choices = (f: PickField): string[] => {
     const seen = new Set<string>(), out: string[] = []
