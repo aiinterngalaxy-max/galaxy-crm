@@ -30,9 +30,9 @@ describe('automatic AI calls: 9:30 PM daily call only', () => {
     expect(main).toContain('loop.call_later(wait, jobs.put_nowait, call_id)')
   })
 
-  it('per-employee call times: Dheeraj 11:30+11:45 PM, Shahid/Sufiyan 10:30 PM, Majid 10:30+11:00 PM; retry only if unanswered', () => {
+  it('per-employee call times: Dheeraj 6:00+6:30 PM, Shahid/Sufiyan 10:30 PM, Majid 10:30+11:00 PM; retry only if unanswered', () => {
     const api = read('api/vapi/[action].ts')
-    expect(api).toContain('slots: [23 * 60 + 30, 23 * 60 + 45]')
+    expect(api).toContain('slots: [18 * 60, 18 * 60 + 30]')
     expect(api).toMatch(/shahi\?d\/, slots: \[22 \* 60 \+ 30\] \}/)
     expect(api).toMatch(/\^suf\/, slots: \[22 \* 60 \+ 30\] \}/)
     expect(api).toContain('slots: [22 * 60 + 30, 23 * 60]')

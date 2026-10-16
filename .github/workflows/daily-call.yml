@@ -10,11 +10,21 @@ name: Daily 9:30 PM site-report call
 #   16:00 UTC = 9:30 PM IST  places them now if the 8:35 PM run could not queue them
 #   16:12 / 16:30 / 16:50 UTC (9:42 / 10:00 / 10:20 PM IST)  catch-ups
 #   17:20 / 17:30 UTC (10:50 / 11:00 PM IST)  queue Majid's 11:00 PM retry and Dheeraj's 11:30 PM call
-#   18:05 / 18:20 UTC (11:35 / 11:50 PM IST)  queue Dheeraj's 11:45 PM retry (only if the 11:30 call was not answered)
+#   18:05 / 18:20 UTC (11:35 / 11:50 PM IST)  spare late catch-ups
+#   DHEERAJ (changed 16 Oct 2026): 6:00 PM call, then 6:30 PM retry ONLY if the 6:00 call was not answered.
+#   11:35 / 12:05 UTC (5:05 / 5:35 PM IST)  queue his 6:00 PM call (held until 6:00 by notBefore)
+#   12:30 UTC (6:00 PM IST)  places it now if the earlier runs could not queue it
+#   12:40 / 13:05 / 13:20 UTC (6:10 / 6:35 / 6:50 PM IST)  queue and catch up the 6:30 PM retry (only if 6:00 was not answered)
 # Per-employee call times and the "retry only if not answered" rule live in CALL_SLOT_RULES (api/vapi/[action].ts).
-# The API accepts runs from 8:30 PM until midnight IST.
+# The API accepts runs from 5:00 PM (one hour before the earliest slot, Dheeraj 6:00 PM) until midnight IST.
 on:
   schedule:
+    - cron: '35 11 * * *'
+    - cron: '5 12 * * *'
+    - cron: '30 12 * * *'
+    - cron: '40 12 * * *'
+    - cron: '5 13 * * *'
+    - cron: '20 13 * * *'
     - cron: '5 15 * * *'
     - cron: '0 16 * * *'
     - cron: '12 16 * * *'

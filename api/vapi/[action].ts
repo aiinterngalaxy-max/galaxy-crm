@@ -571,7 +571,7 @@ function todayKey(): string {
  */
 const DEFAULT_CALL_SLOTS = [21 * 60 + 30]
 const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
-  { name: /^dh?ee?raj/, slots: [23 * 60 + 30, 23 * 60 + 45] },  // 11:30 PM, retry 11:45 PM
+  { name: /^dh?ee?raj/, slots: [18 * 60, 18 * 60 + 30] },        // Dheeraj: 6:00 PM, retry 6:30 PM only if 6:00 was not answered (changed 16 Oct 2026)
   { name: /^shahi?d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
   { name: /^suf/, slots: [22 * 60 + 30] },                         // Sufiyan: 10:30 PM only
   { name: /^maj[ie]+d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
