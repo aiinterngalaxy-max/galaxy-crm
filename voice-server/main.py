@@ -698,9 +698,13 @@ async def amain():
     await phone.start()
 
     stop = asyncio.Event()
+    def _on_signal(name: str):
+        logger.warning(f"Received {name} from outside - shutting down")
+        stop.set()
+
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
-            asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+            asyncio.get_running_loop().add_signal_handler(sig, _on_signal, sig.name)
         except NotImplementedError:
             pass
 
@@ -739,6 +743,7 @@ async def amain():
             server = asyncio.create_task(serve(phone, sip_cfg.user))
             await asyncio.wait({server, asyncio.create_task(stop.wait())}, return_when=asyncio.FIRST_COMPLETED)
             died = server.done() and not stop.is_set()   # the loop ended by itself: never leave a silent, dead agent behind
+            logger.info(f"Main loop finished: stop_requested={stop.is_set()}, server_task_done={server.done()}")
             server.cancel()
             try:
                 await server
@@ -756,4 +761,10 @@ async def amain():
 
 
 if __name__ == "__main__":
-    asyncio.run(amain())
+    try:
+        asyncio.run(amain())
+    except BaseException as exc:   # SystemExit included: say why the process ended, never exit silently
+        logger.opt(exception=exc).error(f"Voice agent process ending: {exc!r}")
+        raise
+    finally:
+        logger.info("Voice agent process exited")
