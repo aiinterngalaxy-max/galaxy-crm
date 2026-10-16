@@ -24,6 +24,7 @@ export interface ReportRow {
   finish: string
   input: number
   output: number
+  remark?: string       // free text, typed by hand
 }
 
 const DOC_PATH = ['settings', 'elysiaStockReport'] as const
@@ -51,7 +52,7 @@ const FROM_EXCEL: Omit<ReportRow, 'id'>[] = [
 ]
 const seedRows = (): ReportRow[] => FROM_EXCEL.map(r => ({ ...r, id: uid() }))
 
-const HEADERS = ['S.N.', 'Date', 'Switch Type', 'Module', 'Description', 'Colour', 'Finish Type', 'Input', 'Output', 'In Stock']
+const HEADERS = ['S.N.', 'Date', 'Switch Type', 'Module', 'Description', 'Colour', 'Finish Type', 'Input', 'Output', 'In Stock', 'Remark']
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 
@@ -119,7 +120,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
 
   const cell = 'bg-transparent w-full px-2 py-2 text-sm text-gray-100 focus:outline-none focus:bg-gray-800/60 disabled:opacity-100'
   const edit = (id: string, patch: Partial<ReportRow>) => persist(rows.map(r => (r.id === id ? { ...r, ...patch } : r)))
-  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: 'Elysia', module: '', description: '', colour: '', finish: '', input: 0, output: 0 }])
+  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: 'Elysia', module: '', description: '', colour: '', finish: '', input: 0, output: 0, remark: '' }])
   /** choices for one column: the ones added by hand, then every value already in the rows (no repeats, ignoring case) */
   const choices = (f: PickField): string[] => {
     const seen = new Set<string>(), out: string[] = []
@@ -153,7 +154,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
 
   const exportExcel = async () => {
     const XLSX = await import('xlsx')
-    const data = rows.map((r, i) => [i + 1, r.date, r.switchType, r.module, r.description, r.colour, r.finish, r.input, r.output, r.input - r.output])
+    const data = rows.map((r, i) => [i + 1, r.date, r.switchType, r.module, r.description, r.colour, r.finish, r.input, r.output, r.input - r.output, r.remark ?? ''])
     const ws = XLSX.utils.aoa_to_sheet([HEADERS, ...data])
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Import Stock')
@@ -171,6 +172,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
       const c = {
         date: col('date'), type: col('switchtype'), module: col('module'), desc: col('description'),
         colour: col('cololur', 'colour', 'color'), finish: col('finishtype', 'finish'), input: col('input', 'in'), output: col('output', 'out'),
+        remark: col('remark', 'remarks', 'note', 'notes'),
       }
       if (c.type < 0 || c.input < 0) throw new Error('This file does not have the Switch Type and Input columns')
       const text = (r: unknown[], i: number) => (i < 0 ? '' : String(r[i] ?? '').trim())
@@ -179,7 +181,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
         .map(r => ({
           id: uid(), date: toIsoDate(c.date < 0 ? '' : r[c.date]), switchType: text(r, c.type), module: text(r, c.module),
           description: text(r, c.desc), colour: text(r, c.colour), finish: text(r, c.finish),
-          input: num(c.input < 0 ? 0 : r[c.input]), output: num(c.output < 0 ? 0 : r[c.output]),
+          input: num(c.input < 0 ? 0 : r[c.input]), output: num(c.output < 0 ? 0 : r[c.output]), remark: text(r, c.remark),
         }))
       if (!imported.length) throw new Error('No rows found in the file')
       const replace = window.confirm(`${imported.length} rows found.\n\nOK = replace the table with these rows\nCancel = add them below the current rows`)
@@ -192,7 +194,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
 
   const q = search.trim().toLowerCase()
   const shown = rows.map((r, i) => ({ r, n: i + 1 })).filter(({ r }) =>
-    !q || [r.switchType, r.module, r.description, r.colour, r.finish].some(v => v.toLowerCase().includes(q)))
+    !q || [r.switchType, r.module, r.description, r.colour, r.finish, r.remark ?? ''].some(v => v.toLowerCase().includes(q)))
   const totals = rows.reduce((a, r) => ({ input: a.input + r.input, output: a.output + r.output }), { input: 0, output: 0 })
 
 
@@ -232,7 +234,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
           </thead>
           <tbody>
             {shown.length === 0 && (
-              <tr><td colSpan={11} className="p-10 text-center text-sm text-gray-600">No rows{q ? ' match the search' : ' yet — press Add row or Import Excel'}.</td></tr>
+              <tr><td colSpan={12} className="p-10 text-center text-sm text-gray-600">No rows{q ? ' match the search' : ' yet — press Add row or Import Excel'}.</td></tr>
             )}
             {shown.map(({ r, n }) => {
               const inStock = r.input - r.output
@@ -248,6 +250,9 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
                   <td className="w-24"><input type="number" className={cn(cell, 'text-right text-green-400')} disabled={!canEdit} value={r.input} onChange={e => edit(r.id, { input: num(e.target.value) })} /></td>
                   <td className="w-24"><input type="number" className={cn(cell, 'text-right text-red-400')} disabled={!canEdit} value={r.output} onChange={e => edit(r.id, { output: num(e.target.value) })} /></td>
                   <td className={cn('px-3 py-2 text-sm font-semibold text-right w-24', inStock < 0 ? 'text-red-400' : inStock === 0 ? 'text-amber-300' : 'text-gray-100')}>{inStock}</td>
+                  <td className="min-w-[200px]">
+                    <input className={cell} disabled={!canEdit} placeholder={canEdit ? 'Write a remark…' : ''} value={r.remark ?? ''} onChange={e => edit(r.id, { remark: e.target.value })} />
+                  </td>
                   {canEdit && <td className="px-2"><button onClick={() => removeRow(r.id)} title="Delete row" className="text-gray-600 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button></td>}
                 </tr>
               )
@@ -260,6 +265,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
                 <td className="px-3 py-2.5 text-right text-green-400">{totals.input}</td>
                 <td className="px-3 py-2.5 text-right text-red-400">{totals.output}</td>
                 <td className="px-3 py-2.5 text-right">{totals.input - totals.output}</td>
+                <td />
                 {canEdit && <td />}
               </tr>
             </tfoot>
