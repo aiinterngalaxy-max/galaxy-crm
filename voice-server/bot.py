@@ -10,9 +10,12 @@ call, so the container stays small (~400 MB RAM during a call).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
+import re
 import time
-from datetime import datetime
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from loguru import logger
@@ -27,6 +30,7 @@ from pipecat.frames.frames import (
     EndTaskFrame,
     Frame,
     FunctionCallResultProperties,
+    InputAudioRawFrame,
     LLMContextFrame,
     LLMMessagesAppendFrame,
     STTUpdateSettingsFrame,
@@ -85,6 +89,59 @@ def _echoes_stt_prompt(text: str) -> bool:
     return len(t) >= 20 and any(SequenceMatcher(None, t, s).ratio() >= 0.85 for s in _PROMPT_SENTENCES)
 
 
+# Set by main.py for every employee call: {"enqueue": async (datetime utc) -> id, "depth": int, "scheduled": bool}.
+# The schedule_callback tool uses it to queue "call me back in 30 minutes" as a new queued call.
+CALLBACK_CTX: contextvars.ContextVar = contextvars.ContextVar("callback_ctx", default=None)
+IST = ZoneInfo("Asia/Kolkata")
+MAX_CALLBACK_DEPTH = 3  # a call that keeps being postponed is not offered another postponement
+
+
+class LevelMeter(FrameProcessor):
+    """Measures how loud the line is, frame by frame, so a transcript can be judged against how loud the EMPLOYEE
+    normally is. The employee holds the phone to their mouth, so their voice is loud and steady; a far-off voice,
+    a passing bike or a TV is much quieter at the microphone. Keeps the last 8 s of frame levels."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.frames: deque = deque()
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, InputAudioRawFrame) and frame.audio:
+            import audioop
+
+            now = time.monotonic()
+            self.frames.append((now, audioop.rms(frame.audio, 2)))
+            while self.frames and now - self.frames[0][0] > 8.0:
+                self.frames.popleft()
+        await self.push_frame(frame, direction)
+
+    def speech_level(self, window_s: float = 5.0) -> float:
+        """Loudness of the loudest 15% of the last few seconds (speech, not the silence around it)."""
+        now = time.monotonic()
+        vals = sorted(r for t, r in self.frames if now - t <= window_s)
+        if len(vals) < 5:
+            return 0.0
+        return float(vals[int(len(vals) * 0.85)])
+
+
+def _stt_confidence(result) -> tuple[float | None, float | None]:
+    """(mean avg_logprob, max no_speech_prob) from a Whisper verbose_json result, or (None, None) if absent."""
+    segs = getattr(result, "segments", None)
+    if segs is None:
+        segs = (getattr(result, "model_extra", None) or {}).get("segments")
+    if not segs:
+        return None, None
+    lp, ns = [], []
+    for sg in segs:
+        get = (lambda k: sg.get(k)) if isinstance(sg, dict) else (lambda k: getattr(sg, k, None))
+        if get("avg_logprob") is not None:
+            lp.append(float(get("avg_logprob")))
+        if get("no_speech_prob") is not None:
+            ns.append(float(get("no_speech_prob")))
+    return (sum(lp) / len(lp) if lp else None, max(ns) if ns else None)
+
+
 class DropNoiseTranscripts(FrameProcessor):
     """Whisper invents text for line noise and breaths ("ି་ོ।", "।" on a real
     call). Drop transcripts with fewer than 2 real letters so noise never
@@ -98,8 +155,11 @@ class DropNoiseTranscripts(FrameProcessor):
         "हम्म", "जी", "अच्छा", "ठीक है", "ठीक", "theek hai", "achha", "ji", "सही", "बढ़िया",
     }
 
-    def __init__(self, **kwargs):
+    def __init__(self, meter: "LevelMeter | None" = None, **kwargs):
         super().__init__(**kwargs)
+        self._meter = meter
+        self._baseline = 0.0  # employee's usual speech level (running average of accepted turns)
+        self._accepted = 0
         self._language_set = False
         self.language = "hindi"
         self.bot_speaking = False
@@ -133,6 +193,21 @@ class DropNoiseTranscripts(FrameProcessor):
                 # curtain motor का काम हुआ।" twice while the audio was dropping).
                 logger.info(f"Dropped STT-prompt echo: {frame.text!r}")
                 return
+            # Background-noise gates. 1) Whisper's own confidence: a transcript it is unsure of or thinks is not speech
+            # is horn / traffic / crowd, not the employee. 2) Loudness: after the employee's usual level is learned,
+            # a much quieter "voice" is someone else in the background. Both log their numbers for tuning.
+            lp, ns = _stt_confidence(getattr(frame, "result", None))
+            level = self._meter.speech_level() if self._meter else 0.0
+            if self._accepted >= 1 and ((ns is not None and ns > 0.6) or (lp is not None and lp < -1.1)):
+                logger.info(f"Dropped low-confidence transcript (logprob={lp}, no_speech={ns}, level={level:.0f}): {frame.text!r}")
+                return
+            if self._accepted >= 2 and self._baseline > 0 and level > 0 and level < 0.35 * self._baseline:
+                logger.info(f"Dropped background voice (level {level:.0f} vs employee {self._baseline:.0f}): {frame.text!r}")
+                return
+            if level > 0:
+                self._baseline = level if self._baseline == 0 else 0.7 * self._baseline + 0.3 * level
+            self._accepted += 1
+            logger.info(f"Accepted turn (logprob={lp}, no_speech={ns}, level={level:.0f}, employee level {self._baseline:.0f})")
             busy = self.bot_speaking or time.monotonic() < self.reply_pending_until
             if self._language_set and busy and self._is_backchannel(frame.text):
                 logger.info(f"Ignored backchannel while Karishma is talking: {frame.text!r}")
@@ -253,6 +328,7 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
     stt = GroqSTTService(
         api_key=load_keys()[0],  # replaced per request by the rotating transport
         http_client=groq_http_client(),
+        include_prob_metrics=True,  # verbose_json: lets the noise filter see Whisper's confidence
         # Start in Hindi: on auto-detect, Whisper turned "Hindi" into "Indeed."
         # and "दो" into "no" on a real call. The first answer (the language choice) switches it — see
         # DropNoiseTranscripts.
@@ -296,9 +372,24 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         },
         required=["goodbye", "reason"],
     )
+    cb = None if reception else CALLBACK_CTX.get()
+    callback_fn = FunctionSchema(
+        name="schedule_callback",
+        description=(
+            "The employee is not free right now. Call them back later: pass minutes_from_now (30, 60, 120 or any other number of "
+            "minutes they ask for) OR at_time (a clock time they gave, 24-hour HH:MM, Indian time). This says your goodbye and "
+            "hangs up, so do not call end_call afterwards."
+        ),
+        properties={
+            "minutes_from_now": {"type": "integer", "description": "Call back after this many minutes (5 to 360)."},
+            "at_time": {"type": "string", "description": "Call back at this clock time, 24-hour HH:MM, Indian time, later today."},
+            "goodbye": {"type": "string", "description": "One short sentence that repeats the call-back time, in the employee's language (Devanagari for Hindi)."},
+        },
+        required=["goodbye"],
+    )
     greeting = greeting_text or (reception_opening_line() if reception else opening_line(employee_name))
     # The greeting enters the context by itself once spoken (TTSSpeakFrame).
-    context = LLMContext(tools=ToolsSchema(standard_tools=[end_call_fn]))
+    context = LLMContext(tools=ToolsSchema(standard_tools=[end_call_fn] + ([callback_fn] if cb else [])))
     user_agg, assistant_agg = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -325,9 +416,10 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         ),
     )
 
-    noise_filter = DropNoiseTranscripts()
+    meter = LevelMeter()
+    noise_filter = DropNoiseTranscripts(meter=meter)
     pipeline = Pipeline(
-        [transport.input(), vad, stt, noise_filter, user_agg, InstantAck(noise_filter), llm, tts,
+        [transport.input(), meter, vad, stt, noise_filter, user_agg, InstantAck(noise_filter), llm, tts,
          transport.output(), assistant_agg]
     )
     worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
@@ -419,6 +511,52 @@ async def run_conversation(audio: CallAudio, employee_name: str, hangup_requeste
         hangup_requested.set()
 
     llm.register_function("end_call", end_call)
+
+    async def schedule_callback(params: FunctionCallParams):
+        args = params.arguments or {}
+        goodbye = args.get("goodbye") or "ठीक है, मैं बाद में call करती हूँ।"
+        now = datetime.now(IST)
+
+        async def refuse(msg: str):
+            logger.info(f"schedule_callback refused: {msg}")
+            await params.result_callback({"ok": False, "error": msg})
+
+        if cb is None:
+            return await refuse("Call-back is not available on this call. Continue the report if they are free.")
+        if cb["depth"] >= MAX_CALLBACK_DEPTH:
+            return await refuse("This call was already postponed several times. Do not postpone again: ask if they can give "
+                                "five minutes now and take the report.")
+        when = None
+        try:
+            if args.get("minutes_from_now") not in (None, "", 0):
+                mins = max(5, min(360, int(float(args["minutes_from_now"]))))
+                when = now + timedelta(minutes=mins)
+            elif args.get("at_time"):
+                m = re.search(r"(\d{1,2})\s*[:.]\s*(\d{2})", str(args["at_time"])) or re.search(r"(\d{1,2})()", str(args["at_time"]))
+                hh, mm = int(m.group(1)), int(m.group(2) or 0)
+                when = now.replace(hour=hh % 24, minute=mm, second=0, microsecond=0)
+        except Exception:
+            when = None
+        if when is None:
+            return await refuse("I could not understand that time. Ask them again: 30 minutes, 1 hour, 2 hours or a clock time?")
+        if when < now + timedelta(minutes=4):
+            return await refuse("That time has already passed or is too close. Ask for a later time.")
+        if when.date() != now.date() or when.hour * 60 + when.minute > 23 * 60 + 30:
+            return await refuse("Calls are only placed until 11:30 PM today. Ask for an earlier time.")
+        try:
+            call_id = await cb["enqueue"](when.astimezone(timezone.utc))
+        except Exception as exc:
+            logger.warning(f"schedule_callback: could not queue the call: {exc!r}")
+            return await refuse("I could not save the call-back. Apologise briefly and ask if they can talk now.")
+        cb["scheduled"] = True
+        logger.info(f"Call-back queued {call_id} for {when:%H:%M} IST (depth {cb['depth'] + 1}); ending this call")
+        await params.result_callback({"ok": True}, properties=FunctionCallResultProperties(run_llm=False))
+        await params.llm.push_frame(TTSSpeakFrame(goodbye))
+        await params.llm.push_frame(EndTaskFrame(), FrameDirection.UPSTREAM)
+        hangup_requested.set()
+
+    if cb:
+        llm.register_function("schedule_callback", schedule_callback)
 
     # The pipeline is built and started while the phone is still ringing (the
     # VAD model load and service setup took ~5 s when done after pickup);

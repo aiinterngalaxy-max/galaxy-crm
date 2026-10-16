@@ -31,11 +31,11 @@ from loguru import logger
 
 load_dotenv()
 
-from bot import run_conversation  # noqa: E402
+from bot import CALLBACK_CTX, run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.1.0"  # 1.1.0: honours voiceCalls notBefore (exact 9:30 PM daily calls)
+VERSION = "1.2.0"  # 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -560,6 +560,14 @@ async def english_transcript(transcript: list[dict], name: str) -> dict:
     return {"transcript": english, "transcript_original": original if english != original else ""}
 
 
+
+def _callback_ctx(crm, employee_id: str, name: str, phone_number: str, depth: int) -> dict:
+    """What the schedule_callback tool in bot.py needs: a way to queue the employee's requested call-back."""
+    async def enqueue(when_utc: datetime) -> str:
+        return await asyncio.to_thread(crm.queue_callback, employee_id, name, phone_number, when_utc.isoformat(), depth + 1)
+    return {"enqueue": enqueue, "depth": depth, "scheduled": False}
+
+
 async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     employee_id = data.get("employeeId") or ""
     name = (data.get("employeeName") or "").strip() or "there"
@@ -601,6 +609,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
     except Exception as exc:
         logger.warning(f"couldn't load site names: {exc}")
         sites = []
+    CALLBACK_CTX.set(_callback_ctx(crm, employee_id, name, data.get("phoneNumber") or number, int(data.get("callbackDepth") or 0)))
     res = await place_call(phone, number, name, on_status, sites, purpose=data.get("source", "manual"))
     rec_url, rec_error = await upload_recording(crm, res, employee_id, call_id)
 
@@ -642,6 +651,8 @@ async def handle_incoming(crm, call: InboundCall):
         except Exception as exc:
             logger.warning(f"couldn't load site names in time: {exc!r}")
 
+    if match and employee_id:
+        CALLBACK_CTX.set(_callback_ctx(crm, employee_id, name, call.caller, 0))
     res = await answer_call(call, name, reception, sites)
     if not res.answered:
         logger.info(f"Incoming call from {call.caller} ended before we answered")

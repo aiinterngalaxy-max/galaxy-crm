@@ -61,6 +61,22 @@ class Crm:
 
         return _tx(self.db.transaction())
 
+    def queue_callback(self, employee_id: str, name: str, phone: str, not_before_iso: str, depth: int) -> str:
+        """Queue a call-back the employee asked for ("call me in 30 minutes"). Same shape the CRM writes for daily
+        calls, held by notBefore until due; survives a restart because queued docs are re-read on start."""
+        _, ref = self.db.collection("voiceCalls").add({
+            "employeeId": employee_id,
+            "employeeName": name,
+            "phoneNumber": phone,
+            "source": "daily",
+            "notBefore": not_before_iso,
+            "status": "queued",
+            "callback": True,
+            "callbackDepth": depth,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        })
+        return ref.id
+
     def set_status(self, call_id: str, status: str, **extra) -> None:
         self.db.collection("voiceCalls").document(call_id).set(
             {"status": status, "updatedAt": firestore.SERVER_TIMESTAMP, **extra}, merge=True

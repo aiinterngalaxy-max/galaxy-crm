@@ -35,7 +35,7 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import Speec
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
-from bot import DropNoiseTranscripts, RotatingGroqLLMService, run_conversation
+from bot import CALLBACK_CTX, DropNoiseTranscripts, RotatingGroqLLMService, run_conversation
 from edge_tts_service import EdgeTTSService, synthesize_pcm
 from groq_keys import groq_http_client, load_keys
 from prompts import opening_line
@@ -46,6 +46,7 @@ from sip_transport import SipTransport
 SITES = ["Himmat Raka", "Andheri West Office", "Juhu Villa Kapoor", "Mehta Residence", "Powai Tower 3"]
 
 STYLE = (
+    "If she asks whether you are free right now, say you are free (हाँ, free हूँ / Yes, I am free) unless your facts say otherwise. "
     "You are on a PHONE CALL with Karishma from your office, who is taking your daily site report. "
     "Speak like a real field technician on the phone: short, one or two sentences, answer ONLY what she "
     "asks, never volunteer the next thing. If she asks something already answered, answer again briefly. "
@@ -81,8 +82,14 @@ SCENARIOS = {
         "Tomorrow's plan: you DON'T KNOW yet — always answer exactly 'नहीं पता।', even if asked again. "
         "Management: 'नहीं।'"),
     "busy_driving": dict(name="Suresh", voice="hi-IN-MadhurNeural", persona=STYLE +
-        "You are driving a bike right now. In Hindi (Devanagari), after the greeting say you're driving and ask "
-        "her to call back in an hour. If she asks anything, repeat that you are driving."),
+        "You are driving a bike right now. In Hindi (Devanagari). When asked the language say 'हिंदी'. When she asks if you are free "
+        "say no, you are driving. When she asks when she should call back, say 'एक घंटे बाद'. If she asks anything else, repeat that you are driving."),
+    "free_after_30": dict(name="Suresh", voice="hi-IN-MadhurNeural", persona=STYLE +
+        "In Hindi (Devanagari). When asked the language say 'हिंदी'. When she asks if you are free say no, you are at a client meeting. "
+        "When she asks when to call back, say 'आधे घंटे बाद'."),
+    "free_at_8pm": dict(name="Suresh", voice="hi-IN-MadhurNeural", persona=STYLE +
+        "In Hindi (Devanagari). When asked the language say 'हिंदी'. When she asks if you are free say no. "
+        "When she asks when to call back, say 'आप मुझे रात 8 बजकर 45 मिनट पर call कर लेना'."),
 }
 
 
@@ -306,6 +313,11 @@ async def main():
     if sys.argv[1:2] == ["--employee"]:
         await employee_process(sys.argv[2])
         return
+    async def _fake_enqueue(when_utc):
+        logger.info(f"A2A: call-back would be queued for {when_utc.isoformat()}")
+        return "a2a-callback"
+
+    CALLBACK_CTX.set({"enqueue": _fake_enqueue, "depth": 0, "scheduled": False})
     out = Path(os.getenv("DATA_DIR", "/data")) / "a2a"
     out.mkdir(parents=True, exist_ok=True)
     names = sys.argv[1:] or list(SCENARIOS)
