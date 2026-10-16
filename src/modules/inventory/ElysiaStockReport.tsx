@@ -28,6 +28,14 @@ export interface ReportRow {
 
 const DOC_PATH = ['settings', 'elysiaStockReport'] as const
 
+/** the five columns that are drop-downs, with the label used in "Add new …" */
+const PICK_FIELDS = [
+  ['switchType', 'Switch Type'], ['module', 'Module'], ['description', 'Description'], ['colour', 'Colour'], ['finish', 'Finish Type'],
+] as const
+type PickField = typeof PICK_FIELDS[number][0]
+type PickOptions = Partial<Record<PickField, string[]>>
+const ADD_NEW = '__add_new__'
+
 const uid = () => Math.random().toString(36).slice(2, 10)
 
 /** The rows of Stock report.xlsx exactly as typed there (the first row's date cell was the invalid 04-Jan-1900, left empty). */
@@ -77,25 +85,29 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
   const fileRef = useRef<HTMLInputElement>(null)
   // true once the document exists in Firestore: before that the sheet's own rows are only shown, not yet saved
   const [saved, setSaved] = useState(false)
+  // drop-down choices added with "Add new …"; the values already used in the rows are offered too
+  const [opts, setOpts] = useState<PickOptions>({})
 
   useEffect(() => {
     return onSnapshot(
       doc(db, ...DOC_PATH),
       snap => {
-        const data = snap.data() as { rows?: ReportRow[] } | undefined
+        const data = snap.data() as { rows?: ReportRow[]; options?: PickOptions } | undefined
         if (snap.exists() && Array.isArray(data?.rows)) { setRows(data!.rows!); setSaved(true) }
+        if (data?.options) setOpts(data.options)
         setLoaded(true)
       },
       err => { console.error(err); setLoaded(true) },
     )
   }, [])
 
-  const persist = async (next: ReportRow[]) => {
+  const persist = async (next: ReportRow[], nextOpts: PickOptions = opts) => {
     setRows(next)
+    setOpts(nextOpts)
     if (!canEdit) return
     setSaving(true)
     try {
-      await setDoc(doc(db, ...DOC_PATH), { rows: next, updatedAt: serverTimestamp(), updatedBy: userName })
+      await setDoc(doc(db, ...DOC_PATH), { rows: next, options: nextOpts, updatedAt: serverTimestamp(), updatedBy: userName })
       setSaved(true)
     } catch (err) {
       console.error(err)
@@ -105,8 +117,38 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
     }
   }
 
+  const cell = 'bg-transparent w-full px-2 py-2 text-sm text-gray-100 focus:outline-none focus:bg-gray-800/60 disabled:opacity-100'
   const edit = (id: string, patch: Partial<ReportRow>) => persist(rows.map(r => (r.id === id ? { ...r, ...patch } : r)))
   const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: 'Elysia', module: '', description: '', colour: '', finish: '', input: 0, output: 0 }])
+  /** choices for one column: the ones added by hand, then every value already in the rows (no repeats, ignoring case) */
+  const choices = (f: PickField): string[] => {
+    const seen = new Set<string>(), out: string[] = []
+    for (const v of [...(opts[f] || []), ...rows.map(r => r[f])]) {
+      const t = (v || '').trim(), k = t.toLowerCase()
+      if (t && !seen.has(k)) { seen.add(k); out.push(t) }
+    }
+    return out
+  }
+  const pick = (id: string, f: PickField, label: string, value: string) => {
+    if (value !== ADD_NEW) return edit(id, { [f]: value })
+    const typed = window.prompt(`New ${label}:`)?.trim()
+    if (!typed) return
+    const existing = choices(f).find(c => c.toLowerCase() === typed.toLowerCase())
+    const name = existing ?? typed
+    const nextOpts = existing ? opts : { ...opts, [f]: [...(opts[f] || []), name] }
+    return persist(rows.map(r => (r.id === id ? { ...r, [f]: name } : r)), nextOpts)
+  }
+  const dropdown = (r: ReportRow, f: PickField, label: string) => {
+    if (!canEdit) return <span className="block px-2 py-2 text-sm text-gray-100">{r[f]}</span>
+    const list = choices(f)
+    return (
+      <select className={cn(cell, 'bg-transparent cursor-pointer')} value={r[f]} onChange={e => pick(r.id, f, label, e.target.value)}>
+        {r[f] === '' && <option value="" className="bg-gray-900">—</option>}
+        {list.map(c => <option key={c} value={c} className="bg-gray-900">{c}</option>)}
+        <option value={ADD_NEW} className="bg-gray-900 text-indigo-300">+ Add new {label}</option>
+      </select>
+    )
+  }
   const removeRow = (id: string) => { if (window.confirm('Delete this row?')) persist(rows.filter(r => r.id !== id)) }
 
   const exportExcel = async () => {
@@ -153,7 +195,6 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
     !q || [r.switchType, r.module, r.description, r.colour, r.finish].some(v => v.toLowerCase().includes(q)))
   const totals = rows.reduce((a, r) => ({ input: a.input + r.input, output: a.output + r.output }), { input: 0, output: 0 })
 
-  const cell = 'bg-transparent w-full px-2 py-2 text-sm text-gray-100 focus:outline-none focus:bg-gray-800/60 disabled:opacity-100'
 
   return (
     <div>
@@ -199,11 +240,11 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
                 <tr key={r.id} className="border-b border-gray-800/70 hover:bg-gray-900/40">
                   <td className="px-2 py-2 text-sm text-gray-400 w-12">{n}</td>
                   <td className="w-[130px]"><input type="date" className={cell} disabled={!canEdit} value={r.date} onChange={e => edit(r.id, { date: e.target.value })} /></td>
-                  <td><input className={cell} disabled={!canEdit} value={r.switchType} onChange={e => edit(r.id, { switchType: e.target.value })} /></td>
-                  <td className="w-20"><input className={cell} disabled={!canEdit} value={r.module} onChange={e => edit(r.id, { module: e.target.value })} /></td>
-                  <td className="min-w-[160px]"><input className={cell} disabled={!canEdit} value={r.description} onChange={e => edit(r.id, { description: e.target.value })} /></td>
-                  <td><input className={cell} disabled={!canEdit} value={r.colour} onChange={e => edit(r.id, { colour: e.target.value })} /></td>
-                  <td><input className={cell} disabled={!canEdit} value={r.finish} onChange={e => edit(r.id, { finish: e.target.value })} /></td>
+                  <td>{dropdown(r, 'switchType', 'Switch Type')}</td>
+                  <td className="w-20">{dropdown(r, 'module', 'Module')}</td>
+                  <td className="min-w-[160px]">{dropdown(r, 'description', 'Description')}</td>
+                  <td>{dropdown(r, 'colour', 'Colour')}</td>
+                  <td>{dropdown(r, 'finish', 'Finish Type')}</td>
                   <td className="w-24"><input type="number" className={cn(cell, 'text-right text-green-400')} disabled={!canEdit} value={r.input} onChange={e => edit(r.id, { input: num(e.target.value) })} /></td>
                   <td className="w-24"><input type="number" className={cn(cell, 'text-right text-red-400')} disabled={!canEdit} value={r.output} onChange={e => edit(r.id, { output: num(e.target.value) })} /></td>
                   <td className={cn('px-3 py-2 text-sm font-semibold text-right w-24', inStock < 0 ? 'text-red-400' : inStock === 0 ? 'text-amber-300' : 'text-gray-100')}>{inStock}</td>
