@@ -37,7 +37,7 @@ from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_numbe
 
 VERSION = "1.1.0"  # 1.1.0: honours voiceCalls notBefore (exact 9:30 PM daily calls)
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
-HEARTBEAT_S = 120
+HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 HEALTH_FILE = Path("/tmp/voice-agent-alive")
