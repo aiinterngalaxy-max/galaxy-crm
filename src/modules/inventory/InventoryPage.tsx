@@ -1395,6 +1395,37 @@ export function InventoryPage() {
     })
   }, [])
 
+  // One-time seed of the owner's first Ariss stock rows (2T/4T/6T Ariss, Grey, from
+  // the 30 Sep 2026 shipment). Runs once items have loaded, only adds rows whose
+  // item code isn't already present, and only for someone who can actually write.
+  useEffect(() => {
+    if (loading || line !== 'ariss' || !canManage || !user) return
+    const seedRows: { itemCode: string; itemName: string; module: string; color: string; material: string; qty: number }[] = [
+      { itemCode: '2M-2T-ARISS-GREY', itemName: '2T Ariss Grey', module: '2M', color: 'Grey', material: 'Switch-Ariss', qty: 1 },
+      { itemCode: '2M-4T-ARISS-GREY', itemName: '4T Ariss Grey', module: '2M', color: 'Grey', material: 'Switch-Ariss', qty: 1 },
+      { itemCode: '2M-6T-ARISS-GREY', itemName: '6T Ariss Grey', module: '2M', color: 'Grey', material: 'Switch-Ariss', qty: 2 },
+    ]
+    const existingCodes = new Set(items.filter(i => (i.productLine ?? 'elysia') === 'ariss').map(i => i.itemCode))
+    const missing = seedRows.filter(r => !existingCodes.has(r.itemCode))
+    if (!missing.length) return
+    missing.forEach(r => {
+      addDoc(collection(db, 'inventory'), {
+        itemCode: r.itemCode, category: r.module, itemName: r.itemName,
+        location: '', color: r.color, material: r.material, productLine: 'ariss',
+        openingStock: r.qty,
+        importedQty: 0,
+        issuedQty: 0,
+        closingStock: r.qty,
+        reorderLevel: 0,
+        stockStatus: computeStatus(r.qty, 0),
+        createdBy: user.id,
+        createdByName: user.name,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(console.error)
+    })
+  }, [loading, line, canManage, user, items])
+
   // single memo — deps are all primitives + items array, no chained memos
   const { lineItems, types, materials, colors, modules, racks, filtered } = useMemo(() => {
     const scoped = line
