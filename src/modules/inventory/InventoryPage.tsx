@@ -301,7 +301,7 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
   const isElysia = fixedLine === 'elysia'
   const isVitrum = fixedLine === 'vitrum'
 
-  const defaultProductLine = fixedLine ?? (isCurtains ? 'curtains' : 'vitrum')
+  const defaultProductLine = fixedLine ?? (isCurtains ? 'curtains' : line === 'ariss' ? 'ariss' : 'vitrum')
 
   // Generic form (unscoped "All" view only now)
   const [form, setForm] = useState({
@@ -765,6 +765,7 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
                 >
                   <option value="elysia">Elysia</option>
                   <option value="vitrum">Vitrum</option>
+                  <option value="ariss">Ariss</option>
                 </select>
               </div>
             )}
