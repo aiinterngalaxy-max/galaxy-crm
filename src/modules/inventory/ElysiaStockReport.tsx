@@ -28,11 +28,12 @@ export interface ReportRow {
   remark?: string       // free text, typed by hand
 }
 
-type StockLine = 'elysia' | 'vitrum'
+type StockLine = 'elysia' | 'vitrum' | 'ariss'
 /** one stock table per product line, each in its own document and holding only that line's switches */
 const LINES: Record<StockLine, { docPath: readonly [string, string]; label: string; keep: (r: { switchType?: string }) => boolean }> = {
   elysia: { docPath: ['settings', 'elysiaStockReport'], label: 'Elysia', keep: r => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim()) },
   vitrum: { docPath: ['settings', 'vitrumStockReport'], label: 'Vitrum', keep: r => /^(switch[\s-]*)?vitrum$/i.test((r.switchType ?? '').trim()) },
+  ariss:  { docPath: ['settings', 'arissStockReport'],  label: 'Ariss',  keep: r => /^(switch[\s-]*)?ariss$/i.test((r.switchType ?? '').trim()) },
 }
 
 /** the five columns that are drop-downs, with the label used in "Add new …" */

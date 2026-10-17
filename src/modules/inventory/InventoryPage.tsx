@@ -11,7 +11,7 @@ import { Badge } from '../../components/ui/Badge'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   db, collection, query, orderBy, onSnapshot, addDoc, updateDoc, doc, deleteDoc,
-  serverTimestamp, limit, runTransaction,
+  serverTimestamp, limit, runTransaction, getDoc, setDoc,
 } from '../../lib/firebase'
 import type { InventoryItem, StockTransaction, StockStatus } from '../../types'
 import { ElysiaSpreadsheet } from './ElysiaSpreadsheet'
@@ -1331,9 +1331,16 @@ export function InventoryPage() {
   const [vitrumOldTable, setVitrumOldTable] = useState(() => {
     try { return localStorage.getItem('vitrumOldTable') === '1' } catch { return false }
   })
+  const [arissOldTable, setArissOldTable] = useState(() => {
+    try { return localStorage.getItem('arissOldTable') === '1' } catch { return false }
+  })
   const chooseVitrumTable = (old: boolean) => {
     setVitrumOldTable(old)
     try { localStorage.setItem('vitrumOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
+  }
+  const chooseArissTable = (old: boolean) => {
+    setArissOldTable(old)
+    try { localStorage.setItem('arissOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
   }
   const chooseElysiaTable = (old: boolean) => {
     setElysiaOldTable(old)
@@ -1429,6 +1436,30 @@ export function InventoryPage() {
       })
     })
   }, [loading, line, canManage, user, items])
+
+  // One-time seed of the Ariss Excel-format stock report (settings/arissStockReport),
+  // same 2T/4T/6T Ariss Grey rows as above — this is the separate hand-maintained
+  // sheet ElysiaStockReport reads, same parallel setup Elysia and Vitrum already have.
+  useEffect(() => {
+    if (line !== 'ariss' || !canManage || !user) return
+    const ref = doc(db, 'settings', 'arissStockReport')
+    getDoc(ref).then(snap => {
+      const existing = (snap.data()?.rows as { switchType?: string; description?: string }[] | undefined) ?? []
+      const already = new Set(existing.map(r => `${r.switchType ?? ''}|${r.description ?? ''}`))
+      const seedRows = [
+        { date: '2026-09-30', switchType: 'Switch-Ariss', module: '2M', description: '2T Ariss', colour: 'Grey', finish: '-', input: 1, output: 0, remark: '-' },
+        { date: '2026-09-30', switchType: 'Switch-Ariss', module: '2M', description: '4T Ariss', colour: 'Grey', finish: '-', input: 1, output: 0, remark: '-' },
+        { date: '2026-09-30', switchType: 'Switch-Ariss', module: '2M', description: '6T Ariss', colour: 'Grey', finish: '-', input: 2, output: 0, remark: '-' },
+      ].filter(r => !already.has(`${r.switchType}|${r.description}`))
+      if (!seedRows.length) return
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const rows = [...existing, ...seedRows.map(r => ({ ...r, id: uid() }))]
+      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not add the Ariss stock report rows'))
+    })
+  }, [line, canManage, user])
 
   // single memo — deps are all primitives + items array, no chained memos
   const { lineItems, types, materials, colors, modules, racks, filtered } = useMemo(() => {
@@ -1794,6 +1825,10 @@ export function InventoryPage() {
         <Card padding="none">
           <ElysiaStockReport line="vitrum" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseVitrumTable(true)} />
         </Card>
+      ) : line === 'ariss' && tab === 'stock' && !arissOldTable ? (
+        <Card padding="none">
+          <ElysiaStockReport line="ariss" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseArissTable(true)} />
+        </Card>
       ) : (line ?? 'elysia') === 'elysia' && tab === 'stock' && !elysiaOldTable ? (
         <Card padding="none">
           <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />
@@ -1810,6 +1845,12 @@ export function InventoryPage() {
             <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
               <span>You are looking at the original stock table.</span>
               <button onClick={() => chooseVitrumTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
+            </div>
+          )}
+          {line === 'ariss' && tab === 'stock' && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
+              <span>You are looking at the original stock table.</span>
+              <button onClick={() => chooseArissTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
             </div>
           )}
           {/* Filters */}
