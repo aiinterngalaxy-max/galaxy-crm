@@ -224,11 +224,6 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'e
         <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importExcel(f); e.target.value = '' }} />
       </div>
 
-      {loaded && !saved && canEdit && (
-        <div className="px-4 py-2 text-xs text-amber-300 bg-amber-900/10 border-b border-gray-800">
-          Showing the rows of your Stock report.xlsx. They are saved the first time you change something (or press Add row).
-        </div>
-      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
