@@ -1461,6 +1461,38 @@ export function InventoryPage() {
     })
   }, [line, canManage, user])
 
+  // Vitrum's Excel-format report (settings/vitrumStockReport) was only wired up as a
+  // feature — nobody has put rows into it yet, so it shows empty. The real 74 items
+  // are untouched in the inventory collection (visible via "Old table"); this backfills
+  // the report from them, one row per item, so the new default view isn't blank.
+  useEffect(() => {
+    if (loading || line !== 'vitrum' || !canManage || !user) return
+    const vitrumItems = items.filter(i => (i.productLine ?? 'elysia') === 'vitrum')
+    if (!vitrumItems.length) return
+    const ref = doc(db, 'settings', 'vitrumStockReport')
+    getDoc(ref).then(snap => {
+      const existing = (snap.data()?.rows as unknown[] | undefined) ?? []
+      if (existing.length) return // already has rows — don't duplicate
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const rows = vitrumItems.map(i => ({
+        id: uid(),
+        date: '',
+        switchType: 'Switch-Vitrum',
+        module: i.category || '',
+        description: i.itemName,
+        colour: getItemColor(i) || '',
+        finish: '-',
+        input: i.closingStock,
+        output: 0,
+        remark: i.itemCode,
+      }))
+      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not backfill the Vitrum stock report'))
+    })
+  }, [loading, line, canManage, user, items])
+
   // single memo — deps are all primitives + items array, no chained memos
   const { lineItems, types, materials, colors, modules, racks, filtered } = useMemo(() => {
     const scoped = line
