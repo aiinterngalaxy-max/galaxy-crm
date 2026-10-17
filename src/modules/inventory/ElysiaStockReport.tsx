@@ -28,7 +28,12 @@ export interface ReportRow {
   remark?: string       // free text, typed by hand
 }
 
-const DOC_PATH = ['settings', 'elysiaStockReport'] as const
+type StockLine = 'elysia' | 'vitrum'
+/** one stock table per product line, each in its own document and holding only that line's switches */
+const LINES: Record<StockLine, { docPath: readonly [string, string]; label: string; keep: (r: { switchType?: string }) => boolean }> = {
+  elysia: { docPath: ['settings', 'elysiaStockReport'], label: 'Elysia', keep: r => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim()) },
+  vitrum: { docPath: ['settings', 'vitrumStockReport'], label: 'Vitrum', keep: r => /^(switch[\s-]*)?vitrum$/i.test((r.switchType ?? '').trim()) },
+}
 
 /** the five columns that are drop-downs, with the label used in "Add new …" */
 const PICK_FIELDS = [
@@ -62,19 +67,18 @@ function toIsoDate(v: unknown): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** this table is for the Elysia switches only: Switch Type "Elysia" or "Switch-Elysia" (anything else, e.g. LCD, Hub, Presence Sensor, Vitrum, is dropped) */
-const isElysiaSwitch = (r: { switchType?: string }) => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim())
-
 const norm = (h: unknown) => String(h ?? '').toLowerCase().replace(/[^a-z]/g, '')
 
 interface Props {
   canEdit: boolean
   userName: string
   onShowOldTable: () => void
+  line?: StockLine
 }
 
-export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) {
-  const [rows, setRows] = useState<ReportRow[]>(() => seedRows().filter(isElysiaSwitch))
+export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'elysia' }: Props) {
+  const { docPath: DOC_PATH, label: LINE_LABEL, keep: isLineSwitch } = LINES[line]
+  const [rows, setRows] = useState<ReportRow[]>(() => seedRows().filter(isLineSwitch))
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
@@ -90,7 +94,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
       snap => {
         const data = snap.data() as { rows?: ReportRow[]; options?: PickOptions } | undefined
         if (snap.exists() && Array.isArray(data?.rows)) {
-          const kept = data!.rows!.filter(isElysiaSwitch)
+          const kept = data!.rows!.filter(isLineSwitch)
           setRows(kept); setSaved(true)
           // one-time clean-up: the mixed rows are removed from the saved document too
           if (kept.length !== data!.rows!.length && canEdit) {
@@ -102,7 +106,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
       },
       err => { console.error(err); setLoaded(true) },
     )
-  }, [])
+  }, [line])
 
   const persist = async (next: ReportRow[], nextOpts: PickOptions = opts) => {
     setRows(next)
@@ -122,7 +126,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
 
   const cell = 'bg-transparent w-full px-2 py-2 text-sm text-gray-100 focus:outline-none focus:bg-gray-800/60 disabled:opacity-100'
   const edit = (id: string, patch: Partial<ReportRow>) => persist(rows.map(r => (r.id === id ? { ...r, ...patch } : r)))
-  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: 'Switch-Elysia', module: '', description: '', colour: '', finish: '', input: 0, output: 0, remark: '' }])
+  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: `Switch-${LINE_LABEL}`, module: '', description: '', colour: '', finish: '', input: 0, output: 0, remark: '' }])
   /** choices for one column: the ones added by hand, then every value already in the rows (no repeats, ignoring case) */
   const choices = (f: PickField): string[] => {
     const seen = new Set<string>(), out: string[] = []

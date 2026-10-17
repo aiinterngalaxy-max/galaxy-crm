@@ -1325,6 +1325,13 @@ export function InventoryPage() {
   const [elysiaOldTable, setElysiaOldTable] = useState(() => {
     try { return localStorage.getItem('elysiaOldTable') === '1' } catch { return false }
   })
+  const [vitrumOldTable, setVitrumOldTable] = useState(() => {
+    try { return localStorage.getItem('vitrumOldTable') === '1' } catch { return false }
+  })
+  const chooseVitrumTable = (old: boolean) => {
+    setVitrumOldTable(old)
+    try { localStorage.setItem('vitrumOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
+  }
   const chooseElysiaTable = (old: boolean) => {
     setElysiaOldTable(old)
     try { localStorage.setItem('elysiaOldTable', old ? '1' : '0') } catch { /* private window: the choice just is not remembered */ }
@@ -1746,6 +1753,10 @@ export function InventoryPage() {
         <Card padding="none">
           <TransactionLog />
         </Card>
+      ) : line === 'vitrum' && tab === 'stock' && !vitrumOldTable ? (
+        <Card padding="none">
+          <ElysiaStockReport line="vitrum" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseVitrumTable(true)} />
+        </Card>
       ) : (line ?? 'elysia') === 'elysia' && tab === 'stock' && !elysiaOldTable ? (
         <Card padding="none">
           <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />
@@ -1756,6 +1767,12 @@ export function InventoryPage() {
             <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
               <span>You are looking at the original stock table.</span>
               <button onClick={() => chooseElysiaTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
+            </div>
+          )}
+          {line === 'vitrum' && tab === 'stock' && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
+              <span>You are looking at the original stock table.</span>
+              <button onClick={() => chooseVitrumTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
             </div>
           )}
           {/* Filters */}
