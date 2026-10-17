@@ -161,6 +161,7 @@ function downloadCsv(filename: string, csv: string) {
 const CATEGORIES_BY_LINE: Record<string, string[]> = {
   elysia:    ['1T', '2T', '3T', '4T', 'D/T Knob', '4T LCD', '6T', '8T', 'Multifunctional Switch', 'SOCKET', 'OTHER'],
   vitrum:    ['1M', '2M', '3M', '4M', '6M', '7M', '8M', '10M', 'CITRUM', 'OTHER'],
+  ariss:     ['Product', 'OTHER'],
   curtains:  ['Motor', 'Remote', 'Carriers', 'Drive Pulley', 'Hook', 'Runners', 'Roller', 'Track', 'AM 35', 'Clamp', 'Bracket', 'OTHER'],
   general:   ['Sensor', 'HUB', 'CAMERA', 'NETWORKING', 'BACKBOX', 'SOCKET', 'OTHER'],
   lights:    ['COB Light', 'Panel Light', 'Strip Light', 'Downlight', 'Spotlight', 'Track Light', 'Color Changing Light', 'Driver', 'Controller', 'OTHER'],
@@ -168,7 +169,7 @@ const CATEGORIES_BY_LINE: Record<string, string[]> = {
 
 /** Lines with a hand-recounted stock sheet, so the Spreadsheet tab makes
  *  sense — see the tab-list comment further down for why the others don't. */
-const SPREADSHEET_LINES = ['elysia', 'general', 'vitrum', 'curtains', 'lights']
+const SPREADSHEET_LINES = ['elysia', 'general', 'vitrum', 'ariss', 'curtains', 'lights']
 
 const ELYSIA_MATERIALS = ['Skin', 'Aluminium', 'PC']
 const ELYSIA_COLORS = ['Grey', 'Black', 'White', 'Blue', 'Red', 'Gold', 'Silver', 'Brown', 'Orange', 'Rose Gold']
@@ -300,7 +301,7 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
   const isElysia = fixedLine === 'elysia'
   const isVitrum = fixedLine === 'vitrum'
 
-  const defaultProductLine = fixedLine ?? (isCurtains ? 'curtains' : 'vitrum')
+  const defaultProductLine = fixedLine ?? (isCurtains ? 'curtains' : line === 'ariss' ? 'ariss' : 'vitrum')
 
   // Generic form (unscoped "All" view only now)
   const [form, setForm] = useState({
@@ -764,6 +765,7 @@ function AddItemModal({ onClose, userId, userName, line, items }: AddItemModalPr
                 >
                   <option value="elysia">Elysia</option>
                   <option value="vitrum">Vitrum</option>
+                  <option value="ariss">Ariss</option>
                 </select>
               </div>
             )}
