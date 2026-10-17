@@ -40,6 +40,7 @@ const NAV_ITEMS: NavItem[] = [
     children: [
       { label: 'Elysia',       path: '/inventory/elysia' },
       { label: 'Vitrum',       path: '/inventory/vitrum' },
+      { label: 'Ariss',        path: '/inventory/ariss' },
       { label: 'Curtains',     path: '/inventory/curtains' },
       { label: 'General',      path: '/inventory/general' },
       { label: 'Lights',       path: '/inventory/lights' },

@@ -217,6 +217,16 @@ const TOURS: Record<string, Record<string, TourStep[]>> = {
     ],
   },
 
+  '/inventory/ariss': {
+    default: [
+      { title: 'Ariss Inventory', content: 'This tracks all Ariss product stock. Same stock management as Elysia and Vitrum but for a different product range.' },
+      { title: 'Stock Table Tabs', content: 'Switch between "Stock Table" (current levels) and "Transaction Log" (full history). Every stock movement is recorded with a timestamp and the person who did it.', selector: '[data-tour="inv-tabs"]' },
+      { title: 'Search & Status Filters', content: 'Use the search box to find items by name or code. Filter by status — In Stock, Low Stock, Out of Stock — to quickly see what needs to be ordered.', selector: '[data-tour="filters"]' },
+      { title: 'Stock Table', content: 'Each row shows product code, category, rack location, and stock levels — Opening, Imported, Issued, and Closing. Hover a row to reveal Stock In / Issue buttons.', selector: '[data-tour="stock-table"]' },
+      { title: 'Add New Item', content: 'Adding a new Ariss product? Tap "+ Add Item". Fill in the code, category, name, rack, and opening stock — same form used for Curtains, General and Lights.', selector: '[data-tour="add-btn"]' },
+    ],
+  },
+
   '/inventory/curtains': {
     default: [
       { title: 'Curtain Motors Inventory', content: 'This page tracks stock for Galaxy\'s curtain automation products — motors, tracks, and accessories.' },
