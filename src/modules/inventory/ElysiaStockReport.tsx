@@ -166,7 +166,13 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'e
 
   const cell = 'bg-transparent w-full px-2 py-2 text-sm text-gray-100 focus:outline-none focus:bg-gray-800/60 disabled:opacity-100'
   const edit = (id: string, patch: Partial<ReportRow>) => persist(rows.map(r => (r.id === id ? { ...r, ...patch } : r)))
-  const addRow = () => persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: `Switch-${LINE_LABEL}`, module: '', description: '', colour: '', finish: '', input: 0, output: 0, remark: '' }])
+  // Input/Output are locked once a row exists (see the table below), so they're set once,
+  // here, when the row is created — the only moment they can still be typed in.
+  const addRow = () => {
+    const input = num(window.prompt('Input quantity:', '0') ?? '0')
+    const output = num(window.prompt('Output quantity:', '0') ?? '0')
+    persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: `Switch-${LINE_LABEL}`, module: '', description: '', colour: '', finish: '', input, output, remark: '' }])
+  }
   /** choices for one column: the ones added by hand, then every value already in the rows (no repeats, ignoring case) */
   const choices = (f: PickField): string[] => {
     const seen = new Set<string>(), out: string[] = []
@@ -288,8 +294,10 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'e
                   <td className="min-w-[160px]">{dropdown(r, 'description', 'Description')}</td>
                   <td>{dropdown(r, 'colour', 'Colour')}</td>
                   <td>{dropdown(r, 'finish', 'Finish Type')}</td>
-                  <td className="w-24"><EditableInput type="number" className={cn(cell, 'text-right text-green-400')} disabled={!canEdit} value={String(r.input)} onCommit={v => edit(r.id, { input: num(v) })} /></td>
-                  <td className="w-24"><EditableInput type="number" className={cn(cell, 'text-right text-red-400')} disabled={!canEdit} value={String(r.output)} onCommit={v => edit(r.id, { output: num(v) })} /></td>
+                  {/* Locked once saved — a wrong count is fixed by deleting the row and adding a
+                      new one, not by typing over it, so a stray click can't silently change a figure. */}
+                  <td className="w-24 px-2 py-2 text-sm text-right text-green-400">{r.input}</td>
+                  <td className="w-24 px-2 py-2 text-sm text-right text-red-400">{r.output}</td>
                   <td className={cn('px-3 py-2 text-sm font-semibold text-right w-24', inStock < 0 ? 'text-red-400' : inStock === 0 ? 'text-amber-300' : 'text-gray-100')}>{inStock}</td>
                   <td className="min-w-[200px]">
                     <EditableInput className={cell} disabled={!canEdit} placeholder={canEdit ? 'Write a remark…' : ''} value={r.remark ?? ''} onCommit={v => edit(r.id, { remark: v })} />
