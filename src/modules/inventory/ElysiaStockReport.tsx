@@ -28,13 +28,15 @@ export interface ReportRow {
   remark?: string       // free text, typed by hand
 }
 
-type StockLine = 'elysia' | 'vitrum' | 'ariss' | 'curtains'
+type StockLine = 'elysia' | 'vitrum' | 'ariss' | 'curtains' | 'general'
 /** one stock table per product line, each in its own document and holding only that line's switches */
-const LINES: Record<StockLine, { docPath: readonly [string, string]; label: string; keep: (r: { switchType?: string }) => boolean }> = {
-  elysia:   { docPath: ['settings', 'elysiaStockReport'],   label: 'Elysia',   keep: r => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim()) },
-  vitrum:   { docPath: ['settings', 'vitrumStockReport'],   label: 'Vitrum',   keep: r => /^(switch[\s-]*)?vitrum$/i.test((r.switchType ?? '').trim()) },
-  ariss:    { docPath: ['settings', 'arissStockReport'],    label: 'Ariss',    keep: r => /^(switch[\s-]*)?ariss$/i.test((r.switchType ?? '').trim()) },
-  curtains: { docPath: ['settings', 'curtainsStockReport'], label: 'Curtains', keep: r => /^(switch[\s-]*)?curtains?$/i.test((r.switchType ?? '').trim()) },
+const LINES: Record<StockLine, { docPath: readonly [string, string]; label: string; newType: string; keep: (r: { switchType?: string }) => boolean }> = {
+  elysia:   { docPath: ['settings', 'elysiaStockReport'],   label: 'Elysia',   newType: 'Switch-Elysia',   keep: r => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim()) },
+  vitrum:   { docPath: ['settings', 'vitrumStockReport'],   label: 'Vitrum',   newType: 'Switch-Vitrum',   keep: r => /^(switch[\s-]*)?vitrum$/i.test((r.switchType ?? '').trim()) },
+  ariss:    { docPath: ['settings', 'arissStockReport'],    label: 'Ariss',    newType: 'Switch-Ariss',    keep: r => /^(switch[\s-]*)?ariss$/i.test((r.switchType ?? '').trim()) },
+  curtains: { docPath: ['settings', 'curtainsStockReport'], label: 'Curtains', newType: 'Switch-Curtains', keep: r => /^(switch[\s-]*)?curtains?$/i.test((r.switchType ?? '').trim()) },
+  // General = everything that is not an Elysia / Vitrum / Ariss switch, a socket, a curtain item or a back box (LCD, hub, sensors, IR, VDP, fans, lights, locks, other)
+  general:  { docPath: ['settings', 'generalStockReport'],  label: 'General',  newType: 'Other',           keep: r => !/^((switch[\s-]*)?(elysia|vitrum|ariss)|socket|curtains?|back\s*box)$/i.test((r.switchType ?? '').trim()) },
 }
 
 /** the five columns that are drop-downs, with the label used in "Add new …" */
@@ -118,7 +120,7 @@ function EditableInput({ value, onCommit, type = 'text', disabled, placeholder, 
 }
 
 export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'elysia' }: Props) {
-  const { docPath: DOC_PATH, label: LINE_LABEL, keep: isLineSwitch } = LINES[line]
+  const { docPath: DOC_PATH, newType: NEW_TYPE, keep: isLineSwitch } = LINES[line]
   const [rows, setRows] = useState<ReportRow[]>(() => seedRows().filter(isLineSwitch))
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -172,7 +174,7 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'e
   const addRow = () => {
     const input = num(window.prompt('Input quantity:', '0') ?? '0')
     const output = num(window.prompt('Output quantity:', '0') ?? '0')
-    persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: `Switch-${LINE_LABEL}`, module: '', description: '', colour: '', finish: '', input, output, remark: '' }])
+    persist([...rows, { id: uid(), date: new Date().toISOString().slice(0, 10), switchType: NEW_TYPE, module: '', description: '', colour: '', finish: '', input, output, remark: '' }])
   }
   /** choices for one column: the ones added by hand, then every value already in the rows (no repeats, ignoring case) */
   const choices = (f: PickField): string[] => {
