@@ -62,6 +62,9 @@ function toIsoDate(v: unknown): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** this table is for the Elysia switches only: Switch Type "Elysia" or "Switch-Elysia" (anything else, e.g. LCD, Hub, Presence Sensor, Vitrum, is dropped) */
+const isElysiaSwitch = (r: { switchType?: string }) => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim())
+
 const norm = (h: unknown) => String(h ?? '').toLowerCase().replace(/[^a-z]/g, '')
 
 interface Props {
@@ -71,7 +74,7 @@ interface Props {
 }
 
 export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) {
-  const [rows, setRows] = useState<ReportRow[]>(() => seedRows())
+  const [rows, setRows] = useState<ReportRow[]>(() => seedRows().filter(isElysiaSwitch))
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
@@ -86,7 +89,14 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable }: Props) 
       doc(db, ...DOC_PATH),
       snap => {
         const data = snap.data() as { rows?: ReportRow[]; options?: PickOptions } | undefined
-        if (snap.exists() && Array.isArray(data?.rows)) { setRows(data!.rows!); setSaved(true) }
+        if (snap.exists() && Array.isArray(data?.rows)) {
+          const kept = data!.rows!.filter(isElysiaSwitch)
+          setRows(kept); setSaved(true)
+          // one-time clean-up: the mixed rows are removed from the saved document too
+          if (kept.length !== data!.rows!.length && canEdit) {
+            setDoc(doc(db, ...DOC_PATH), { rows: kept, options: data!.options ?? {}, updatedAt: serverTimestamp(), updatedBy: userName }).catch(console.error)
+          }
+        }
         if (data?.options) setOpts(data.options)
         setLoaded(true)
       },
