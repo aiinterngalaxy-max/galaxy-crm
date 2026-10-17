@@ -1461,37 +1461,42 @@ export function InventoryPage() {
     })
   }, [line, canManage, user])
 
-  // Vitrum's Excel-format report (settings/vitrumStockReport) was only wired up as a
-  // feature — nobody has put rows into it yet, so it shows empty. The real 74 items
-  // are untouched in the inventory collection (visible via "Old table"); this backfills
-  // the report from them, one row per item, so the new default view isn't blank.
+  // Vitrum's Excel-format report (settings/vitrumStockReport) was first backfilled from
+  // the 74 raw inventory items (one row per item, no real shipment history) — the owner
+  // sent the real 17-row sheet instead and asked for that junk replaced with it. Gated by
+  // seedVersion so this replace only happens once; after that, rows are whatever the sheet
+  // has, hand edits included, and this effect never touches them again.
   useEffect(() => {
-    if (loading || line !== 'vitrum' || !canManage || !user) return
-    const vitrumItems = items.filter(i => (i.productLine ?? 'elysia') === 'vitrum')
-    if (!vitrumItems.length) return
+    if (line !== 'vitrum' || !canManage || !user) return
     const ref = doc(db, 'settings', 'vitrumStockReport')
     getDoc(ref).then(snap => {
-      const existing = (snap.data()?.rows as unknown[] | undefined) ?? []
-      if (existing.length) return // already has rows — don't duplicate
+      if (snap.data()?.seedVersion === 2) return
       const uid = () => Math.random().toString(36).slice(2, 10)
-      const rows = vitrumItems.map(i => ({
-        id: uid(),
-        date: '',
-        switchType: 'Switch-Vitrum',
-        module: i.category || '',
-        description: i.itemName,
-        colour: getItemColor(i) || '',
-        finish: '-',
-        input: i.closingStock,
-        output: 0,
-        remark: i.itemCode,
-      }))
-      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, updatedAt: serverTimestamp(), updatedBy: user.name })
+      const rows = ([
+        { date: '2026-07-24', module: '-',  description: 'Vitrum New Series',                 colour: '-',     finish: '-',     input: 27, remark: 'Demo Center' },
+        { date: '2026-08-12', module: '-',  description: 'Vitrum New Series',                 colour: '-',     finish: '-',     input: 7,  remark: 'Material rec against past pre-paid payment from galaxy' },
+        { date: '2026-08-12', module: '6M', description: '12Touch Vitrum',                    colour: '-',     finish: '-',     input: 2,  remark: '-' },
+        { date: '2026-08-12', module: '4M', description: '8Touch Vitrum',                     colour: '-',     finish: '-',     input: 2,  remark: '-' },
+        { date: '2026-08-19', module: '4M', description: '6-Touch+Fan Vitrum',                 colour: 'White', finish: '-',     input: 5,  remark: '-' },
+        { date: '2026-09-30', module: '4M', description: '6Touch+Light Dimm Vitrum',           colour: 'White', finish: 'Glass', input: 6,  remark: '-' },
+        { date: '2026-09-30', module: '6M', description: '6Touch+Fan+Light Vitrum',            colour: 'White', finish: 'Glass', input: 1,  remark: '-' },
+        { date: '2026-09-30', module: '6M', description: '6Touch+Fan+Light Vitrum',            colour: 'Black', finish: 'Glass', input: 1,  remark: '-' },
+        { date: '2026-09-30', module: '6M', description: '6Touch+Fan+Light+Socket Vitrum',     colour: 'White', finish: 'Glass', input: 1,  remark: '-' },
+        { date: '2026-09-30', module: '6M', description: '6Touch+Fan+Light+Socket Vitrum',     colour: 'Black', finish: 'Glass', input: 1,  remark: '-' },
+        { date: '2026-09-30', module: '6M', description: '10T+Socket Vitrum',                  colour: '-',     finish: '-',     input: 2,  remark: 'Back Material Repair Return' },
+        { date: '2026-09-30', module: '2M', description: '4T Virum',                           colour: '-',     finish: '-',     input: 1,  remark: 'Back Material Repair Return' },
+        { date: '2026-09-30', module: '6M', description: '10T Vitrum',                          colour: '-',     finish: '-',     input: 1,  remark: 'Back Material Repair Return' },
+        { date: '2026-09-30', module: '4M', description: '8T Vitrum',                           colour: '-',     finish: '-',     input: 2,  remark: 'Back Material Repair Return' },
+        { date: '2026-09-30', module: '3M', description: '3T Vitrum',                           colour: '-',     finish: '-',     input: 1,  remark: 'Back Material Repair Return' },
+        { date: '2026-09-30', module: '4M', description: '4T Vitrum',                           colour: '-',     finish: '-',     input: 2,  remark: 'Back Material Repair Return' },
+        { date: '2026-09-30', module: '2M', description: '4T Vitrum',                           colour: '-',     finish: '-',     input: 2,  remark: 'Back Material Repair Return' },
+      ] as const).map(r => ({ id: uid(), date: r.date, switchType: 'Switch-Vitrum', module: r.module, description: r.description, colour: r.colour, finish: r.finish, input: r.input, output: 0, remark: r.remark }))
+      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, seedVersion: 2, updatedAt: serverTimestamp(), updatedBy: user.name })
     }).catch(err => {
       console.error(err)
-      toast.error(describeFirestoreError(err, 'Could not backfill the Vitrum stock report'))
+      toast.error(describeFirestoreError(err, 'Could not replace the Vitrum stock report'))
     })
-  }, [loading, line, canManage, user, items])
+  }, [line, canManage, user])
 
   // single memo — deps are all primitives + items array, no chained memos
   const { lineItems, types, materials, colors, modules, racks, filtered } = useMemo(() => {
