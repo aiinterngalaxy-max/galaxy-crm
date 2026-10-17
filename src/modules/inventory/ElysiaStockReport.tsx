@@ -77,6 +77,45 @@ interface Props {
   line?: StockLine
 }
 
+/**
+ * A cell that only commits on blur / Enter, not on every keystroke.
+ *
+ * The rest of this sheet writes the whole `rows` array to Firestore on every
+ * edit (see `persist`) — fine for a dropdown pick, but a free-typed number or
+ * remark fired that same full-document write on every single character, so
+ * typing "15" was three Firestore writes and a fast way to hit the daily
+ * quota mid-edit. Keeping the keystrokes local and writing once, when the
+ * field is left, is the same trade the Spreadsheet tab's own Cell already
+ * makes (see ElysiaSpreadsheet.tsx).
+ */
+function EditableInput({ value, onCommit, type = 'text', disabled, placeholder, className }: {
+  value: string
+  onCommit: (v: string) => void
+  type?: 'text' | 'number' | 'date'
+  disabled?: boolean
+  placeholder?: string
+  className?: string
+}) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => { setDraft(value) }, [value])
+  const commit = () => { if (draft !== value) onCommit(draft) }
+  return (
+    <input
+      type={type}
+      disabled={disabled}
+      value={draft}
+      placeholder={placeholder}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') { commit(); (e.target as HTMLInputElement).blur() }
+        if (e.key === 'Escape') { setDraft(value); (e.target as HTMLInputElement).blur() }
+      }}
+      className={cn(className, type === 'number' && 'no-spinner')}
+    />
+  )
+}
+
 export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'elysia' }: Props) {
   const { docPath: DOC_PATH, label: LINE_LABEL, keep: isLineSwitch } = LINES[line]
   const [rows, setRows] = useState<ReportRow[]>(() => seedRows().filter(isLineSwitch))
@@ -243,17 +282,17 @@ export function ElysiaStockReport({ canEdit, userName, onShowOldTable, line = 'e
               return (
                 <tr key={r.id} className="border-b border-gray-800/70 hover:bg-gray-900/40">
                   <td className="px-2 py-2 text-sm text-gray-400 w-12">{n}</td>
-                  <td className="w-[130px]"><input type="date" className={cell} disabled={!canEdit} value={r.date} onChange={e => edit(r.id, { date: e.target.value })} /></td>
+                  <td className="w-[130px]"><EditableInput type="date" className={cell} disabled={!canEdit} value={r.date} onCommit={v => edit(r.id, { date: v })} /></td>
                   <td className="w-24">{dropdown(r, 'module', 'Module')}</td>
                   <td>{dropdown(r, 'switchType', 'Switch Type')}</td>
                   <td className="min-w-[160px]">{dropdown(r, 'description', 'Description')}</td>
                   <td>{dropdown(r, 'colour', 'Colour')}</td>
                   <td>{dropdown(r, 'finish', 'Finish Type')}</td>
-                  <td className="w-24"><input type="number" className={cn(cell, 'text-right text-green-400')} disabled={!canEdit} value={r.input} onChange={e => edit(r.id, { input: num(e.target.value) })} /></td>
-                  <td className="w-24"><input type="number" className={cn(cell, 'text-right text-red-400')} disabled={!canEdit} value={r.output} onChange={e => edit(r.id, { output: num(e.target.value) })} /></td>
+                  <td className="w-24"><EditableInput type="number" className={cn(cell, 'text-right text-green-400')} disabled={!canEdit} value={String(r.input)} onCommit={v => edit(r.id, { input: num(v) })} /></td>
+                  <td className="w-24"><EditableInput type="number" className={cn(cell, 'text-right text-red-400')} disabled={!canEdit} value={String(r.output)} onCommit={v => edit(r.id, { output: num(v) })} /></td>
                   <td className={cn('px-3 py-2 text-sm font-semibold text-right w-24', inStock < 0 ? 'text-red-400' : inStock === 0 ? 'text-amber-300' : 'text-gray-100')}>{inStock}</td>
                   <td className="min-w-[200px]">
-                    <input className={cell} disabled={!canEdit} placeholder={canEdit ? 'Write a remark…' : ''} value={r.remark ?? ''} onChange={e => edit(r.id, { remark: e.target.value })} />
+                    <EditableInput className={cell} disabled={!canEdit} placeholder={canEdit ? 'Write a remark…' : ''} value={r.remark ?? ''} onCommit={v => edit(r.id, { remark: v })} />
                   </td>
                   {canEdit && <td className="px-2"><button onClick={() => removeRow(r.id)} title="Delete row" className="text-gray-600 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button></td>}
                 </tr>

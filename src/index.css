@@ -294,6 +294,14 @@
   .table-scroll::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
   /* Firefox has no width control, so ask for the full-size bar instead of thin. */
   .table-scroll { scrollbar-width: auto; scrollbar-color: #C9A840 var(--scrollbar-track); }
+
+  /* Hides the native up/down stepper on <input type="number">: these are hand-entered
+     stock counts, not values anyone nudges with a spinner. */
+  .no-spinner::-webkit-inner-spin-button, .no-spinner::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .no-spinner { -moz-appearance: textfield; }
 }
 
 @layer components {
