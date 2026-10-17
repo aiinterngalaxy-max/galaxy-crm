@@ -1334,6 +1334,9 @@ export function InventoryPage() {
   const [arissOldTable, setArissOldTable] = useState(() => {
     try { return localStorage.getItem('arissOldTable') === '1' } catch { return false }
   })
+  const [curtainsOldTable, setCurtainsOldTable] = useState(() => {
+    try { return localStorage.getItem('curtainsOldTable') === '1' } catch { return false }
+  })
   const chooseVitrumTable = (old: boolean) => {
     setVitrumOldTable(old)
     try { localStorage.setItem('vitrumOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
@@ -1341,6 +1344,10 @@ export function InventoryPage() {
   const chooseArissTable = (old: boolean) => {
     setArissOldTable(old)
     try { localStorage.setItem('arissOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
+  }
+  const chooseCurtainsTable = (old: boolean) => {
+    setCurtainsOldTable(old)
+    try { localStorage.setItem('curtainsOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
   }
   const chooseElysiaTable = (old: boolean) => {
     setElysiaOldTable(old)
@@ -1458,6 +1465,43 @@ export function InventoryPage() {
     }).catch(err => {
       console.error(err)
       toast.error(describeFirestoreError(err, 'Could not add the Ariss stock report rows'))
+    })
+  }, [line, canManage, user])
+
+  // One-time seed of the Curtains Excel-format stock report (settings/curtainsStockReport)
+  // with the owner's real 18-row sheet — same parallel setup as Elysia/Vitrum/Ariss. The
+  // classic table (the real inventory items + transactions) is untouched and still one
+  // click away via "Old table".
+  useEffect(() => {
+    if (line !== 'curtains' || !canManage || !user) return
+    const ref = doc(db, 'settings', 'curtainsStockReport')
+    getDoc(ref).then(snap => {
+      if (snap.data()?.seedVersion === 1) return
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const rows = ([
+        { date: '2026-04-09', module: 'Zigbee',     description: 'Curtain Motor:Zigbee',                       colour: '-',     input: 6,  remark: '-' },
+        { date: '2026-04-09', module: 'Assesories', description: 'Curtain Assesories',                          colour: '-',     input: 1,  remark: '-' },
+        { date: '2026-04-09', module: 'Remote',     description: 'Curtain Signle Channel Remote',                colour: '-',     input: 5,  remark: '-' },
+        { date: '2026-04-09', module: 'Remote',     description: 'Curtain Double Channel Remote',                colour: '-',     input: 15, remark: '-' },
+        { date: '2026-04-09', module: 'Tabular',    description: 'Tabular Curtain Motor',                        colour: '-',     input: 10, remark: '-' },
+        { date: '2026-04-09', module: 'Remote',     description: 'Curtain Single Remote (A13-1) with display',   colour: '-',     input: 20, remark: '-' },
+        { date: '2026-04-10', module: 'Zigbee',     description: 'Curtain Motor:Zigbee',                        colour: '-',     input: 24, remark: '-' },
+        { date: '2026-04-11', module: 'Zigbee',     description: 'Curtain Motor:Zigbee',                        colour: '-',     input: 10, remark: '-' },
+        { date: '2026-04-11', module: 'Assesories', description: 'Curtain Assesories',                          colour: '-',     input: 1,  remark: '-' },
+        { date: '2026-04-11', module: 'Tabular',    description: 'Tabular Curtain Motor',                        colour: '-',     input: 10, remark: '-' },
+        { date: '2026-07-23', module: 'Wifi',       description: 'Curtain Motor:Wifi',                          colour: 'White', input: 12, remark: '-' },
+        { date: '2026-07-23', module: 'Zigbee',     description: 'Curtain Motor:Zigbee',                        colour: 'White', input: 6,  remark: '-' },
+        { date: '2026-07-23', module: 'Assesories', description: 'Curtain Assesories',                          colour: '-',     input: 1,  remark: '-' },
+        { date: '2026-07-25', module: 'Wifi',       description: 'Curtain Motor:Wifi',                          colour: '-',     input: 8,  remark: '-' },
+        { date: '2026-07-25', module: 'Zigbee',     description: 'Curtain Motor:Zigbee',                        colour: '-',     input: 24, remark: '-' },
+        { date: '2026-07-25', module: 'Remote',     description: 'Curtain Double Channel Remote',                colour: '-',     input: 25, remark: '-' },
+        { date: '2026-08-18', module: 'Novo',       description: 'Curtain Motor: NOVO',                          colour: '-',     input: 4,  remark: 'Free of Cost' },
+        { date: '2026-08-20', module: 'Zigbee',     description: 'Curtain Motor:Zigbee',                        colour: 'White', input: 4,  remark: '-' },
+      ] as const).map(r => ({ id: uid(), date: r.date, switchType: 'Curtain', module: r.module, description: r.description, colour: r.colour, finish: '-', input: r.input, output: 0, remark: r.remark }))
+      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, seedVersion: 1, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not add the Curtains stock report rows'))
     })
   }, [line, canManage, user])
 
@@ -1866,6 +1910,10 @@ export function InventoryPage() {
         <Card padding="none">
           <ElysiaStockReport line="ariss" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseArissTable(true)} />
         </Card>
+      ) : line === 'curtains' && tab === 'stock' && !curtainsOldTable ? (
+        <Card padding="none">
+          <ElysiaStockReport line="curtains" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseCurtainsTable(true)} />
+        </Card>
       ) : (line ?? 'elysia') === 'elysia' && tab === 'stock' && !elysiaOldTable ? (
         <Card padding="none">
           <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />
@@ -1888,6 +1936,12 @@ export function InventoryPage() {
             <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
               <span>You are looking at the original stock table.</span>
               <button onClick={() => chooseArissTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
+            </div>
+          )}
+          {line === 'curtains' && tab === 'stock' && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
+              <span>You are looking at the original stock table.</span>
+              <button onClick={() => chooseCurtainsTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
             </div>
           )}
           {/* Filters */}
