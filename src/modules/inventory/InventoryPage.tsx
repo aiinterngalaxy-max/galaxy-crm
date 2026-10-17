@@ -23,6 +23,7 @@ import { ScannerModal } from './ScannerModal'
 import { CurtainDispatchModal } from './CurtainDispatchModal'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
+import { describeFirestoreError } from '../../lib/errorMessage'
 
 const STATIC_CATEGORIES = ['ALL']
 
@@ -1422,7 +1423,10 @@ export function InventoryPage() {
         createdByName: user.name,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      }).catch(console.error)
+      }).catch(err => {
+        console.error(err)
+        toast.error(describeFirestoreError(err, `Could not add "${r.itemName}"`))
+      })
     })
   }, [loading, line, canManage, user, items])
 
