@@ -1512,6 +1512,69 @@ export function InventoryPage() {
     })
   }, [line, canManage, user])
 
+  // One-time seed of the General Excel-format stock report (settings/generalStockReport)
+  // with the owner's real 42-row sheet (19 Oct 2026) — same parallel setup as Curtains. Rows
+  // already in the report are kept and the sheet is appended; the classic table is untouched
+  // and still one click away via "Old table". The sheet's "Material" column (2M, Accessories)
+  // goes in Finish Type.
+  useEffect(() => {
+    if (line !== 'general' || !canManage || !user) return
+    const ref = doc(db, 'settings', 'generalStockReport')
+    getDoc(ref).then(snap => {
+      if (snap.data()?.seedVersion === 1) return
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const seed = ([
+        { date: "2026-03-11", module: "Presence Sensor", description: "Presence Sensor", colour: "White", finish: "-", input: 26, remark: "-" },
+        { date: "2026-04-03", module: "LCD", description: "LCD 11\"", colour: "-", finish: "-", input: 6, remark: "-" },
+        { date: "2026-04-07", module: "LCD", description: "LCD 4\"", colour: "-", finish: "-", input: 8, remark: "-" },
+        { date: "2026-04-07", module: "LCD", description: "LCD 6\"", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-04-08", module: "LCD", description: "LCD 4\"", colour: "-", finish: "-", input: 12, remark: "-" },
+        { date: "2026-04-07", module: "HUB", description: "HUB", colour: "-", finish: "-", input: 50, remark: "-" },
+        { date: "2026-04-27", module: "Presence Sensor", description: "Presence Sensor", colour: "White", finish: "-", input: 25, remark: "-" },
+        { date: "2026-05-12", module: "Other", description: "Projector (Fox Office)", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-12", module: "Other", description: "HDTV Matrix Switch (Box)", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-13", module: "VDP", description: "Video DoorBell", colour: "-", finish: "-", input: 3, remark: "-" },
+        { date: "2026-05-13", module: "VDP", description: "Video DoorBell Chime", colour: "-", finish: "-", input: 5, remark: "-" },
+        { date: "2026-05-14", module: "Other", description: "Steam Fireplace", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-15", module: "FAN", description: "FAN-HC2026112", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-16", module: "Light", description: "Dimmer Driver", colour: "-", finish: "-", input: 20, remark: "-" },
+        { date: "2026-05-18", module: "Light", description: "LED Strip Light", colour: "-", finish: "-", input: 2, remark: "-" },
+        { date: "2026-05-26", module: "Other", description: "Fiber Optic Mesh Light (Kit)", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-06-03", module: "Other", description: "Smart Switcher Panel only", colour: "-", finish: "-", input: 32, remark: "Replacement Panel" },
+        { date: "2026-07-24", module: "Other", description: "Zigbee 1", colour: "Wood", finish: "2M", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "Other", description: "Zigbee 2", colour: "Wood", finish: "2M", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "Other", description: "Zigbee 3", colour: "Wood", finish: "2M", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "LCD", description: "5S-LCD", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "Other", description: "Mini Fan Switch", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "LCD", description: "LCD 8\"", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "IR", description: "WIFI IR (3 in 1 Sensor)", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "Other", description: "Dark Stand", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "HUB", description: "Smart HUB (Expensive)", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "Other", description: "Knob White", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "LCD", description: "LCD 5\"", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "IR", description: "IR-RF Controller", colour: "-", finish: "-", input: 20, remark: "Demo Center" },
+        { date: "2026-07-24", module: "IR", description: "Smart IR+Universal Controller", colour: "-", finish: "-", input: 20, remark: "Demo Center" },
+        { date: "2026-07-28", module: "LCD", description: "LCD 4\" With Button", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-28", module: "LCD", description: "LCD 7\"", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-07-28", module: "LCD", description: "LCD 10\"", colour: "-", finish: "-", input: 3, remark: "-" },
+        { date: "2026-08-13", module: "LCD", description: "5S-LCD", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-08-21", module: "Presence Sensor", description: "Presence Sensor", colour: "White", finish: "-", input: 25, remark: "-" },
+        { date: "2026-08-25", module: "LCD", description: "LCD 4\"", colour: "-", finish: "-", input: 24, remark: "12 Free; 12 Paid" },
+        { date: "2026-09-07", module: "Smart Lock", description: "Smart Handle Lock", colour: "-", finish: "-", input: 3, remark: "-" },
+        { date: "2026-09-07", module: "Smart Lock", description: "Key Cylinder Cover", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-09-12", module: "Fan", description: "Iron Fan Accessories: Plate", colour: "-", finish: "Accessories", input: 4, remark: "No Duty and cart" },
+        { date: "2026-09-12", module: "Fan", description: "Iron Fan Accessories: Stand", colour: "-", finish: "Accessories", input: 1, remark: "-" },
+        { date: "2026-09-17", module: "IR", description: "IR-RF Controller", colour: "-", finish: "-", input: 25, remark: "-" },
+        { date: "2026-09-17", module: "IR", description: "Smart IR+Universal Controller", colour: "-", finish: "-", input: 25, remark: "-" },
+      ] as const).map(r => ({ id: uid(), date: r.date, switchType: 'General', module: r.module, description: r.description, colour: r.colour, finish: r.finish, input: r.input, output: 0, remark: r.remark }))
+      const existing = (snap.data()?.rows ?? []) as unknown[]
+      return setDoc(ref, { rows: [...existing, ...seed], options: snap.data()?.options ?? {}, seedVersion: 1, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not add the General stock report rows'))
+    })
+  }, [line, canManage, user])
+
   // Vitrum's Excel-format report (settings/vitrumStockReport) was first backfilled from
   // the 74 raw inventory items (one row per item, no real shipment history) — the owner
   // sent the real 17-row sheet instead and asked for that junk replaced with it. Gated by
