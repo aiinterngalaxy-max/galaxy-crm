@@ -20,6 +20,7 @@ import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, typ
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
 import { ScannerModal } from './ScannerModal'
+import { STOCK_FROM_CSV } from './elysiaStockSeed'
 import { CurtainDispatchModal } from './CurtainDispatchModal'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
@@ -1472,6 +1473,36 @@ export function InventoryPage() {
     }).catch(err => {
       console.error(err)
       toast.error(describeFirestoreError(err, 'Could not add the Ariss stock report rows'))
+    })
+  }, [line, canManage, user])
+
+  // One-time top-up of the Elysia Excel-format report (settings/elysiaStockReport): the table used
+  // to hide Socket and Back Box rows, and the clean-up had deleted them from the saved document.
+  // The owner's sheet (19 Oct 2026) has 44 sockets + 3 back boxes in Elysia. Each one is added
+  // only if the report does not already hold it (same date, type, module, description, colour,
+  // finish and input), so nothing is duplicated and hand edits are left alone. Runs once.
+  useEffect(() => {
+    if ((line ?? 'elysia') !== 'elysia' || !canManage || !user) return
+    const ref = doc(db, 'settings', 'elysiaStockReport')
+    getDoc(ref).then(snap => {
+      if (!snap.exists() || snap.data()?.socketSeed === 1) return
+      const existing = (snap.data()?.rows ?? []) as Array<{ date: string; switchType: string; module: string; description: string; colour: string; finish: string; input: number }>
+      const key = (r: { date: string; switchType: string; module: string; description: string; colour: string; finish: string; input: number }) =>
+        [r.date, r.switchType.trim().toLowerCase(), r.module, r.description, r.colour, r.finish, r.input].join('|')
+      const have = new Map<string, number>()
+      for (const r of existing) have.set(key(r), (have.get(key(r)) ?? 0) + 1)
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const missing = STOCK_FROM_CSV.filter(r => /^(socket|back\s*box)$/i.test(r.switchType.trim())).filter(r => {
+        const k = key(r), n = have.get(k) ?? 0
+        if (n > 0) { have.set(k, n - 1); return false }
+        return true
+      }).map(r => ({ ...r, id: uid(), remark: '' }))
+      // keep the sheet's date order: stable sort, so rows already in the report keep their place within a date
+      const rows = [...existing, ...missing].map((r, i) => ({ r, i })).sort((a, b) => (a.r.date || '9').localeCompare(b.r.date || '9') || a.i - b.i).map(x => x.r)
+      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, socketSeed: 1, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not add the Elysia sockets and back boxes'))
     })
   }, [line, canManage, user])
 

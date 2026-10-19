@@ -31,7 +31,7 @@ export interface ReportRow {
 type StockLine = 'elysia' | 'vitrum' | 'ariss' | 'curtains' | 'general'
 /** one stock table per product line, each in its own document and holding only that line's switches */
 const LINES: Record<StockLine, { docPath: readonly [string, string]; label: string; newType: string; keep: (r: { switchType?: string }) => boolean }> = {
-  elysia:   { docPath: ['settings', 'elysiaStockReport'],   label: 'Elysia',   newType: 'Switch-Elysia',   keep: r => /^(switch[\s-]*)?elysia$/i.test((r.switchType ?? '').trim()) },
+  elysia:   { docPath: ['settings', 'elysiaStockReport'],   label: 'Elysia',   newType: 'Switch-Elysia',   keep: r => /^((switch[\s-]*)?elysia|socket|back\s*box)$/i.test((r.switchType ?? '').trim()) },
   vitrum:   { docPath: ['settings', 'vitrumStockReport'],   label: 'Vitrum',   newType: 'Switch-Vitrum',   keep: r => /^(switch[\s-]*)?vitrum$/i.test((r.switchType ?? '').trim()) },
   ariss:    { docPath: ['settings', 'arissStockReport'],    label: 'Ariss',    newType: 'Switch-Ariss',    keep: r => /^(switch[\s-]*)?ariss$/i.test((r.switchType ?? '').trim()) },
   curtains: { docPath: ['settings', 'curtainsStockReport'], label: 'Curtains', newType: 'Switch-Curtains', keep: r => /^(switch[\s-]*)?curtains?$/i.test((r.switchType ?? '').trim()) },
