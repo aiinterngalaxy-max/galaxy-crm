@@ -51,24 +51,36 @@ interface StoredLeadsFilters {
   filterPlatform: string[]
   filterEmployee: string
   filterDate: string
-  filterMonth: string
+  // Same shape as filterPlatform: empty array = "All Months". Older sessions
+  // stored a single string here ('all' or '2026-10'); see loadStoredLeadsFilters.
+  filterMonth: string[]
   sortScore: 'none' | 'high' | 'low'
 }
 
 function loadStoredLeadsFilters(): Partial<StoredLeadsFilters> {
   try {
-    return JSON.parse(sessionStorage.getItem(LEADS_FILTERS_KEY) || '{}')
+    const stored = JSON.parse(sessionStorage.getItem(LEADS_FILTERS_KEY) || '{}')
+    // filterMonth used to be one string ('all' or a month key); upgrade it so a
+    // filter saved before the checkbox dropdown doesn't break the new array logic.
+    if (typeof stored.filterMonth === 'string') {
+      stored.filterMonth = stored.filterMonth === 'all' ? [] : [stored.filterMonth]
+    }
+    return stored
   } catch {
     return {}
   }
 }
 
-// ─── Platform Multi-Select ─────────────────────────────────────────────────────
+// ─── Multi-Select (checkbox dropdown) ──────────────────────────────────────────
 
-function PlatformMultiSelect({ options, selected, onChange }: {
-  options: string[]
+interface MultiSelectOption { value: string; label: string }
+
+function MultiSelect({ options, selected, onChange, allLabel, noun }: {
+  options: MultiSelectOption[]
   selected: string[]
   onChange: (next: string[]) => void
+  allLabel: string
+  noun: string
 }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -82,15 +94,15 @@ function PlatformMultiSelect({ options, selected, onChange }: {
     return () => document.removeEventListener('mousedown', onOutside)
   }, [open])
 
-  const toggle = (p: string) => {
-    onChange(selected.includes(p) ? selected.filter(s => s !== p) : [...selected, p])
+  const toggle = (v: string) => {
+    onChange(selected.includes(v) ? selected.filter(s => s !== v) : [...selected, v])
   }
 
   const label = selected.length === 0
-    ? 'All Platforms'
+    ? allLabel
     : selected.length === 1
-      ? selected[0].replace(/_/g, ' ')
-      : `${selected.length} platforms`
+      ? options.find(o => o.value === selected[0])?.label ?? selected[0]
+      : `${selected.length} ${noun}`
 
   return (
     <div className="relative" ref={wrapRef}>
@@ -107,13 +119,13 @@ function PlatformMultiSelect({ options, selected, onChange }: {
         <div className="absolute z-30 mt-1 min-w-[13rem] max-h-72 overflow-y-auto rounded-lg border border-gray-700 bg-gray-800 shadow-xl py-1">
           <label className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer">
             <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} className="accent-indigo-500" />
-            All Platforms
+            {allLabel}
           </label>
           <div className="border-t border-gray-700 my-1" />
-          {options.map(p => (
-            <label key={p} className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer capitalize">
-              <input type="checkbox" checked={selected.includes(p)} onChange={() => toggle(p)} className="accent-indigo-500" />
-              {p.replace(/_/g, ' ')}
+          {options.map(o => (
+            <label key={o.value} className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer capitalize">
+              <input type="checkbox" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} className="accent-indigo-500" />
+              {o.label}
             </label>
           ))}
         </div>
@@ -139,7 +151,7 @@ export function LeadsPage() {
   const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
   const [filterEmployee, setFilterEmployee] = useState<string>(() => loadStoredLeadsFilters().filterEmployee ?? 'all')
   const [filterDate, setFilterDate] = useState<string>(() => loadStoredLeadsFilters().filterDate ?? '')
-  const [filterMonth, setFilterMonth] = useState<string>(() => loadStoredLeadsFilters().filterMonth ?? 'all')
+  const [filterMonth, setFilterMonth] = useState<string[]>(() => loadStoredLeadsFilters().filterMonth ?? [])
   const [sortScore, setSortScore] = useState<'none' | 'high' | 'low'>(() => loadStoredLeadsFilters().sortScore ?? 'none')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
@@ -270,7 +282,7 @@ export function LeadsPage() {
         const d: Date = ts?.toDate ? ts.toDate() : new Date(ts)
         return d.toISOString().slice(0, 10) === filterDate
       })()
-      const matchMonth = filterMonth === 'all' || getLeadMonth(l) === filterMonth
+      const matchMonth = filterMonth.length === 0 || filterMonth.includes(getLeadMonth(l))
       const matchSearch = !q || [l.name, l.phone, l.email, l.whatsapp, l.address, l.assignedToName, l.source]
         .some(field => field?.toLowerCase().includes(q))
       return matchStage && matchPlatform && matchEmployee && matchDate && matchMonth && matchSearch
@@ -368,7 +380,13 @@ export function LeadsPage() {
 
         {/* Platform dropdown — multi-select, so two or three platforms can be
             picked at once instead of only one at a time. */}
-        <PlatformMultiSelect options={platformOptions} selected={filterPlatform} onChange={setFilterPlatform} />
+        <MultiSelect
+          options={platformOptions.map(p => ({ value: p, label: p.replace(/_/g, ' ') }))}
+          selected={filterPlatform}
+          onChange={setFilterPlatform}
+          allLabel="All Platforms"
+          noun="platforms"
+        />
 
         {/* Employee dropdown */}
         <select
@@ -382,17 +400,15 @@ export function LeadsPage() {
           ))}
         </select>
 
-        {/* Month filter */}
-        <select
-          value={filterMonth}
-          onChange={e => setFilterMonth(e.target.value)}
-          className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
-        >
-          <option value="all">All Months</option>
-          {monthOptions.map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
-          ))}
-        </select>
+        {/* Month filter — checkbox multi-select, same as Platform, so several
+            months can be combined (e.g. Sep + Oct). */}
+        <MultiSelect
+          options={monthOptions.map(([key, label]) => ({ value: key, label }))}
+          selected={filterMonth}
+          onChange={setFilterMonth}
+          allLabel="All Months"
+          noun="months"
+        />
 
         {/* Score sort */}
         <select
@@ -491,7 +507,7 @@ export function LeadsPage() {
           {!loading && filtered.length === 0 && (
             <EmptyState
               title="No leads found"
-              description={searchQuery || filterStage !== 'all' || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth !== 'all' ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
+              description={searchQuery || filterStage !== 'all' || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth.length > 0 ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
               action={canCreate ? { label: 'Add Lead', onClick: () => setShowForm(true), icon: <Plus className="w-4 h-4" /> } : undefined}
             />
           )}
@@ -632,9 +648,11 @@ export function LeadsPage() {
       <div className="flex gap-4">
         <span className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-green-900/30 text-green-400">
           {filtered.length} {filtered.length === 1 ? 'lead' : 'leads'}
-          {filterMonth === 'all'
+          {filterMonth.length === 0
             ? ' total'
-            : ` in ${monthOptions.find(([key]) => key === filterMonth)?.[1] ?? 'this month'}`}
+            : filterMonth.length === 1
+              ? ` in ${monthOptions.find(([key]) => key === filterMonth[0])?.[1] ?? 'this month'}`
+              : ` in ${filterMonth.length} months`}
         </span>
       </div>
 
