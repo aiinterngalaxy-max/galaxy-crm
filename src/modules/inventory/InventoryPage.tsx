@@ -20,6 +20,7 @@ import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, typ
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
 import { ScannerModal } from './ScannerModal'
+import { STOCK_FROM_CSV } from './elysiaStockSeed'
 import { CurtainDispatchModal } from './CurtainDispatchModal'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
@@ -1337,6 +1338,13 @@ export function InventoryPage() {
   const [curtainsOldTable, setCurtainsOldTable] = useState(() => {
     try { return localStorage.getItem('curtainsOldTable') === '1' } catch { return false }
   })
+  const [generalOldTable, setGeneralOldTable] = useState(() => {
+    try { return localStorage.getItem('generalOldTable') === '1' } catch { return false }
+  })
+  const chooseGeneralTable = (old: boolean) => {
+    setGeneralOldTable(old)
+    try { localStorage.setItem('generalOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
+  }
   const chooseVitrumTable = (old: boolean) => {
     setVitrumOldTable(old)
     try { localStorage.setItem('vitrumOldTable', old ? '1' : '0') } catch { /* not remembered in a private window */ }
@@ -1468,6 +1476,36 @@ export function InventoryPage() {
     })
   }, [line, canManage, user])
 
+  // One-time top-up of the Elysia Excel-format report (settings/elysiaStockReport): the table used
+  // to hide Socket and Back Box rows, and the clean-up had deleted them from the saved document.
+  // The owner's sheet (19 Oct 2026) has 44 sockets + 3 back boxes in Elysia. Each one is added
+  // only if the report does not already hold it (same date, type, module, description, colour,
+  // finish and input), so nothing is duplicated and hand edits are left alone. Runs once.
+  useEffect(() => {
+    if ((line ?? 'elysia') !== 'elysia' || !canManage || !user) return
+    const ref = doc(db, 'settings', 'elysiaStockReport')
+    getDoc(ref).then(snap => {
+      if (!snap.exists() || snap.data()?.socketSeed === 1) return
+      const existing = (snap.data()?.rows ?? []) as Array<{ date: string; switchType: string; module: string; description: string; colour: string; finish: string; input: number }>
+      const key = (r: { date: string; switchType: string; module: string; description: string; colour: string; finish: string; input: number }) =>
+        [r.date, r.switchType.trim().toLowerCase(), r.module, r.description, r.colour, r.finish, r.input].join('|')
+      const have = new Map<string, number>()
+      for (const r of existing) have.set(key(r), (have.get(key(r)) ?? 0) + 1)
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const missing = STOCK_FROM_CSV.filter(r => /^(socket|back\s*box)$/i.test(r.switchType.trim())).filter(r => {
+        const k = key(r), n = have.get(k) ?? 0
+        if (n > 0) { have.set(k, n - 1); return false }
+        return true
+      }).map(r => ({ ...r, id: uid(), remark: '' }))
+      // keep the sheet's date order: stable sort, so rows already in the report keep their place within a date
+      const rows = [...existing, ...missing].map((r, i) => ({ r, i })).sort((a, b) => (a.r.date || '9').localeCompare(b.r.date || '9') || a.i - b.i).map(x => x.r)
+      return setDoc(ref, { rows, options: snap.data()?.options ?? {}, socketSeed: 1, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not add the Elysia sockets and back boxes'))
+    })
+  }, [line, canManage, user])
+
   // One-time seed of the Curtains Excel-format stock report (settings/curtainsStockReport)
   // with the owner's real 18-row sheet — same parallel setup as Elysia/Vitrum/Ariss. The
   // classic table (the real inventory items + transactions) is untouched and still one
@@ -1502,6 +1540,69 @@ export function InventoryPage() {
     }).catch(err => {
       console.error(err)
       toast.error(describeFirestoreError(err, 'Could not add the Curtains stock report rows'))
+    })
+  }, [line, canManage, user])
+
+  // One-time seed of the General Excel-format stock report (settings/generalStockReport)
+  // with the owner's real 42-row sheet (19 Oct 2026) — same parallel setup as Curtains. Rows
+  // already in the report are kept and the sheet is appended; the classic table is untouched
+  // and still one click away via "Old table". The sheet's "Material" column (2M, Accessories)
+  // goes in Finish Type.
+  useEffect(() => {
+    if (line !== 'general' || !canManage || !user) return
+    const ref = doc(db, 'settings', 'generalStockReport')
+    getDoc(ref).then(snap => {
+      if (snap.data()?.seedVersion === 1) return
+      const uid = () => Math.random().toString(36).slice(2, 10)
+      const seed = ([
+        { date: "2026-03-11", module: "Presence Sensor", description: "Presence Sensor", colour: "White", finish: "-", input: 26, remark: "-" },
+        { date: "2026-04-03", module: "LCD", description: "LCD 11\"", colour: "-", finish: "-", input: 6, remark: "-" },
+        { date: "2026-04-07", module: "LCD", description: "LCD 4\"", colour: "-", finish: "-", input: 8, remark: "-" },
+        { date: "2026-04-07", module: "LCD", description: "LCD 6\"", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-04-08", module: "LCD", description: "LCD 4\"", colour: "-", finish: "-", input: 12, remark: "-" },
+        { date: "2026-04-07", module: "HUB", description: "HUB", colour: "-", finish: "-", input: 50, remark: "-" },
+        { date: "2026-04-27", module: "Presence Sensor", description: "Presence Sensor", colour: "White", finish: "-", input: 25, remark: "-" },
+        { date: "2026-05-12", module: "Other", description: "Projector (Fox Office)", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-12", module: "Other", description: "HDTV Matrix Switch (Box)", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-13", module: "VDP", description: "Video DoorBell", colour: "-", finish: "-", input: 3, remark: "-" },
+        { date: "2026-05-13", module: "VDP", description: "Video DoorBell Chime", colour: "-", finish: "-", input: 5, remark: "-" },
+        { date: "2026-05-14", module: "Other", description: "Steam Fireplace", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-15", module: "FAN", description: "FAN-HC2026112", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-05-16", module: "Light", description: "Dimmer Driver", colour: "-", finish: "-", input: 20, remark: "-" },
+        { date: "2026-05-18", module: "Light", description: "LED Strip Light", colour: "-", finish: "-", input: 2, remark: "-" },
+        { date: "2026-05-26", module: "Other", description: "Fiber Optic Mesh Light (Kit)", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-06-03", module: "Other", description: "Smart Switcher Panel only", colour: "-", finish: "-", input: 32, remark: "Replacement Panel" },
+        { date: "2026-07-24", module: "Other", description: "Zigbee 1", colour: "Wood", finish: "2M", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "Other", description: "Zigbee 2", colour: "Wood", finish: "2M", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "Other", description: "Zigbee 3", colour: "Wood", finish: "2M", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "LCD", description: "5S-LCD", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-07-24", module: "Other", description: "Mini Fan Switch", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "LCD", description: "LCD 8\"", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "IR", description: "WIFI IR (3 in 1 Sensor)", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "Other", description: "Dark Stand", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "HUB", description: "Smart HUB (Expensive)", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "Other", description: "Knob White", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "LCD", description: "LCD 5\"", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-24", module: "IR", description: "IR-RF Controller", colour: "-", finish: "-", input: 20, remark: "Demo Center" },
+        { date: "2026-07-24", module: "IR", description: "Smart IR+Universal Controller", colour: "-", finish: "-", input: 20, remark: "Demo Center" },
+        { date: "2026-07-28", module: "LCD", description: "LCD 4\" With Button", colour: "-", finish: "-", input: 1, remark: "Demo Center" },
+        { date: "2026-07-28", module: "LCD", description: "LCD 7\"", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-07-28", module: "LCD", description: "LCD 10\"", colour: "-", finish: "-", input: 3, remark: "-" },
+        { date: "2026-08-13", module: "LCD", description: "5S-LCD", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-08-21", module: "Presence Sensor", description: "Presence Sensor", colour: "White", finish: "-", input: 25, remark: "-" },
+        { date: "2026-08-25", module: "LCD", description: "LCD 4\"", colour: "-", finish: "-", input: 24, remark: "12 Free; 12 Paid" },
+        { date: "2026-09-07", module: "Smart Lock", description: "Smart Handle Lock", colour: "-", finish: "-", input: 3, remark: "-" },
+        { date: "2026-09-07", module: "Smart Lock", description: "Key Cylinder Cover", colour: "-", finish: "-", input: 1, remark: "-" },
+        { date: "2026-09-12", module: "Fan", description: "Iron Fan Accessories: Plate", colour: "-", finish: "Accessories", input: 4, remark: "No Duty and cart" },
+        { date: "2026-09-12", module: "Fan", description: "Iron Fan Accessories: Stand", colour: "-", finish: "Accessories", input: 1, remark: "-" },
+        { date: "2026-09-17", module: "IR", description: "IR-RF Controller", colour: "-", finish: "-", input: 25, remark: "-" },
+        { date: "2026-09-17", module: "IR", description: "Smart IR+Universal Controller", colour: "-", finish: "-", input: 25, remark: "-" },
+      ] as const).map(r => ({ id: uid(), date: r.date, switchType: 'General', module: r.module, description: r.description, colour: r.colour, finish: r.finish, input: r.input, output: 0, remark: r.remark }))
+      const existing = (snap.data()?.rows ?? []) as unknown[]
+      return setDoc(ref, { rows: [...existing, ...seed], options: snap.data()?.options ?? {}, seedVersion: 1, updatedAt: serverTimestamp(), updatedBy: user.name })
+    }).catch(err => {
+      console.error(err)
+      toast.error(describeFirestoreError(err, 'Could not add the General stock report rows'))
     })
   }, [line, canManage, user])
 
@@ -1902,6 +2003,10 @@ export function InventoryPage() {
         <Card padding="none">
           <TransactionLog />
         </Card>
+      ) : line === 'general' && tab === 'stock' && !generalOldTable ? (
+        <Card padding="none">
+          <ElysiaStockReport line="general" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseGeneralTable(true)} />
+        </Card>
       ) : line === 'vitrum' && tab === 'stock' && !vitrumOldTable ? (
         <Card padding="none">
           <ElysiaStockReport line="vitrum" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseVitrumTable(true)} />
@@ -1924,6 +2029,12 @@ export function InventoryPage() {
             <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
               <span>You are looking at the original stock table.</span>
               <button onClick={() => chooseElysiaTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
+            </div>
+          )}
+          {line === 'general' && tab === 'stock' && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
+              <span>You are looking at the original stock table.</span>
+              <button onClick={() => chooseGeneralTable(false)} className="px-3 py-1 rounded-lg border border-amber-600/60 hover:border-amber-400">Show the Excel-format table</button>
             </div>
           )}
           {line === 'vitrum' && tab === 'stock' && (
