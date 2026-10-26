@@ -53,6 +53,25 @@ function isVapiConfigured(): boolean {
   return Boolean(process.env.VAPI_PRIVATE_KEY && process.env.VAPI_ASSISTANT_ID && process.env.VAPI_PHONE_NUMBER_ID)
 }
 
+// The VAPI_PHONE_NUMBER_ID env var in Vercel went stale (Vapi: "`phoneNumber` does not
+// exist"). Verify it once per instance and, if Vapi doesn't know it, use the account's
+// own phone number instead (the first one listed).
+let resolvedPhoneId: string | undefined
+
+async function getVapiPhoneNumberId(): Promise<string> {
+  if (resolvedPhoneId) return resolvedPhoneId
+  const auth = { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` }
+  const envId = process.env.VAPI_PHONE_NUMBER_ID as string
+  try {
+    const r = await fetch(`https://api.vapi.ai/phone-number/${envId}`, { headers: auth })
+    if (r.ok) return (resolvedPhoneId = envId)
+    const l = await fetch('https://api.vapi.ai/phone-number', { headers: auth })
+    const list = await l.json().catch(() => [])
+    if (l.ok && Array.isArray(list) && list[0]?.id) return (resolvedPhoneId = list[0].id as string)
+  } catch { /* fall back to the env value */ }
+  return envId
+}
+
 async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employeeId: string; employeeName: string; phoneNumber: string }) {
   const res = await fetch('https://api.vapi.ai/call', {
     method: 'POST',
@@ -62,7 +81,7 @@ async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employ
     },
     body: JSON.stringify({
       assistantId: process.env.VAPI_ASSISTANT_ID,
-      phoneNumberId: process.env.VAPI_PHONE_NUMBER_ID,
+      phoneNumberId: await getVapiPhoneNumberId(),
       customer: { number: phoneNumber, name: employeeName },
       metadata: { employeeId, employeeName },
     }),
@@ -101,7 +120,7 @@ async function startCallbackRequestCall({ employeeId, employeeName, phoneNumber 
     },
     body: JSON.stringify({
       assistantId: process.env.VAPI_ASSISTANT_ID,
-      phoneNumberId: process.env.VAPI_PHONE_NUMBER_ID,
+      phoneNumberId: await getVapiPhoneNumberId(),
       customer: { number: phoneNumber, name: employeeName },
       metadata: { employeeId, employeeName, campaign: 'callback-request' },
       assistantOverrides: {
@@ -140,10 +159,10 @@ let inboundAssistantChecked = false
 
 async function ensureInboundAssistantConfigured(): Promise<void> {
   if (inboundAssistantChecked) return
-  const phoneId = process.env.VAPI_PHONE_NUMBER_ID
   const assistantId = process.env.VAPI_ASSISTANT_ID
-  if (!phoneId || !assistantId) return
+  if (!assistantId || !process.env.VAPI_PHONE_NUMBER_ID) return
   try {
+    const phoneId = await getVapiPhoneNumberId()
     const getRes = await fetch(`https://api.vapi.ai/phone-number/${phoneId}`, {
       headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
     })
