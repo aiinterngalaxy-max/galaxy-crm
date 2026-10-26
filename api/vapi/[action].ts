@@ -698,7 +698,8 @@ async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse
 // TEMPORARY (13 Oct 2026): Lavaaa is allowed automatic calls while the owner tests the AI call from that phone.
 // When told to stop: put `/^lava+$/, ` back in front of /^tengen+$/.
 // Krish (the owner) is never called automatically.
-const NO_AUTO_CALL_NAMES = [/^tengen+$/, /^krish(\s|$)/]
+// Amit, Lavaaa, Tengen and Krish are never called automatically (Krish, 26 Oct 2026).
+const NO_AUTO_CALL_NAMES = [/^amit(\s|$)/, /^lava+$/, /^tengen+$/, /^krish(\s|$)/]
 // ALLOWLIST (Krish, 16 Oct 2026): the daily site-report call goes ONLY to these five people. Anyone else (Amit, Lavaaa,
 // Tengen, Krish, new employees) is never called automatically; manual "Call Now" and incoming calls are not affected.
 // To add someone, add their first-name pattern here AND to the harness note (docs/INTER_MODEL_HARNESS.md 13c).
