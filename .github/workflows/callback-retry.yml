@@ -1,16 +1,16 @@
 name: Please-call-me-back campaign
 
 # One-off campaign (Krish, 26 Oct 2026): calls every employee once with a
-# short Hindi "please call me back" message, then checks every 15 minutes
+# short Hindi "please call me back" message, then checks every 5 minutes
 # whether they've called back — if not, and an hour has passed since the
-# last attempt, calls them again. Runs every 15 min (not hourly) so the
+# last attempt, calls them again. Runs every 5 min (not hourly) so the
 # first round of calls goes out fast; the 1-hour retry spacing itself is
 # enforced inside the handler, not by this schedule. All the logic lives
 # in api/vapi/[action].ts (handleCallbackCron) — this workflow just pings it,
 # same pattern as follow-up-push.yml.
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
 jobs:

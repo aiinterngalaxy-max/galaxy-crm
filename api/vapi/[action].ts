@@ -26,7 +26,7 @@
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { initializeApp, getApps, cert, type App } from 'firebase-admin/app'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore'
 import webpush from 'web-push'
 
 // ── Firebase Admin (server-only, bypasses Firestore security rules) ────────
@@ -890,6 +890,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 const CALLBACK_MODE = true
 const CALLBACK_RETRY_MS = 60 * 60 * 1000 // 1 hour between attempts
 const MAX_CALLBACK_ATTEMPTS = 3 // first call + 2 hourly retries per night
+const FIRST_CALL_LEAD_MIN = 20 // the first call is queued this early and held by the voice server until the exact slot time
 
 function istDateKey(nowMs: number): string {
   return new Date(nowMs + 330 * 60_000).toISOString().slice(0, 10)
@@ -902,6 +903,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   }
   const now = Date.now()
   const today = istDateKey(now)
+  const istMidnightUtc = Date.parse(`${today}T00:00:00Z`) - 330 * 60_000
   const istNow = new Date(now + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
   const db = getAdminDb()
@@ -924,7 +926,8 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
       results.push({ employeeId: doc.id, name, result: 'skipped-no-phone' })
       continue
     }
-    if (istMinutes < callSlotsFor(name)[0]) {
+    const slot = callSlotsFor(name)[0]
+    if (istMinutes < slot - FIRST_CALL_LEAD_MIN) {
       results.push({ employeeId: doc.id, name, result: 'not-yet-due' })
       continue
     }
@@ -988,7 +991,14 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
     }
 
     try {
-      const voiceCallId = await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'callback-request' })
+      // First call rings at exactly the person's slot time (held by the voice server until then);
+      // a retry is already an hour late, so it goes out now.
+      const slotMs = istMidnightUtc + slot * 60_000
+      const dueMs = !state && slotMs > now ? slotMs : now
+      const voiceCallId = await queueGalaxyCall(db, {
+        employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'callback-request',
+        ...(dueMs > now ? { notBefore: new Date(dueMs).toISOString() } : {}),
+      })
       await reqRef.set({
         lastVoiceCallId: voiceCallId,
         employeeId: doc.id,
@@ -996,7 +1006,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
         phoneNumber: phone,
         date: today,
         status: 'awaiting',
-        lastAnnouncementAt: FieldValue.serverTimestamp(),
+        lastAnnouncementAt: Timestamp.fromMillis(dueMs),
         attempts: (state?.attempts ?? 0) + 1,
         ...(state ? {} : { createdAt: FieldValue.serverTimestamp() }),
       }, { merge: true })
