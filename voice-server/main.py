@@ -35,7 +35,7 @@ from bot import CALLBACK_CTX, run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.3.0"  # 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
+VERSION = "1.3.1"  # 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -197,7 +197,7 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
         # reminder call in the CRM has something to play
         if is_announcement:
             try:
-                rec = audio.mixed_recording()
+                rec = await asyncio.to_thread(audio.mixed_recording)
                 if rec:
                     res.mp3 = await asyncio.to_thread(encode_mp3, rec)
             except Exception as exc:
@@ -243,7 +243,7 @@ async def _after_answer(res: CallResult, convo: asyncio.Task, ended_evt: asyncio
     if report:
         res.report = await build_report(res.transcript, name, reception=report == "reception")
     try:
-        rec = res.audio.mixed_recording()
+        rec = await asyncio.to_thread(res.audio.mixed_recording)
         if not rec:
             res.recording_error = "no audio was captured on the call"
         else:
@@ -375,7 +375,7 @@ async def save_twin_call(crm, call: InboundCall, audio: CallAudio, turns: list[d
     res = CallResult()
     res.answered, res.audio = True, audio
     try:
-        rec = audio.mixed_recording()
+        rec = await asyncio.to_thread(audio.mixed_recording)
         if rec:
             res.mp3 = await asyncio.to_thread(encode_mp3, rec)
         else:

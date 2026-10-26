@@ -102,10 +102,10 @@ def encode_mp3(pcm: bytes, sample_rate: int = 8000) -> bytes:
     import lameenc
 
     enc = lameenc.Encoder()
-    enc.set_bit_rate(32)
+    enc.set_bit_rate(64)
     enc.set_in_sample_rate(sample_rate)
     enc.set_channels(1)
-    enc.set_quality(5)
+    enc.set_quality(2)
     return bytes(enc.encode(pcm) + enc.flush())
 
 

@@ -91,14 +91,32 @@ class CallAudio:
     def receive_frame(self, pcm: bytes) -> None:
         if len(pcm) != FRAME_BYTES:
             pcm = (pcm + SILENCE)[:FRAME_BYTES]
-        self.rec_rx.append(pcm)
+        # Record on the same 20 ms clock as rec_tx (one entry per sent frame). Packets only arrive when the
+        # far end sends them — nothing during silence, gaps from loss/jitter — so appending blindly made the
+        # far-end track shorter than ours and slid every reply out of place ("voice breaking"). Pad the gap
+        # with silence instead; a burst after a gap just queues up behind it.
+        behind = len(self.rec_tx) - len(self.rec_rx)
+        if behind > 0:
+            self.rec_rx.extend([SILENCE] * behind)
+        if len(self.rec_rx) - len(self.rec_tx) <= 50:  # >1 s ahead can only be a flood; drop rather than drift
+            self.rec_rx.append(pcm)
         if self.live:
             self.rx_queue.put_nowait(pcm)
 
     def mixed_recording(self) -> bytes:
-        """Both sides mixed into one mono track (for the CRM's Play recording)."""
-        n = min(len(self.rec_rx), len(self.rec_tx))
-        return audioop.add(b"".join(self.rec_rx[:n]), b"".join(self.rec_tx[:n]), 2)
+        """Both sides mixed into one mono track (for the CRM's Play recording).
+
+        Tracks are padded to the same length (never truncated), the far end is denoised, and each side is
+        scaled down before adding so a loud moment can't clip into crackle. CPU-heavy: call via to_thread."""
+        n = max(len(self.rec_rx), len(self.rec_tx))
+        rx = b"".join(self.rec_rx) + SILENCE * (n - len(self.rec_rx))
+        tx = b"".join(self.rec_tx) + SILENCE * (n - len(self.rec_tx))
+        if not n:
+            return b""
+        from audio_clean import denoise_pcm
+
+        rx = denoise_pcm(rx, SAMPLE_RATE)
+        return audioop.add(audioop.mul(rx, 2, 0.9), audioop.mul(tx, 2, 0.8), 2)
 
 
 def _ended_reason(code: int, answered: bool) -> str:
