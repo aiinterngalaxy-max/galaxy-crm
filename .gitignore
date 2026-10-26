@@ -55,3 +55,6 @@ render-server/api-key.txt
 render-server/test-*.mp4
 .vercel
 .env*
+
+# Loose secret scratch file found sitting untracked at repo root — never commit it
+.cron_secret.tmp

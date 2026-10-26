@@ -72,6 +72,48 @@ async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employ
   return data as { id: string; status: string }
 }
 
+// ── "Please call me back" campaign ──────────────────────────────────────────
+// A one-line Hindi announcement call, not the usual conversational site-report
+// call: say the line, then hang up immediately — no back-and-forth. Reuses the
+// existing VAPI_ASSISTANT_ID (already proven to work in Hindi) via
+// assistantOverrides rather than a second assistant, so no extra Vapi
+// dashboard setup is needed — the override only swaps the system prompt and
+// first message for this one call, voice/model/transcriber stay whatever the
+// base assistant already has configured.
+const CALLBACK_MESSAGE_HI = 'नमस्ते, कृपया मुझे वापस कॉल करें। धन्यवाद।'
+
+async function startCallbackRequestCall({ employeeId, employeeName, phoneNumber }: { employeeId: string; employeeName: string; phoneNumber: string }) {
+  const res = await fetch('https://api.vapi.ai/call', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      assistantId: process.env.VAPI_ASSISTANT_ID,
+      phoneNumberId: process.env.VAPI_PHONE_NUMBER_ID,
+      customer: { number: phoneNumber, name: employeeName },
+      metadata: { employeeId, employeeName, campaign: 'callback-request' },
+      assistantOverrides: {
+        firstMessage: CALLBACK_MESSAGE_HI,
+        firstMessageMode: 'assistant-speaks-first',
+        endCallFunctionEnabled: true,
+        maxDurationSeconds: 25, // hard safety net if the model doesn't hang up on its own
+        silenceTimeoutSeconds: 5,
+        model: {
+          messages: [{
+            role: 'system',
+            content: `आपका एकमात्र काम है बिल्कुल यही संदेश हिंदी में कहना: "${CALLBACK_MESSAGE_HI}" यह कहने के तुरंत बाद endCall फ़ंक्शन कॉल करके कॉल समाप्त कर दें। कोई सवाल न पूछें, कोई बातचीत न करें, उपयोगकर्ता की किसी प्रतिक्रिया का इंतज़ार न करें।`,
+          }],
+        },
+      },
+    }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.message || `Vapi call failed (${res.status})`)
+  return data as { id: string; status: string }
+}
+
 // Compares by last 10 digits so "+919082173075", "919082173075" and
 // "9082173075" all match regardless of how the number was typed/stored.
 // ── Galaxy voice agent (self-hosted, voice-server/) ──────────────────────
@@ -726,6 +768,105 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ date: today, provider, results })
 }
 
+// ── /api/vapi/callback-cron — GitHub Actions cron, every 15 min ────────────
+// One-off "please call me back" campaign (Krish, 26 Oct 2026): calls every
+// employee once with the Hindi announcement above, then re-checks each one —
+// if they haven't called back within an hour it calls them again, repeating
+// hourly (checked every 15 min so the very first round goes out fast) until
+// either they call back or MAX_CALLBACK_ATTEMPTS is hit. Separate from the
+// daily site-report call system above; tracked in its own callbackRequests
+// collection so it doesn't interfere with dailyCallAttempts/dailyCallDate.
+// Respects the same noAutoCalls opt-out and never calls the owner (Krish).
+const CALLBACK_RETRY_MS = 60 * 60 * 1000 // 1 hour between attempts
+const MAX_CALLBACK_ATTEMPTS = 24 // give up after a day of hourly attempts
+
+async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ error: 'unauthorized' })
+  }
+  if (!isVapiConfigured()) {
+    return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
+  }
+
+  const db = getAdminDb()
+  const now = Date.now()
+  const empSnap = await db.collection('employees').get()
+  const results: { employeeId: string; name: string; result: string }[] = []
+
+  for (const doc of empSnap.docs) {
+    const emp = doc.data() as { name?: string; contact?: string; noAutoCalls?: boolean }
+    const name = emp.name || 'Unknown'
+    const phone = (emp.contact || '').trim()
+
+    if (emp.noAutoCalls || /^krish(\s|$)/.test(name.trim().toLowerCase())) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-no-auto-calls' })
+      continue
+    }
+    if (!phone) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-no-phone' })
+      continue
+    }
+
+    const reqRef = db.collection('callbackRequests').doc(doc.id)
+    const reqSnap = await reqRef.get()
+    const state = reqSnap.data() as {
+      status?: 'awaiting' | 'resolved' | 'gave-up'
+      lastAnnouncementAt?: FirebaseFirestore.Timestamp
+      attempts?: number
+    } | undefined
+
+    if (state?.status === 'resolved' || state?.status === 'gave-up') {
+      results.push({ employeeId: doc.id, name, result: `skipped-${state.status}` })
+      continue
+    }
+
+    // Already called at least once: has the employee called back since then?
+    if (state?.lastAnnouncementAt) {
+      const callsSnap = await db.collection('employees').doc(doc.id).collection('calls')
+        .orderBy('createdAt', 'desc').limit(5).get()
+      const sinceMs = state.lastAnnouncementAt.toMillis()
+      const calledBack = callsSnap.docs.some(c => {
+        const d = c.data()
+        return d.direction === 'inbound' && (d.createdAt?.toMillis?.() ?? 0) > sinceMs
+      })
+      if (calledBack) {
+        await reqRef.set({ status: 'resolved', resolvedAt: FieldValue.serverTimestamp() }, { merge: true })
+        results.push({ employeeId: doc.id, name, result: 'resolved-called-back' })
+        continue
+      }
+      const elapsed = now - sinceMs
+      if (elapsed < CALLBACK_RETRY_MS) {
+        results.push({ employeeId: doc.id, name, result: 'waiting-for-1hr-window' })
+        continue
+      }
+      if ((state.attempts ?? 1) >= MAX_CALLBACK_ATTEMPTS) {
+        await reqRef.set({ status: 'gave-up' }, { merge: true })
+        results.push({ employeeId: doc.id, name, result: 'gave-up-max-attempts' })
+        continue
+      }
+    }
+
+    try {
+      await startCallbackRequestCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
+      await reqRef.set({
+        employeeId: doc.id,
+        employeeName: name,
+        phoneNumber: phone,
+        status: 'awaiting',
+        lastAnnouncementAt: FieldValue.serverTimestamp(),
+        attempts: FieldValue.increment(1),
+        ...(state ? {} : { createdAt: FieldValue.serverTimestamp() }),
+      }, { merge: true })
+      results.push({ employeeId: doc.id, name, result: state ? 'retried' : 'first-call' })
+    } catch (err: any) {
+      results.push({ employeeId: doc.id, name, result: `error: ${err?.message || 'unknown'}` })
+    }
+  }
+
+  return res.status(200).json({ ranAt: new Date(now).toISOString(), results })
+}
+
 // ── /api/vapi/push-follow-ups — GitHub Actions cron, every 1-2 hours ───────
 // Vercel Hobby cron jobs can only run once a day (deploy-time rejected
 // otherwise), so the every-1-2-hours schedule this needs lives as a GitHub
@@ -1104,6 +1245,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'status': return handleStatus(req, res)
     case 'webhook': return handleWebhook(req, res)
     case 'daily-calls': return handleDailyCalls(req, res)
+    case 'callback-cron': return handleCallbackCron(req, res)
     case 'delete-call': return handleDeleteCall(req, res)
     case 'translate-transcript': return handleTranslateTranscript(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
