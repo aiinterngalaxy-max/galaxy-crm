@@ -674,6 +674,10 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'unauthorized' })
   }
+  // Replaced by the "please call me back" flow (handleCallbackCron).
+  if (CALLBACK_MODE) {
+    return res.status(200).json({ skipped: true, reason: 'daily calls are now the call-me-back flow (callback-cron)' })
+  }
 
   // The daily site-report call rings at 9:30 PM IST sharp, once a night — never in the morning or afternoon,
   // whatever triggers this. Vercel Hobby's daily cron fires anywhere within its hour, so two crons run
@@ -808,16 +812,24 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 }
 
 // ── /api/vapi/callback-cron — GitHub Actions cron, every 15 min ────────────
-// One-off "please call me back" campaign (Krish, 26 Oct 2026): calls every
-// employee once with the Hindi announcement above, then re-checks each one —
-// if they haven't called back within an hour it calls them again, repeating
-// hourly (checked every 15 min so the very first round goes out fast) until
-// either they call back or MAX_CALLBACK_ATTEMPTS is hit. Separate from the
-// daily site-report call system above; tracked in its own callbackRequests
-// collection so it doesn't interfere with dailyCallAttempts/dailyCallDate.
-// Respects the same noAutoCalls opt-out and never calls the owner (Krish).
+// Daily "please call me back" flow (Krish, 26 Oct 2026) — REPLACES the old
+// direct 9:30 PM site-report call while CALLBACK_MODE is on. Each night, at
+// the employee's own slot time (callSlotsFor — the same per-person times as
+// before), Vapi calls once, says the Hindi line and hangs up. The employee
+// calls back; that inbound call lands on the site-report assistant. If no
+// site report has come in an hour after the last announcement, call again
+// (up to MAX_CALLBACK_ATTEMPTS a night, never past midnight IST). Once a
+// report is captured the employee is done for the night. Runs every 15 min;
+// the 1-hour spacing is enforced here. Tracked in callbackRequests/{employeeId}
+// (reset each IST day via its `date` field), separate from dailyCallAttempts.
+// Same allowlist / opt-outs as the daily call (isAutoCallBlocked).
+const CALLBACK_MODE = true
 const CALLBACK_RETRY_MS = 60 * 60 * 1000 // 1 hour between attempts
-const MAX_CALLBACK_ATTEMPTS = 24 // give up after a day of hourly attempts
+const MAX_CALLBACK_ATTEMPTS = 3 // first call + 2 hourly retries per night
+
+function istDateKey(nowMs: number): string {
+  return new Date(nowMs + 330 * 60_000).toISOString().slice(0, 10)
+}
 
 async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
@@ -829,8 +841,11 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   }
   await ensureInboundAssistantConfigured()
 
-  const db = getAdminDb()
   const now = Date.now()
+  const today = istDateKey(now)
+  const istNow = new Date(now + 330 * 60_000)
+  const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
+  const db = getAdminDb()
   const empSnap = await db.collection('employees').get()
   const results: { employeeId: string; name: string; result: string }[] = []
 
@@ -839,7 +854,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
     const name = emp.name || 'Unknown'
     const phone = (emp.contact || '').trim()
 
-    if (emp.noAutoCalls || /^krish(\s|$)/.test(name.trim().toLowerCase())) {
+    if (isAutoCallBlocked(emp)) {
       results.push({ employeeId: doc.id, name, result: 'skipped-no-auto-calls' })
       continue
     }
@@ -847,14 +862,21 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
       results.push({ employeeId: doc.id, name, result: 'skipped-no-phone' })
       continue
     }
+    if (istMinutes < callSlotsFor(name)[0]) {
+      results.push({ employeeId: doc.id, name, result: 'not-yet-due' })
+      continue
+    }
 
     const reqRef = db.collection('callbackRequests').doc(doc.id)
     const reqSnap = await reqRef.get()
-    const state = reqSnap.data() as {
+    const saved = reqSnap.data() as {
+      date?: string
       status?: 'awaiting' | 'resolved' | 'gave-up'
       lastAnnouncementAt?: FirebaseFirestore.Timestamp
       attempts?: number
     } | undefined
+    // A new IST day starts from scratch; yesterday's state never blocks tonight.
+    const state = saved?.date === today ? saved : undefined
 
     if (state?.status === 'resolved' || state?.status === 'gave-up') {
       results.push({ employeeId: doc.id, name, result: `skipped-${state.status}` })
@@ -896,15 +918,23 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
       }
     }
 
+    // Never ring people after midnight IST (Sufiyan's 10:30 PM call gets a retry
+    // at 11:30 PM at the latest).
+    if (istMinutes > 23 * 60 + 59 || istMinutes < 5 * 60) {
+      results.push({ employeeId: doc.id, name, result: 'skipped-night-hours' })
+      continue
+    }
+
     try {
       await startCallbackRequestCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
       await reqRef.set({
         employeeId: doc.id,
         employeeName: name,
         phoneNumber: phone,
+        date: today,
         status: 'awaiting',
         lastAnnouncementAt: FieldValue.serverTimestamp(),
-        attempts: FieldValue.increment(1),
+        attempts: (state?.attempts ?? 0) + 1,
         ...(state ? {} : { createdAt: FieldValue.serverTimestamp() }),
       }, { merge: true })
       results.push({ employeeId: doc.id, name, result: state ? 'retried' : 'first-call' })
