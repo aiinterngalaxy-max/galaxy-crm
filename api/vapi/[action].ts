@@ -213,9 +213,16 @@ function voiceServerHonoursNotBefore(version: string): boolean {
   return maj > 1 || (maj === 1 && min >= 1)
 }
 
+/** voice-server 1.3.0+ knows source "callback-request" (say "call me back", hang up). An older one would
+ *  run the full site-report conversation instead, so callback calls are refused until it is updated. */
+function voiceServerHandlesCallbackRequest(version: string): boolean {
+  const [maj, min] = version.split('.').map(n => Number(n) || 0)
+  return maj > 1 || (maj === 1 && min >= 3)
+}
+
 async function queueGalaxyCall(
   db: FirebaseFirestore.Firestore,
-  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily'; notBefore?: string },
+  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' | 'callback-request'; notBefore?: string },
 ): Promise<string> {
   // The "turn your location on" reminder call was switched off for good
   // (2026-10-02, at the owner's request): the only automatic AI call is the
@@ -418,18 +425,30 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
   }
   const source = 'manual' as const
 
-  // Call-me-back mode: "Call Now" to anyone plays the Hindi "please call me back"
-  // line via Vapi and hangs up; their callback is then the site-report call.
+  // Call-me-back mode: "Call Now" to anyone makes the Galaxy voice agent say
+  // "please call me back" in Hindi and hang up; their callback is then the
+  // site-report call (voice-server answers incoming calls). Always Galaxy —
+  // the Vapi/Galaxy switch is ignored in this mode.
   if (CALLBACK_MODE) {
-    if (!isVapiConfigured()) {
-      return res.status(501).json({ error: 'not-configured', message: 'Vapi is not set up yet — add VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID and VAPI_PHONE_NUMBER_ID in Vercel.' })
+    const db = getAdminDb()
+    const agent = await getVoiceAgentSettings(db)
+    if (!agent.serverOnline) {
+      return res.status(503).json({
+        error: 'voice-server-offline',
+        message: 'The Galaxy voice agent is offline — check that the voice server is running on the office PC (see DEPLOYMENT.md).',
+      })
+    }
+    if (!voiceServerHandlesCallbackRequest(agent.serverVersion)) {
+      return res.status(503).json({
+        error: 'voice-server-outdated',
+        message: `The voice server on the office PC is still on version ${agent.serverVersion || 'unknown'} — update it to 1.3.0 (git pull, then docker compose up -d --build in voice-server/).`,
+      })
     }
     try {
-      await ensureInboundAssistantConfigured()
-      const call = await startCallbackRequestCall({ employeeId, employeeName, phoneNumber })
-      return res.status(200).json({ callId: call.id, status: call.status, provider: 'vapi' })
+      const callId = await queueGalaxyCall(db, { employeeId, employeeName, phoneNumber, source: 'callback-request' })
+      return res.status(200).json({ callId, status: 'queued', provider: 'galaxy' })
     } catch (err: any) {
-      return res.status(502).json({ error: err?.message || 'Failed to start call' })
+      return res.status(500).json({ error: err?.message || 'Failed to queue call' })
     }
   }
 
@@ -881,16 +900,14 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'unauthorized' })
   }
-  if (!isVapiConfigured()) {
-    return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
-  }
-  await ensureInboundAssistantConfigured()
-
   const now = Date.now()
   const today = istDateKey(now)
   const istNow = new Date(now + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
   const db = getAdminDb()
+  if (!voiceServerHandlesCallbackRequest((await getVoiceAgentSettings(db)).serverVersion)) {
+    return res.status(200).json({ skipped: true, reason: 'voice server older than 1.3.0 — update it first' })
+  }
   const empSnap = await db.collection('employees').get()
   const results: { employeeId: string; name: string; result: string }[] = []
 
@@ -971,8 +988,9 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
     }
 
     try {
-      await startCallbackRequestCall({ employeeId: doc.id, employeeName: name, phoneNumber: phone })
+      const voiceCallId = await queueGalaxyCall(db, { employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'callback-request' })
       await reqRef.set({
+        lastVoiceCallId: voiceCallId,
         employeeId: doc.id,
         employeeName: name,
         phoneNumber: phone,

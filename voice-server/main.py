@@ -35,7 +35,7 @@ from bot import CALLBACK_CTX, run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.2.0"  # 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
+VERSION = "1.3.0"  # 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -146,9 +146,12 @@ async def _place_call(phone: SipPhone, number: str, employee_name: str, on_statu
     # line and build/start the pipeline while it rings, so it plays the
     # instant they answer. location-reminder calls are a single announcement
     # (no STT/LLM back-and-forth) — see announcement.py for why.
-    is_announcement = purpose == "location-reminder"
-    from prompts import opening_line, location_reminder_message
-    message = location_reminder_message(employee_name) if is_announcement else opening_line(employee_name)
+    is_announcement = purpose in ("location-reminder", "callback-request")
+    from prompts import opening_line, location_reminder_message, callback_request_message
+    if purpose == "callback-request":
+        message = callback_request_message(employee_name)
+    else:
+        message = location_reminder_message(employee_name) if is_announcement else opening_line(employee_name)
 
     greeting_task = None
     if os.getenv("TTS_PROVIDER", "edge").lower() == "edge":

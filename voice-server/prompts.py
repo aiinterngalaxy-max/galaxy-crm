@@ -37,6 +37,15 @@ def location_reminder_message(employee_name: str) -> str:
     )
 
 
+def callback_request_message(employee_name: str) -> str:
+    # One-way announcement (announcement.py): say it once, hang up. The employee
+    # calls the Viva number back and THAT call takes the site report.
+    return (
+        f"नमस्ते {employee_name} जी, Galaxy Home Automation से कॉल है। "
+        "कृपया हमें वापस कॉल करें। धन्यवाद।"
+    )
+
+
 def reception_opening_line() -> str:
     # Incoming call from a number that isn't an employee: a customer, a lead,
     # a supplier. Ends with the same language question as the employee call,
