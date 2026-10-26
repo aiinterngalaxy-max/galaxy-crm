@@ -388,6 +388,21 @@ async function handleCall(req: VercelRequest, res: VercelResponse) {
   }
   const source = 'manual' as const
 
+  // Call-me-back mode: "Call Now" to anyone plays the Hindi "please call me back"
+  // line via Vapi and hangs up; their callback is then the site-report call.
+  if (CALLBACK_MODE) {
+    if (!isVapiConfigured()) {
+      return res.status(501).json({ error: 'not-configured', message: 'Vapi is not set up yet — add VAPI_PRIVATE_KEY, VAPI_ASSISTANT_ID and VAPI_PHONE_NUMBER_ID in Vercel.' })
+    }
+    try {
+      await ensureInboundAssistantConfigured()
+      const call = await startCallbackRequestCall({ employeeId, employeeName, phoneNumber })
+      return res.status(200).json({ callId: call.id, status: call.status, provider: 'vapi' })
+    } catch (err: any) {
+      return res.status(502).json({ error: err?.message || 'Failed to start call' })
+    }
+  }
+
   const db = getAdminDb()
   const agent = await getVoiceAgentSettings(db)
 
