@@ -83,6 +83,16 @@ async function startVapiCall({ employeeId, employeeName, phoneNumber }: { employ
 const CALLBACK_MESSAGE_HI = 'नमस्ते, कृपया मुझे वापस कॉल करें। धन्यवाद।'
 
 async function startCallbackRequestCall({ employeeId, employeeName, phoneNumber }: { employeeId: string; employeeName: string; phoneNumber: string }) {
+  // Vapi rejects a partial `model` override (it needs provider + model too), so
+  // start from the base assistant's own model and swap only the system prompt.
+  let baseModel: Record<string, unknown> = {}
+  try {
+    const a = await fetch(`https://api.vapi.ai/assistant/${process.env.VAPI_ASSISTANT_ID}`, {
+      headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
+    })
+    const ad = await a.json().catch(() => ({}))
+    if (a.ok && ad?.model && typeof ad.model === 'object') baseModel = ad.model
+  } catch { /* fall through with an empty base */ }
   const res = await fetch('https://api.vapi.ai/call', {
     method: 'POST',
     headers: {
@@ -99,8 +109,9 @@ async function startCallbackRequestCall({ employeeId, employeeName, phoneNumber 
         firstMessageMode: 'assistant-speaks-first',
         endCallFunctionEnabled: true,
         maxDurationSeconds: 25, // hard safety net if the model doesn't hang up on its own
-        silenceTimeoutSeconds: 5,
+        silenceTimeoutSeconds: 10, // Vapi's minimum is 10
         model: {
+          ...baseModel,
           messages: [{
             role: 'system',
             content: `आपका एकमात्र काम है बिल्कुल यही संदेश हिंदी में कहना: "${CALLBACK_MESSAGE_HI}" यह कहने के तुरंत बाद endCall फ़ंक्शन कॉल करके कॉल समाप्त कर दें। कोई सवाल न पूछें, कोई बातचीत न करें, उपयोगकर्ता की किसी प्रतिक्रिया का इंतज़ार न करें।`,
