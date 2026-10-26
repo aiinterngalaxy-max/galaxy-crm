@@ -114,6 +114,45 @@ async function startCallbackRequestCall({ employeeId, employeeName, phoneNumber 
   return data as { id: string; status: string }
 }
 
+// When an employee calls back after the "please call me back" announcement,
+// that's an INBOUND call — routed by whatever assistant is attached to the
+// Vapi phone number resource itself (a Vapi-side setting, independent of the
+// assistantId we pass on outbound calls). If that's unset or pointing
+// somewhere else, the employee would reach silence/voicemail/the wrong
+// assistant instead of being asked for their site visit report. This checks
+// that setting once per cron run and fixes it if needed, so the callback
+// always lands on the normal conversational assistant — the same one the
+// daily site-report call uses, whose "Work report 2.0" structured output
+// (see extractClientReports below) is exactly the site-visit report being
+// asked for here. Cheap (one GET, PATCH only if wrong) and idempotent.
+let inboundAssistantChecked = false
+
+async function ensureInboundAssistantConfigured(): Promise<void> {
+  if (inboundAssistantChecked) return
+  const phoneId = process.env.VAPI_PHONE_NUMBER_ID
+  const assistantId = process.env.VAPI_ASSISTANT_ID
+  if (!phoneId || !assistantId) return
+  try {
+    const getRes = await fetch(`https://api.vapi.ai/phone-number/${phoneId}`, {
+      headers: { Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}` },
+    })
+    const phone = await getRes.json().catch(() => ({}))
+    if (!getRes.ok) return // don't block the cron run over a diagnostic check
+    if (phone?.assistantId === assistantId) { inboundAssistantChecked = true; return }
+    const patchRes = await fetch(`https://api.vapi.ai/phone-number/${phoneId}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${process.env.VAPI_PRIVATE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ assistantId }),
+    })
+    if (patchRes.ok) inboundAssistantChecked = true
+  } catch {
+    // network hiccup: leave unchecked, the next cron run (15 min later) tries again
+  }
+}
+
 // Compares by last 10 digits so "+919082173075", "919082173075" and
 // "9082173075" all match regardless of how the number was typed/stored.
 // ── Galaxy voice agent (self-hosted, voice-server/) ──────────────────────
@@ -788,6 +827,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   if (!isVapiConfigured()) {
     return res.status(200).json({ skipped: true, reason: 'Vapi not configured yet' })
   }
+  await ensureInboundAssistantConfigured()
 
   const db = getAdminDb()
   const now = Date.now()
