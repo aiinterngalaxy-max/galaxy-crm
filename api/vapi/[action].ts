@@ -866,13 +866,22 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
       const callsSnap = await db.collection('employees').doc(doc.id).collection('calls')
         .orderBy('createdAt', 'desc').limit(5).get()
       const sinceMs = state.lastAnnouncementAt.toMillis()
-      const calledBack = callsSnap.docs.some(c => {
+      // "Called back" alone isn't enough to stop — they're not done until the
+      // site report actually came through on that call (clientReports from
+      // the Work report 2.0 structured output, or failing that a real
+      // transcript, in case extraction missed something but they clearly
+      // talked). A call that connects but yields nothing (wrong number,
+      // dropped, "call you later") must not stop the hourly retries.
+      const gotReport = callsSnap.docs.some(c => {
         const d = c.data()
-        return d.direction === 'inbound' && (d.createdAt?.toMillis?.() ?? 0) > sinceMs
+        if (d.direction !== 'inbound' || (d.createdAt?.toMillis?.() ?? 0) <= sinceMs) return false
+        const reports = d.analysis?.clientReports
+        if (Array.isArray(reports) && reports.length > 0) return true
+        return typeof d.transcript === 'string' && d.transcript.trim().length > 60
       })
-      if (calledBack) {
+      if (gotReport) {
         await reqRef.set({ status: 'resolved', resolvedAt: FieldValue.serverTimestamp() }, { merge: true })
-        results.push({ employeeId: doc.id, name, result: 'resolved-called-back' })
+        results.push({ employeeId: doc.id, name, result: 'resolved-site-report-received' })
         continue
       }
       const elapsed = now - sinceMs
