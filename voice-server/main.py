@@ -40,7 +40,7 @@ RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
-HEALTH_FILE = Path("/tmp/voice-agent-alive")
+HEALTH_FILE = Path(os.getenv("HEALTH_FILE", "/tmp/voice-agent-alive"))
 STATUS_WRITER = ThreadPoolExecutor(max_workers=1)
 INBOUND_ENABLED = os.getenv("INBOUND_CALLS", "on").lower() != "off"
 # Callers Karishma never picks up for — the owner's own phone (he asked to be
@@ -334,6 +334,7 @@ async def answer_twin(call: InboundCall, crm=None) -> None:
             ended_evt.set()
 
     call.on_event = on_event
+    call.media_timeout = 150   # Krish talks for minutes and the PC's network blips; do not hang up on a short drop
     call.ring()
     convo = asyncio.create_task(run_twin_conversation(audio, hangup_requested, ended_evt, answered_evt))
     await asyncio.sleep(float(os.getenv("INBOUND_RING_SECONDS", "0.3")))
@@ -347,6 +348,7 @@ async def answer_twin(call: InboundCall, crm=None) -> None:
         return
     hang = asyncio.create_task(hangup_requested.wait())
     await asyncio.wait({convo, hang, asyncio.create_task(ended_evt.wait())}, return_when=asyncio.FIRST_COMPLETED)
+    logger.info(f"Twin call over: conversation_done={convo.done()} hangup_requested={hangup_requested.is_set()} far_end_ended={ended_evt.is_set()}")
     if hangup_requested.is_set() and not ended_evt.is_set():
         await call.hangup()
     turns: list[dict] = []
@@ -497,6 +499,13 @@ async def serve(phone: SipPhone, sip_account: str):
             await asyncio.sleep(540)
 
     roster = asyncio.create_task(employee_cache_loop()) if INBOUND_ENABLED else None
+
+    if INBOUND_ENABLED and os.getenv("TWIN_CALLS", "on").lower() != "off":
+        from twin_call import context_refresher
+        twin_ctx = asyncio.create_task(context_refresher())   # keeps Krish's twin context warm so answering is instant
+
+    from netwatch import watch as netwatch
+    net_task = asyncio.create_task(netwatch())   # logs the exact second internet / DNS / HQ drops
 
     # One call at a time: the Viva account's channel count is small, and a
     # queue of daily calls finishing a few minutes apart is fine.
@@ -683,6 +692,44 @@ async def handle_incoming(crm, call: InboundCall):
 
 # ── entrypoint ─────────────────────────────────────────────────────────────
 
+PING_DIR = DATA_DIR / "ping_queue"
+PING_ALLOWED = {x.strip() for x in os.getenv("PING_ALLOWED", "919082648901").split(",") if x.strip()}   # Krish's mobile only
+
+
+async def ping_watcher(phone: SipPhone):
+    """Missed-call pings (Krish, 7 Oct 2026: 'you need to call me when it is done'). The twin cannot hold an outbound conversation, but it can make
+    his phone ring: a script drops a small JSON file in /data/ping_queue, this task dials the number, lets it ring a few seconds, and cancels, which
+    shows as a missed call from the twin line. Only numbers in PING_ALLOWED can be dialled. Quiet hours and rate limits are enforced by the sender
+    (galaxy-hq/core/ping_krish.py), which also sends the Telegram message."""
+    import json
+
+    PING_DIR.mkdir(parents=True, exist_ok=True)
+    while True:
+        await asyncio.sleep(2)
+        for p in sorted(PING_DIR.glob("*.json")):
+            try:
+                req = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                req = {}
+            try:
+                p.unlink()
+            except OSError:
+                pass
+            number = to_viva_number(str(req.get("number", "")))
+            if not number or number not in PING_ALLOWED:
+                logger.warning(f"Ping refused: {req.get('number')!r} is not an allowed number")
+                continue
+            ring = max(3.0, min(15.0, float(req.get("ring_seconds", 6))))
+            try:
+                audio = CallAudio(loop=asyncio.get_running_loop(), rx_queue=asyncio.Queue())
+                handle = await phone.dial(number, audio, lambda kind, info: logger.info(f"Ping call: {kind}"))
+                logger.info(f"Ping: ringing {number} for {ring:.0f}s ({str(req.get('reason', ''))[:80]})")
+                await asyncio.sleep(ring)
+                phone.hangup(handle)
+            except Exception as exc:
+                logger.warning(f"Ping failed: {exc!r}")
+
+
 async def amain():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test-call", metavar="NUMBER")
@@ -707,6 +754,12 @@ async def amain():
 
         n = await warm_phrase_cache(os.getenv("EDGE_TTS_VOICE", "hi-IN-SwaraNeural"))
         logger.info(f"{n} acknowledgement phrases pre-rendered")
+
+    try:   # finish any call that was cut by a crash or restart: its live record in /data/calls has no end marker
+        import twin_call
+        asyncio.create_task(asyncio.to_thread(twin_call.recover_calls))
+    except Exception as exc:
+        logger.warning(f"call recovery not started: {exc}")
 
     phone = SipPhone(sip_cfg)
     await phone.start()
@@ -755,10 +808,12 @@ async def amain():
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
             server = asyncio.create_task(serve(phone, sip_cfg.user))
+            pinger = asyncio.create_task(ping_watcher(phone))
             await asyncio.wait({server, asyncio.create_task(stop.wait())}, return_when=asyncio.FIRST_COMPLETED)
             died = server.done() and not stop.is_set()   # the loop ended by itself: never leave a silent, dead agent behind
             logger.info(f"Main loop finished: stop_requested={stop.is_set()}, server_task_done={server.done()}")
             server.cancel()
+            pinger.cancel()
             try:
                 await server
             except asyncio.CancelledError:

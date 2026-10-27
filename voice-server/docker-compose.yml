@@ -4,6 +4,9 @@ services:
     image: galaxy-voice-agent
     container_name: galaxy-voice-agent
     restart: unless-stopped
+    dns: [1.1.1.1, 8.8.8.8]          # the Docker resolver failed for minutes at a time (6 Oct 2026: STT and HQ unreachable, calls cut)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # static entry, not resolved through DNS
     env_file: .env
     volumes:
       # Firebase service-account key: kept outside the repo (see DEPLOYMENT.md).
@@ -12,6 +15,7 @@ services:
     # No ports published: the agent only makes outbound connections
     # (Viva SIP/RTP, Groq, Edge TTS, Firestore).
     mem_limit: 768m
+    cpu_shares: 2048   # first in line for CPU when the PC is busy: calls must not lag
     healthcheck:
       # Heartbeat file is refreshed every 2 min after a successful Firestore write.
       test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/voice-agent-alive')<400 else 1)"]

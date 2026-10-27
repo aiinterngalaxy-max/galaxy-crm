@@ -469,8 +469,9 @@ class SipCall:
             await asyncio.sleep(2)
             if self.audio.tx_buffer:   # the bot is speaking: the caller is listening, silence from them is expected
                 self.last_rx = time.monotonic()
-            if time.monotonic() - self.last_rx > 45:
-                logger.warning("No packets from the far end for 45 s - ending the call")
+            limit = getattr(self, "media_timeout", 45)   # the twin line tolerates a longer network blip (150 s)
+            if time.monotonic() - self.last_rx > limit:
+                logger.warning(f"No packets from the far end for {limit} s - ending the call")
                 await self.hangup()
                 return
 
@@ -493,6 +494,8 @@ class SipCall:
 
     async def hangup(self) -> None:
         if self.state == "confirmed":
+            import traceback
+            logger.warning("WE are sending BYE (hang up). Caller:\n" + "".join(traceback.format_stack(limit=5)[:-1]))
             self.state = "ending"
             self.cseq += 1
             branch = "z9hG4bK" + uuid.uuid4().hex[:16]
