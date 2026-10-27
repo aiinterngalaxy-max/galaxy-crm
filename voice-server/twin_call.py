@@ -136,7 +136,7 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                                 answered: asyncio.Event) -> list[dict]:
     call_id = "phone" + uuid.uuid4().hex[:10]
     try:
-        system = (await asyncio.to_thread(_hq, "GET", "/api/voice/phone-context", None, 15)).get("system") or FALLBACK_PROMPT
+        system = (await asyncio.to_thread(_hq, "GET", "/api/voice/phone-context", None, 6)).get("system") or FALLBACK_PROMPT  # 6 s, not 15: a dead HQ must not leave the caller in silence
         hq_up = True
     except Exception as exc:
         logger.warning(f"Twin: HQ unreachable ({exc}) — running without tools")
