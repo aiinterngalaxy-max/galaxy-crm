@@ -695,11 +695,13 @@ async function handleTranslateTranscript(req: VercelRequest, res: VercelResponse
  * Two ways in: the per-employee `noAutoCalls` switch on the Employees page, and a built-in list for
  * Lavaaa and Tengenn (the CRM stores them as "Lavaaaaaa" / "Tengennnnnn", hence the loose patterns).
  */
-// TEMPORARY (13 Oct 2026): Lavaaa is allowed automatic calls while the owner tests the AI call from that phone.
-// When told to stop: put `/^lava+$/, ` back in front of /^tengen+$/.
 // Krish (the owner) is never called automatically.
-// Amit, Lavaaa, Tengen and Krish are never called automatically (Krish, 26 Oct 2026).
-const NO_AUTO_CALL_NAMES = [/^amit(\s|$)/, /^lava+$/, /^tengen+$/, /^krish(\s|$)/]
+// Amit, Lavaaa, Tengen, Krish and Nisha are never called automatically
+// (Krish, 26 Oct 2026; Nisha added 27 Oct 2026). Belt-and-suspenders with
+// DAILY_CALL_ONLY below, which already restricts auto-calls to exactly five
+// people — this list is what explicitly keeps everyone else out even if
+// that allowlist logic ever changes.
+const NO_AUTO_CALL_NAMES = [/^amit(\s|$)/, /^lava+$/, /^tengen+$/, /^krish(\s|$)/, /^nisha+/]
 // ALLOWLIST (Krish, 16 Oct 2026): the daily site-report call goes ONLY to these five people. Anyone else (Amit, Lavaaa,
 // Tengen, Krish, new employees) is never called automatically; manual "Call Now" and incoming calls are not affected.
 // To add someone, add their first-name pattern here AND to the harness note (docs/INTER_MODEL_HARNESS.md 13c).
@@ -716,16 +718,21 @@ function todayKey(): string {
 }
 
 /**
- * When each employee gets the daily site-report call (IST, minutes after midnight). Everyone not listed gets one
- * call at 9:30 PM. With two times, the second call is a retry: it only goes out if the first one was NOT answered.
+ * First-call time for each of the five allowed employees (IST, minutes after midnight) — only slots[0] is read by
+ * handleCallbackCron (callSlotsFor(name)[0]); any further entries in an array are unused leftovers from the old
+ * daily-calls system, kept out on purpose below. The retry itself is NOT a second fixed time — handleCallbackCron
+ * calls again exactly 1 hour after the last attempt (CALLBACK_RETRY_MS) if no site report has come in, which is
+ * why these times already line up to produce the exact schedule asked for (Krish, 27 Oct 2026):
+ *   Dheeraj 6:00 PM, retry 7:00 PM — Darshan 8:30 PM, retry 9:30 PM — Sufiyan/Shahid/Majid 10:30 PM, retry 11:30 PM
  * Matched on the employee's first name (loose, the CRM spells some names oddly).
  */
 const DEFAULT_CALL_SLOTS = [21 * 60 + 30]
 const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
-  { name: /^dh[ie]+raj/, slots: [18 * 60, 18 * 60 + 30] },        // Dheeraj: 6:00 PM, retry 6:30 PM only if 6:00 was not answered (changed 16 Oct 2026)
-  { name: /^shah[ie]+d/, slots: [22 * 60 + 30] },                     // 10:30 PM only
-  { name: /^suf/, slots: [22 * 60 + 30] },                         // Sufiyan: 10:30 PM only
-  { name: /^maj[ie]+d/, slots: [22 * 60 + 30, 23 * 60] },            // 10:30 PM, retry 11:00 PM
+  { name: /^dh[ie]+raj/, slots: [18 * 60] },        // Dheeraj: 6:00 PM, auto-retry 7:00 PM (1hr later) if no report
+  { name: /^darsh?an/, slots: [20 * 60 + 30] },     // Darshan: 8:30 PM, auto-retry 9:30 PM
+  { name: /^shah[ie]+d/, slots: [22 * 60 + 30] },   // Shahid: 10:30 PM, auto-retry 11:30 PM
+  { name: /^suf/, slots: [22 * 60 + 30] },          // Sufiyan: 10:30 PM, auto-retry 11:30 PM
+  { name: /^maj[ie]+d/, slots: [22 * 60 + 30] },    // Majid: 10:30 PM, auto-retry 11:30 PM
 ]
 function callSlotsFor(name: string): number[] {
   const n = name.trim().toLowerCase()
@@ -907,7 +914,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 // GitHub Actions is just a bonus for faster pickup when it does fire.
 const CALLBACK_MODE = true
 const CALLBACK_RETRY_MS = 60 * 60 * 1000 // 1 hour between attempts
-const MAX_CALLBACK_ATTEMPTS = 3 // first call + 2 hourly retries per night
+const MAX_CALLBACK_ATTEMPTS = 2 // first call + exactly 1 hourly retry per night (Krish, 27 Oct 2026)
 const FIRST_CALL_LEAD_MIN = 20 // the first call is queued this early and held by the voice server until the exact slot time
 
 function istDateKey(nowMs: number): string {
