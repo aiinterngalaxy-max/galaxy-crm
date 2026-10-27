@@ -14,6 +14,8 @@ import { describeFirestoreError, stripUndefined } from '../../lib/errorMessage'
 import { nextLeadCode } from '../../lib/counters'
 import { calculateLeadScore, detectNegativeNote, inferStatusFromNote } from '../../lib/utils'
 import { parsePhone, sanitizePhoneInput, duplicateCandidates, flagOf, lengthLabel } from '../../lib/phone'
+import { CallRecordingField } from '../../components/CallRecordingField'
+import { recordingReady, recordingFields, type RecordingAttachment } from '../../lib/callRecording'
 import type { User, Partner } from '../../types'
 import toast from 'react-hot-toast'
 
@@ -77,6 +79,9 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
   // hire not yet set up as a login) by typing a name instead of picking a
   // real user id — see the CUSTOM_ASSIGNEE branch in onSubmit.
   const [customAssigneeName, setCustomAssigneeName] = useState('')
+  // The recording of the very first call with this lead (if there is one), attached while adding
+  // them for the first time — same upload/transcribe component the Log Activity modal uses.
+  const [recording, setRecording] = useState<RecordingAttachment | null>(null)
 
   const { register, handleSubmit, formState: { errors }, watch, setValue } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -163,6 +168,10 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       toast.error('Type a name for the new assignee')
       return
     }
+    if (recording && !recordingReady(recording)) {
+      toast.error('Wait for the recording to finish uploading')
+      return
+    }
     setLoading(true)
     try {
       // Uniqueness check — new leads are stored digits-only. An international
@@ -193,7 +202,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       // stripUndefined guards the whole payload: Firestore rejects a document
       // containing undefined anywhere, and one missed fallback fails the save
       // with a message that names no field the user can do anything about.
-      await addDoc(collection(db, 'leads'), stripUndefined({
+      const leadRef = await addDoc(collection(db, 'leads'), stripUndefined({
         leadCode,
         // A note like "not required" / "connected" on a brand-new lead sets its status straight away.
         status: inferStatusFromNote(data.notes, 'new') ?? 'new',
@@ -222,6 +231,21 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
         createdAt: createdAtValue(data.dateAdded),
         updatedAt: serverTimestamp(),
       }))
+
+      // Same shape as logging a call from the lead's own page (LeadDetail's
+      // submitActivity) — this just does it for the very first call, at
+      // creation time, instead of making it a separate step right after.
+      if (recordingReady(recording)) {
+        await addDoc(collection(db, 'leads', leadRef.id, 'activities'), {
+          leadId: leadRef.id,
+          type: 'call',
+          description: 'Initial call recording',
+          performedBy: user?.id ?? '',
+          performedByName: user?.name ?? '',
+          createdAt: serverTimestamp(),
+          ...recordingFields(recording),
+        })
+      }
 
       toast.success('Lead created!')
       onSuccess()
@@ -386,9 +410,11 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
 
   <Textarea label="Notes" placeholder="Any initial observations…" rows={2} {...register('notes')} />
 
+  <CallRecordingField value={recording} onChange={setRecording} />
+
       <div className="flex items-center justify-end gap-3 pt-2">
         <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" loading={loading}>Create Lead</Button>
+        <Button type="submit" loading={loading} disabled={!!recording && !recordingReady(recording)}>Create Lead</Button>
       </div>
     </form>
   )
