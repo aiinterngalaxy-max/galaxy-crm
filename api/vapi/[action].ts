@@ -876,7 +876,7 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ date: today, provider, results })
 }
 
-// ── /api/vapi/callback-cron — GitHub Actions cron, every 15 min ────────────
+// ── /api/vapi/callback-cron — triggered by vercel.json's own crons ─────────
 // Daily "please call me back" flow (Krish, 26 Oct 2026) — REPLACES the old
 // direct 9:30 PM site-report call while CALLBACK_MODE is on. Each night, at
 // the employee's own slot time (callSlotsFor — the same per-person times as
@@ -884,10 +884,27 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 // calls back; that inbound call lands on the site-report assistant. If no
 // site report has come in an hour after the last announcement, call again
 // (up to MAX_CALLBACK_ATTEMPTS a night, never past midnight IST). Once a
-// report is captured the employee is done for the night. Runs every 15 min;
-// the 1-hour spacing is enforced here. Tracked in callbackRequests/{employeeId}
-// (reset each IST day via its `date` field), separate from dailyCallAttempts.
-// Same allowlist / opt-outs as the daily call (isAutoCallBlocked).
+// report is captured the employee is done for the night. The 1-hour spacing
+// is enforced here, not by trigger frequency. Tracked in
+// callbackRequests/{employeeId} (reset each IST day via its `date` field),
+// separate from dailyCallAttempts. Same allowlist / opt-outs as the daily
+// call (isAutoCallBlocked).
+//
+// Triggered by: 15 entries in vercel.json's "crons" array, one per IST hour
+// 9am-11pm (Vercel Hobby only allows once-a-day-per-entry, hence 15 separate
+// daily entries instead of one frequent one — confirmed the hard way: a
+// single "*/5 * * * *" entry made the whole deployment fail config
+// validation outright). They sit where the old daily-calls entries used to
+// be — those are dead weight while CALLBACK_MODE is on (handleDailyCalls
+// below just returns {skipped} for as long as it's true), so this reuses
+// that slot rather than adding on top of it. If CALLBACK_MODE is ever
+// turned back off, vercel.json needs the old daily-calls entries restored.
+// Also still pinged by .github/workflows/callback-retry.yml (every 5 min)
+// as a second, independent trigger — redundant on purpose: 27 Oct 2026,
+// employees who didn't answer their first call (Dheeraj, Darshan) went
+// hours with no retry because GitHub Actions' scheduler silently skipped
+// ticks for a long stretch. Vercel's own cron is the dependable one now;
+// GitHub Actions is just a bonus for faster pickup when it does fire.
 const CALLBACK_MODE = true
 const CALLBACK_RETRY_MS = 60 * 60 * 1000 // 1 hour between attempts
 const MAX_CALLBACK_ATTEMPTS = 3 // first call + 2 hourly retries per night
