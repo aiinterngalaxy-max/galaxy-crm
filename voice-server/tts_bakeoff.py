@@ -157,6 +157,7 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=r"E:\galaxy-pipelines-data\voice_bakeoff\2026-10-28")
     ap.add_argument("--runs", type=int, default=3, help="repeats per line for latency (first run is saved)")
+    ap.add_argument("--only", choices=list(ENGINES), help="render just this engine and merge into the existing run")
     a = ap.parse_args()
     out = Path(a.out)
     (out / "phone").mkdir(parents=True, exist_ok=True)
@@ -165,9 +166,22 @@ async def main() -> None:
     active = [n for n, (k, always) in ENGINES.items() if always or os.getenv(k)]
     skipped = [n for n in ENGINES if n not in active]
     print("engines:", active, "| skipped (no key):", skipped)
-    letters = dict(zip(random.sample("ABCDEFGH", len(active)), active))
-    rows = []
-    for letter, eng in letters.items():
+    letters, rows = {}, []
+    keyf, csvf = out / "key.txt", out / "results.csv"
+    if a.only:  # add one engine to an existing run without reshuffling the letters Krish already heard
+        if keyf.exists():
+            letters = {l.split(" = ")[0]: l.split(" = ")[1].strip() for l in keyf.read_text(encoding="utf-8").splitlines() if " = " in l}
+        if csvf.exists():
+            rows = [r for r in csv.reader(open(csvf, encoding="utf-8"))][1:]
+        rows = [r for r in rows if r[0] != a.only]
+        letters = {l: e for l, e in letters.items() if e != a.only}
+        free = [c for c in "ABCDEFGH" if c not in letters]
+        todo = {random.choice(free): a.only}
+        letters.update(todo)
+    else:
+        letters = dict(zip(random.sample("ABCDEFGH", len(active)), active))
+        todo = letters
+    for letter, eng in todo.items():
         for lid, lang, text in LINES:
             times = []
             for i in range(a.runs):
