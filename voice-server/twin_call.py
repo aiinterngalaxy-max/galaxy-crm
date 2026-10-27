@@ -152,7 +152,12 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
                                                           language=Language.EN))
     llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
         model=os.getenv("TWIN_MODEL", "openai/gpt-oss-120b"), system_instruction=system, temperature=0.5, max_completion_tokens=400))
-    tts = EdgeTTSService(voice=os.getenv("TWIN_VOICE", "en-US-AvaMultilingualNeural"), sample_rate=SAMPLE_RATE)
+    # TWIN_TTS=elevenlabs gives Krish's own line the human voice (Edge fallback built in); unset or edge = as before.
+    if os.getenv("TWIN_TTS", "edge").lower() != "edge":
+        from tts_factory import build_tts
+        tts = build_tts("twin")
+    else:
+        tts = EdgeTTSService(voice=os.getenv("TWIN_VOICE", "en-US-AvaMultilingualNeural"), sample_rate=SAMPLE_RATE)
 
     context = LLMContext(tools=ToolsSchema(standard_tools=TOOLS if hq_up else [TOOLS[-1]]))
     user_agg, assistant_agg = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
