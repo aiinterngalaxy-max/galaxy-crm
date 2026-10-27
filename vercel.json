@@ -41,10 +41,6 @@
     {
       "path": "/api/vapi/daily-calls",
       "schedule": "0 18 * * *"
-    },
-    {
-      "path": "/api/vapi/callback-cron",
-      "schedule": "*/5 * * * *"
     }
   ]
 }
