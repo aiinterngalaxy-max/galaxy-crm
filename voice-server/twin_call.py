@@ -642,14 +642,18 @@ async def run_twin_conversation(audio: CallAudio, hangup_requested: asyncio.Even
     llm.register_function("end_call", end_call)
 
     async def _greet():
+        logger.info('Twin: greet task waiting for answer')
         await answered.wait()
+        logger.info('Twin: answered, queueing greeting')
         if hasattr(llm, "warm"):
             asyncio.create_task(llm.warm())   # Haiku session starts now, so it is ready by the time the passphrase is said
         await worker.queue_frames([TTSSpeakFrame("Hi, Galaxy here. Please say your passphrase.")])
+        logger.info('Twin: greeting queued into the pipeline')
         asyncio.create_task(asyncio.to_thread(_safe_hq, "POST", "/api/voice/phone-call-start", {}, 20))   # chiefs' briefs get ready now
 
     @worker.event_handler("on_pipeline_started")
     async def _started(_w, _f):
+        logger.info('Twin: pipeline started')
         asyncio.create_task(_greet())
 
     async def _watchdog():
