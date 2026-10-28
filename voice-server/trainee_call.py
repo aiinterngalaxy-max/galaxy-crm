@@ -122,6 +122,38 @@ class TraineeTTS(PhoneHttpTTSService):
             yield f
 
 
+class TraineeNoiseFilter(DropNoiseTranscripts):
+    """Karishma's background-voice filter, tuned for a conversation with a sales trainee. 28 Oct test call: it dropped real one-second replies ("Sorry?", "Hello.")
+    because the loudness window (last 5 s, loudest 15 percent) is mostly silence after a short word, so the level read 8 against a baseline of 5051, and Neha asked
+    "Are you there?" while he was answering. So: short transcripts (5 words or fewer) skip the level and confidence gates; longer ones are dropped only when
+    far quieter (under 15 percent of his usual level instead of 35 percent), which still removes a colleague talking across the room."""
+
+    SHORT_WORDS = 5
+    RATIO = 0.15 / 0.35
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        from pipecat.frames.frames import InterimTranscriptionFrame, TranscriptionFrame
+        if isinstance(frame, TranscriptionFrame) and not isinstance(frame, InterimTranscriptionFrame):
+            accepted0, base0 = self._accepted, self._baseline
+            short = len(frame.text.split()) <= self.SHORT_WORDS
+            if short:
+                self._accepted = 0                      # both gates need accepted turns before they act
+            else:
+                self._baseline = base0 * self.RATIO     # the comparison inside uses 0.35 x baseline = 0.15 x his real level
+            try:
+                await super().process_frame(frame, direction)
+            finally:
+                took = self._accepted > (0 if short else accepted0)
+                if short:
+                    self._accepted = accepted0 + (1 if took else 0)
+                    self._baseline = base0
+                else:
+                    lvl = self._meter.speech_level() if self._meter else 0.0
+                    self._baseline = (0.7 * base0 + 0.3 * lvl) if (took and lvl > 0 and base0 > 0) else (lvl if took and lvl > 0 else base0)
+            return
+        await super().process_frame(frame, direction)
+
+
 class State:
     """What the pipeline processors share."""
 
@@ -422,7 +454,7 @@ async def run_trainee_conversation(audio: CallAudio, hangup_requested: asyncio.E
     worker_ref: dict = {}
     gate = Gate(st, ctl, tts, rec, judge_client, worker_ref)
     meter = LevelMeter()      # how loud the trainee normally is: a much quieter "voice" is someone else in the room
-    pipeline = Pipeline([transport.input(), meter, vad, Timeline(st), stt, DropNoiseTranscripts(meter=meter), user_agg, gate, llm, tts, transport.output(), assistant_agg])
+    pipeline = Pipeline([transport.input(), meter, vad, Timeline(st), stt, TraineeNoiseFilter(meter=meter), user_agg, gate, llm, tts, transport.output(), assistant_agg])
     worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     worker_ref["w"] = worker
     runner = WorkerRunner(handle_sigint=False)
