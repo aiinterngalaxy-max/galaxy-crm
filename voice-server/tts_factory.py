@@ -37,6 +37,8 @@ DEFAULTS = {
     ("cartesia", "karishma"): ("4459a9a5-69d6-4680-b970-e13dc51845b6", "sonic-3", "hi"),  # Siya
     ("cartesia", "twin"): ("62ae83ad-4f6a-430b-af41-a9bede9286ca", "sonic-3", "en"),  # Gemma
     ("elevenlabs", "karishma"): ("EXAVITQu4vr4xnSDxMaL", "eleven_flash_v2_5", "hi"),  # Sarah (UK-ish in Hindi; not chosen)
+    # Sales-trainee practice calls (trainee_call.py): voices are set per speaker by TraineeTTS; this entry only satisfies _cfg.
+    ("elevenlabs", "trainee"): ("cgSgspJ2msm6clMCkdW9", "eleven_flash_v2_5", "en"),
 }
 TAGS_OK = {"cartesia": True, "elevenlabs": False}  # tags like [laughter]: Cartesia sonic-3 yes; ElevenLabs flash no
 
@@ -59,7 +61,7 @@ def engine_for(agent: str) -> str:
 
 def _cfg(agent: str, engine: str) -> tuple[str, str, str]:
     dv, dm, dl = DEFAULTS[(engine, agent)]
-    p = "TWIN" if agent == "twin" else "KARISHMA"
+    p = {"twin": "TWIN", "trainee": "TRAINEE"}.get(agent, "KARISHMA")
     return os.getenv(f"{p}_TTS_VOICE", dv), os.getenv(f"{p}_TTS_MODEL", dm), os.getenv(f"{p}_TTS_LANG", dl)
 
 
@@ -152,6 +154,7 @@ class PhoneHttpTTSService(TTSService):
                          settings=self.Settings(model=model, voice=voice, language=None), sample_rate=SAMPLE_RATE, **kwargs)
         self._agent, self._engine, self._voice, self._model, self._lang = agent, engine, voice, model, lang
         self._broken = False
+        self._edge_voice: str | None = None   # per-speaker Edge fallback voice (set by TraineeTTS); None = edge_voice_for(agent)
         self._cache = _CACHE.setdefault((engine, voice), {})
 
     def preload(self, text: str, pcm: bytes) -> None:
@@ -208,7 +211,7 @@ class PhoneHttpTTSService(TTSService):
             finally:
                 await gen.aclose()
         try:
-            pcm = await synthesize_pcm(text, edge_voice_for(self._agent))
+            pcm = await synthesize_pcm(text, self._edge_voice or edge_voice_for(self._agent))
             await self.stop_ttfb_metrics()
             for i in range(0, len(pcm), CHUNK_BYTES):
                 yield TTSAudioRawFrame(pcm[i : i + CHUNK_BYTES], SAMPLE_RATE, 1, context_id=context_id)

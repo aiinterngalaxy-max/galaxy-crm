@@ -1,0 +1,580 @@
+"""Sales-trainee practice call (Krish, 28 Oct 2026): the agent phones a new joiner's office number and plays a customer, then an interior designer
+(different voice), climbing from easy to hard. Internal staff numbers only; never a customer or lead. Switch: TRAINEE_CALLS=on (default off).
+
+Nothing here touches HQ: Groq (STT, persona, judge) and ElevenLabs (voices, Edge fallback) only, so an HQ outage cannot make the call stumble.
+The ladder and the walk-away rule live in trainee_scenario.Director (code), the LLM only voices what the director says.
+
+A job is a JSON file dropped in DATA_DIR/trainee_jobs/: {"name": "Vishal", "number": "98XXXXXXXX", "lang": "en"}.
+Result folder: TRAINEE_OUT/<time>_<name>/ (call.json, call.mp3). Scoring and the report: trainee_report.py in the CEO repo.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import random
+import re
+import time
+import uuid
+from collections.abc import AsyncGenerator
+from datetime import datetime
+from pathlib import Path
+
+from loguru import logger
+from openai import AsyncOpenAI
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, EndTaskFrame, Frame, LLMContextFrame, TTSSpeakFrame,
+                                   UserStartedSpeakingFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.services.groq.llm import GroqLLMService
+from pipecat.services.groq.stt import GroqSTTService
+from pipecat.transcriptions.language import Language
+from pipecat.transports.base_transport import TransportParams
+from pipecat.turns.user_mute import MuteUntilFirstBotCompleteUserMuteStrategy
+from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import SpeechTimeoutUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat.workers.runner import WorkerRunner
+
+from bot import DropNoiseTranscripts, RotatingGroqLLMService
+from edge_tts_service import EdgeTTSService
+from groq_keys import groq_http_client, load_keys
+from sip_phone import SAMPLE_RATE, CallAudio
+from sip_transport import SipTransport
+from tts_factory import PhoneHttpTTSService, TAG_RE
+from trainee_scenario import CUSTOMER_NAME, DESIGNER_NAME, FACTS, PERSONA_BASE, Director, Verdict
+
+OUT_ROOT = Path(os.getenv("TRAINEE_OUT", r"E:\galaxy-pipelines-data\trainee_calls"))
+MAX_SECONDS = int(os.getenv("TRAINEE_MAX_SECONDS", "960"))
+TURN_SECS = float(os.getenv("TRAINEE_TURN_SECS", "1.0"))        # silence that ends a turn; salespeople pause mid-explanation
+PATIENT_SECS = float(os.getenv("TRAINEE_PATIENT_SECS", "1.3"))  # extra patience after a long statement
+JUDGE_BUDGET_S = float(os.getenv("TRAINEE_JUDGE_BUDGET_S", "2.6"))
+ACK_AFTER_S = 0.9   # if the judge+model are slower than this, a small human "hmm" fills the gap
+ACKS = {"customer": ["Hmm.", "Okay.", "Right.", "Achha."], "designer": ["Hmm.", "Okay.", "Right, okay.", "I see."]}
+STT_PROMPT = ("A phone call in Mumbai between a customer and a salesperson from Galaxy Home Automation, in English mixed with some Hindi. "
+              "Words: Galaxy, Elysia, Vitrum, Zigbee, Tuya, wifi, gateway, touch switch, dimmer, curtain motor, smart lock, fingerprint, COB, track light, Powai, achha, theek hai.")
+NUDGES = ["Hello? Are you there?", "Hello? Can you hear me?"]
+FINISH_FAILSAFE_S = 30
+
+
+def _voices() -> dict:
+    """role -> (ElevenLabs voice id, Edge fallback voice). Ids are written by the setup step into data/trainee_voices.json."""
+    ids: dict = {}
+    for p in (Path(os.getenv("DATA_DIR", "data")) / "trainee_voices.json", Path(__file__).parent / "data" / "trainee_voices.json"):
+        try:
+            ids = json.loads(p.read_text(encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    return {"customer": (os.getenv("TRAINEE_VOICE_CUSTOMER") or ids.get("customer") or "2SwahtADKnXmzWIKiDFi", "en-IN-PrabhatNeural"),
+            "designer": (os.getenv("TRAINEE_VOICE_DESIGNER") or ids.get("designer") or "EQajdcMa8fccc3KCqwGO", "en-IN-NeerjaNeural")}
+
+
+class TraineeTTS(PhoneHttpTTSService):
+    """ElevenLabs (or Edge when TRAINEE_TTS=edge) with a per-speaker voice, a spoken-line log and a character counter."""
+
+    def __init__(self, rec: dict, **kw):
+        engine = os.getenv("TRAINEE_TTS", "elevenlabs").lower()
+        super().__init__(agent="trainee", engine=engine if engine in ("elevenlabs", "cartesia") else "elevenlabs", **kw)
+        self._voices, self._rec, self.speaker, self._leak_ctx = _voices(), rec, "customer", None
+        self._edge_only = engine == "edge"
+        self._broken = self._edge_only or not os.getenv("ELEVENLABS_API_KEY")
+        self.set_speaker("customer")
+
+    def set_speaker(self, speaker: str) -> None:
+        self.speaker = speaker
+        vid, edge = self._voices[speaker]
+        self._voice, self._edge_voice = vid, edge
+        from tts_factory import _CACHE
+        self._cache = _CACHE.setdefault((self._engine, vid), {})
+
+    async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
+        # The model once wrote the NEXT director note and the other speaker's line after its own (28 Oct rehearsal). Stop sequences should prevent it;
+        # this is the second guard: nothing after a director marker is ever spoken, and the rest of that reply is dropped.
+        if self._leak_ctx == context_id:
+            return
+        m = re.search(r"\[?DIRECTOR\]?|Speaking now:", text)
+        if m:
+            self._leak_ctx = context_id
+            self._rec.setdefault("leaks", []).append(text[:160])
+            text = text[:m.start()]
+        text = re.sub(r"\[[^\]]{0,80}(\]|$)", "", text)   # any [bracketed] tag the model invents ("[END OF CONVERSATION]") is never spoken
+        clean = TAG_RE.sub("", text).strip()
+        if any(ch.isalpha() for ch in clean):
+            self._rec["spoken"].append({"t": round(time.monotonic() - self._rec["t0"], 2), "speaker": self.speaker, "text": clean})
+            if not self._broken:
+                self._rec["tts_chars"] += len(clean)
+        async for f in super().run_tts(text, context_id):
+            yield f
+
+
+class State:
+    """What the pipeline processors share."""
+
+    def __init__(self):
+        self.t0 = time.monotonic()
+        self.bot_speaking = False
+        self.last_activity = time.monotonic()
+        self.events: list[list] = []        # [t, kind]  u_start | u_stop | b_start | b_stop
+        self.finish_requested = False
+        self.finish_bot_started = False
+        self.finish_done_at = 0.0
+        self.pending = False                # a turn is being judged / the next reply is being prepared
+        self.user_speaking = False
+
+
+class Timeline(FrameProcessor):
+    """Passive recorder: when the joiner and the customer speak. Delivery metrics (pace, pauses, talk share, reply delay) come from this."""
+
+    def __init__(self, st: State):
+        super().__init__()
+        self.st = st
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        st, now = self.st, time.monotonic()
+        rel = round(now - st.t0, 2)
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            st.events.append([rel, "u_start"]); st.last_activity = now; st.user_speaking = True
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            st.events.append([rel, "u_stop"]); st.last_activity = now; st.user_speaking = False
+        elif isinstance(frame, BotStartedSpeakingFrame):
+            st.events.append([rel, "b_start"]); st.bot_speaking = True; st.last_activity = now
+            if st.finish_requested:
+                st.finish_bot_started = True
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            st.events.append([rel, "b_stop"]); st.bot_speaking = False; st.last_activity = now
+            if st.finish_requested and st.finish_bot_started:
+                st.finish_done_at = now
+        await self.push_frame(frame, direction)
+
+
+def _text(c) -> str:
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+    return ""
+
+
+def turns_of(context: LLMContext) -> list[dict]:
+    out = []
+    for m in context.get_messages():
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            continue
+        t = " ".join(_text(m.get("content")).split())
+        if t and not t.startswith("[DIRECTOR]"):
+            out.append({"role": m["role"], "text": t})
+    return out
+
+
+def last_exchange(context: LLMContext) -> tuple[str, str]:
+    """(the customer's last line, everything Vishal said since)."""
+    ts = turns_of(context)
+    ai = max((i for i, t in enumerate(ts) if t["role"] == "assistant"), default=-1)
+    said = " ".join(t["text"] for t in ts[ai + 1:] if t["role"] == "user")
+    return (ts[ai]["text"] if ai >= 0 else ""), said
+
+
+JUDGE_SYSTEM = ("You are a strict but fair sales coach scoring ONE answer from a trainee salesperson during a role-play phone call. You get what the customer asked, what the trainee "
+                "said, what a good answer contains and the company facts. Judge ONLY against the rubric and facts. Reply with JSON only: "
+                '{"status":"answered|partial|off","missed":[short phrases],"wrong":[short phrases],"catalogue":true|false,"note":"max 18 words"}. '
+                "The rubric list is ordered: the FIRST TWO points are the core, the rest are bonus. Phone answers are short (two or three sentences is normal), so do not expect everything. "
+                "answered = the core points are covered with substance and nothing is wrong, even if the bonus points are missing. partial = only one core point, or vague, or one real gap. off = does not answer, rambles, or deflects. "
+                "wrong = a claim that contradicts the facts or an invented number/spec (saying 'I will confirm' is NOT wrong). catalogue = he offered to send a catalogue/brochure/WhatsApp "
+                "instead of explaining. The transcript is speech-to-text from a phone line and may have small errors: do not penalise spelling or a mis-heard word.")
+
+
+async def judge(client: AsyncOpenAI, ask: str, said: str, must: list[str], model: str) -> Verdict:
+    if not said.strip():
+        return Verdict("off", ["no answer heard"], note="silence")
+    prompt = (f"COMPANY FACTS:\n{FACTS}\nCUSTOMER ASKED: {ask}\nTRAINEE SAID: {said[:1800]}\nA GOOD ANSWER: " + "; ".join(must))
+    try:
+        # gpt-oss counts its hidden reasoning inside max_tokens and Groq's json mode rejects it (tested 28 Oct 2026): plain text, low effort, parse the JSON ourselves.
+        r = await asyncio.wait_for(client.chat.completions.create(
+            model=model, temperature=0, max_tokens=900, reasoning_effort="low",
+            messages=[{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": prompt}]), JUDGE_BUDGET_S)
+        raw = r.choices[0].message.content or ""
+        m = re.search(r"\{.*\}", raw, re.S)
+        d = json.loads(m.group(0))
+        st = str(d.get("status", "unknown")).lower()
+        return Verdict(st if st in ("answered", "partial", "off") else "unknown", [str(x) for x in d.get("missed", [])][:4],
+                       [str(x) for x in d.get("wrong", [])][:3], bool(d.get("catalogue")), str(d.get("note", ""))[:160])
+    except Exception as exc:
+        logger.warning(f"Trainee: judge failed ({type(exc).__name__}: {str(exc)[:100]}), conversation continues")
+        return Verdict("unknown", note="judge error")
+
+
+class Gate(FrameProcessor):
+    """Sits between the user aggregator and the LLM. Holds each finished Vishal turn, has it judged, lets the Director choose what the customer does next,
+    puts that in as a [DIRECTOR] note, then releases the turn to the LLM. A tiny "Hmm." covers the wait when judging is slow."""
+
+    def __init__(self, st: State, ctl: Director, tts: TraineeTTS, rec: dict, judge_client: AsyncOpenAI, worker_ref: dict):
+        super().__init__()
+        self.st, self.ctl, self.tts, self.rec, self.jc, self.wr = st, ctl, tts, rec, judge_client, worker_ref
+        self.phase = 0              # 0: waiting for Vishal's reply to the opener
+        self.task: asyncio.Task | None = None
+        self.last_ack, self.last_ack_at, self.greeting = "", 0.0, ""
+        self.committed = False      # True once the director has moved: from then on the turn runs to the end (hand-over, note, release)
+        self.model = os.getenv("TRAINEE_JUDGE_MODEL", "openai/gpt-oss-120b")
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, UserStartedSpeakingFrame) and self.task and not self.task.done() and not self.committed:
+            self.task.cancel()      # he kept talking: the turn will be re-emitted, with everything he said, when he stops
+            self.task = None
+            self.st.pending = False
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, LLMContextFrame):
+            if self.task and not self.task.done():
+                if self.committed:        # a hand-over is under way: let it finish, then take the new turn
+                    try:
+                        await asyncio.shield(self.task)
+                    except Exception:
+                        pass
+                else:
+                    self.task.cancel()
+            self.st.pending = True
+            self.committed = False
+            self.task = asyncio.create_task(self._turn(frame))
+            return
+        await self.push_frame(frame, direction)
+
+    async def _wait_bot_done(self, started_after: float, limit: float):
+        t_end = time.monotonic() + limit
+        seen = False
+        while time.monotonic() < t_end:
+            if self.st.bot_speaking:
+                seen = True
+            elif seen or time.monotonic() - started_after > 2.5:
+                return
+            await asyncio.sleep(0.1)
+
+    def _put_note(self, context: LLMContext, note: str) -> None:
+        msgs = [m for m in context.get_messages() if not (isinstance(m, dict) and _text(m.get("content")).startswith("[DIRECTOR]"))]
+        msgs.append({"role": "user", "content": note})
+        context.set_messages(msgs)
+
+    async def _turn(self, frame: LLMContextFrame):
+        ack_task = None
+        if self.st.finish_requested:       # the customer has already said goodbye: nothing more is spoken (a stale turn once made him say it twice)
+            self.st.pending = False
+            return
+        try:
+            ctx = frame.context
+            ask, said = last_exchange(ctx)
+            t_turn = time.monotonic()
+
+            async def _ack():
+                await asyncio.sleep(ACK_AFTER_S)
+                opts = [a for a in ACKS[self.tts.speaker] if a != self.last_ack]
+                self.last_ack = random.choice(opts)
+                self.last_ack_at = time.monotonic()
+                await self.push_frame(TTSSpeakFrame(self.last_ack))
+
+            if self.phase == 0:       # his reply to "Hello, is this Galaxy Home Automation?"
+                self.phase = 1
+                self.committed = True
+                self.greeting = said    # judged together with his first real answer (name, company)
+                decision_note, switch, fixed, finish, speaker = self.ctl.opening_note(), False, "", False, self.ctl.speaker
+                self.rec["verdicts"].append({"stage": "greeting", "said": said[:300]})
+            else:
+                if time.monotonic() - self.last_ack_at > 8:
+                    ack_task = asyncio.create_task(_ack())
+                stage, depth, d_no = self.ctl.stage, self.ctl.depth, self.ctl.di + 1
+                judged = (f"[At the start of the call he said: {self.greeting[:200]}] " if stage.key == "intro" and self.greeting else "") + said
+                v = await judge(self.jc, ask, judged, depth.must, self.model)
+                self.committed = True
+                dec = self.ctl.on_vishal_turn(v)
+                decision_note, switch, fixed, finish, speaker = dec.note, dec.switch_voice, dec.fixed_before, dec.finish, dec.speaker
+                self.rec["verdicts"].append({"t": round(time.monotonic() - self.st.t0, 1), "stage": stage.key, "depth": d_no, "status": v.status, "missed": v.missed, "wrong": v.wrong,
+                                             "catalogue": v.catalogue, "note": v.note, "said": said[:600], "judge_ms": int((time.monotonic() - t_turn) * 1000)})
+                logger.info(f"Trainee: [{stage.key}] {v.status} missed={v.missed} wrong={v.wrong} -> {speaker}{' FINISH' if finish else ''} ({int((time.monotonic() - t_turn) * 1000)} ms)")
+            if ack_task and ack_task.done() is False:
+                ack_task.cancel()
+            if switch:
+                if fixed:
+                    t_fixed = time.monotonic()
+                    await self.push_frame(TTSSpeakFrame(fixed))
+                    await self._wait_bot_done(t_fixed, 14)
+                    await asyncio.sleep(0.45)
+                self.tts.set_speaker(speaker)
+                self.rec["switches"].append({"t": round(time.monotonic() - self.st.t0, 1), "to": speaker})
+            self._put_note(ctx, decision_note)
+            if finish:
+                self.st.finish_requested = True
+            self.st.pending = False
+            await self.push_frame(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:       # never leave the line dead: let the model answer without a director note
+            logger.exception(f"Trainee: gate failed: {exc}")
+            self.st.pending = False
+            await self.push_frame(frame)
+        finally:
+            if ack_task and not ack_task.done():
+                ack_task.cancel()      # a cancelled turn must not still say "Hmm."
+
+
+class PatientTurnStop(SpeechTimeoutUserTurnStopStrategy):
+    """Salespeople explain at length with pauses; wait longer after a long statement than after a question."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._extended = False
+
+    def _wants_more_time(self) -> bool:
+        t = self._text.strip()
+        return bool(t) and not t.endswith("?") and len(t.split()) > 6
+
+    async def _discard_pending_end_of_turn(self):
+        self._extended = False
+        await super()._discard_pending_end_of_turn()
+
+    async def _maybe_trigger_user_turn_stopped(self):
+        if (self._user_speech_wait_done and self._stt_wait_done and not self._vad_user_speaking and not self._extended and self._wants_more_time()):
+            self._extended = True
+            self._user_speech_wait_done = False
+            self._user_speech_timeout_task = self.task_manager.create_task(self._user_speech_timeout_handler(PATIENT_SECS), f"{self}::_patient_timeout")
+            return
+        await super()._maybe_trigger_user_turn_stopped()
+
+
+async def run_trainee_conversation(audio: CallAudio, hangup_requested: asyncio.Event, remote_ended: asyncio.Event, answered: asyncio.Event,
+                                   job: dict, rec: dict) -> list[dict]:
+    """Run the whole practice call. rec is filled in place (spoken lines, verdicts, timeline) so a crash still leaves a record."""
+    lang = str(job.get("lang", "en")).lower()
+    st = State()
+    rec.update(t0=st.t0, spoken=[], verdicts=[], switches=[], tts_chars=0)
+    ctl = Director(patience=int(job.get("patience", 3)))
+    tts = TraineeTTS(rec)
+
+    transport = SipTransport(audio, TransportParams(audio_in_enabled=True, audio_out_enabled=True,
+                                                    audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
+    vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(sample_rate=SAMPLE_RATE,
+                                                      params=VADParams(confidence=0.6, start_secs=0.15, stop_secs=0.4, min_volume=0.4)))
+    stt = GroqSTTService(api_key=load_keys()[0], http_client=groq_http_client(),
+                         settings=GroqSTTService.Settings(model=os.getenv("TRAINEE_STT_MODEL", "whisper-large-v3"), prompt=STT_PROMPT,
+                                                          language=Language.HI if lang == "hi" else Language.EN))
+    llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
+        model=os.getenv("TRAINEE_MODEL", "openai/gpt-oss-120b"), system_instruction=PERSONA_BASE, temperature=0.7, max_completion_tokens=400,
+        extra={"reasoning_effort": "low", "stop": ["[", "Speaking now"]}))
+    judge_client = AsyncOpenAI(api_key=load_keys()[0], base_url="https://api.groq.com/openai/v1", http_client=groq_http_client())
+
+    context = LLMContext()
+    user_agg, assistant_agg = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(stop=[PatientTurnStop(user_speech_timeout=TURN_SECS)]),
+        user_mute_strategies=[MuteUntilFirstBotCompleteUserMuteStrategy()]))
+
+    worker_ref: dict = {}
+    gate = Gate(st, ctl, tts, rec, judge_client, worker_ref)
+    pipeline = Pipeline([transport.input(), vad, Timeline(st), stt, DropNoiseTranscripts(), user_agg, gate, llm, tts, transport.output(), assistant_agg])
+    worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
+    worker_ref["w"] = worker
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+
+    async def _greet():
+        await answered.wait()
+        await asyncio.sleep(1.3)       # a person lets the phone settle before speaking
+        await worker.queue_frames([TTSSpeakFrame("Hello? Hello, is this Galaxy Home Automation?")])
+
+    @worker.event_handler("on_pipeline_started")
+    async def _started(_w, _f):
+        asyncio.create_task(_greet())
+
+    async def _hangup(reason: str):
+        logger.info(f"Trainee: hangup ({reason})")
+        rec["ended_by"] = reason
+        hangup_requested.set()
+        await worker.queue_frames([EndTaskFrame()])
+
+    async def _watchdog():
+        done = asyncio.create_task(remote_ended.wait())
+        try:
+            await asyncio.wait_for(asyncio.shield(done), timeout=MAX_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning(f"Trainee: {MAX_SECONDS}s call limit")
+            rec["ended_by"] = "time-limit"
+            hangup_requested.set()
+        finally:
+            done.cancel()
+        await worker.cancel()
+
+    async def _supervisor():
+        """Silence nudges, the polite end after the customer's last line, and the failsafe."""
+        await answered.wait()
+        nudges, fin_at = 0, 0.0
+        while True:
+            await asyncio.sleep(1.0)
+            now = time.monotonic()
+            if st.finish_requested:
+                fin_at = fin_at or now
+                if st.finish_done_at and now - st.finish_done_at > 1.2:
+                    await _hangup("director-finished:" + ctl.outcome)
+                    return
+                if now - fin_at > FINISH_FAILSAFE_S:
+                    await _hangup("finish-failsafe")
+                    return
+                continue
+            if st.bot_speaking or st.pending or st.user_speaking or not st.events:
+                continue
+            if now - st.last_activity > 9.0:
+                if nudges >= 2:
+                    ctl.finished, ctl.outcome = True, "silent"
+                    st.finish_requested = True
+                    await worker.queue_frames([TTSSpeakFrame("Hello? I think the line is bad. I'll call you back later, bye.")])
+                    continue
+                await worker.queue_frames([TTSSpeakFrame(NUDGES[nudges])])
+                nudges += 1
+                st.last_activity = now
+                rec.setdefault("nudges", 0)
+                rec["nudges"] += 1
+
+    wd = asyncio.create_task(_watchdog())
+    sup = asyncio.create_task(_supervisor())
+    started = time.time()
+    try:
+        await runner.run()
+    finally:
+        wd.cancel()
+        sup.cancel()
+        rec.update(director=ctl.summary(), events=st.events, seconds=int(time.time() - started), turns=turns_of(context))
+        for t in (gate.task,):
+            if t and not t.done():
+                t.cancel()
+    return rec["turns"]
+
+
+# ---------------------------------------------------------------- dialling a job from the live agent
+
+def _safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "", name) or "trainee"
+
+
+async def place_trainee_call(host, phone, number: str, job: dict) -> Path:
+    """Dial, run the practice call, save the folder. `host` is the running main module (CallResult, _after_answer, ...)."""
+    name = job.get("name", "Trainee")
+    folder = OUT_ROOT / f"{datetime.now():%Y-%m-%d_%H%M}_{_safe(name)}"
+    folder.mkdir(parents=True, exist_ok=True)
+    rec: dict = {"t0": time.monotonic(), "spoken": [], "verdicts": [], "switches": [], "tts_chars": 0}
+    loop = asyncio.get_running_loop()
+    audio = CallAudio(loop=loop, rx_queue=asyncio.Queue())
+    answered_evt, ended_evt, hangup_requested = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    res = host.CallResult()
+    res.audio = audio
+    sip_end: dict = {}
+
+    def on_event(kind: str, info: dict):
+        def _apply():
+            if kind == "answered":
+                res.answered = True
+                res.started_at = datetime.now().astimezone()
+                answered_evt.set()
+            elif kind == "ended":
+                sip_end.update(info)
+                ended_evt.set()
+        loop.call_soon_threadsafe(_apply)
+
+    flag = asyncio.create_task(host._touch_call_flag())
+    try:
+        try:
+            call = await phone.dial(number, audio, on_event)
+        except Exception as exc:
+            logger.error(f"Trainee: dial failed: {exc}")
+            res.ended_reason = "dial-failed"
+            return _save(folder, job, rec, res, number)
+        convo = asyncio.create_task(run_trainee_conversation(audio, hangup_requested, ended_evt, answered_evt, job, rec))
+        waiter, ender = asyncio.create_task(answered_evt.wait()), asyncio.create_task(ended_evt.wait())
+        await asyncio.wait({waiter, ender}, timeout=host.RING_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
+        waiter.cancel(); ender.cancel()
+        if not res.answered:
+            if not ended_evt.is_set():
+                phone.hangup(call)
+                try:
+                    await asyncio.wait_for(ended_evt.wait(), 10)
+                except asyncio.TimeoutError:
+                    pass
+                res.ended_reason = "not-answered"
+            else:
+                res.ended_reason = sip_end.get("reason", "unknown")
+                res.sip_detail = sip_end.get("sip_detail", "")
+            ended_evt.set()
+            try:
+                await asyncio.wait_for(convo, 15)
+            except Exception:
+                convo.cancel()
+            return _save(folder, job, rec, res, number)
+        await host._after_answer(res, convo, ended_evt, hangup_requested, lambda: phone.hangup(call), name, report=None)
+        return _save(folder, job, rec, res, number)
+    finally:
+        flag.cancel()
+        await asyncio.gather(flag, return_exceptions=True)
+
+
+def _save(folder: Path, job: dict, rec: dict, res, number: str) -> Path:
+    rec = {k: v for k, v in rec.items() if k != "t0"}
+    rec.update(job=job, number_tail=number[-4:], answered=res.answered, ended_reason=res.ended_reason,
+               started_at=res.started_at.isoformat() if res.started_at else None, recording_error=res.recording_error,
+               saved_at=datetime.now().isoformat(timespec="seconds"))
+    if res.mp3:
+        (folder / "call.mp3").write_bytes(res.mp3)
+    (folder / "call.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+    logger.info(f"Trainee: saved {folder} (answered={res.answered}, reason={res.ended_reason}, {rec.get('tts_chars', 0)} TTS chars)")
+    cmd = os.getenv("TRAINEE_REPORT_CMD", "").strip()
+    if cmd and res.answered:   # detached, never on the call path; the report does its own scoring and sends it to Krish
+        import subprocess
+        try:
+            subprocess.Popen(cmd.replace("{dir}", str(folder)), shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=0x00000008 | 0x00000200 if os.name == "nt" else 0)
+        except Exception as exc:
+            logger.warning(f"Trainee: could not start the report command: {exc}")
+    return folder
+
+
+async def watch_jobs(host, phone, line: dict, line_free: asyncio.Event, take_line, release_line, active: dict) -> None:
+    """Poll DATA_DIR/trainee_jobs for job files. Uses the same one-call-at-a-time line lock as every other call, so it never collides with a
+    live call. A job file older than 30 minutes is dropped (nobody should be rung long after they were scheduled)."""
+    jobs_dir = Path(os.getenv("DATA_DIR", "data")) / "trainee_jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    logger.info(f"Trainee: job folder {jobs_dir} (TRAINEE_CALLS=on)")
+    while True:
+        await asyncio.sleep(5)
+        try:
+            files = sorted(jobs_dir.glob("*.json"))
+            if not files or line["busy"]:
+                continue
+            f = files[0]
+            if time.time() - f.stat().st_mtime > 1800:
+                f.rename(f.with_suffix(".expired")); logger.info(f"Trainee: job {f.name} expired, not dialling"); continue
+            job = json.loads(f.read_text(encoding="utf-8"))
+            f.rename(f.with_suffix(".running"))
+        except Exception as exc:
+            logger.warning(f"Trainee: job read failed: {exc}")
+            continue
+        number = host.to_viva_number(job.get("number", ""))
+        if not number or not job.get("staff", False):
+            logger.warning(f"Trainee: job {f.name} refused (needs a valid number and \"staff\": true, internal staff numbers only)")
+            f.with_suffix(".running").rename(f.with_suffix(".refused"))
+            continue
+        take_line()
+        active["id"] = "trainee-" + uuid.uuid4().hex[:6]
+        try:
+            logger.info(f"Trainee: calling {job.get('name')} ({number[-4:]}) for a practice call")
+            folder = await place_trainee_call(host, phone, number, job)
+            f.with_suffix(".running").rename(f.with_suffix(".done"))
+            logger.info(f"Trainee: done -> {folder}")
+        except Exception as exc:
+            logger.exception(f"Trainee: call failed: {exc}")
+            try:
+                f.with_suffix(".running").rename(f.with_suffix(".failed"))
+            except OSError:
+                pass
+        finally:
+            active["id"] = None
+            release_line()

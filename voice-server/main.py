@@ -507,6 +507,12 @@ async def serve(phone: SipPhone, sip_account: str):
     from netwatch import watch as netwatch
     net_task = asyncio.create_task(netwatch())   # logs the exact second internet / DNS / HQ drops
 
+    # Sales-trainee practice calls (28 Oct 2026): internal staff only, job files in DATA_DIR/trainee_jobs. Off unless TRAINEE_CALLS=on.
+    trainee_task = None
+    if os.getenv("TRAINEE_CALLS", "off").lower() == "on":
+        from trainee_call import watch_jobs
+        trainee_task = asyncio.create_task(watch_jobs(sys.modules[__name__], phone, line, line_free, take_line, release_line, active))
+
     # One call at a time: the Viva account's channel count is small, and a
     # queue of daily calls finishing a few minutes apart is fine.
     try:
