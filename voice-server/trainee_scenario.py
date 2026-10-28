@@ -233,6 +233,12 @@ class Director:
                             self.speaker, fixed_before=self.stage.handoff_in, switch_voice=True)
         return Decision(self._ask_note(lead), self.speaker)
 
+    def give_up(self, outcome: str) -> Decision:
+        """The call ends before the ladder starts (Vishal never came to the phone)."""
+        self.finished, self.outcome = True, outcome
+        return Decision(f"[DIRECTOR] Speaking now: {self.who()}. Say politely in one short sentence that you will call back later since Vishal is not available, thank them, and say bye.",
+                        self.speaker, finish=True, outcome=outcome)
+
     def _finish(self, outcome: str, walk: bool = False) -> Decision:
         self.finished, self.outcome = True, outcome
         who = self.who()

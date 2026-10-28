@@ -54,7 +54,8 @@ def rms(frame: bytes) -> float:
 async def line_with_salesperson(cust: CallAudio, kind: str, rec: dict, stop: asyncio.Event) -> None:
     """20 ms pump: the customer's outgoing frames are heard by nobody (we read the text log instead); the salesperson's PCM is fed to the customer."""
     client = AsyncOpenAI(api_key=load_keys()[0], base_url="https://api.groq.com/openai/v1", http_client=groq_http_client())
-    hist = [{"role": "system", "content": PERSONAS[kind]}]
+    hist = [{"role": "system", "content": PERSONAS["strong" if kind == "transfer" else kind]}]
+    transferred = kind != "transfer"
     feed: deque[bytes] = deque()
     loop = asyncio.get_running_loop()
     seen, last_voice, busy = 0, loop.time(), False
@@ -78,9 +79,16 @@ async def line_with_salesperson(cust: CallAudio, kind: str, rec: dict, stop: asy
                 logger.warning(f"sim salesperson TTS failed: {exc2}")
 
     async def respond(new_text: str) -> None:
-        nonlocal busy
+        nonlocal busy, transferred
         busy = True
         try:
+            if not transferred:      # a colleague answers the shared line, fetches Vishal after a pause, then Vishal says hello
+                transferred = True
+                await asyncio.sleep(0.5)
+                await speak("Sure ma'am, one moment please, let me call him.")
+                await asyncio.sleep(14)
+                await speak("Hello, Vishal speaking.")
+                return
             hist.append({"role": "user", "content": new_text})
             r = await client.chat.completions.create(model="openai/gpt-oss-120b", messages=hist, temperature=0.6, max_tokens=500, reasoning_effort="low")
             reply = (r.choices[0].message.content or "").strip() or "Yes."
@@ -92,7 +100,7 @@ async def line_with_salesperson(cust: CallAudio, kind: str, rec: dict, stop: asy
         finally:
             busy = False
 
-    asyncio.create_task(speak("Hello, Vishal speaking."))
+    asyncio.create_task(speak("Galaxy Home Automation, good afternoon." if kind == "transfer" else "Hello, Vishal speaking."))
     n = 0
     while not stop.is_set():
         f = cust.next_tx_frame()

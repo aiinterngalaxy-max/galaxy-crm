@@ -211,6 +211,26 @@ async def judge(client: AsyncOpenAI, ask: str, said: str, must: list[str], model
         return Verdict("unknown", note="judge error")
 
 
+WHO_SYSTEM = ('A phone call to a shared office line. The caller asked to speak to Vishal. Decide from what the person who answered said: reply with ONE word. '
+              '"vishal" = the speaker is Vishal himself (e.g. "Vishal speaking", "yes this is Vishal", "Hello, Vishal here", or he simply answers as the person asked for). '
+              '"other" = someone else answered or is arranging it ("one moment", "let me call him", "he is not here", "who is calling", "Galaxy, good afternoon"). '
+              '"unclear" = cannot tell. Speech-to-text may have small errors.')
+
+
+async def who_is_on(client: AsyncOpenAI, said: str, model: str) -> str:
+    low = said.lower()
+    if re.search(r"vishal (speaking|here)|(this is|it'?s|yes,? this is) vishal(?!'?s)|^yes,? speaking", low):
+        return "vishal"       # cheap rule first: no model call, no delay
+    try:
+        r = await asyncio.wait_for(client.chat.completions.create(
+            model=model, temperature=0, max_tokens=300, reasoning_effort="low",
+            messages=[{"role": "system", "content": WHO_SYSTEM}, {"role": "user", "content": said[:400]}]), 2.5)
+        w = (r.choices[0].message.content or "").strip().lower()
+        return "vishal" if w.startswith("vishal") else "other" if w.startswith("other") else "unclear"
+    except Exception:
+        return "unclear"
+
+
 class Gate(FrameProcessor):
     """Sits between the user aggregator and the LLM. Holds each finished Vishal turn, has it judged, lets the Director choose what the customer does next,
     puts that in as a [DIRECTOR] note, then releases the turn to the LLM. A tiny "Hmm." covers the wait when judging is slow."""
@@ -220,7 +240,7 @@ class Gate(FrameProcessor):
         self.st, self.ctl, self.tts, self.rec, self.jc, self.wr = st, ctl, tts, rec, judge_client, worker_ref
         self.phase = 0              # 0: waiting for Vishal's reply to the opener
         self.task: asyncio.Task | None = None
-        self.last_ack, self.last_ack_at, self.greeting = "", 0.0, ""
+        self.last_ack, self.last_ack_at, self.greeting, self.asks = "", 0.0, "", 0
         self.committed = False      # True once the director has moved: from then on the turn runs to the end (hand-over, note, release)
         self.model = os.getenv("TRAINEE_JUDGE_MODEL", "openai/gpt-oss-120b")
 
@@ -277,12 +297,25 @@ class Gate(FrameProcessor):
                 self.last_ack_at = time.monotonic()
                 await self.push_frame(TTSSpeakFrame(self.last_ack))
 
-            if self.phase == 0:       # his reply to "Hello, is this Galaxy Home Automation?"
-                self.phase = 1
+            if self.phase == 0:       # whoever answered the shared line: wait until Vishal himself is on
+                who = await who_is_on(self.jc, said, self.model)
                 self.committed = True
-                self.greeting = said    # judged together with his first real answer (name, company)
-                decision_note, switch, fixed, finish, speaker = self.ctl.opening_note(), False, "", False, self.ctl.speaker
-                self.rec["verdicts"].append({"stage": "greeting", "said": said[:300]})
+                self.rec["verdicts"].append({"stage": "answering-the-phone", "who": who, "said": said[:300]})
+                logger.info(f"Trainee: line answered by {who}: {said[:80]!r}")
+                if who == "vishal" or (who == "unclear" and self.asks >= 1):
+                    self.phase = 1
+                    self.greeting = said    # judged together with his first real answer (name, company)
+                    decision_note, switch, fixed, finish, speaker = self.ctl.opening_note(), False, "", False, self.ctl.speaker
+                else:
+                    self.asks += 1
+                    if self.asks >= 4:       # four tries, nobody put him on: polite call-back and end, no ladder
+                        dec = self.ctl.give_up("unavailable")
+                        decision_note, switch, fixed, finish, speaker = dec.note, False, "", True, dec.speaker
+                    else:
+                        decision_note, switch, fixed, finish, speaker = (
+                            f"[DIRECTOR] Speaking now: {self.ctl.who()}. Someone other than Vishal answered. Respond in a few natural words: if they said hold on or one moment, say "
+                            "'Sure, I'll hold' or similar; if they asked who is calling or what it is about, say you are a customer who wants to talk to Vishal about home automation; "
+                            "otherwise ask politely for Vishal again. One short sentence. Do not start your story yet.", False, "", False, self.ctl.speaker)
             else:
                 if time.monotonic() - self.last_ack_at > 8:
                     ack_task = asyncio.create_task(_ack())
@@ -382,7 +415,7 @@ async def run_trainee_conversation(audio: CallAudio, hangup_requested: asyncio.E
     async def _greet():
         await answered.wait()
         await asyncio.sleep(1.3)       # a person lets the phone settle before speaking
-        await worker.queue_frames([TTSSpeakFrame("Hello? Hello, is this Galaxy Home Automation?")])
+        await worker.queue_frames([TTSSpeakFrame("Hello? Hello, is this Galaxy Home Automation? Can I speak to Vishal please?")])
 
     @worker.event_handler("on_pipeline_started")
     async def _started(_w, _f):
@@ -424,13 +457,14 @@ async def run_trainee_conversation(audio: CallAudio, hangup_requested: asyncio.E
                 continue
             if st.bot_speaking or st.pending or st.user_speaking or not st.events:
                 continue
-            if now - st.last_activity > 9.0:
-                if nudges >= 2:
+            waiting = gate.phase == 0           # someone is fetching Vishal: a longer hold, and the nudge asks for him
+            if now - st.last_activity > (22.0 if waiting else 9.0):
+                if nudges >= (3 if waiting else 2):
                     ctl.finished, ctl.outcome = True, "silent"
                     st.finish_requested = True
                     await worker.queue_frames([TTSSpeakFrame("Hello? I think the line is bad. I'll call you back later, bye.")])
                     continue
-                await worker.queue_frames([TTSSpeakFrame(NUDGES[nudges])])
+                await worker.queue_frames([TTSSpeakFrame("Hello? Is Vishal there?" if waiting else NUDGES[nudges])])
                 nudges += 1
                 st.last_activity = now
                 rec.setdefault("nudges", 0)
@@ -565,8 +599,15 @@ async def watch_jobs(host, phone, line: dict, line_free: asyncio.Event, take_lin
         take_line()
         active["id"] = "trainee-" + uuid.uuid4().hex[:6]
         try:
+            try:      # pick up edited scenario/call code without restarting the live agent (the module object stays, its functions are replaced)
+                import importlib, sys as _sys
+                importlib.reload(_sys.modules["trainee_scenario"])
+                importlib.reload(_sys.modules[__name__])
+                logger.info("Trainee: scenario and call code reloaded")
+            except Exception as exc:
+                logger.warning(f"Trainee: reload failed, using the code loaded at start: {exc}")
             logger.info(f"Trainee: calling {job.get('name')} ({number[-4:]}) for a practice call")
-            folder = await place_trainee_call(host, phone, number, job)
+            folder = await _sys.modules[__name__].place_trainee_call(host, phone, number, job)
             f.with_suffix(".running").rename(f.with_suffix(".done"))
             logger.info(f"Trainee: done -> {folder}")
         except Exception as exc:
