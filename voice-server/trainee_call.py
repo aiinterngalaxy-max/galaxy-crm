@@ -345,6 +345,7 @@ class Gate(FrameProcessor):
         self.phase = 0              # 0: waiting for Vishal's reply to the opener
         self.task: asyncio.Task | None = None
         self.last_ack, self.last_ack_at, self.greeting, self.asks, self.repeats = "", 0.0, "", 0, 0
+        self.first_ask_at = 0.0
         self.committed = False      # True once the director has moved: from then on the turn runs to the end (hand-over, note, release)
         self.model = os.getenv("TRAINEE_JUDGE_MODEL", "openai/gpt-oss-120b")
 
@@ -418,7 +419,10 @@ class Gate(FrameProcessor):
                     return
                 else:
                     self.asks += 1
-                    if self.asks >= 4:       # four tries, nobody put him on: polite call-back and end, no ladder
+                    if self.first_ask_at == 0.0:
+                        self.first_ask_at = time.monotonic()
+                    # a noisy office answers 'Hello?' several times in a few seconds: give up only after 4 tries AND at least 75 s of trying
+                    if self.asks >= 4 and time.monotonic() - self.first_ask_at >= 75:
                         dec = self.ctl.give_up("unavailable")
                         decision_note, switch, fixed, finish, speaker = dec.note, False, "", True, dec.speaker
                     else:
