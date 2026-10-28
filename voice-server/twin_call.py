@@ -144,7 +144,8 @@ STT_PROMPT_TWIN = ("Krish, Galaxy, Galaxy blue, Galaxy's boardroom, Galaxy OS, E
                    "CHRO, CXO, CTO, Vitrum, Elysia, Ketan, Smita, GTM, LinkedIn, Instagram, reels, TOFU, MOFU, BOFU, funnel, HNI, lookalike audience, "
                    "custom audience, Advantage Plus, CRM, leads, creative, tonne, Mumbai, Western suburbs, Central line, Thane, Navi Mumbai, Borivali, "
                    "Kandivali, Malad, Andheri, Bandra, Colaba, Vasai Virar, Nalasopara, Kalyan, Powai, Worli, Juhu, Jev, Jev council, OpenJev, Telegram, "
-                   "carousel, Meta ads, Facebook, WhatsApp, Drive folder, transcript.")
+                   "carousel, Meta ads, Facebook, WhatsApp, Drive folder, transcript, chief, chiefs, Claude, Sonnet, Opus, Haiku, Ollama, Groq, qwen, credits, usage, "
+                   "remote control, cloud sessions.")
 
 # Words Whisper keeps getting wrong on Krish's calls (7 Oct 2026): fixed after the transcript, before the model sees it.
 _FIXES = [
@@ -165,6 +166,10 @@ _FIXES = [
     (r"\b(?:glide|light)\s+(?:de\s*mint\s*uning|demintuning|dimintuning)\b", "light dimming and tuning"),
     (r"\b(\d+|six|five|seven|eight|nine|ten)[\s\-]*(?:stone|stones|ton|tons|tones)\b(?=\s*(?:per|a|/)\s*day)", r"\1 tonne"),
     (r"\b(?:reeds|reads)\b(?=.{0,40}\b(?:instagram|posted|download|ads?|best|content)\b)", "reels"),
+    # 28 Oct 2026: "chief, not cheese"; Krish also says "Grok" for Groq and Whisper writes Ollama many ways
+    (r"\bcheeses\b", "chiefs"), (r"\b(?:cheese|cheif)\b", "chief"),
+    (r"\b(?:chefs?)\b(?=\W+(?:of|for)\b|.{0,25}\b(?:cmo|cfo|coo|cso|cto|chro|cxo)\b)", "chief"),
+    (r"\bgrok\b", "Groq"), (r"\b(?:olama|o\s+llama|olamma|alama|ollamma)\b", "Ollama"),
 ]
 _FIXES = [(re.compile(p, re.I), r) for p, r in _FIXES]
 
@@ -300,6 +305,10 @@ TOOLS = [
                                "question_id": {"type": "string", "description": "Optional, e.g. cmo1"}}, required=["business", "role", "answer"]),
     FunctionSchema(name="chief_status", description="Status and open questions of one chief.",
                    properties={"business": {"type": "string"}, "role": {"type": "string"}}, required=["business", "role"]),
+    FunctionSchema(name="model_fleet", description="Credits, usage and limits of the three Claude accounts (percent used), the free pool (Groq requests left, Ollama), the remote-control cloud sessions of the three accounts, and the model you run on. Use for any question about credit, usage, limits, which account is free, cloud or remote sessions, or which model is running.",
+                   properties={"what": {"type": "string", "description": "credits, cloud, model, or empty for everything"}}, required=[]),
+    FunctionSchema(name="model_rc_check", description="Ask the remote-control watchdog to check and revive the three cloud (remote-control) sessions now.",
+                   properties={}, required=[]),
     FunctionSchema(name="add_todo", description="Add a to-do to Krish's list.",
                    properties={"text": {"type": "string"}}, required=["text"]),
     FunctionSchema(name="end_call", description="Say goodbye and hang up, only when Krish says he is done.",
@@ -307,7 +316,7 @@ TOOLS = [
 ]
 FILLER = {"search_files": "Let me look through your files.", "ask_ceo_twin": "One second, checking your records.",
           "ask_claude": "Give me a moment, I'm thinking this through properly.", "add_todo": "Adding that."}
-SESSION_TOOLS = ("session_new", "session_send", "session_list", "session_status", "session_switch", "session_details",
+SESSION_TOOLS = ("model_fleet", "model_rc_check", "session_new", "session_send", "session_list", "session_status", "session_switch", "session_details",
                  "cabins_overview", "cabin_enter", "cabin_convene", "chief_task", "chief_answer", "chief_status")
 TOOL_ARG = {"search_files": "query", "ask_ceo_twin": "question", "ask_claude": "task", "add_todo": "text"}
 TOOL_NAME = {"search_files": "files", "ask_ceo_twin": "twin", "ask_claude": "deep", "add_todo": "todo"}
