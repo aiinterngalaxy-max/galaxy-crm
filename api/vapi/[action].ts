@@ -1400,7 +1400,16 @@ async function handleDebugVoiceStatus(req: VercelRequest, res: VercelResponse) {
       provider: (agent as any).provider ?? 'galaxy',
       serverOnline: beat > 0 && Date.now() - beat < 5 * 60 * 1000,
       lastHeartbeatAgoSec: beat > 0 ? Math.round((Date.now() - beat) / 1000) : null,
+      version: (agent as any).serverVersion ?? null,
+      inboundRegistered: (agent as any).inboundRegistered ?? null,
+      activeCallId: (agent as any).activeCallId ?? null,
     },
+    recentInbound: (await db.collectionGroup('calls').orderBy('createdAt', 'desc').limit(40).get().catch(() => null))?.docs
+      .map(d => d.data() as any).filter(c => c.direction === 'inbound').slice(0, 6)
+      .map(c => ({ at: c.createdAt?.toDate?.()?.toISOString() ?? null, endedReason: c.endedReason, turns: String(c.transcript || '').split('
+').length, summary: String(c.summary || '').slice(0, 120) })) ?? null,
+    recentUnmatched: (await db.collection('unmatchedCalls').orderBy('createdAt', 'desc').limit(5).get().catch(() => null))?.docs
+      .map(d => d.data() as any).map(c => ({ at: c.createdAt?.toDate?.()?.toISOString() ?? null, caller: c.callerNumber, endedReason: c.endedReason })) ?? null,
     recentCalls: callsSnap.docs.map(d => {
       const c = d.data() as any
       return {
