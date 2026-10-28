@@ -42,7 +42,7 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import Speec
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
-from bot import DropNoiseTranscripts, RotatingGroqLLMService
+from bot import DropNoiseTranscripts, LevelMeter, RotatingGroqLLMService
 from edge_tts_service import EdgeTTSService
 from groq_keys import groq_http_client, load_keys
 from sip_phone import SAMPLE_RATE, CallAudio
@@ -55,6 +55,14 @@ MAX_SECONDS = int(os.getenv("TRAINEE_MAX_SECONDS", "960"))
 TURN_SECS = float(os.getenv("TRAINEE_TURN_SECS", "1.0"))        # silence that ends a turn; salespeople pause mid-explanation
 PATIENT_SECS = float(os.getenv("TRAINEE_PATIENT_SECS", "1.3"))  # extra patience after a long statement
 JUDGE_BUDGET_S = float(os.getenv("TRAINEE_JUDGE_BUDGET_S", "2.6"))
+INTRO_LINES = [
+    "Okay good. Listen, I'm doing my flat in Powai, three BHK, the electrician is finishing the wiring this week, so I have to decide on the switches and the smart home things today or tomorrow. "
+    "Tell me, what exactly do you do, and why shouldn't I just go with my electrician?",
+    "Achha, thank you. See, I'm getting a three BHK ready in Powai, wiring is being completed this week, and I need to finalise switches, locks and all today or by tomorrow. "
+    "So what exactly is it that you people do, and why not just stay with my electrician?",
+    "Right, thanks. I'm in the middle of a three BHK in Powai, the electrician wraps up this week, so I need to take a decision on all the smart stuff today or tomorrow. "
+    "What exactly do you offer, and why shouldn't I just let my electrician handle it?",
+]
 ACK_AFTER_S = 0.9   # if the judge+model are slower than this, a small human "hmm" fills the gap
 ACKS = {"customer": ["Hmm.", "Okay.", "Right.", "Achha."], "designer": ["Hmm.", "Okay.", "Right, okay.", "I see."]}
 STT_PROMPT = ("A phone call in Mumbai between a customer and a salesperson from Galaxy Home Automation, in English mixed with some Hindi. "
@@ -305,7 +313,13 @@ class Gate(FrameProcessor):
                 if who == "vishal" or (who == "unclear" and self.asks >= 1):
                     self.phase = 1
                     self.greeting = said    # judged together with his first real answer (name, company)
-                    decision_note, switch, fixed, finish, speaker = self.ctl.opening_note(), False, "", False, self.ctl.speaker
+                    # The situation and the first question are said from a script, not by the model: on 28 Oct 13:38 the model answered "Right." and the
+                    # stop sequence cut the rest, so the trainee was marked down for not answering a question he was never asked.
+                    line = random.choice(INTRO_LINES)
+                    self.rec["verdicts"].append({"stage": "intro-line", "said": line})
+                    self.st.pending = False
+                    await self.push_frame(TTSSpeakFrame(line))
+                    return
                 else:
                     self.asks += 1
                     if self.asks >= 4:       # four tries, nobody put him on: polite call-back and end, no ladder
@@ -392,11 +406,12 @@ async def run_trainee_conversation(audio: CallAudio, hangup_requested: asyncio.E
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(sample_rate=SAMPLE_RATE,
                                                       params=VADParams(confidence=0.6, start_secs=0.15, stop_secs=0.4, min_volume=0.4)))
     stt = GroqSTTService(api_key=load_keys()[0], http_client=groq_http_client(),
+                         include_prob_metrics=True,   # Whisper's own confidence, so the noise filter can drop background voices (28 Oct: "Kasiya, please get out" was taken as Vishal)
                          settings=GroqSTTService.Settings(model=os.getenv("TRAINEE_STT_MODEL", "whisper-large-v3"), prompt=STT_PROMPT,
                                                           language=Language.HI if lang == "hi" else Language.EN))
     llm = RotatingGroqLLMService(api_key=load_keys()[0], settings=GroqLLMService.Settings(
         model=os.getenv("TRAINEE_MODEL", "openai/gpt-oss-120b"), system_instruction=PERSONA_BASE, temperature=0.7, max_completion_tokens=400,
-        extra={"reasoning_effort": "low", "stop": ["[", "Speaking now"]}))
+        extra={"reasoning_effort": "low", "stop": ["[DIRECTOR", "Speaking now:"]}))
     judge_client = AsyncOpenAI(api_key=load_keys()[0], base_url="https://api.groq.com/openai/v1", http_client=groq_http_client())
 
     context = LLMContext()
@@ -406,7 +421,8 @@ async def run_trainee_conversation(audio: CallAudio, hangup_requested: asyncio.E
 
     worker_ref: dict = {}
     gate = Gate(st, ctl, tts, rec, judge_client, worker_ref)
-    pipeline = Pipeline([transport.input(), vad, Timeline(st), stt, DropNoiseTranscripts(), user_agg, gate, llm, tts, transport.output(), assistant_agg])
+    meter = LevelMeter()      # how loud the trainee normally is: a much quieter "voice" is someone else in the room
+    pipeline = Pipeline([transport.input(), meter, vad, Timeline(st), stt, DropNoiseTranscripts(meter=meter), user_agg, gate, llm, tts, transport.output(), assistant_agg])
     worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE, audio_out_sample_rate=SAMPLE_RATE))
     worker_ref["w"] = worker
     runner = WorkerRunner(handle_sigint=False)
