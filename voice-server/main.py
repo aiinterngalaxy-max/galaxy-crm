@@ -35,7 +35,7 @@ from bot import CALLBACK_CTX, run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.3.1"  # 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
+VERSION = "1.3.2"  # 1.3.2: employee call-backs are answered (line freed right after hangup; a busy line keeps ringing instead of BUSY). 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -430,28 +430,25 @@ async def serve(phone: SipPhone, sip_account: str):
 
     # One call at a time, whichever direction: an incoming call while we're on
     # another gets "busy", and a queued outbound call waits for the line.
-    line = {"busy": False}
-    line_free = asyncio.Event()
-    line_free.set()
+    # The line is handed out with a token so it can be given back early (right after a call hangs up) without a
+    # late second release freeing it from under the next call.
+    line = {"busy": False, "owner": None}
+    pending_inbound = {"n": 0}   # incoming calls ringing while they wait for the line: they go before queued outbound jobs
+    INBOUND_BUSY_WAIT_S = float(os.getenv("INBOUND_BUSY_WAIT_SECONDS", "40"))
 
     def take_line():
+        tok = object()
         line["busy"] = True
-        line_free.clear()
+        line["owner"] = tok
+        return tok
 
-    def release_line():
-        line["busy"] = False
-        line_free.set()
+    def release_line(tok):
+        if line["owner"] is tok:
+            line["busy"] = False
+            line["owner"] = None
 
-    def on_incoming(call: InboundCall):
-        if call.caller in INBOUND_IGNORE and os.getenv("TWIN_CALLS", "on").lower() == "off":
-            logger.info(f"Incoming call from {call.caller} is on INBOUND_IGNORE_NUMBERS - not answering")
-            asyncio.create_task(call.reject(486))
-            return
-        if line["busy"]:
-            logger.info(f"Incoming call from {call.caller} while another call is on — busy")
-            asyncio.create_task(call.reject(486))
-            return
-        take_line()
+    def start_inbound(call: InboundCall):
+        tok = take_line()
 
         async def _run():
             active["id"] = f"inbound-{call.call_id[:12]}"
@@ -464,10 +461,43 @@ async def serve(phone: SipPhone, sip_account: str):
                 logger.exception(f"incoming call failed: {exc}")
                 await call.hangup()
             finally:
-                active["id"] = None
-                release_line()
+                if active["id"] == f"inbound-{call.call_id[:12]}":
+                    active["id"] = None
+                release_line(tok)
 
         asyncio.create_task(_run())
+
+    async def wait_for_line_then_answer(call: InboundCall):
+        """An employee calling back right after our "please call me back" used to get BUSY: the line was still held by
+        the call that had just hung up (recording upload, transcript, saving) or by the next queued call ringing.
+        Keep their call ringing - as it would on any busy-but-answering line - and take it the moment the line is free."""
+        pending_inbound["n"] += 1
+        try:
+            call.ring()
+            deadline = loop.time() + INBOUND_BUSY_WAIT_S
+            while line["busy"] and call.state == "early" and loop.time() < deadline:
+                await asyncio.sleep(0.25)
+            if call.state != "early":
+                logger.info(f"Incoming call from {call.caller} hung up while waiting for the line")
+                return
+            if line["busy"]:
+                logger.info(f"Incoming call from {call.caller}: line still busy after {INBOUND_BUSY_WAIT_S:.0f}s - busy")
+                await call.reject(486)
+                return
+            start_inbound(call)
+        finally:
+            pending_inbound["n"] -= 1
+
+    def on_incoming(call: InboundCall):
+        if call.caller in INBOUND_IGNORE and os.getenv("TWIN_CALLS", "on").lower() == "off":
+            logger.info(f"Incoming call from {call.caller} is on INBOUND_IGNORE_NUMBERS - not answering")
+            asyncio.create_task(call.reject(486))
+            return
+        if line["busy"]:
+            logger.info(f"Incoming call from {call.caller} while another call is on - keeping it ringing until the line is free")
+            asyncio.create_task(wait_for_line_then_answer(call))
+            return
+        start_inbound(call)
 
     registration = None
     if INBOUND_ENABLED:
@@ -503,9 +533,9 @@ async def serve(phone: SipPhone, sip_account: str):
     try:
         while True:
             call_id = await jobs.get()
-            while line["busy"]:
-                await line_free.wait()
-            take_line()
+            while line["busy"] or pending_inbound["n"]:
+                await asyncio.sleep(0.2)
+            tok = take_line()
             try:
                 try:
                     data = await asyncio.to_thread(crm.claim, call_id)
@@ -516,14 +546,15 @@ async def serve(phone: SipPhone, sip_account: str):
                     continue
                 active["id"] = call_id
                 try:
-                    await handle_job(crm, phone, call_id, data)
+                    await handle_job(crm, phone, call_id, data, release=lambda: release_line(tok))
                 except Exception as exc:
                     logger.exception(f"job {call_id} failed: {exc}")
                     await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="server-error", error=str(exc)[:300])
             finally:
-                active["id"] = None
+                if active["id"] == call_id:
+                    active["id"] = None
                 seen.discard(call_id)
-                release_line()
+                release_line(tok)
     finally:
         hb.cancel()
         if registration:
@@ -571,7 +602,7 @@ def _callback_ctx(crm, employee_id: str, name: str, phone_number: str, depth: in
     return {"enqueue": enqueue, "depth": depth, "scheduled": False}
 
 
-async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
+async def handle_job(crm, phone: SipPhone, call_id: str, data: dict, release=lambda: None):
     employee_id = data.get("employeeId") or ""
     name = (data.get("employeeName") or "").strip() or "there"
     number = to_viva_number(data.get("phoneNumber") or "")
@@ -614,6 +645,7 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict):
         sites = []
     CALLBACK_CTX.set(_callback_ctx(crm, employee_id, name, data.get("phoneNumber") or number, int(data.get("callbackDepth") or 0)))
     res = await place_call(phone, number, name, on_status, sites, purpose=data.get("source", "manual"))
+    release()  # the call is over: free the line NOW, so a call-back is answered instead of getting busy while we upload/save
     rec_url, rec_error = await upload_recording(crm, res, employee_id, call_id)
 
     await asyncio.to_thread(
