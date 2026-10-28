@@ -47,6 +47,9 @@ from edge_tts_service import EdgeTTSService
 from groq_keys import groq_http_client, load_keys
 from sip_phone import SAMPLE_RATE, CallAudio
 from sip_transport import SipTransport
+import math
+
+from pipecat.frames.frames import TTSAudioRawFrame
 from tts_factory import PhoneHttpTTSService, TAG_RE
 from trainee_scenario import CUSTOMER_NAME, DESIGNER_NAME, FACTS, PERSONA_BASE, Director, Verdict
 
@@ -57,11 +60,11 @@ PATIENT_SECS = float(os.getenv("TRAINEE_PATIENT_SECS", "1.3"))  # extra patience
 JUDGE_BUDGET_S = float(os.getenv("TRAINEE_JUDGE_BUDGET_S", "2.6"))
 INTRO_LINES = [
     "Okay good. Listen, I'm doing my flat in Powai, three BHK, the electrician is finishing the wiring this week, so I have to decide on the switches and the smart home things today or tomorrow. "
-    "Tell me, what exactly do you do, and why shouldn't I just go with my electrician?",
+    "Tell me, what exactly do you do?",
     "Achha, thank you. See, I'm getting a three BHK ready in Powai, wiring is being completed this week, and I need to finalise switches, locks and all today or by tomorrow. "
-    "So what exactly is it that you people do, and why not just stay with my electrician?",
+    "So what exactly is it that you people do?",
     "Right, thanks. I'm in the middle of a three BHK in Powai, the electrician wraps up this week, so I need to take a decision on all the smart stuff today or tomorrow. "
-    "What exactly do you offer, and why shouldn't I just let my electrician handle it?",
+    "What exactly do you offer?",
 ]
 REPEAT_RX = re.compile(r"^\W*(yeah,?\s+|yes,?\s+|oh,?\s+)?(sorry\W*$|sorry\s*\?|pardon|come again|say that again|can you (please )?(repeat|say)|could you (please )?(repeat|say)|what did you say|what\W*$|huh|i (can'?t|couldn'?t|could not|cannot|can not|didn'?t|did not) (hear|catch|get)|can you hear me|didn'?t (hear|get) (that|you))", re.I)
 ACK_AFTER_S = 0.9   # if the judge+model are slower than this, a small human "hmm" fills the gap
@@ -83,6 +86,63 @@ def _voices() -> dict:
             continue
     return {"customer": (os.getenv("TRAINEE_VOICE_CUSTOMER") or ids.get("customer") or "2SwahtADKnXmzWIKiDFi", "en-IN-PrabhatNeural"),
             "designer": (os.getenv("TRAINEE_VOICE_DESIGNER") or ids.get("designer") or "EQajdcMa8fccc3KCqwGO", "en-IN-NeerjaNeural")}
+
+
+class Clarity:
+    """Makes a synthetic voice intelligible on an 8 kHz phone line (Krish, 28 Oct 2026: "the man's voice was not very clear").
+    Measured on the customer voice: 39 to 51 percent of the energy under 500 Hz (boomy) and only 2 percent between 2 and 3.8 kHz, where the consonants live.
+    So: cut the boom, lift 1.7 kHz a little and 2.7 kHz a lot, then a gentle soft limiter so the lifted band does not clip. A streaming biquad cascade (state kept
+    between chunks of one utterance). Settings via env TRAINEE_EQ=off to bypass, TRAINEE_EQ_PRESENCE (dB, default 7)."""
+
+    FS = 8000.0
+
+    @staticmethod
+    def _biquad(kind: str, f0: float, q: float, gain_db: float = 0.0):
+        w0 = 2 * math.pi * f0 / Clarity.FS
+        cw, sw = math.cos(w0), math.sin(w0)
+        alpha = sw / (2 * q)
+        A = 10 ** (gain_db / 40)
+        if kind == "hp":
+            b0, b1, b2 = (1 + cw) / 2, -(1 + cw), (1 + cw) / 2
+            a0, a1, a2 = 1 + alpha, -2 * cw, 1 - alpha
+        elif kind == "peak":
+            b0, b1, b2 = 1 + alpha * A, -2 * cw, 1 - alpha * A
+            a0, a1, a2 = 1 + alpha / A, -2 * cw, 1 - alpha / A
+        else:   # low shelf
+            sa = 2 * math.sqrt(A) * alpha
+            b0 = A * ((A + 1) - (A - 1) * cw + sa)
+            b1 = 2 * A * ((A - 1) - (A + 1) * cw)
+            b2 = A * ((A + 1) - (A - 1) * cw - sa)
+            a0 = (A + 1) + (A - 1) * cw + sa
+            a1 = -2 * ((A - 1) + (A + 1) * cw)
+            a2 = (A + 1) + (A - 1) * cw - sa
+        return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0, 0.0, 0.0, 0.0, 0.0]   # coefficients + x1 x2 y1 y2
+
+    def __init__(self):
+        self.on = os.getenv("TRAINEE_EQ", "on").lower() != "off"
+        presence = float(os.getenv("TRAINEE_EQ_PRESENCE", "7"))
+        self.stages = [self._biquad("hp", 220, 0.7), self._biquad("shelf", 380, 0.7, -4.0),
+                       self._biquad("peak", 1700, 1.0, 2.0), self._biquad("peak", 2700, 0.9, presence)]
+        self.gain = float(os.getenv("TRAINEE_EQ_GAIN", "1.8"))
+
+    def process(self, pcm: bytes) -> bytes:
+        if not self.on or not pcm:
+            return pcm
+        import numpy as np
+        x = np.frombuffer(pcm[: len(pcm) - (len(pcm) % 2)], dtype=np.int16).astype(np.float64).tolist()
+        for st in self.stages:
+            b0, b1, b2, a1, a2, x1, x2, y1, y2 = st
+            out = []
+            ap = out.append
+            for v in x:
+                y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2, x1, y2, y1 = x1, v, y1, y
+                ap(y)
+            st[5], st[6], st[7], st[8] = x1, x2, y1, y2
+            x = out
+        y = np.asarray(x) * self.gain
+        y = 28000.0 * np.tanh(y / 28000.0)          # soft limiter: no hard clipping
+        return y.astype(np.int16).tobytes()
 
 
 class TraineeTTS(PhoneHttpTTSService):
@@ -119,7 +179,10 @@ class TraineeTTS(PhoneHttpTTSService):
             self._rec["spoken"].append({"t": round(time.monotonic() - self._rec["t0"], 2), "speaker": self.speaker, "text": clean})
             if not self._broken:
                 self._rec["tts_chars"] += len(clean)
+        eq = Clarity()
         async for f in super().run_tts(text, context_id):
+            if isinstance(f, TTSAudioRawFrame) and f.audio:
+                f = TTSAudioRawFrame(eq.process(bytes(f.audio)), f.sample_rate, f.num_channels, context_id=context_id)
             yield f
 
 
@@ -377,7 +440,10 @@ class Gate(FrameProcessor):
                     ack_task = asyncio.create_task(_ack())
                 stage, depth, d_no = self.ctl.stage, self.ctl.depth, self.ctl.di + 1
                 judged = (f"[At the start of the call he said: {self.greeting[:200]}] " if stage.key == "intro" and self.greeting else "") + said
-                v = await judge(self.jc, ask, judged, depth.must, self.model)
+                if self.ctl.in_then:       # an answer to a follow-up question: not scored, no judge call, no delay
+                    v = Verdict("answered", note="follow-up question")
+                else:
+                    v = await judge(self.jc, ask, judged, depth.must, self.model)
                 self.committed = True
                 dec = self.ctl.on_vishal_turn(v)
                 decision_note, switch, fixed, finish, speaker = dec.note, dec.switch_voice, dec.fixed_before, dec.finish, dec.speaker

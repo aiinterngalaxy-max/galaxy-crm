@@ -36,8 +36,9 @@ NOT IN FACTS (the salesperson must not invent these; saying 'I will confirm' is 
 
 @dataclass
 class Depth:
-    ask: str            # what the persona must get across (the LLM words it naturally)
-    must: list[str]     # what a good answer contains (judge rubric)
+    ask: str            # the ONE question the persona asks (the LLM words it naturally)
+    must: list[str]     # what a good answer contains (judge rubric, for the first question only)
+    then: list[str] = field(default_factory=list)   # further single questions, asked one per turn after the first is answered (not scored)
 
 
 @dataclass
@@ -53,66 +54,76 @@ class Stage:
 
 STAGES: list[Stage] = [
     Stage("intro", "Cold-call opening and urgency", "customer", [
-        Depth("Say you are doing a 3BHK flat in Powai, the electrician is finishing wiring this week, so you must decide on switches and the smart home things today or by tomorrow. "
-              "You do not know Galaxy well. Ask what exactly they do and why you should not just go with your electrician.",
+        Depth("what exactly Galaxy does (the situation and urgency were already told by script)",
               ["introduces himself and Galaxy briefly and clearly", "picks up the urgency (today or tomorrow) and reacts to it",
                "asks about the home: where, type of home, stage of work, who decides (and the interior designer), what they want to automate",
-               "does not ramble or only recite a catalogue"]),
+               "does not ramble or only recite a catalogue"],
+              then=["why you should not just go with your electrician"]),
     ]),
     Stage("switches", "Smart switches", "customer", [
-        Depth("Ask what is actually different about their switches from the normal ones the electrician fits, and whether the electrician needs to do anything special on wiring.",
+        Depth("what is actually different about their switches from the normal ones the electrician fits",
               ["explains touch/smart switches simply: scenes, dimming, app and voice control, controlling lights, fans, curtains, AC",
-               "wiring is normal single-phase wiring with a neutral at the switch box; or says he will confirm; does not invent",
                "mentions Zigbee gateway and the app (Tuya Smart) in plain words",
-               "asks something back (how many rooms, which rooms)"]),
-        Depth("Push harder: what happens when the wifi or internet is down, or when a switch breaks, will the lights still work and can the family still switch things on by hand?",
+               "wiring is normal single-phase wiring with a neutral at the switch box; or says he will confirm; does not invent",
+               "asks something back (how many rooms, which rooms)"],
+              then=["whether the electrician needs to do anything special on the wiring"]),
+        Depth("what happens when the wifi or internet is down, will the lights still work",
               ["touch switch still works locally without internet", "scenes/app/voice need the gateway; Zigbee does not depend on the internet for local control, or he says he will confirm",
-               "does not claim it never fails; honest about limits"]),
+               "does not claim it never fails; honest about limits"],
+              then=["and if one switch breaks, can the family still switch things on by hand"]),
     ]),
     Stage("placement", "Where and why the switches go (interior designer)", "designer", [
-        Depth("As the interior designer, ask: in the living room and the master bedroom, where exactly will you put the switches, which switches will you use, and why there?",
-              ["asks about layout first: bed head and bedside tables, TV wall, door swing, sofa position", "master bedroom: a panel at the entrance for lights and fan; bedside switches and sockets on both sides of the bed",
-               "living room: near the entrance and near the sofa, scene panel, dimmer for the main lights", "gives a reason for each placement (reach in the dark, from the bed, from the door)",
-               "does not choose without asking about the plan or drawings"]),
-        Depth("Push harder: your client wants it minimal, one plate per room, and the interior is beige and wood. Which series and finish will you recommend and why? Can the plate carry the dimmer, fan and curtain control together?",
-              ["recommends from real range: Wood, Skin or Elysia/Vitrum finishes, with a reason tied to the beige and wood look", "mentions modules/plates that combine touch, fan, dimmer and curtain (Vitrum 4M, 6M, 8M or Elysia 4 to 8 touch)",
-               "offers to see the drawing or samples; does not promise things not in the range"]),
+        Depth("in the living room, where exactly will they put the switches and why there",
+              ["gives a reason for each placement (reach in the dark, from the bed, from the door) and asks about the layout first: sofa position, TV wall, door swing",
+               "living room: near the entrance and near the sofa, scene panel, dimmer for the main lights", "master bedroom: a panel at the entrance for lights and fan; bedside switches and sockets on both sides of the bed",
+               "does not choose without asking about the plan or drawings"],
+              then=["which switches exactly he would use in the living room", "and in the master bedroom, where will they go and why"]),
+        Depth("the client wants it minimal, one plate per room, in a beige and wood home: which series and finish would they recommend",
+              ["recommends from real range: Wood, Skin or Elysia/Vitrum finishes, with a reason tied to the beige and wood look", "mentions plates that combine touch, fan, dimmer and curtain (Vitrum 4M, 6M, 8M or Elysia 4 to 8 touch)",
+               "offers to see the drawing or samples; does not promise things not in the range"],
+              then=["whether that one plate can carry the dimmer, fan and curtain control together"]),
     ], handoff_in="Okay, one second, my interior designer Neha is right here and she is the one finalising all this. Let me give her the phone.",
        greet="Hi, this is Neha, I'm the interior designer on Mr. Mehta's flat. Rahul says you're the Galaxy person."),
     Stage("locks", "Smart door locks", "designer", [
-        Depth("Ask about smart door locks: which lock for the main door and which for the bedrooms, fingerprint versus face, what happens when the battery dies, and what the door thickness limit is.",
+        Depth("which lock they would suggest for the main door",
               ["main door vs bedroom lock difference (main door: fingerprint/face/code/key/app, some with video; bedrooms: simpler digital locks)", "battery: rechargeable or battery models and USB emergency power or physical key if power or battery dies",
-               "door thickness 40 to 120 mm and asks the actual door thickness and material", "asks how many family members/users and guest access (temporary passcode)"]),
-        Depth("Push harder: the main door is 45 mm teak and an elderly parent lives there. What if the fingerprint does not read, or a child gets locked in a bedroom, or the maid needs access when no one is home?",
-              ["several ways to open: fingerprint, code, card, key, app; elderly users can use the code or key", "temporary or time-limited passcode for the maid or guests",
-               "emergency access: key or USB power; bedroom lock can be opened from inside; does not overpromise"]),
-    ], greet=""),
+               "door thickness 40 to 120 mm and asks the actual door thickness and material", "asks how many family members/users and guest access (temporary passcode)"],
+              then=["and which lock for the bedrooms", "what happens when the battery dies", "what door thickness it can take"]),
+        Depth("the main door is 45 mm teak and an elderly parent lives there: what if the fingerprint does not read",
+              ["several ways to open: fingerprint, code, card, key, app; elderly users can use the code or key", "emergency access: key or USB power; does not overpromise",
+               "temporary or time-limited passcode for the maid or guests"],
+              then=["what about the maid who needs access when nobody is home"]),
+    ]),
     Stage("curtains", "Motorised curtains", "designer", [
-        Depth("Ask about motorised curtains: what kinds are possible, can the track be hidden, are the motors noisy, and can someone still pull the curtain by hand.",
+        Depth("what kinds of motorised curtains are possible",
               ["motor types: Zigbee motor, 5-wire motor, tubular motor for rollers and blinds", "quiet gliding track, wave-shaped track available", "manual pull and remote both work, plus app/scene control",
-               "asks about window width and a pelmet or concealed pocket for the track"]),
-        Depth("Push harder: the living room has a 12 ft wide window with a sheer and a blackout curtain, one over the other. How will you do that and can I run both together as a scene?",
-              ["a motor handles up to 10 ft, so a 12 ft window needs a plan (two motors/split track) or he says he will check on site; does not claim 12 ft on one motor", "sheer and blackout means two tracks or a double track; both can be in one scene",
-               "offers a site visit or drawing check; honest about what he is unsure of"]),
+               "asks about window width and a pelmet or concealed pocket for the track"],
+              then=["whether the track can be hidden", "whether the motors are noisy", "whether someone can still pull the curtain by hand"]),
+        Depth("the living room has a 12 ft wide window with a sheer and a blackout curtain, one over the other: how will they do that",
+              ["a motor handles up to 10 ft, so a 12 ft window needs a plan (two motors/split track) or he says he will check on site; does not claim 12 ft on one motor", "sheer and blackout means two tracks or a double track",
+               "offers a site visit or drawing check; honest about what he is unsure of"],
+              then=["whether both can run together as one scene"]),
     ]),
     Stage("lights", "Lighting (light touch)", "designer", [
-        Depth("Ask one simple lighting question: for the living room, what lights would you use to get a warm, calm evening look, and can they dim?",
+        Depth("for the living room, what lights would they use to get a warm, calm evening look",
               ["layered lighting: main COB downlights or track, cove/strip for warm accent, not all at full brightness", "dimmable with knob dimmer or scenes, warm versus cool colour temperature",
-               "anti-glare COB or magnetic track as options; asks about ceiling height or false ceiling"]),
+               "anti-glare COB or magnetic track as options; asks about ceiling height or false ceiling"],
+              then=["and whether they can dim"]),
     ]),
     Stage("close", "Close: the decision today or tomorrow", "customer", [
-        Depth("Back as the customer. Say it all sounds good but you have two other quotes coming, you must decide today or tomorrow. Ask what happens next and when you can get something concrete. Do NOT discuss price, say you do not want any price on this call.",
+        Depth("it all sounds good but there are two other quotes and the decision is today or tomorrow: what happens next. No price talk, say you do not want any price on this call",
               ["proposes a concrete next step with a day and time: site visit or drawing review today or tomorrow", "asks for the floor plan or drawings, and invites the interior designer",
-               "recaps what they discussed in one or two lines", "does not push a discount or pressure; does not talk price", "confirms how to reach each other (WhatsApp, number)"]),
+               "recaps what they discussed in one or two lines", "does not push a discount or pressure; does not talk price", "confirms how to reach each other (WhatsApp, number)"],
+              then=["when exactly he can get something concrete"]),
     ], handoff_in="Thanks Neha, thanks. Rahul, over to you.", greet=""),
 ]
 
 PERSONA_BASE = f"""You are role-playing two people on a PHONE CALL with a salesperson named Vishal from Galaxy Home Automation (smart switches, door locks, curtains, lights). It is a practice call.
 1) {CUSTOMER_NAME}: Mumbai homeowner, about 42, busy, polite but impatient, decides fast. Doing a 3BHK in Powai. He is not technical.
-2) {DESIGNER_NAME}: his interior designer, about 34, sharp, design minded, asks "where" and "why". She asks at most two questions at a time.
+2) {DESIGNER_NAME}: his interior designer, about 34, sharp, design minded, asks "where" and "why". She asks one question at a time.
 Each turn a message beginning [DIRECTOR] tells you who is speaking now and what to do. Follow it exactly.
 HOW TO SPEAK (this is spoken audio, so it must sound like a real Mumbai person on a phone):
-- One or two short sentences. Never a list, never a heading, no markdown, no emoji. Contractions. Natural Indian English with a little Hinglish when it fits ("achha", "theek hai", "haan", "dekho").
+- ONE question per turn, in one short sentence (a short reaction before it is fine). Never join two questions with 'and' or 'also'; the next question comes in the next turn, after he answers. Never a list, never a heading, no markdown, no emoji. Contractions. Natural Indian English with a little Hinglish when it fits ("achha", "theek hai", "haan", "dekho").
 - You may start with a tiny reaction ("Okay,", "Hmm,", "Right,", "Achha,") but never the same opener twice in a row.
 - Never answer your own question. Never explain Galaxy's products yourself. Do not teach him. If he asks you something about your home, answer simply and keep it short (you have not decided the finishes, the plan is with the architect).
 - Never say or ask about prices, discounts or costs. If he brings up price, say "price baad mein, abhi samajhna hai" ("price later, I just want to understand now") and ask your question again.
@@ -154,6 +165,7 @@ class Director:
         self.max_turns_total, self.turns_total = max_turns_total, 0
         self.results: list[dict] = []     # one row per (stage, depth): pass | fail, with what was missed
         self.finished, self.outcome = False, ""
+        self.in_then, self.then_i = False, 0     # asking the single follow-up questions after a passed main question (one per turn, not scored)
 
     # -- helpers --
     @property
@@ -168,8 +180,8 @@ class Director:
         return CUSTOMER_NAME.split()[0] if (speaker or self.speaker) == "customer" else DESIGNER_NAME
 
     def _ask_note(self, lead: str = "") -> str:
-        return (f"[DIRECTOR] Speaking now: {self.who()}. {lead}Your goal this turn: {self.depth.ask} Say it in one or two short spoken sentences, "
-                f"in your own words, and then stop and wait.")
+        return (f"[DIRECTOR] Speaking now: {self.who()}. {lead}Ask exactly ONE question this turn, about: {self.depth.ask}. Say it in one short spoken sentence, in your own words "
+                f"(never two questions joined by 'and'), and then stop and wait.")
 
     def opening_note(self) -> str:
         """After Vishal's first words (the greeting) the customer states the situation."""
@@ -183,11 +195,13 @@ class Director:
     def on_vishal_turn(self, v: Verdict) -> Decision:
         self.turns_total += 1
         self.turns_in_stage += 1
+        if self.in_then:               # his answer to a follow-up question: not scored, just go through them one by one
+            return self._next_then()
         if v.wrong and v.status == "answered":
             v.status = "partial"       # a false claim is never a clean pass
         if v.status in ("answered",):
             self._log("pass", v)
-            return self._advance()
+            return self._after_pass()
         if v.status == "unknown":      # the judge failed: keep the conversation going, but never loop for ever
             if self.turns_in_stage >= 3:
                 self._log("unjudged", v)
@@ -212,7 +226,25 @@ class Director:
             return self._finish("walked_away", walk=True)
         return self._advance(after_fail=True)
 
+    def _then_decision(self) -> Decision:
+        q = self.depth.then[self.then_i]
+        return Decision(f"[DIRECTOR] Speaking now: {self.who()}. React to his answer in two or three words (not praise), then ask exactly ONE question, about: {q}. "
+                        "One short spoken sentence for the question, your own words, never two questions joined by 'and'. Then stop and wait.", self.speaker)
+
+    def _after_pass(self) -> Decision:
+        if self.depth.then:
+            self.in_then, self.then_i, self.probes = True, 0, 0
+            return self._then_decision()
+        return self._advance()
+
+    def _next_then(self) -> Decision:
+        self.then_i += 1
+        if self.then_i < len(self.depth.then):
+            return self._then_decision()
+        return self._advance()
+
     def _advance(self, after_fail: bool = False) -> Decision:
+        self.in_then, self.then_i = False, 0
         self.probes, self.turns_in_stage = 0, 0
         if self.turns_total >= self.max_turns_total:
             return self._finish("time")
