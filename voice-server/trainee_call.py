@@ -63,6 +63,7 @@ INTRO_LINES = [
     "Right, thanks. I'm in the middle of a three BHK in Powai, the electrician wraps up this week, so I need to take a decision on all the smart stuff today or tomorrow. "
     "What exactly do you offer, and why shouldn't I just let my electrician handle it?",
 ]
+REPEAT_RX = re.compile(r"^\W*(yeah,?\s+|yes,?\s+|oh,?\s+)?(sorry\W*$|sorry\s*\?|pardon|come again|say that again|can you (please )?(repeat|say)|could you (please )?(repeat|say)|what did you say|what\W*$|huh|i (can'?t|couldn'?t|could not|cannot|can not|didn'?t|did not) (hear|catch|get)|can you hear me|didn'?t (hear|get) (that|you))", re.I)
 ACK_AFTER_S = 0.9   # if the judge+model are slower than this, a small human "hmm" fills the gap
 ACKS = {"customer": ["Hmm.", "Okay.", "Right.", "Achha."], "designer": ["Hmm.", "Okay.", "Right, okay.", "I see."]}
 STT_PROMPT = ("A phone call in Mumbai between a customer and a salesperson from Galaxy Home Automation, in English mixed with some Hindi. "
@@ -280,7 +281,7 @@ class Gate(FrameProcessor):
         self.st, self.ctl, self.tts, self.rec, self.jc, self.wr = st, ctl, tts, rec, judge_client, worker_ref
         self.phase = 0              # 0: waiting for Vishal's reply to the opener
         self.task: asyncio.Task | None = None
-        self.last_ack, self.last_ack_at, self.greeting, self.asks = "", 0.0, "", 0
+        self.last_ack, self.last_ack_at, self.greeting, self.asks, self.repeats = "", 0.0, "", 0, 0
         self.committed = False      # True once the director has moved: from then on the turn runs to the end (hand-over, note, release)
         self.model = os.getenv("TRAINEE_JUDGE_MODEL", "openai/gpt-oss-120b")
 
@@ -362,7 +363,16 @@ class Gate(FrameProcessor):
                             f"[DIRECTOR] Speaking now: {self.ctl.who()}. Someone other than Vishal answered. Respond in a few natural words: if they said hold on or one moment, say "
                             "'Sure, I'll hold' or similar; if they asked who is calling or what it is about, say you are a customer who wants to talk to Vishal about home automation; "
                             "otherwise ask politely for Vishal again. One short sentence. Do not start your story yet.", False, "", False, self.ctl.speaker)
+            elif REPEAT_RX.search(said.strip()) and len(said.split()) <= 5 and self.repeats < 2:
+                # "Sorry?", "Pardon", "Can you repeat" is not an answer: the customer says it again, simpler, and nothing is scored (28 Oct test call)
+                self.repeats += 1
+                self.committed = True
+                self.rec["verdicts"].append({"t": round(time.monotonic() - self.st.t0, 1), "stage": "asked-to-repeat", "said": said[:200]})
+                decision_note, switch, fixed, finish, speaker = (
+                    f"[DIRECTOR] Speaking now: {self.ctl.who()}. He did not catch what you said. Repeat your last question once, a little slower and in simpler words, in one sentence. Do not add anything new.",
+                    False, "", False, self.ctl.speaker)
             else:
+                self.repeats = 0
                 if time.monotonic() - self.last_ack_at > 8:
                     ack_task = asyncio.create_task(_ack())
                 stage, depth, d_no = self.ctl.stage, self.ctl.depth, self.ctl.di + 1
