@@ -1,21 +1,21 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Plus, Search, Building2, Phone, MapPin, TrendingUp,
-  Users, BarChart3, Star, Trash2,
+  Plus, Search, X, Building2, Phone, MessageSquare, TrendingUp,
+  Users, Star, Trash2,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { Modal } from '../../components/ui/Modal'
 import { Badge } from '../../components/ui/Badge'
+import { Card, StatCard } from '../../components/ui/Card'
 import { EmptyState } from '../../components/ui/EmptyState'
-import { StatCard } from '../../components/ui/Card'
 import { useAuth } from '../../contexts/AuthContext'
 import { db, collection, onSnapshot, addDoc, serverTimestamp, orderBy, query, limit } from '../../lib/firebase'
 import { trashItem } from '../../lib/trash'
 import { Timestamp } from 'firebase/firestore'
-import { formatCurrency, formatCurrencyShort, canAccess } from '../../lib/utils'
+import { formatCurrencyShort, formatDate, formatRelative, canAccess } from '../../lib/utils'
 import type { Partner, PartnerType, Lead } from '../../types'
 import toast from 'react-hot-toast'
 import { useForm } from 'react-hook-form'
@@ -63,6 +63,21 @@ const TYPE_OPTIONS = [
   { value: 'dealer', label: 'Dealer' },
   { value: 'other', label: 'Other' },
 ]
+
+// Keep only the digits so "+91 98202-62649" and "9820262649" compare equal.
+const digitsOnly = (s?: string | null) => (s || '').replace(/\D/g, '')
+
+// Phone search: the typed digits are matched against the phone and WhatsApp
+// numbers. A leading "91" country code is also tried without the prefix, so
+// "+91 98202" finds a number saved as "98202 62649".
+const phoneMatches = (partner: Partner, search: string) => {
+  const typed = digitsOnly(search)
+  if (!typed) return false
+  const variants = [typed, typed.startsWith('91') && typed.length > 2 ? typed.slice(2) : '']
+    .filter(Boolean)
+  const numbers = [digitsOnly(partner.phone), digitsOnly(partner.whatsapp)]
+  return variants.some(v => numbers.some(n => n.includes(v)))
+}
 
 export function PartnersPage() {
   const { role, user, isAdmin } = useAuth()
@@ -152,9 +167,11 @@ export function PartnersPage() {
 
   const filtered = partners.filter(p => {
     const q = search.toLowerCase()
-    const qDigits = q.replace(/\D/g, '')
-    const matchSearch = !q || p.name.toLowerCase().includes(q) || (p.firmName || '').toLowerCase().includes(q) || (p.city || '').toLowerCase().includes(q)
-      || (p.phone || '').toLowerCase().includes(q) || (qDigits.length > 0 && (p.phone || '').replace(/\D/g, '').includes(qDigits))
+    const matchSearch = !q
+      || p.name.toLowerCase().includes(q)
+      || (p.firmName || '').toLowerCase().includes(q)
+      || (p.city || '').toLowerCase().includes(q)
+      || phoneMatches(p, search)
     const matchType = !filterType || p.type === filterType
     return matchSearch && matchType
   })
@@ -188,119 +205,137 @@ export function PartnersPage() {
         />
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex-1">
-          <Input
-            placeholder="Search by name, firm, city, phone…"
-            leftIcon={<Search className="w-4 h-4" />}
+      {/* Toolbar — same look as the Leads page */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
+            placeholder="Search name, firm, city, phone…"
+            className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg pl-9 pr-8 py-2 w-72 focus:outline-none focus:border-indigo-500"
           />
+          {search && (
+            <button
+              onClick={() => setSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
+              title="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
-        <div className="w-full sm:w-48">
-          <Select
-            options={[{ value: '', label: 'All Types' }, ...TYPE_OPTIONS]}
-            value={filterType}
-            onChange={e => setFilterType(e.target.value)}
-          />
-        </div>
+
+        <select
+          value={filterType}
+          onChange={e => setFilterType(e.target.value)}
+          className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
+        >
+          <option value="">All Types</option>
+          {TYPE_OPTIONS.map(t => (
+            <option key={t.value} value={t.value}>{t.label}</option>
+          ))}
+        </select>
+
+        <span className="ml-auto flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-green-900/30 text-green-400">
+          {filtered.length} {filtered.length === 1 ? 'partner' : 'partners'}
+        </span>
       </div>
 
-      {/* Partners grid */}
+      {/* Partners list */}
       {filtered.length === 0 ? (
         <EmptyState
           icon={<Building2 className="w-6 h-6" />}
-          title="No partners yet"
-          description="Add architects, interior designers, and builders who refer projects to you"
-          action={canWrite ? { label: 'Add First Partner', onClick: () => setShowForm(true) } : undefined}
-
+          title={partners.length === 0 ? 'No partners yet' : 'No partners found'}
+          description={partners.length === 0
+            ? 'Add architects, interior designers, and builders who refer projects to you'
+            : 'Try a different name, city or phone number.'}
+          action={canWrite && partners.length === 0 ? { label: 'Add First Partner', onClick: () => setShowForm(true) } : undefined}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((partner, idx) => {
-            const stats = getPartnerStats(partner.id)
-            const typeStyle = PARTNER_TYPE_COLORS[partner.type]
+        <Card padding="none">
+          <div className="overflow-auto table-scroll max-h-[calc(100vh-22rem)] min-h-[20rem]">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10" style={{ background: 'var(--app-bg)' }}>
+                <tr className="border-b border-gray-800">
+                  {['Name', 'Phone', 'Type', 'City', 'Status', 'Leads', 'Won', 'Revenue', 'Date Added', 'Last Updated', ''].map(h => (
+                    <th key={h} className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-4 py-3">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {filtered.map((partner, idx) => {
+                  const stats = getPartnerStats(partner.id)
+                  const typeStyle = PARTNER_TYPE_COLORS[partner.type]
+                  const isActive = partner.status === 'active'
 
-            return (
-              <div
-                key={partner.id}
-                data-tour={idx === 0 ? 'partner-card' : undefined}
-                className="glass-card p-5 cursor-pointer hover:border-gold-500/30 transition-all"
-                onClick={() => navigate(`/partners/${partner.id}`)}
-              >
-                {/* Top row */}
-                <div className="flex items-start justify-between mb-3">
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-gray-100 truncate">{partner.firmName || partner.name}</p>
-                    {partner.firmName && (
-                      <p className="text-xs text-gray-500 truncate">{partner.name}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Badge color={typeStyle.color} bg={typeStyle.bg}>
-                      {PARTNER_TYPE_LABELS[partner.type]}
-                    </Badge>
-                    {isAdmin && (
-                      confirmDelete === partner.id ? (
-                        <button
-                          onClick={e => handleDelete(partner.id, e)}
-                          className="text-xs px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700"
-                        >
-                          Confirm?
-                        </button>
-                      ) : (
-                        <button
-                          onClick={e => handleDelete(partner.id, e)}
-                          className="p-1 text-gray-700 hover:text-red-400 transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-
-                {/* Contact */}
-                <div className="space-y-1 mb-4">
-                  <div className="flex items-center gap-2 text-xs text-gray-400">
-                    <Phone className="w-3 h-3 shrink-0" />
-                    <span>{partner.phone}</span>
-                  </div>
-                  {partner.city && (
-                    <div className="flex items-center gap-2 text-xs text-gray-400">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span>{partner.city}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Stats */}
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-gray-800">
-                  <div className="text-center">
-                    <p className="text-lg font-bold text-gray-100">{stats.total}</p>
-                    <p className="text-xs text-gray-500">Leads</p>
-                  </div>
-                  <div className="text-center">
-                    <p className="text-lg font-bold text-green-400">{stats.won}</p>
-                    <p className="text-xs text-gray-500">Won</p>
-                  </div>
-                  <div className="text-center">
-                    <p className="text-sm font-bold text-gold-400">{stats.revenue > 0 ? formatCurrencyShort(stats.revenue) : '—'}</p>
-                    <p className="text-xs text-gray-500">Revenue</p>
-                  </div>
-                </div>
-
-                {stats.pipeline > 0 && (
-                  <div className="mt-2 pt-2 border-t border-gray-800 flex items-center gap-1.5">
-                    <BarChart3 className="w-3 h-3 text-gray-500" />
-                    <p className="text-xs text-gray-500">{formatCurrencyShort(stats.pipeline)} in pipeline</p>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
+                  return (
+                    <tr
+                      key={partner.id}
+                      data-tour={idx === 0 ? 'partner-card' : undefined}
+                      onClick={() => navigate(`/partners/${partner.id}`)}
+                      className="hover:bg-gray-800/50 cursor-pointer transition-colors"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-gray-200">{partner.firmName || partner.name}</div>
+                        {partner.firmName && <div className="text-xs text-gray-500 truncate max-w-48">{partner.name}</div>}
+                      </td>
+                      <td className="px-4 py-3 text-gray-400">{partner.phone}</td>
+                      <td className="px-4 py-3">
+                        <Badge color={typeStyle.color} bg={typeStyle.bg}>{PARTNER_TYPE_LABELS[partner.type]}</Badge>
+                      </td>
+                      <td className="px-4 py-3 text-gray-400">{partner.city || '—'}</td>
+                      <td className="px-4 py-3">
+                        <Badge color={isActive ? 'text-green-400' : 'text-gray-400'} bg={isActive ? 'bg-green-900/30' : 'bg-gray-800'}>
+                          {isActive ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 font-bold text-gray-200">{stats.total}</td>
+                      <td className="px-4 py-3 font-bold text-green-400">{stats.won}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-gold-400">{stats.revenue > 0 ? formatCurrencyShort(stats.revenue) : '—'}</div>
+                        {stats.pipeline > 0 && (
+                          <div className="text-xs text-gray-500">{formatCurrencyShort(stats.pipeline)} in pipeline</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">{formatDate(partner.createdAt)}</td>
+                      <td className="px-4 py-3 text-gray-600 text-xs">{formatRelative(partner.updatedAt)}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center gap-2 justify-end">
+                          <a href={`tel:${partner.phone}`} onClick={e => e.stopPropagation()}
+                            className="text-gray-600 hover:text-gray-300 p-1" title={`Call ${partner.phone}`}>
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                          <a href={`https://wa.me/91${digitsOnly(partner.phone)}`}
+                            target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+                            className="text-gray-600 hover:text-green-400 p-1" title="WhatsApp">
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          </a>
+                          {isAdmin && (
+                            confirmDelete === partner.id ? (
+                              <button onClick={e => handleDelete(partner.id, e)}
+                                className="text-xs px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700">
+                                Confirm?
+                              </button>
+                            ) : (
+                              <button onClick={e => handleDelete(partner.id, e)}
+                                className="p-1 text-gray-700 hover:text-red-400 transition-colors">
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       {/* Add partner modal */}
