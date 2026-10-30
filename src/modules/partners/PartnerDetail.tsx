@@ -9,14 +9,14 @@ import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { Textarea } from '../../components/ui/Textarea'
 import { Badge } from '../../components/ui/Badge'
-import { StatCard } from '../../components/ui/Card'
+import { Card, StatCard } from '../../components/ui/Card'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { QuoteDocuments } from '../../components/QuoteDocuments'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
 import { db, collection, doc, onSnapshot, updateDoc, serverTimestamp, query, where, Timestamp } from '../../lib/firebase'
-import { formatCurrency, formatCurrencyShort, formatDate, toDate, canManageLeads, LEAD_STATUS_CONFIG, initial } from '../../lib/utils'
+import { formatCurrency, formatCurrencyShort, formatDate, toDate, canManageLeads, LEAD_STATUS_CONFIG } from '../../lib/utils'
 import type { Partner, Lead, PartnerType } from '../../types'
 import toast from 'react-hot-toast'
 
@@ -154,22 +154,27 @@ export function PartnerDetail() {
   })
 
   return (
-    <div className="space-y-6">
-      {/* Back + header */}
-      <div className="flex items-center gap-4">
-        <button onClick={goBack} className="text-gray-400 hover:text-gray-200 transition-colors">
+    <div className="space-y-5 max-w-5xl">
+      {/* Back + header (same layout as the lead page) */}
+      <div className="flex items-start gap-4">
+        <button onClick={goBack} className="text-gray-500 hover:text-gray-300 mt-1">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="flex-1 min-w-0">
-          <h1 className="page-title truncate">{partner.firmName || partner.name}</h1>
-          {partner.firmName && <p className="text-sm text-gray-500">{partner.name}</p>}
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="page-title">{partner.firmName || partner.name}</h1>
+            <Badge
+              color={partner.status === 'active' ? 'text-green-400' : 'text-gray-400'}
+              bg={partner.status === 'active' ? 'bg-green-900/30' : 'bg-gray-800'}
+              className="text-sm px-3 py-1"
+            >
+              {partner.status === 'active' ? 'Active' : 'Inactive'}
+            </Badge>
+          </div>
+          <p className="text-xs text-gray-500 mt-1">
+            {partner.firmName ? `${partner.name} · ` : ''}{PARTNER_TYPE_LABELS[partner.type]}
+          </p>
         </div>
-        <Badge
-          color={partner.status === 'active' ? 'text-green-400' : 'text-gray-400'}
-          bg={partner.status === 'active' ? 'bg-green-900/30' : 'bg-gray-800'}
-        >
-          {partner.status === 'active' ? 'Active' : 'Inactive'}
-        </Badge>
         {!editing ? (
           <Button data-tour="add-btn" variant="secondary" icon={<Edit2 className="w-4 h-4" />} size="sm" onClick={() => setEditing(true)}>Edit</Button>
         ) : (
@@ -180,22 +185,13 @@ export function PartnerDetail() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Left: profile — pinned on desktop so it can't end before the
             stats+leads column and leave blank grid space next to it (see
             LeadDetail, which had the same 1-col/2-col grid and hit this). */}
         <div className="space-y-4 lg:sticky lg:top-5 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
-          <div className="glass-card p-5">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-xl flex items-center justify-center text-lg font-bold shrink-0"
-                style={{ background: '#C9A84020', color: '#C9A840', border: '1px solid #C9A84040' }}>
-                {initial(partner.firmName || partner.name)}
-              </div>
-              <div>
-                <p className="font-semibold text-gray-100">{partner.firmName || partner.name}</p>
-                <p className="text-xs text-gray-500">{PARTNER_TYPE_LABELS[partner.type]}</p>
-              </div>
-            </div>
+          <Card>
+            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">{editing ? 'Edit Partner' : 'Contact'}</h3>
 
             {editing ? (
               <div className="space-y-3">
@@ -222,53 +218,57 @@ export function PartnerDetail() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                <div className="flex items-center gap-2.5 text-sm text-gray-300">
-                  <Phone className="w-4 h-4 text-gray-500 shrink-0" />
-                  <span>{partner.phone}</span>
+                <div className="flex items-center gap-2 text-sm">
+                  <Phone className="w-4 h-4 text-gray-600" />
+                  <a href={`tel:${partner.phone}`} className="text-gray-200 hover:text-indigo-400">{partner.phone}</a>
                 </div>
                 {partner.whatsapp && (
-                  <div className="flex items-center gap-2.5 text-sm text-gray-300">
-                    <MessageCircle className="w-4 h-4 text-gray-500 shrink-0" />
-                    <span>{partner.whatsapp}</span>
+                  <div className="flex items-center gap-2 text-sm">
+                    <MessageCircle className="w-4 h-4 text-gray-600" />
+                    <a href={`https://wa.me/91${partner.whatsapp.replace(/\D/g, '').slice(-10)}`} target="_blank" rel="noopener noreferrer" className="text-gray-200 hover:text-green-400">{partner.whatsapp}</a>
                   </div>
                 )}
                 {partner.email && (
-                  <div className="flex items-center gap-2.5 text-sm text-gray-300">
-                    <Mail className="w-4 h-4 text-gray-500 shrink-0" />
-                    <span>{partner.email}</span>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Mail className="w-4 h-4 text-gray-600" />
+                    <a href={`mailto:${partner.email}`} className="text-gray-200 hover:text-indigo-400">{partner.email}</a>
                   </div>
                 )}
                 {partner.city && (
-                  <div className="flex items-center gap-2.5 text-sm text-gray-300">
-                    <MapPin className="w-4 h-4 text-gray-500 shrink-0" />
-                    <span>{partner.city}</span>
+                  <div className="flex items-start gap-2 text-sm">
+                    <MapPin className="w-4 h-4 text-gray-600 mt-0.5" />
+                    <span className="text-gray-400">{partner.city}</span>
                   </div>
                 )}
                 {partner.gstNo && (
-                  <div className="flex items-center gap-2.5 text-sm text-gray-300">
-                    <Building2 className="w-4 h-4 text-gray-500 shrink-0" />
-                    <span className="font-mono tracking-wide">{partner.gstNo}</span>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Building2 className="w-4 h-4 text-gray-600" />
+                    <span className="font-mono tracking-wide text-gray-300">{partner.gstNo}</span>
                   </div>
                 )}
+                <div className="pt-1 border-t border-gray-800 flex flex-col gap-1.5 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Type</span>
+                    <span className="text-gray-300">{PARTNER_TYPE_LABELS[partner.type]}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Added</span>
+                    <span className="text-gray-300">{formatDate(partner.createdAt)}</span>
+                  </div>
+                </div>
                 {partner.notes && (
-                  <div className="mt-3 pt-3 border-t border-gray-800">
+                  <div className="pt-1 border-t border-gray-800">
                     <p className="text-xs text-gray-500 mb-1">Notes</p>
                     <p className="text-sm text-gray-400">{partner.notes}</p>
                   </div>
                 )}
-                <div className="mt-3 pt-3 border-t border-gray-800">
-                  <p className="text-xs text-gray-500">Partner since {formatDate(partner.createdAt)}</p>
-                </div>
               </div>
             )}
-          </div>
+          </Card>
 
           {/* Follow-up */}
-          <div className="glass-card p-5">
-            <div className="flex items-center gap-2 mb-3">
-              <Clock className="w-4 h-4 text-gold-400" />
-              <h3 className="text-sm font-semibold text-gray-200">Follow-up</h3>
-            </div>
+          <Card>
+            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Follow-up</h3>
 
             {partner.nextFollowUp ? (
               <div className="mb-3">
@@ -313,7 +313,7 @@ export function PartnerDetail() {
                 </div>
               </div>
             )}
-          </div>
+          </Card>
 
           {/* Quote PDFs */}
           <QuoteDocuments
@@ -338,9 +338,9 @@ export function PartnerDetail() {
           </div>
 
           {/* Leads table */}
-          <div data-tour="partner-leads" className="glass-card overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-gray-200">Leads from this Partner ({totalLeads})</h3>
+          <div data-tour="partner-leads"><Card padding="none" className="overflow-hidden">
+            <div className="p-5 border-b border-gray-800 flex items-center justify-between">
+              <h3 className="section-header">Leads from this Partner ({totalLeads})</h3>
               <Link
                 to={`/leads?partnerId=${partner.id}`}
                 className="text-xs text-gold-400 hover:text-gold-300 transition-colors"
@@ -391,12 +391,12 @@ export function PartnerDetail() {
                 })}
               </div>
             )}
-          </div>
+          </Card></div>
 
           {/* Summary breakdown */}
           {totalLeads > 0 && (
-            <div className="glass-card p-5">
-              <h3 className="text-sm font-semibold text-gray-200 mb-4">Performance Breakdown</h3>
+            <Card>
+              <h3 className="section-header mb-4">Performance Breakdown</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-lg bg-green-900/30 flex items-center justify-center">
@@ -426,7 +426,7 @@ export function PartnerDetail() {
                   </div>
                 </div>
               </div>
-            </div>
+            </Card>
           )}
         </div>
       </div>
