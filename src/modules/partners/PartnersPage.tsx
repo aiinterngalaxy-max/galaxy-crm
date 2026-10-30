@@ -152,7 +152,9 @@ export function PartnersPage() {
 
   const filtered = partners.filter(p => {
     const q = search.toLowerCase()
+    const qDigits = q.replace(/\D/g, '')
     const matchSearch = !q || p.name.toLowerCase().includes(q) || (p.firmName || '').toLowerCase().includes(q) || (p.city || '').toLowerCase().includes(q)
+      || (p.phone || '').toLowerCase().includes(q) || (qDigits.length > 0 && (p.phone || '').replace(/\D/g, '').includes(qDigits))
     const matchType = !filterType || p.type === filterType
     return matchSearch && matchType
   })
@@ -190,7 +192,7 @@ export function PartnersPage() {
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="flex-1">
           <Input
-            placeholder="Search by name, firm, city…"
+            placeholder="Search by name, firm, city, phone…"
             leftIcon={<Search className="w-4 h-4" />}
             value={search}
             onChange={e => setSearch(e.target.value)}
