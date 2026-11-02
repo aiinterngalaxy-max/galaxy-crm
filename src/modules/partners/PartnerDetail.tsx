@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Phone, Mail, MapPin, MessageCircle, Building2,
-  TrendingUp, Users, CheckCircle2, XCircle, Clock, Edit2, Save, X, CalendarClock,
+  TrendingUp, Users, CheckCircle2, XCircle, Clock, Edit2, Save, X, CalendarClock, Plus,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
@@ -15,10 +15,33 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { QuoteDocuments } from '../../components/QuoteDocuments'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
-import { db, collection, doc, onSnapshot, updateDoc, serverTimestamp, query, where, Timestamp } from '../../lib/firebase'
+import { Modal } from '../../components/ui/Modal'
+import { ActivityLog } from '../leads/ActivityLog'
+import { CallRecordingField } from '../../components/CallRecordingField'
+import { recordingRequiredFor, recordingReady, recordingFields, analyzeCall, type RecordingAttachment } from '../../lib/callRecording'
+import { db, collection, doc, onSnapshot, updateDoc, getDocs, serverTimestamp, query, where, Timestamp } from '../../lib/firebase'
 import { formatCurrency, formatCurrencyShort, formatDate, toDate, canManageLeads, LEAD_STATUS_CONFIG } from '../../lib/utils'
-import type { Partner, Lead, PartnerType } from '../../types'
+import type { Partner, Lead, PartnerType, LeadActivity, ActivityType, CallOutcome } from '../../types'
 import toast from 'react-hot-toast'
+
+const ACTIVITY_TYPE_OPTIONS = [
+  { value: 'call', label: 'Phone Call' },
+  { value: 'meeting', label: 'Meeting' },
+  { value: 'whatsapp', label: 'WhatsApp' },
+  { value: 'email', label: 'Email' },
+  { value: 'note', label: 'Note' },
+  { value: 'follow_up', label: 'Follow-up Scheduled' },
+]
+
+const CALL_OUTCOME_OPTIONS = [
+  { value: 'answered', label: 'Answered' },
+  { value: 'ringing', label: 'Ringing' },
+  { value: 'voicemail', label: 'Voicemail' },
+  { value: 'no_answer', label: 'No Answer' },
+  { value: 'callback_requested', label: 'Callback Requested' },
+  { value: 'interested', label: 'Interested' },
+  { value: 'not_interested', label: 'Not Interested' },
+]
 
 const PARTNER_TYPE_OPTIONS = [
   { value: 'architect', label: 'Architect' },
@@ -53,6 +76,26 @@ export function PartnerDetail() {
   const [followUpDate, setFollowUpDate] = useState('')
   const [followUpNote, setFollowUpNote] = useState('')
   const [savingFollowUp, setSavingFollowUp] = useState(false)
+
+  // Log Activity (same form as a lead's). Entries live on the partner doc itself, newest first.
+  const [showActivityForm, setShowActivityForm] = useState(false)
+  const [actType, setActType] = useState<ActivityType>('call')
+  const [actNote, setActNote] = useState('')
+  const [actOutcome, setActOutcome] = useState<CallOutcome | ''>('')
+  const [actFollowUp, setActFollowUp] = useState('')
+  const [actRecording, setActRecording] = useState<RecordingAttachment | null>(null)
+  const [actPerformedBy, setActPerformedBy] = useState('')
+  const [actSubmitting, setActSubmitting] = useState(false)
+  const [bdUsers, setBdUsers] = useState<{ id: string; name: string }[]>([])
+
+  useEffect(() => {
+    getDocs(collection(db, 'users')).then(snap => {
+      setBdUsers(snap.docs
+        .map(d => ({ id: d.id, ...d.data() } as { id: string; name: string; role: string }))
+        .filter(u => ['bd_exec', 'dept_head', 'management', 'super_admin'].includes(u.role))
+        .map(u => ({ id: u.id, name: u.name })))
+    }).catch(console.error)
+  }, [])
 
   useEffect(() => {
     if (!id) return
@@ -129,6 +172,68 @@ export function PartnerDetail() {
     }
   }
 
+  const activities = ((partner?.activities ?? []) as LeadActivity[])
+
+  const saveActivities = async (next: LeadActivity[], extra: Record<string, unknown> = {}) => {
+    await updateDoc(doc(db, 'partners', id!), { activities: next, updatedAt: serverTimestamp(), ...extra })
+  }
+
+  const submitActivity = async () => {
+    if (!actNote.trim() || !id) return
+    if (recordingRequiredFor(actType) && !recordingReady(actRecording)) { toast.error('Upload the call recording first — a call follow-up cannot be saved without it'); return }
+    if (actRecording && !recordingReady(actRecording)) { toast.error('Wait for the recording to finish uploading'); return }
+    setActSubmitting(true)
+    try {
+      const performer = bdUsers.find(u => u.id === actPerformedBy) ?? { id: user?.id ?? '', name: user?.name ?? '' }
+      const entry: Record<string, unknown> = {
+        id: `act-${Date.now()}`,
+        leadId: id,
+        type: actType,
+        description: actNote.trim(),
+        performedBy: performer.id,
+        performedByName: performer.name,
+        createdAt: Timestamp.fromDate(new Date()),
+      }
+      if (actOutcome) entry.outcome = actOutcome
+      if (actFollowUp) entry.followUpDate = Timestamp.fromDate(new Date(actFollowUp))
+      if (recordingReady(actRecording)) Object.assign(entry, recordingFields(actRecording))
+      // like a lead: logging without a new follow-up date clears the pending reminder
+      await saveActivities([entry as unknown as LeadActivity, ...activities], {
+        nextFollowUp: actFollowUp ? Timestamp.fromDate(new Date(actFollowUp)) : null,
+        ...(actFollowUp ? {} : { followUpNote: '' }),
+      })
+      toast.success('Activity logged')
+      setShowActivityForm(false)
+      setActNote(''); setActRecording(null); setActOutcome(''); setActFollowUp(''); setActPerformedBy('')
+    } catch (err) {
+      console.error(err)
+      toast.error('Failed to log activity')
+    } finally {
+      setActSubmitting(false)
+    }
+  }
+
+  const deleteActivity = async (activityId: string) => {
+    try {
+      await saveActivities(activities.filter(a => a.id !== activityId))
+      toast.success('Activity deleted')
+    } catch {
+      toast.error('Failed to delete activity')
+    }
+  }
+
+  const analyseActivity = async (act: LeadActivity) => {
+    if (!act.transcript) return
+    toast.loading("Reading the customer's mood and interest…", { id: `an-${act.id}` })
+    try {
+      const analysis = await analyzeCall(act.transcript)
+      await saveActivities(activities.map(a => (a.id === act.id ? { ...a, analysis } : a)))
+      toast.success('Done', { id: `an-${act.id}` })
+    } catch {
+      toast.error('Could not read this call — please try again', { id: `an-${act.id}` })
+    }
+  }
+
   if (loading) return <PageLoader />
   if (!partner) return (
     <div className="text-center py-20 text-gray-500">
@@ -176,7 +281,12 @@ export function PartnerDetail() {
           </p>
         </div>
         {!editing ? (
-          <Button data-tour="add-btn" variant="secondary" icon={<Edit2 className="w-4 h-4" />} size="sm" onClick={() => setEditing(true)}>Edit</Button>
+          <div className="flex gap-2">
+            {canEdit && (
+              <Button variant="secondary" icon={<Plus className="w-4 h-4" />} size="sm" onClick={() => setShowActivityForm(true)}>Log Activity</Button>
+            )}
+            <Button data-tour="add-btn" variant="secondary" icon={<Edit2 className="w-4 h-4" />} size="sm" onClick={() => setEditing(true)}>Edit</Button>
+          </div>
         ) : (
           <div className="flex gap-2">
             <Button variant="secondary" icon={<X className="w-4 h-4" />} size="sm" onClick={() => { setEditing(false); setEditData(partner) }}>Cancel</Button>
@@ -393,6 +503,17 @@ export function PartnerDetail() {
             )}
           </Card></div>
 
+          {/* Activity timeline */}
+          <Card padding="none">
+            <div className="p-5 border-b border-gray-800 flex items-center justify-between">
+              <h3 className="section-header">Activity Timeline</h3>
+              {canEdit && (
+                <Button variant="secondary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowActivityForm(true)}>Log Activity</Button>
+              )}
+            </div>
+            <ActivityLog activities={activities} onDelete={canEdit ? deleteActivity : undefined} onAnalyse={canEdit ? analyseActivity : undefined} />
+          </Card>
+
           {/* Summary breakdown */}
           {totalLeads > 0 && (
             <Card>
@@ -430,6 +551,43 @@ export function PartnerDetail() {
           )}
         </div>
       </div>
+
+      {/* Log Activity Modal */}
+      <Modal
+        open={showActivityForm}
+        onClose={() => setShowActivityForm(false)}
+        title="Log Activity"
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowActivityForm(false)}>Cancel</Button>
+            <Button onClick={submitActivity} loading={actSubmitting}
+              disabled={(recordingRequiredFor(actType) && !recordingReady(actRecording)) || (!!actRecording && !recordingReady(actRecording))}>Save Activity</Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Select label="Activity Type" options={ACTIVITY_TYPE_OPTIONS} value={actType}
+            onChange={e => setActType(e.target.value as ActivityType)} />
+          {actType === 'call' && (
+            <Select label="Call Outcome" options={CALL_OUTCOME_OPTIONS} placeholder="Select outcome"
+              value={actOutcome} onChange={e => setActOutcome(e.target.value as CallOutcome)} />
+          )}
+          <Textarea label="Notes *" placeholder="What happened? Key points discussed…"
+            value={actNote} onChange={e => setActNote(e.target.value)} rows={3} />
+          <CallRecordingField value={actRecording} onChange={setActRecording} required={recordingRequiredFor(actType)} />
+          <Select
+            label="Performed by"
+            value={actPerformedBy || user?.id || ''}
+            onChange={e => setActPerformedBy(e.target.value)}
+            options={bdUsers.map(u => ({ value: u.id, label: u.name }))}
+            placeholder={user?.name ?? 'Select team member'}
+          />
+          <Input label="Schedule Follow-up" type="datetime-local"
+            value={actFollowUp} onChange={e => setActFollowUp(e.target.value)}
+            hint="Leave blank if no further follow-up is needed — this clears any pending reminder for this partner." />
+        </div>
+      </Modal>
     </div>
   )
 }

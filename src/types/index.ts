@@ -648,6 +648,8 @@ export interface Partner {
   nextFollowUp?: Timestamp
   followUpNote?: string
   quoteDocuments?: QuoteDoc[]
+  /** Log Activity entries (calls, meetings, notes), newest first */
+  activities?: LeadActivity[]
   createdBy: string
   createdAt: Timestamp
   updatedAt: Timestamp
