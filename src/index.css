@@ -555,6 +555,44 @@ select option:hover, select option:focus, select option:checked { background-col
 
 .recharts-tooltip-wrapper { outline: none !important; }
 
+/* Leads filter dropdown panel (MultiSelect in LeadsPage.tsx). Solid colours
+   per theme so the list never shows the table through it. */
+:root {
+  --filter-panel-bg: #111118;
+  --filter-panel-border: #374151;
+  --filter-panel-text: #f1f5f9;
+  --filter-panel-hover: #1f2937;
+}
+[data-theme="dark-classic"] {
+  --filter-panel-bg: #18181b;
+  --filter-panel-border: #3f3f46;
+}
+[data-theme="funky-chaos"] {
+  --filter-panel-bg: #14002a;
+  --filter-panel-border: rgba(0,255,200,0.45);
+  --filter-panel-hover: #2a0a4a;
+}
+[data-theme="light-glass"] {
+  --filter-panel-bg: #ffffff;
+  --filter-panel-border: #cbd5e1;
+  --filter-panel-text: #0f172a;
+  --filter-panel-hover: #f1f5f9;
+}
+.leads-filter-panel {
+  background-color: var(--filter-panel-bg);
+  border-color: var(--filter-panel-border);
+  opacity: 1;
+}
+.leads-filter-panel label {
+  color: var(--filter-panel-text);
+}
+.leads-filter-panel label:hover {
+  background-color: var(--filter-panel-hover);
+}
+.leads-filter-divider {
+  border-top: 1px solid var(--filter-panel-border);
+}
+
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
