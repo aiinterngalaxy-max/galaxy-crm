@@ -44,7 +44,8 @@ const LEADS_FILTERS_KEY = 'galaxy-leads-filters'
 
 interface StoredLeadsFilters {
   searchQuery: string
-  filterStage: LeadStatus | 'all'
+  // Empty array = "All Stages". Same checkbox shape as filterPlatform.
+  filterStage: LeadStatus[]
   // Empty array = "All Platforms". A plain multi-select rather than a native
   // <select multiple> so picking two or three platforms doesn't need
   // ctrl/cmd-click, which most people never discover.
@@ -64,6 +65,10 @@ function loadStoredLeadsFilters(): Partial<StoredLeadsFilters> {
     // filter saved before the checkbox dropdown doesn't break the new array logic.
     if (typeof stored.filterMonth === 'string') {
       stored.filterMonth = stored.filterMonth === 'all' ? [] : [stored.filterMonth]
+    }
+    // filterStage was a single value ('all' or a stage) before the checkbox dropdown.
+    if (typeof stored.filterStage === 'string') {
+      stored.filterStage = stored.filterStage === 'all' ? [] : [stored.filterStage]
     }
     return stored
   } catch {
@@ -149,7 +154,7 @@ export function LeadsPage() {
   // at the top of the list regardless of where you'd scrolled to.
   const listScrollRef = useScrollRestoration('leads-list-table')
   const [searchQuery, setSearchQuery] = useState(() => loadStoredLeadsFilters().searchQuery ?? '')
-  const [filterStage, setFilterStage] = useState<LeadStatus | 'all'>(() => loadStoredLeadsFilters().filterStage ?? 'all')
+  const [filterStage, setFilterStage] = useState<LeadStatus[]>(() => loadStoredLeadsFilters().filterStage ?? [])
   const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
   const [filterEmployee, setFilterEmployee] = useState<string>(() => loadStoredLeadsFilters().filterEmployee ?? 'all')
   const [filterDate, setFilterDate] = useState<string>(() => loadStoredLeadsFilters().filterDate ?? '')
@@ -272,7 +277,7 @@ export function LeadsPage() {
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     let list = leads.filter(l => {
-      const matchStage = filterStage === 'all' || l.status === filterStage
+      const matchStage = filterStage.length === 0 || filterStage.includes(l.status)
       const matchPlatform = filterPlatform.length === 0 || filterPlatform.includes(l.source)
       const emp = filterEmployee.trim().toLowerCase()
       // Assigned-to OR tier, so leads tagged "(Ketan Shah)" show up too
@@ -369,16 +374,14 @@ export function LeadsPage() {
         </div>
 
         {/* Stage dropdown */}
-        <select
-          value={filterStage}
-          onChange={e => setFilterStage(e.target.value as LeadStatus | 'all')}
-          className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
-        >
-          <option value="all">All Stages</option>
-          {ALL_STAGES.map(s => (
-            <option key={s} value={s}>{LEAD_STATUS_CONFIG[s].label}</option>
-          ))}
-        </select>
+        {/* Stage dropdown — checkbox multi-select, same as platform. */}
+        <MultiSelect
+          options={ALL_STAGES.map(s => ({ value: s, label: LEAD_STATUS_CONFIG[s].label }))}
+          selected={filterStage}
+          onChange={next => setFilterStage(next as LeadStatus[])}
+          allLabel="All Stages"
+          noun="stages"
+        />
 
         {/* Platform dropdown — multi-select, so two or three platforms can be
             picked at once instead of only one at a time. */}
@@ -468,8 +471,8 @@ export function LeadsPage() {
       {/* Kanban View */}
       {viewMode === 'kanban' && (
         <div className="flex gap-4 overflow-x-auto pb-4">
-          {(filterStage !== 'all' && PIPELINE_STAGES.includes(filterStage as LeadStatus)
-            ? [filterStage as LeadStatus]
+          {(PIPELINE_STAGES.filter(s => filterStage.includes(s)).length > 0
+            ? PIPELINE_STAGES.filter(s => filterStage.includes(s))
             : PIPELINE_STAGES
           ).map(status => {
             const stageLeads = filtered.filter(l => l.status === status)
@@ -509,7 +512,7 @@ export function LeadsPage() {
           {!loading && filtered.length === 0 && (
             <EmptyState
               title="No leads found"
-              description={searchQuery || filterStage !== 'all' || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth.length > 0 ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
+              description={searchQuery || filterStage.length > 0 || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth.length > 0 ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
               action={canCreate ? { label: 'Add Lead', onClick: () => setShowForm(true), icon: <Plus className="w-4 h-4" /> } : undefined}
             />
           )}
