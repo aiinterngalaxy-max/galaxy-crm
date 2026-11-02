@@ -19,6 +19,7 @@ import {
   query, orderBy, serverTimestamp, Timestamp, storage
 } from '../../lib/firebase'
 import { uploadFile } from '../../lib/firebase'
+import { uploadToCloudinary } from '../../lib/cloudinaryUpload'
 import {
   PROJECT_STATUS_CONFIG, MILESTONE_STATUS_CONFIG,
   formatCurrency, formatDate, canManageProjects
@@ -758,76 +759,55 @@ export function ProjectDetail() {
 
   // ── File uploads ─────────────────────────────────────────────────────────────
 
-  async function handleSopUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file || !id) return
-    setUploadingSop(true)
+  // SOP, Layout and DWG all go to Cloudinary (Firebase Storage needs the paid plan,
+  // so uploadFile() was failing for SOP/Layout). Any file type, several at once.
+  async function uploadProjectFiles(
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'sopUrls' | 'layoutUrls' | 'dwgUrls',
+    setBusy: (v: boolean) => void,
+    label: string,
+  ) {
+    const input = e.target
+    const files = Array.from(input.files || [])
+    if (!files.length || !id) return
+    setBusy(true)
     try {
-      const url = await uploadFile(`projects/${id}/sop/${Date.now()}_${file.name}`, file)
-      const current: string[] = (project as any)?.sopUrls || []
-      const sopUrls = [...current, url]
-      await updateDoc(doc(db, 'projects', id), { sopUrls, updatedAt: serverTimestamp() })
-      setProject(prev => prev ? { ...prev, sopUrls } as Project : null)
-      toast.success('SOP uploaded')
-    } catch {
-      toast.error('Upload failed')
-    } finally {
-      setUploadingSop(false)
-      if (sopInputRef.current) sopInputRef.current.value = ''
-    }
-  }
-
-  async function handleDwgUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file || !id) return
-    setUploadingDwg(true)
-    try {
-      const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME
-      const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('upload_preset', uploadPreset)
-      formData.append('resource_type', 'raw')
-      const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`, {
-        method: 'POST',
-        body: formData,
-      })
-      if (!res.ok) throw new Error(`Cloudinary error: ${res.statusText}`)
-      const data = await res.json()
-      const url: string = data.secure_url
-      const fileName: string = file.name
-      const current: { url: string; name: string }[] = (project as any)?.dwgUrls || []
-      const dwgUrls = [...current, { url, name: fileName }]
-      await updateDoc(doc(db, 'projects', id), { dwgUrls, updatedAt: serverTimestamp() })
-      setProject(prev => prev ? { ...prev, dwgUrls } as Project : null)
-      toast.success('DWG file uploaded')
+      const uploaded: { url: string; name: string }[] = []
+      const failed: string[] = []
+      for (const file of files) {
+        try {
+          const { url } = await uploadToCloudinary(file, file.name)
+          uploaded.push({ url, name: file.name })
+        } catch (err: any) {
+          console.error(`${label} upload error:`, err)
+          failed.push(`${file.name}: ${err?.message || 'failed'}`)
+        }
+      }
+      if (uploaded.length) {
+        const current: any[] = (project as any)?.[field] || []
+        // SOP/Layout were stored as plain URL strings; DWG as {url, name}. Keep
+        // old entries as they are and add new ones with their file name.
+        const next = [...current, ...uploaded]
+        await updateDoc(doc(db, 'projects', id), { [field]: next, updatedAt: serverTimestamp() })
+        setProject(prev => prev ? { ...prev, [field]: next } as Project : null)
+        toast.success(`${uploaded.length} ${label} file(s) uploaded`)
+      }
+      if (failed.length) toast.error(failed.join('; '))
     } catch (err: any) {
-      console.error('ZIP upload error:', err)
+      console.error(`${label} save error:`, err)
       toast.error(err?.message || 'Upload failed')
     } finally {
-      setUploadingDwg(false)
-      if (dwgInputRef.current) dwgInputRef.current.value = ''
+      setBusy(false)
+      input.value = ''
     }
   }
 
-  async function handleLayoutUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file || !id) return
-    setUploadingLayout(true)
-    try {
-      const url = await uploadFile(`projects/${id}/layout/${Date.now()}_${file.name}`, file)
-      const current: string[] = (project as any)?.layoutUrls || []
-      const layoutUrls = [...current, url]
-      await updateDoc(doc(db, 'projects', id), { layoutUrls, updatedAt: serverTimestamp() })
-      setProject(prev => prev ? { ...prev, layoutUrls } as Project : null)
-      toast.success('Layout uploaded')
-    } catch {
-      toast.error('Upload failed')
-    } finally {
-      setUploadingLayout(false)
-      if (layoutInputRef.current) layoutInputRef.current.value = ''
-    }
-  }
+  const handleSopUpload = (e: React.ChangeEvent<HTMLInputElement>) =>
+    uploadProjectFiles(e, 'sopUrls', setUploadingSop, 'SOP')
+  const handleDwgUpload = (e: React.ChangeEvent<HTMLInputElement>) =>
+    uploadProjectFiles(e, 'dwgUrls', setUploadingDwg, 'DWG')
+  const handleLayoutUpload = (e: React.ChangeEvent<HTMLInputElement>) =>
+    uploadProjectFiles(e, 'layoutUrls', setUploadingLayout, 'Layout')
 
   async function handleImagesUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || [])
@@ -1252,7 +1232,7 @@ export function ProjectDetail() {
                 Upload
               </Button>
             )}
-            <input ref={dwgInputRef} type="file" accept=".dwg,.dxf" className="hidden" onChange={handleDwgUpload} />
+            <input ref={dwgInputRef} type="file" multiple accept=".dwg,.dxf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,image/*" className="hidden" onChange={handleDwgUpload} />
           </div>
           {((project as any)?.dwgUrls?.length ?? 0) === 0 ? (
             <p className="text-xs text-gray-600">No DWG files uploaded.</p>
@@ -1260,7 +1240,7 @@ export function ProjectDetail() {
             <div className="space-y-1.5">
               {((project as any)?.dwgUrls || []).map((entry: any, i: number) => {
                 const url = typeof entry === 'string' ? entry : entry.url
-                const name = typeof entry === 'string' ? `ZIP File ${i + 1}` : entry.name
+                const name = typeof entry === 'string' ? `DWG File ${i + 1}` : entry.name
                 return (
                   <a key={i} href={url} target="_blank" rel="noreferrer"
                     className="flex items-center gap-2 text-xs text-indigo-400 hover:text-indigo-300">
@@ -1284,19 +1264,23 @@ export function ProjectDetail() {
                 Upload
               </Button>
             )}
-            <input ref={sopInputRef} type="file" className="hidden" onChange={handleSopUpload} />
+            <input ref={sopInputRef} type="file" multiple className="hidden" onChange={handleSopUpload} />
           </div>
           {(p.sopUrls?.length ?? 0) === 0 ? (
             <p className="text-xs text-gray-600">No SOP files uploaded.</p>
           ) : (
             <div className="space-y-1.5">
-              {(p.sopUrls || []).map((url, i) => (
-                <a key={i} href={url} target="_blank" rel="noreferrer"
-                  className="flex items-center gap-2 text-xs text-indigo-400 hover:text-indigo-300">
-                  <ExternalLink className="w-3 h-3" />
-                  SOP File {i + 1}
-                </a>
-              ))}
+              {((p.sopUrls || []) as any[]).map((entry, i) => {
+                const url = typeof entry === 'string' ? entry : entry.url
+                const name = typeof entry === 'string' ? `SOP File ${i + 1}` : entry.name
+                return (
+                  <a key={i} href={url} target="_blank" rel="noreferrer"
+                    className="flex items-center gap-2 text-xs text-indigo-400 hover:text-indigo-300">
+                    <ExternalLink className="w-3 h-3" />
+                    {name}
+                  </a>
+                )
+              })}
             </div>
           )}
         </Card>
@@ -1312,19 +1296,23 @@ export function ProjectDetail() {
                 Upload
               </Button>
             )}
-            <input ref={layoutInputRef} type="file" className="hidden" onChange={handleLayoutUpload} />
+            <input ref={layoutInputRef} type="file" multiple className="hidden" onChange={handleLayoutUpload} />
           </div>
           {(p.layoutUrls?.length ?? 0) === 0 ? (
             <p className="text-xs text-gray-600">No layout files uploaded.</p>
           ) : (
             <div className="space-y-1.5">
-              {(p.layoutUrls || []).map((url, i) => (
-                <a key={i} href={url} target="_blank" rel="noreferrer"
-                  className="flex items-center gap-2 text-xs text-indigo-400 hover:text-indigo-300">
-                  <ExternalLink className="w-3 h-3" />
-                  Layout File {i + 1}
-                </a>
-              ))}
+              {((p.layoutUrls || []) as any[]).map((entry, i) => {
+                const url = typeof entry === 'string' ? entry : entry.url
+                const name = typeof entry === 'string' ? `Layout File ${i + 1}` : entry.name
+                return (
+                  <a key={i} href={url} target="_blank" rel="noreferrer"
+                    className="flex items-center gap-2 text-xs text-indigo-400 hover:text-indigo-300">
+                    <ExternalLink className="w-3 h-3" />
+                    {name}
+                  </a>
+                )
+              })}
             </div>
           )}
         </Card>
