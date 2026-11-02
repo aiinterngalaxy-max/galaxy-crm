@@ -116,14 +116,16 @@ function MultiSelect({ options, selected, onChange, allLabel, noun }: {
       </button>
 
       {open && (
-        <div className="absolute z-30 mt-1 min-w-[13rem] max-h-72 overflow-y-auto rounded-lg border border-gray-700 bg-gray-800 shadow-xl py-1">
-          <label className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer">
+        // leads-filter-panel uses its own solid colours (see index.css). Theme
+        // overrides turn bg-gray-800 semi-transparent, which let rows show through.
+        <div className="leads-filter-panel absolute z-30 mt-1 min-w-[13rem] max-h-72 overflow-y-auto rounded-lg border shadow-xl py-1">
+          <label className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer">
             <input type="checkbox" checked={selected.length === 0} onChange={() => onChange([])} className="accent-indigo-500" />
             {allLabel}
           </label>
-          <div className="border-t border-gray-700 my-1" />
+          <div className="leads-filter-divider my-1" />
           {options.map(o => (
-            <label key={o.value} className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700/60 cursor-pointer capitalize">
+            <label key={o.value} className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer capitalize">
               <input type="checkbox" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} className="accent-indigo-500" />
               {o.label}
             </label>
