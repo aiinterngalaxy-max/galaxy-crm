@@ -788,19 +788,20 @@ export function ProjectDetail() {
   }
 
   async function handleDwgUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file || !id) return
+    const files = Array.from(e.target.files || [])
+    if (!files.length || !id) return
     setUploadingDwg(true)
     try {
-      const url = await uploadCompressed(file)
-      const fileName: string = file.name
+      const uploaded = await Promise.all(
+        files.map(async f => ({ url: await uploadCompressed(f), name: f.name })),
+      )
       const current: { url: string; name: string }[] = (project as any)?.dwgUrls || []
-      const dwgUrls = [...current, { url, name: fileName }]
+      const dwgUrls = [...current, ...uploaded]
       await updateDoc(doc(db, 'projects', id), { dwgUrls, updatedAt: serverTimestamp() })
       setProject(prev => prev ? { ...prev, dwgUrls } as Project : null)
-      toast.success('DWG file uploaded')
+      toast.success(`${uploaded.length} file(s) uploaded`)
     } catch (err: any) {
-      console.error('ZIP upload error:', err)
+      console.error('DWG upload error:', err)
       toast.error(err?.message || 'Upload failed')
     } finally {
       setUploadingDwg(false)
@@ -1242,7 +1243,7 @@ export function ProjectDetail() {
         {/* ZIP Files */}
         <Card>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-gray-200">DWG Files</h2>
+            <h2 className="text-sm font-semibold text-gray-200">DWG Files & Images</h2>
             {canManage && (
               <Button size="sm" variant="secondary" icon={<Upload className="w-3.5 h-3.5" />}
                 loading={uploadingDwg}
@@ -1250,10 +1251,10 @@ export function ProjectDetail() {
                 Upload
               </Button>
             )}
-            <input ref={dwgInputRef} type="file" accept=".dwg,.dxf" className="hidden" onChange={handleDwgUpload} />
+            <input ref={dwgInputRef} type="file" multiple accept=".dwg,.dxf,.zip,.pdf,image/*" className="hidden" onChange={handleDwgUpload} />
           </div>
           {((project as any)?.dwgUrls?.length ?? 0) === 0 ? (
-            <p className="text-xs text-gray-600">No DWG files uploaded.</p>
+            <p className="text-xs text-gray-600">No DWG files or images uploaded.</p>
           ) : (
             <div className="space-y-1.5">
               {((project as any)?.dwgUrls || []).map((entry: any, i: number) => {
