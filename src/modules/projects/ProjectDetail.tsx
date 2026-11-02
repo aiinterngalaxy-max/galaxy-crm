@@ -18,7 +18,8 @@ import {
   db, doc, getDoc, collection, getDocs, addDoc, updateDoc, deleteDoc,
   query, orderBy, serverTimestamp, Timestamp, storage
 } from '../../lib/firebase'
-import { uploadFile } from '../../lib/firebase'
+import { uploadToCloudinary } from '../../lib/cloudinaryUpload'
+import { compressForUpload } from '../../lib/uploadCompression'
 import {
   PROJECT_STATUS_CONFIG, MILESTONE_STATUS_CONFIG,
   formatCurrency, formatDate, canManageProjects
@@ -758,19 +759,28 @@ export function ProjectDetail() {
 
   // ── File uploads ─────────────────────────────────────────────────────────────
 
+  // Compresses images and large PDFs automatically, then uploads. Files that
+  // can't be compressed (DWG, ZIP, etc.) go up unchanged.
+  async function uploadCompressed(file: File): Promise<string> {
+    const { blob } = await compressForUpload(file)
+    const { url } = await uploadToCloudinary(blob, file.name)
+    return url
+  }
+
   async function handleSopUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file || !id) return
     setUploadingSop(true)
     try {
-      const url = await uploadFile(`projects/${id}/sop/${Date.now()}_${file.name}`, file)
+      const url = await uploadCompressed(file)
       const current: string[] = (project as any)?.sopUrls || []
       const sopUrls = [...current, url]
       await updateDoc(doc(db, 'projects', id), { sopUrls, updatedAt: serverTimestamp() })
       setProject(prev => prev ? { ...prev, sopUrls } as Project : null)
       toast.success('SOP uploaded')
-    } catch {
-      toast.error('Upload failed')
+    } catch (err: any) {
+      console.error('SOP upload error:', err)
+      toast.error(err?.message || 'Upload failed')
     } finally {
       setUploadingSop(false)
       if (sopInputRef.current) sopInputRef.current.value = ''
@@ -782,19 +792,7 @@ export function ProjectDetail() {
     if (!file || !id) return
     setUploadingDwg(true)
     try {
-      const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME
-      const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('upload_preset', uploadPreset)
-      formData.append('resource_type', 'raw')
-      const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`, {
-        method: 'POST',
-        body: formData,
-      })
-      if (!res.ok) throw new Error(`Cloudinary error: ${res.statusText}`)
-      const data = await res.json()
-      const url: string = data.secure_url
+      const url = await uploadCompressed(file)
       const fileName: string = file.name
       const current: { url: string; name: string }[] = (project as any)?.dwgUrls || []
       const dwgUrls = [...current, { url, name: fileName }]
@@ -815,14 +813,15 @@ export function ProjectDetail() {
     if (!file || !id) return
     setUploadingLayout(true)
     try {
-      const url = await uploadFile(`projects/${id}/layout/${Date.now()}_${file.name}`, file)
+      const url = await uploadCompressed(file)
       const current: string[] = (project as any)?.layoutUrls || []
       const layoutUrls = [...current, url]
       await updateDoc(doc(db, 'projects', id), { layoutUrls, updatedAt: serverTimestamp() })
       setProject(prev => prev ? { ...prev, layoutUrls } as Project : null)
       toast.success('Layout uploaded')
-    } catch {
-      toast.error('Upload failed')
+    } catch (err: any) {
+      console.error('Layout upload error:', err)
+      toast.error(err?.message || 'Upload failed')
     } finally {
       setUploadingLayout(false)
       if (layoutInputRef.current) layoutInputRef.current.value = ''
@@ -834,16 +833,15 @@ export function ProjectDetail() {
     if (!files.length || !id) return
     setUploadingImages(true)
     try {
-      const urls = await Promise.all(
-        files.map(f => uploadFile(`projects/${id}/images/${Date.now()}_${f.name}`, f))
-      )
+      const urls = await Promise.all(files.map(f => uploadCompressed(f)))
       const current: string[] = (project as any)?.siteImages || []
       const siteImages = [...current, ...urls]
       await updateDoc(doc(db, 'projects', id), { siteImages, updatedAt: serverTimestamp() })
       setProject(prev => prev ? { ...prev, siteImages } as Project : null)
       toast.success(`${urls.length} image(s) uploaded`)
-    } catch {
-      toast.error('Upload failed')
+    } catch (err: any) {
+      console.error('Image upload error:', err)
+      toast.error(err?.message || 'Upload failed')
     } finally {
       setUploadingImages(false)
       if (imagesInputRef.current) imagesInputRef.current.value = ''
