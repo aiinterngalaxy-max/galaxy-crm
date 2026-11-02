@@ -1402,6 +1402,8 @@ async function handleDebugVoiceStatus(req: VercelRequest, res: VercelResponse) {
       lastHeartbeatAgoSec: beat > 0 ? Math.round((Date.now() - beat) / 1000) : null,
       version: (agent as any).serverVersion ?? null,
       inboundRegistered: (agent as any).inboundRegistered ?? null,
+      lastInboundAgoSec: (agent as any).lastInboundAt?.toMillis?.() ? Math.round((Date.now() - (agent as any).lastInboundAt.toMillis()) / 1000) : null,
+      lastInboundFrom: (agent as any).lastInboundFrom ?? null,
       activeCallId: (agent as any).activeCallId ?? null,
     },
     recentInbound: (await db.collectionGroup('calls').orderBy('createdAt', 'desc').limit(40).get().catch(() => null))?.docs

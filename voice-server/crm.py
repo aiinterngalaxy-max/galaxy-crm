@@ -233,6 +233,16 @@ class Crm:
             merge=True,
         )
 
+    def note_inbound(self, caller: str) -> None:
+        """Record that Viva delivered an incoming call, before anything can go wrong with it — if the CRM never shows
+        one, the call is being stopped at Viva, not by this agent."""
+        try:
+            self.db.collection("settings").document("voiceAgent").set(
+                {"lastInboundAt": firestore.SERVER_TIMESTAMP, "lastInboundFrom": caller or "unknown"}, merge=True
+            )
+        except Exception:
+            pass
+
     def mark_offline(self) -> None:
         try:
             self.db.collection("settings").document("voiceAgent").set(

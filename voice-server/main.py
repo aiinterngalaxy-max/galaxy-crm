@@ -35,7 +35,7 @@ from bot import CALLBACK_CTX, run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.3.2"  # 1.3.2: employee call-backs are answered (line freed right after hangup; a busy line keeps ringing instead of BUSY). 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
+VERSION = "1.3.3"  # 1.3.3: every incoming ring is recorded in settings/voiceAgent (lastInboundAt/From). 1.3.2: employee call-backs are answered (line freed right after hangup; a busy line keeps ringing instead of BUSY). 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -489,6 +489,7 @@ async def serve(phone: SipPhone, sip_account: str):
             pending_inbound["n"] -= 1
 
     def on_incoming(call: InboundCall):
+        asyncio.create_task(asyncio.to_thread(crm.note_inbound, call.caller_raw))
         if call.caller in INBOUND_IGNORE and os.getenv("TWIN_CALLS", "on").lower() == "off":
             logger.info(f"Incoming call from {call.caller} is on INBOUND_IGNORE_NUMBERS - not answering")
             asyncio.create_task(call.reject(486))
