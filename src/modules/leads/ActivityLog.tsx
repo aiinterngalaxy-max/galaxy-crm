@@ -23,15 +23,8 @@ interface ActivityLogProps {
 }
 
 export function ActivityLog({ activities, onDelete, onAnalyse }: ActivityLogProps) {
-  if (activities.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center">
-        <Clock className="w-8 h-8 text-gray-800 mb-3" />
-        <p className="text-sm text-gray-600">No activities yet</p>
-        <p className="text-xs text-gray-700 mt-1">Log a call, meeting, or note above</p>
-      </div>
-    )
-  }
+  // Empty state removed: Log Activity already sits next to Edit at the top of the page.
+  if (activities.length === 0) return null
 
   return (
     <div className="relative p-5">
