@@ -220,9 +220,17 @@ function voiceServerHandlesCallbackRequest(version: string): boolean {
   return maj > 1 || (maj === 1 && min >= 3)
 }
 
+/** voice-server 1.3.4+ holds the one-hour retry of a call-back request until its exact time and skips it when the
+ *  employee's report is already in (reportSince). Older servers (1.3.3 has no such check) get the retry from the
+ *  hourly trigger instead. */
+function voiceServerSchedulesRetries(version: string): boolean {
+  const [maj, min, pat] = version.split('.').map(n => Number(n) || 0)
+  return maj > 1 || (maj === 1 && (min > 3 || (min === 3 && pat >= 4)))
+}
+
 async function queueGalaxyCall(
   db: FirebaseFirestore.Firestore,
-  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' | 'callback-request'; notBefore?: string },
+  job: { employeeId: string; employeeName: string; phoneNumber: string; source: 'manual' | 'daily' | 'callback-request'; notBefore?: string; reportSince?: string },
 ): Promise<string> {
   // The "turn your location on" reminder call was switched off for good
   // (2026-10-02, at the owner's request): the only automatic AI call is the
@@ -915,7 +923,10 @@ async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
 const CALLBACK_MODE = true
 const CALLBACK_RETRY_MS = 60 * 60 * 1000 // 1 hour between attempts
 const MAX_CALLBACK_ATTEMPTS = 2 // first call + exactly 1 hourly retry per night (Krish, 27 Oct 2026)
-const FIRST_CALL_LEAD_MIN = 20 // the first call is queued this early and held by the voice server until the exact slot time
+// The first call is queued as soon as a run sees the employee that day and held by the voice server until the exact
+// slot time, so it no longer depends on a run landing in a narrow window before the slot. A run that finds the slot
+// already more than this long past does not ring them late; it reports 'missed-slot' instead.
+const FIRST_CALL_GRACE_MS = 30 * 60_000
 
 function istDateKey(nowMs: number): string {
   return new Date(nowMs + 330 * 60_000).toISOString().slice(0, 10)
@@ -932,9 +943,11 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   const istNow = new Date(now + 330 * 60_000)
   const istMinutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
   const db = getAdminDb()
-  if (!voiceServerHandlesCallbackRequest((await getVoiceAgentSettings(db)).serverVersion)) {
+  const { serverVersion } = await getVoiceAgentSettings(db)
+  if (!voiceServerHandlesCallbackRequest(serverVersion)) {
     return res.status(200).json({ skipped: true, reason: 'voice server older than 1.3.0 — update it first' })
   }
+  const schedulesRetries = voiceServerSchedulesRetries(serverVersion)
   const empSnap = await db.collection('employees').get()
   const results: { employeeId: string; name: string; result: string }[] = []
 
@@ -952,10 +965,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
       continue
     }
     const slot = callSlotsFor(name)[0]
-    if (istMinutes < slot - FIRST_CALL_LEAD_MIN) {
-      results.push({ employeeId: doc.id, name, result: 'not-yet-due' })
-      continue
-    }
+    const slotMs = istMidnightUtc + slot * 60_000
 
     const reqRef = db.collection('callbackRequests').doc(doc.id)
     const reqSnap = await reqRef.get()
@@ -970,6 +980,13 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
 
     if (state?.status === 'resolved' || state?.status === 'gave-up') {
       results.push({ employeeId: doc.id, name, result: `skipped-${state.status}` })
+      continue
+    }
+
+    // The first call and its one-hour retry were both queued up front, with exact times. Nothing more to decide
+    // today; the voice server checks for the report when the retry is due.
+    if (state?.retryVoiceCallId) {
+      results.push({ employeeId: doc.id, name, result: 'already-scheduled' })
       continue
     }
 
@@ -1015,17 +1032,32 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
       continue
     }
 
+    const firstCall = !state
+    if (firstCall && now > slotMs + FIRST_CALL_GRACE_MS) {
+      results.push({ employeeId: doc.id, name, result: 'missed-slot' })
+      continue
+    }
+
     try {
-      // First call rings at exactly the person's slot time (held by the voice server until then);
-      // a retry is already an hour late, so it goes out now.
-      const slotMs = istMidnightUtc + slot * 60_000
-      const dueMs = !state && slotMs > now ? slotMs : now
+      // The first call rings at exactly the slot time, held by the voice server until then (or right away if this
+      // run is within the grace window after it). The retry is queued now for exactly one hour after that, so it
+      // never waits for a later trigger. On an older voice server it is still queued by the hourly run instead.
+      const dueMs = firstCall ? Math.max(slotMs, now) : now
       const voiceCallId = await queueGalaxyCall(db, {
         employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'callback-request',
         ...(dueMs > now ? { notBefore: new Date(dueMs).toISOString() } : {}),
       })
+      let retryVoiceCallId: string | undefined
+      if (firstCall && schedulesRetries) {
+        retryVoiceCallId = await queueGalaxyCall(db, {
+          employeeId: doc.id, employeeName: name, phoneNumber: phone, source: 'callback-request',
+          notBefore: new Date(dueMs + CALLBACK_RETRY_MS).toISOString(),
+          reportSince: new Date(dueMs).toISOString(),
+        })
+      }
       await reqRef.set({
         lastVoiceCallId: voiceCallId,
+        ...(retryVoiceCallId ? { retryVoiceCallId } : {}),
         employeeId: doc.id,
         employeeName: name,
         phoneNumber: phone,
@@ -1035,7 +1067,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
         attempts: (state?.attempts ?? 0) + 1,
         ...(state ? {} : { createdAt: FieldValue.serverTimestamp() }),
       }, { merge: true })
-      results.push({ employeeId: doc.id, name, result: state ? 'retried' : 'first-call' })
+      results.push({ employeeId: doc.id, name, result: firstCall ? 'first-call' : 'retried' })
     } catch (err: any) {
       results.push({ employeeId: doc.id, name, result: `error: ${err?.message || 'unknown'}` })
     }

@@ -35,7 +35,7 @@ from bot import CALLBACK_CTX, run_conversation  # noqa: E402
 from report import build_report, encode_mp3, transcript_text, translate_transcript  # noqa: E402
 from sip_phone import CallAudio, InboundCall, SipConfig, SipPhone, to_viva_number  # noqa: E402
 
-VERSION = "1.3.3"  # 1.3.3: every incoming ring is recorded in settings/voiceAgent (lastInboundAt/From). 1.3.2: employee call-backs are answered (line freed right after hangup; a busy line keeps ringing instead of BUSY). 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
+VERSION = "1.3.4"  # 1.3.4: a call-back's retry (reportSince) is skipped when the employee's report is already in. 1.3.3: every incoming ring is recorded in settings/voiceAgent (lastInboundAt/From). 1.3.2: employee call-backs are answered (line freed right after hangup; a busy line keeps ringing instead of BUSY). 1.3.1: clearer recordings (timeline-aligned far end, denoise, no clipping, 64 kbps). 1.3.0: source "callback-request" = say "please call me back" in Hindi, hang up. 1.2.0: "are you free?" + call-back scheduling, noise/background-voice filters. 1.1.0: honours voiceCalls notBefore
 RING_TIMEOUT_S = int(os.getenv("RING_TIMEOUT_SECONDS", "45"))
 HEARTBEAT_S = 45
 MAX_QUEUE_AGE_S = 2 * 60 * 60
@@ -634,6 +634,14 @@ async def handle_job(crm, phone: SipPhone, call_id: str, data: dict, release=lam
         logger.info(f"Job {call_id}: queued at {created}, too old — skipping")
         await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="expired")
         return
+
+    # The one-hour retry of a call-back request: skip it if the employee has already sent their site report since
+    # the first call (queued with reportSince by api/vapi handleCallbackCron).
+    if data.get("reportSince") and data.get("employeeId"):
+        if await asyncio.to_thread(crm.employee_reported_since, data["employeeId"], data["reportSince"]):
+            logger.info(f"Job {call_id}: site report already received since {data['reportSince']} — retry skipped")
+            await asyncio.to_thread(crm.set_status, call_id, "ended", endedReason="report-already-received")
+            return
 
     def on_status(s: str):
         # One writer thread keeps live-status updates in order (ringing before in-progress).
