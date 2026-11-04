@@ -27,6 +27,7 @@ const LABEL_MAP: Record<string, string> = {
   accountDocuments: 'Account Document',
   suppliers: 'Supplier',
   demoLogs: 'Demo',
+  employees: 'Employee',
 }
 
 /**

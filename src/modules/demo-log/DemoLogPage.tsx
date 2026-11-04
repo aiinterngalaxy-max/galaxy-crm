@@ -211,6 +211,19 @@ export function DemoLogPage() {
     }
   }
 
+  // Matches the employees delete rule in firestore.rules (management only).
+  const canDeleteEmployee = role === 'super_admin' || role === 'management'
+
+  const handleDeleteEmployee = async (emp: Employee) => {
+    if (!window.confirm(`Delete ${emp.name} from the employee roster? They will also disappear from Projects → Employees and Employee Location. Their past demos stay in the log. The employee goes to the Recycle Bin.`)) return
+    try {
+      await trashItem('employees', emp.id, user?.id ?? '', user?.name ?? 'Unknown')
+      toast.success(`${emp.name} moved to Recycle Bin`)
+    } catch {
+      toast.error('Failed to delete employee')
+    }
+  }
+
   if (loading) return <PageLoader />
 
   return (
@@ -246,11 +259,18 @@ export function DemoLogPage() {
               <Card key={emp.id}>
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-sm font-semibold text-gray-100 truncate">{emp.name}</h3>
-                  {canManage && (
-                    <button onClick={() => openAdd(emp.id)} className="shrink-0 flex items-center gap-1 text-xs px-2 py-1 rounded-lg border border-gray-800 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors text-gray-400">
-                      <PlayCircle className="w-3.5 h-3.5" /> Log Demo
-                    </button>
-                  )}
+                  <div className="shrink-0 flex items-center gap-1.5">
+                    {canManage && (
+                      <button onClick={() => openAdd(emp.id)} className="flex items-center gap-1 text-xs px-2 py-1 rounded-lg border border-gray-800 hover:border-indigo-500 hover:bg-gray-800/50 transition-colors text-gray-400">
+                        <PlayCircle className="w-3.5 h-3.5" /> Log Demo
+                      </button>
+                    )}
+                    {canDeleteEmployee && employees.some(e => e.id === emp.id) && (
+                      <button onClick={() => handleDeleteEmployee(emp)} title={`Delete ${emp.name}`} className="p-1 rounded-lg border border-gray-800 hover:border-red-500 hover:bg-red-900/20 transition-colors text-gray-500 hover:text-red-400">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {empDemos.length === 0 ? (

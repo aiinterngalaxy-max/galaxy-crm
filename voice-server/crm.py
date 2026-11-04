@@ -82,6 +82,25 @@ class Crm:
             {"status": status, "updatedAt": firestore.SERVER_TIMESTAMP, **extra}, merge=True
         )
 
+    def employee_reported_since(self, employee_id: str, since_iso: str) -> bool:
+        """True if the employee has already called back with a site report after `since_iso`. Checked when a
+        call-back retry comes due, so it is skipped the moment the report is in. Same rule as handleCallbackCron:
+        an inbound call with client reports, or a real transcript."""
+        since = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
+        calls = (self.db.collection("employees").document(employee_id).collection("calls")
+                 .where(filter=FieldFilter("createdAt", ">", since)).stream())
+        for c in calls:
+            d = c.to_dict() or {}
+            if d.get("direction") != "inbound":
+                continue
+            reports = (d.get("analysis") or {}).get("clientReports")
+            if isinstance(reports, list) and reports:
+                return True
+            transcript = d.get("transcript")
+            if isinstance(transcript, str) and len(transcript.strip()) > 60:
+                return True
+        return False
+
     # ── results ──────────────────────────────────────────────────────────
     def upload_recording(self, employee_id: str, call_id: str, mp3: bytes) -> str:
         """Upload to Cloudinary, the CRM's file store (Firebase Storage isn't
