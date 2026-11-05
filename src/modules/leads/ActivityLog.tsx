@@ -20,9 +20,11 @@ interface ActivityLogProps {
   onDelete?: (activityId: string) => void
   /** run the sentiment reading on a call that was saved without one */
   onAnalyse?: (activity: LeadActivity) => void
+  /** optional small label per entry, e.g. which lead it belongs to (used by the partner timeline) */
+  contextLabel?: (activity: LeadActivity) => string | undefined
 }
 
-export function ActivityLog({ activities, onDelete, onAnalyse }: ActivityLogProps) {
+export function ActivityLog({ activities, onDelete, onAnalyse, contextLabel }: ActivityLogProps) {
   if (activities.length === 0) return null
 
   return (
@@ -90,6 +92,9 @@ export function ActivityLog({ activities, onDelete, onAnalyse }: ActivityLogProp
                 )}
                 <div className="flex items-center gap-3 mt-1">
                   <span className="text-xs text-gray-600">{act.performedByName}</span>
+                  {contextLabel?.(act) && (
+                    <span className="text-xs text-gray-500">· {contextLabel(act)}</span>
+                  )}
                   {act.followUpDate && (
                     <span className="text-xs text-yellow-400 flex items-center gap-1">
                       <Clock className="w-3 h-3" />

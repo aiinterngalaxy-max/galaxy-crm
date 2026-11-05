@@ -13,11 +13,12 @@ import { StatCard } from '../../components/ui/Card'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { QuoteDocuments } from '../../components/QuoteDocuments'
+import { ActivityLog } from '../leads/ActivityLog'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
 import { db, collection, doc, onSnapshot, updateDoc, serverTimestamp, query, where } from '../../lib/firebase'
 import { formatCurrency, formatCurrencyShort, formatDate, canManageLeads, LEAD_STATUS_CONFIG, initial } from '../../lib/utils'
-import type { Partner, Lead, PartnerType } from '../../types'
+import type { Partner, Lead, LeadActivity, PartnerType } from '../../types'
 import toast from 'react-hot-toast'
 
 const PARTNER_TYPE_OPTIONS = [
@@ -50,6 +51,8 @@ export function PartnerDetail() {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editData, setEditData] = useState<Partial<Partner>>({})
+  // activities of each lead under this partner, keyed by lead id
+  const [activityByLead, setActivityByLead] = useState<Record<string, LeadActivity[]>>({})
 
   useEffect(() => {
     if (!id) return
@@ -72,6 +75,21 @@ export function PartnerDetail() {
     )
     return unsub
   }, [id])
+
+  // Subscribe to the activities of every lead under this partner (one listener per lead)
+  const leadIdsKey = leads.map(l => l.id).join(',')
+  useEffect(() => {
+    const ids = leadIdsKey ? leadIdsKey.split(',') : []
+    const unsubs = ids.map(leadId =>
+      onSnapshot(collection(db, 'leads', leadId, 'activities'), snap => {
+        setActivityByLead(prev => ({
+          ...prev,
+          [leadId]: snap.docs.map(d => ({ id: d.id, leadId, ...d.data() }) as LeadActivity),
+        }))
+      })
+    )
+    return () => unsubs.forEach(u => u())
+  }, [leadIdsKey])
 
   const handleSave = async () => {
     if (!id) return
@@ -113,6 +131,12 @@ export function PartnerDetail() {
     const bO = ['won', 'lost'].includes(b.status) ? (order[b.status as keyof typeof order] ?? 0) : 0
     return aO - bO
   })
+
+  // Combined timeline across this partner's current leads, newest first
+  const leadNameById = Object.fromEntries(leads.map(l => [l.id, l.name]))
+  const timeline = leads
+    .flatMap(l => activityByLead[l.id] ?? [])
+    .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
 
   return (
     <div className="space-y-6">
@@ -244,6 +268,27 @@ export function PartnerDetail() {
             />
             <StatCard label="Revenue" value={totalRevenue > 0 ? formatCurrencyShort(totalRevenue) : '₹0'} icon={<TrendingUp className="w-5 h-5 text-gold-400" />} iconBg="bg-gold-500/20" />
             <StatCard label="Pipeline" value={pipelineValue > 0 ? formatCurrencyShort(pipelineValue) : '₹0'} icon={<Clock className="w-5 h-5 text-violet-400" />} iconBg="bg-violet-500/20" />
+          </div>
+
+          {/* Activity timeline — combined from all leads under this partner */}
+          <div className="glass-card overflow-hidden">
+            <div className="px-5 py-3 border-b border-gray-800">
+              <h3 className="text-sm font-semibold text-gray-200">Activity Timeline</h3>
+            </div>
+            {timeline.length === 0 ? (
+              <div className="px-5 py-10">
+                <EmptyState
+                  icon={<Clock className="w-6 h-6" />}
+                  title="No activity yet"
+                  description="Calls, notes and updates on this partner's leads will appear here"
+                />
+              </div>
+            ) : (
+              <ActivityLog
+                activities={timeline}
+                contextLabel={act => leadNameById[act.leadId]}
+              />
+            )}
           </div>
 
           {/* Leads table */}
