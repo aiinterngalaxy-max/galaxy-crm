@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate, Link } from 'react-router-dom'
+import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Phone, Mail, MapPin, MessageCircle, Building2,
   TrendingUp, Users, CheckCircle2, XCircle, Clock, Edit2, Save, X,
@@ -17,7 +17,7 @@ import { ActivityLog } from '../leads/ActivityLog'
 import { useAuth } from '../../contexts/AuthContext'
 import { useGoBack } from '../../hooks/useGoBack'
 import { db, collection, doc, onSnapshot, updateDoc, serverTimestamp, query, where } from '../../lib/firebase'
-import { formatCurrency, formatCurrencyShort, formatDate, canManageLeads, LEAD_STATUS_CONFIG, initial } from '../../lib/utils'
+import { formatCurrency, formatCurrencyShort, formatDate, canManageLeads, initial } from '../../lib/utils'
 import type { Partner, Lead, LeadActivity, PartnerType } from '../../types'
 import toast from 'react-hot-toast'
 
@@ -123,14 +123,6 @@ export function PartnerDetail() {
   const totalRevenue = wonLeads.reduce((s, l) => s + (l.estimatedBudget || 0), 0)
   const pipelineValue = activeLeads.reduce((s, l) => s + (l.estimatedBudget || 0), 0)
   const conversionRate = totalLeads > 0 ? Math.round((wonLeads.length / totalLeads) * 100) : 0
-
-  // Sort leads: active first, then won, then lost
-  const sortedLeads = [...leads].sort((a, b) => {
-    const order = { won: 1, lost: 2 }
-    const aO = ['won', 'lost'].includes(a.status) ? (order[a.status as keyof typeof order] ?? 0) : 0
-    const bO = ['won', 'lost'].includes(b.status) ? (order[b.status as keyof typeof order] ?? 0) : 0
-    return aO - bO
-  })
 
   // Combined timeline across this partner's current leads, newest first
   const leadNameById = Object.fromEntries(leads.map(l => [l.id, l.name]))
@@ -288,62 +280,6 @@ export function PartnerDetail() {
                 activities={timeline}
                 contextLabel={act => leadNameById[act.leadId]}
               />
-            )}
-          </div>
-
-          {/* Leads table */}
-          <div data-tour="partner-leads" className="glass-card overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-gray-200">Leads from this Partner ({totalLeads})</h3>
-              <Link
-                to={`/leads?partnerId=${partner.id}`}
-                className="text-xs text-gold-400 hover:text-gold-300 transition-colors"
-              >
-                View all
-              </Link>
-            </div>
-
-            {leads.length === 0 ? (
-              <div className="px-5 py-10">
-                <EmptyState
-                  icon={<Users className="w-6 h-6" />}
-                  title="No leads yet"
-                  description="When you add a lead from this partner, it will appear here"
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-gray-800">
-                {sortedLeads.map(lead => {
-                  const statusCfg = LEAD_STATUS_CONFIG[lead.status]
-                  return (
-                    <Link
-                      key={lead.id}
-                      to={`/leads/${lead.id}`}
-                      className="flex items-center gap-4 px-5 py-3.5 hover:bg-white/[0.02] transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-200 truncate">{lead.name}</p>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {lead.address && (
-                            <p className="text-xs text-gray-500 truncate">{lead.address}</p>
-                          )}
-                          {lead.propertySize && (
-                            <span className="text-xs text-gray-600">· {lead.propertySize}</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        {lead.estimatedBudget && (
-                          <p className="text-sm text-gray-300 hidden sm:block">{formatCurrencyShort(lead.estimatedBudget)}</p>
-                        )}
-                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusCfg.color} ${statusCfg.bg}`}>
-                          {statusCfg.label}
-                        </span>
-                      </div>
-                    </Link>
-                  )
-                })}
-              </div>
             )}
           </div>
 
