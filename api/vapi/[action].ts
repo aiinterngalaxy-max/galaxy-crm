@@ -731,14 +731,14 @@ function todayKey(): string {
  * daily-calls system, kept out on purpose below. The retry itself is NOT a second fixed time — handleCallbackCron
  * calls again exactly 1 hour after the last attempt (CALLBACK_RETRY_MS) if no site report has come in, which is
  * why these times already line up to produce the exact schedule asked for (Krish, 27 Oct 2026):
- *   Dheeraj 6:00 PM, retry 7:00 PM — Darshan 8:30 PM, retry 9:30 PM — Sufiyan/Shahid/Majid 10:30 PM, retry 11:30 PM
+ *   Dheeraj 6:00 PM, retry 7:00 PM — Darshan 8:30 PM, retry 9:30 PM — Shahid 10:00 PM, retry 11:00 PM — Sufiyan/Majid 10:30 PM, retry 11:30 PM
  * Matched on the employee's first name (loose, the CRM spells some names oddly).
  */
 const DEFAULT_CALL_SLOTS = [21 * 60 + 30]
 const CALL_SLOT_RULES: { name: RegExp; slots: number[] }[] = [
   { name: /^dh[ie]+raj/, slots: [18 * 60] },        // Dheeraj: 6:00 PM, auto-retry 7:00 PM (1hr later) if no report
   { name: /^darsh?an/, slots: [20 * 60 + 30] },     // Darshan: 8:30 PM, auto-retry 9:30 PM
-  { name: /^shah[ie]+d/, slots: [22 * 60 + 30] },   // Shahid: 10:30 PM, auto-retry 11:30 PM
+  { name: /^shah[ie]+d/, slots: [22 * 60] },        // Shahid: 10:00 PM, auto-retry 11:00 PM
   { name: /^suf/, slots: [22 * 60 + 30] },          // Sufiyan: 10:30 PM, auto-retry 11:30 PM
   { name: /^maj[ie]+d/, slots: [22 * 60 + 30] },    // Majid: 10:30 PM, auto-retry 11:30 PM
 ]
