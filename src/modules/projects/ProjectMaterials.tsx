@@ -710,11 +710,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
   // ── Return to office → remove from delivered, log in Non-Working Inventory ───
   const doReturn = async (order: OrderItem, qty: number, note: string) => {
-    if (qty <= 0 || qty > order.deliveredQty) { toast.error(`Enter 1–${order.deliveredQty} units`); return }
+    if (!Number.isFinite(qty) || qty <= 0) { toast.error('Enter the quantity received back'); return }
     if (!note.trim()) { toast.error('Write a note about the return'); return }
     try {
       const batch = writeBatch(db)
-      batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), { deliveredQty: order.deliveredQty - qty })
+      batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), { deliveredQty: Math.max(0, order.deliveredQty - qty) })
       batch.set(doc(collection(db, 'projects', projectId, 'faultyItems')), {
         itemCode: order.itemCode,
         itemName: order.itemName,
@@ -907,7 +907,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                       }}
                     />
                   </th>
-                  {['Code', 'Item', 'Ordered', 'Delivered', 'Pending', 'In Stock', ''].map(h => (
+                  {['Code', 'Item', 'Ordered', 'Delivered', 'Pending', 'In Stock', canManage ? 'Return' : '', ''].map(h => (
                     <th key={h} className="px-4 py-2.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -933,13 +933,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                       </td>
                       <td className="px-4 py-2.5 text-xs font-mono text-gray-300 whitespace-nowrap">{o.itemCode}</td>
                       <td className="px-4 py-2.5 text-xs text-gray-200">
-                        {canManage && o.deliveredQty > 0 ? (
-                          <button type="button" onClick={() => setReturnTarget(o)}
-                            title="Returned to office? Click to log it"
-                            className="text-left hover:text-amber-400 hover:underline decoration-dotted underline-offset-2 transition-colors">
-                            {o.itemName}
-                          </button>
-                        ) : o.itemName}
+                        {o.itemName}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-gray-400 text-right">{o.orderedQty}</td>
                       <td className="px-4 py-2.5 text-xs text-green-400 text-right">{o.deliveredQty}</td>
@@ -947,6 +941,16 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                         <span className={cn('text-xs font-semibold', done ? 'text-gray-500' : 'text-yellow-400')}>{pending}</span>
                       </td>
                       <td className={cn('px-4 py-2.5 text-xs text-right', stock < pending ? 'text-red-400' : 'text-gray-400')}>{stock}</td>
+                      {canManage && (
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            onClick={() => setReturnTarget(o)}
+                            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-amber-900/30 text-amber-400 hover:bg-amber-900/50 transition-colors"
+                          >
+                            <Undo2 className="w-3.5 h-3.5" /> Return
+                          </button>
+                        </td>
+                      )}
                       <td className="px-4 py-2.5 text-right">
                         {done ? (
                           <span className="inline-flex items-center gap-1 text-xs text-green-400"><Check className="w-3.5 h-3.5" /> Done</span>
@@ -1022,7 +1026,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
       {/* Return to office modal */}
       {returnTarget && (
-        <ReturnModal order={returnTarget} onConfirm={(q, n) => doReturn(returnTarget, q, n)} onClose={() => setReturnTarget(null)} />
+        <ReturnModal orders={orderItems} initialId={returnTarget.id} onConfirm={(o, q, n) => doReturn(o, q, n)} onClose={() => setReturnTarget(null)} />
       )}
 
       {/* Colors modal */}
@@ -1682,19 +1686,22 @@ function DispatchModal({ order, stock, onConfirm, onClose }: {
 
 // ─── Return-to-office modal ─────────────────────────────────────────────────────
 
-function ReturnModal({ order, onConfirm, onClose }: {
-  order: OrderItem
-  onConfirm: (qty: number, note: string) => Promise<void> | void
+function ReturnModal({ orders, initialId, onConfirm, onClose }: {
+  orders: OrderItem[]
+  initialId: string
+  onConfirm: (order: OrderItem, qty: number, note: string) => Promise<void> | void
   onClose: () => void
 }) {
+  const [orderId, setOrderId] = useState(initialId)
   const [qty, setQty] = useState('1')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const order = orders.find(o => o.id === orderId) ?? orders[0]
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSaving(true)
-    await onConfirm(Number(qty), note)
+    await onConfirm(order, Number(qty), note)
     setSaving(false)
   }
 
@@ -1702,28 +1709,31 @@ function ReturnModal({ order, onConfirm, onClose }: {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)' }}>
       <div className="glass-card w-full max-w-sm rounded-2xl p-6 space-y-5">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-100 flex items-center gap-2"><Undo2 className="w-5 h-5 text-amber-400" /> Returned to Office</h2>
+          <h2 className="text-base font-semibold text-gray-100 flex items-center gap-2"><Undo2 className="w-5 h-5 text-amber-400" /> Return Product</h2>
           <button onClick={onClose} className="text-gray-500 hover:text-gray-300"><X className="w-5 h-5" /></button>
-        </div>
-        <div className="bg-gray-800/50 rounded-xl p-3 space-y-1">
-          <p className="text-xs font-medium text-gray-200">{order.itemName}</p>
-          <p className="text-xs text-gray-500">{order.itemCode} · Delivered: <span className="text-green-400 font-medium">{order.deliveredQty}</span></p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           <div>
-            <label className="form-label">Quantity returned *</label>
-            <input autoFocus type="number" min="1" max={order.deliveredQty} className="form-input"
+            <label className="form-label">Product *</label>
+            <select className="form-input" value={orderId} onChange={e => setOrderId(e.target.value)}>
+              {orders.map(o => <option key={o.id} value={o.id}>{o.itemName} ({o.itemCode})</option>)}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">Delivered so far: <span className="text-green-400 font-medium">{order.deliveredQty}</span></p>
+          </div>
+          <div>
+            <label className="form-label">Quantity received back *</label>
+            <input autoFocus type="number" min="1" className="form-input"
               value={qty} onChange={e => setQty(e.target.value)} />
           </div>
           <div>
-            <label className="form-label">Note *</label>
-            <textarea className="form-input resize-none" rows={3} placeholder="Why was it returned? e.g. broken, not responding…"
+            <label className="form-label">Why was it returned? *</label>
+            <textarea className="form-input resize-none" rows={3} placeholder="e.g. broken, not responding, wrong colour…"
               value={note} onChange={e => setNote(e.target.value)} />
           </div>
-          <p className="text-xs text-gray-500">It will be added to Non-Working Inventory and taken off the delivered count (stock is not changed).</p>
+          <p className="text-xs text-gray-500">Saved to Non-Working Inventory and taken off the Delivered count (stock is not changed).</p>
           <div className="flex gap-3 pt-1">
             <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Move to Non-Working</Button>
+            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Save</Button>
           </div>
         </form>
       </div>
