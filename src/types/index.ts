@@ -118,6 +118,7 @@ export interface Lead {
   partnerId?: string
   partnerName?: string
   convertedToCustomerId?: string
+  convertedToProjectId?: string
   floorPlanUrl?: string
   floorPlanDocuments?: QuoteDoc[]
   quoteDocuments?: QuoteDoc[]
