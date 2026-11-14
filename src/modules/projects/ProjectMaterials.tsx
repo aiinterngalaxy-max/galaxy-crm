@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette, Undo2 } from 'lucide-react'
+import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette, Undo2, Plus } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import {
   db, collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy,
-  serverTimestamp, runTransaction, getDocs, writeBatch,
+  serverTimestamp, runTransaction, getDocs, writeBatch, arrayUnion, increment,
 } from '../../lib/firebase'
 import { ColorsModal, emptyColorSelections, type ColorSelections } from './ColorsModal'
 import type { InventoryItem, StockStatus } from '../../types'
@@ -25,6 +25,7 @@ interface OrderItem {
   unitPrice: number
   orderedQty: number
   deliveredQty: number
+  addedQty?: number // total units the client added on after the original order
 }
 
 type CurtainMotorType = 'standard' | 'tabular'
@@ -235,6 +236,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [importing, setImporting] = useState(false)
   const [dispatchTarget, setDispatchTarget] = useState<OrderItem | null>(null)
   const [returnTarget, setReturnTarget] = useState<OrderItem | null>(null)
+  const [addOnTarget, setAddOnTarget] = useState<OrderItem | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkDispatchOpen, setBulkDispatchOpen] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
@@ -733,6 +735,23 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
   }
 
+  // ── Add-on: client wants more of an item after the original order ───────────
+  const doAddOn = async (order: OrderItem, qty: number, note: string) => {
+    if (!Number.isInteger(qty) || qty <= 0) { toast.error('Enter how many more the client wants'); return }
+    try {
+      await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), {
+        orderedQty: increment(qty),
+        addedQty: increment(qty),
+        addOnLog: arrayUnion({ qty, note: note.trim(), by: userName, date: new Date().toISOString() }),
+      })
+      toast.success(`Added +${qty} to ${order.itemName}`)
+      setAddOnTarget(null)
+    } catch (err) {
+      toast.error('Failed to add')
+      console.error(err)
+    }
+  }
+
   // ── Bulk dispatch ─────────────────────────────────────────────────────────────
   const doBulkDispatch = async (rows: { order: OrderItem; qty: number }[]) => {
     try {
@@ -935,7 +954,18 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                       <td className="px-4 py-2.5 text-xs text-gray-200">
                         {o.itemName}
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-400 text-right">{o.orderedQty}</td>
+                      <td className="px-4 py-2.5 text-xs text-gray-400 text-right whitespace-nowrap">
+                        {o.orderedQty}
+                        {(o.addedQty ?? 0) > 0 && (
+                          <span className="ml-1 text-[10px] text-sky-400" title={`Original ${o.orderedQty - (o.addedQty ?? 0)} + ${o.addedQty} add-on`}>(+{o.addedQty})</span>
+                        )}
+                        {canManage && (
+                          <button type="button" onClick={() => setAddOnTarget(o)} title="Client wants more? Add on"
+                            className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded bg-sky-900/40 text-sky-400 hover:bg-sky-900/70 align-middle">
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5 text-xs text-green-400 text-right">{o.deliveredQty}</td>
                       <td className="px-4 py-2.5 text-right">
                         <span className={cn('text-xs font-semibold', done ? 'text-gray-500' : 'text-yellow-400')}>{pending}</span>
@@ -1022,6 +1052,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           onConfirm={qty => doDispatch(dispatchTarget, qty)}
           onClose={() => setDispatchTarget(null)}
         />
+      )}
+
+      {/* Add-on modal */}
+      {addOnTarget && (
+        <AddOnModal order={addOnTarget} onConfirm={(q, n) => doAddOn(addOnTarget, q, n)} onClose={() => setAddOnTarget(null)} />
       )}
 
       {/* Return to office modal */}
@@ -1734,6 +1769,58 @@ function ReturnModal({ orders, initialId, onConfirm, onClose }: {
           <div className="flex gap-3 pt-1">
             <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" className="flex-1" loading={saving}>Save</Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ─── Add-on modal ───────────────────────────────────────────────────────────────
+
+function AddOnModal({ order, onConfirm, onClose }: {
+  order: OrderItem
+  onConfirm: (qty: number, note: string) => Promise<void> | void
+  onClose: () => void
+}) {
+  const [qty, setQty] = useState('1')
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const added = Number(qty) > 0 ? Number(qty) : 0
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    await onConfirm(Number(qty), note)
+    setSaving(false)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)' }}>
+      <div className="glass-card w-full max-w-sm rounded-2xl p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-gray-100 flex items-center gap-2"><Plus className="w-5 h-5 text-sky-400" /> Add-on Order</h2>
+          <button onClick={onClose} className="text-gray-500 hover:text-gray-300"><X className="w-5 h-5" /></button>
+        </div>
+        <div className="bg-gray-800/50 rounded-xl p-3 space-y-1">
+          <p className="text-xs font-medium text-gray-200">{order.itemName}</p>
+          <p className="text-xs text-gray-500">
+            {order.itemCode} · Ordered: <span className="text-gray-200 font-medium">{order.orderedQty}</span>
+            {' '}→ <span className="text-sky-400 font-medium">{order.orderedQty + added}</span>
+          </p>
+        </div>
+        <form onSubmit={submit} className="space-y-4">
+          <div>
+            <label className="form-label">Extra quantity client wants *</label>
+            <input autoFocus type="number" min="1" className="form-input" value={qty} onChange={e => setQty(e.target.value)} />
+          </div>
+          <div>
+            <label className="form-label">Note (optional)</label>
+            <input className="form-input" placeholder="e.g. client added one more room" value={note} onChange={e => setNote(e.target.value)} />
+          </div>
+          <div className="flex gap-3 pt-1">
+            <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Add</Button>
           </div>
         </form>
       </div>
