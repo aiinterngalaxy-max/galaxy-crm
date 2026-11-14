@@ -1329,45 +1329,6 @@ export function ProjectDetail() {
         </Card>
       </div>
 
-      {/* ── Client Access ── */}
-      <div data-tour="client-link"><Card>
-        <h2 className="text-sm font-semibold text-gray-200 mb-4">Client Access</h2>
-        {!accessCode ? (
-          <div className="flex items-center gap-3">
-            <p className="text-xs text-gray-500">No access code generated yet.</p>
-            {canManage && (
-              <Button size="sm" variant="secondary" icon={<RefreshCw className="w-3.5 h-3.5" />}
-                loading={regeneratingCode} onClick={regenerateAccessCode}>
-                Generate Code
-              </Button>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="bg-gray-800 border border-gray-700 rounded-lg px-4 py-2">
-              <p className="text-xs text-gray-500 mb-0.5">Access Code</p>
-              <p className="text-lg font-bold text-indigo-400 font-mono tracking-wider">{accessCode}</p>
-            </div>
-            <div className="flex gap-2 flex-wrap">
-              <Button size="sm" variant="secondary" icon={<Copy className="w-3.5 h-3.5" />}
-                onClick={() => copyToClipboard(accessCode, 'Access code')}>
-                Copy Code
-              </Button>
-              <Button size="sm" variant="secondary" icon={<Copy className="w-3.5 h-3.5" />}
-                onClick={() => copyToClipboard(clientLink, 'Client link')}>
-                Copy Client Link
-              </Button>
-              {canManage && (
-                <Button size="sm" variant="ghost" icon={<RefreshCw className="w-3.5 h-3.5" />}
-                  loading={regeneratingCode} onClick={regenerateAccessCode}>
-                  Regenerate
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-      </Card></div>
-
       {/* ── Site Images ── */}
       <Card>
         <div className="flex items-center justify-between mb-4">
