@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette } from 'lucide-react'
+import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette, Undo2 } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import {
@@ -234,6 +234,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [mapping, setMapping] = useState<MappingRow[] | null>(null)
   const [importing, setImporting] = useState(false)
   const [dispatchTarget, setDispatchTarget] = useState<OrderItem | null>(null)
+  const [returnTarget, setReturnTarget] = useState<OrderItem | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkDispatchOpen, setBulkDispatchOpen] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
@@ -707,6 +708,31 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
   }
 
+  // ── Return to office → remove from delivered, log in Non-Working Inventory ───
+  const doReturn = async (order: OrderItem, qty: number, note: string) => {
+    if (qty <= 0 || qty > order.deliveredQty) { toast.error(`Enter 1–${order.deliveredQty} units`); return }
+    if (!note.trim()) { toast.error('Write a note about the return'); return }
+    try {
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), { deliveredQty: order.deliveredQty - qty })
+      batch.set(doc(collection(db, 'projects', projectId, 'faultyItems')), {
+        itemCode: order.itemCode,
+        itemName: order.itemName,
+        qty,
+        reason: note.trim(),
+        reportedByName: userName,
+        source: 'returned-to-office',
+        createdAt: serverTimestamp(),
+      })
+      await batch.commit()
+      toast.success(`${qty} × ${order.itemName} moved to Non-Working Inventory`)
+      setReturnTarget(null)
+    } catch (err) {
+      toast.error('Failed to log return')
+      console.error(err)
+    }
+  }
+
   // ── Bulk dispatch ─────────────────────────────────────────────────────────────
   const doBulkDispatch = async (rows: { order: OrderItem; qty: number }[]) => {
     try {
@@ -906,7 +932,15 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                         )}
                       </td>
                       <td className="px-4 py-2.5 text-xs font-mono text-gray-300 whitespace-nowrap">{o.itemCode}</td>
-                      <td className="px-4 py-2.5 text-xs text-gray-200">{o.itemName}</td>
+                      <td className="px-4 py-2.5 text-xs text-gray-200">
+                        {canManage && o.deliveredQty > 0 ? (
+                          <button type="button" onClick={() => setReturnTarget(o)}
+                            title="Returned to office? Click to log it"
+                            className="text-left hover:text-amber-400 hover:underline decoration-dotted underline-offset-2 transition-colors">
+                            {o.itemName}
+                          </button>
+                        ) : o.itemName}
+                      </td>
                       <td className="px-4 py-2.5 text-xs text-gray-400 text-right">{o.orderedQty}</td>
                       <td className="px-4 py-2.5 text-xs text-green-400 text-right">{o.deliveredQty}</td>
                       <td className="px-4 py-2.5 text-right">
@@ -984,6 +1018,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           onConfirm={qty => doDispatch(dispatchTarget, qty)}
           onClose={() => setDispatchTarget(null)}
         />
+      )}
+
+      {/* Return to office modal */}
+      {returnTarget && (
+        <ReturnModal order={returnTarget} onConfirm={(q, n) => doReturn(returnTarget, q, n)} onClose={() => setReturnTarget(null)} />
       )}
 
       {/* Colors modal */}
@@ -1634,6 +1673,57 @@ function DispatchModal({ order, stock, onConfirm, onClose }: {
           <div className="flex gap-3 pt-1">
             <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" className="flex-1" loading={saving} disabled={max <= 0}>Confirm Dispatch</Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ─── Return-to-office modal ─────────────────────────────────────────────────────
+
+function ReturnModal({ order, onConfirm, onClose }: {
+  order: OrderItem
+  onConfirm: (qty: number, note: string) => Promise<void> | void
+  onClose: () => void
+}) {
+  const [qty, setQty] = useState('1')
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    await onConfirm(Number(qty), note)
+    setSaving(false)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)' }}>
+      <div className="glass-card w-full max-w-sm rounded-2xl p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-gray-100 flex items-center gap-2"><Undo2 className="w-5 h-5 text-amber-400" /> Returned to Office</h2>
+          <button onClick={onClose} className="text-gray-500 hover:text-gray-300"><X className="w-5 h-5" /></button>
+        </div>
+        <div className="bg-gray-800/50 rounded-xl p-3 space-y-1">
+          <p className="text-xs font-medium text-gray-200">{order.itemName}</p>
+          <p className="text-xs text-gray-500">{order.itemCode} · Delivered: <span className="text-green-400 font-medium">{order.deliveredQty}</span></p>
+        </div>
+        <form onSubmit={submit} className="space-y-4">
+          <div>
+            <label className="form-label">Quantity returned *</label>
+            <input autoFocus type="number" min="1" max={order.deliveredQty} className="form-input"
+              value={qty} onChange={e => setQty(e.target.value)} />
+          </div>
+          <div>
+            <label className="form-label">Note *</label>
+            <textarea className="form-input resize-none" rows={3} placeholder="Why was it returned? e.g. broken, not responding…"
+              value={note} onChange={e => setNote(e.target.value)} />
+          </div>
+          <p className="text-xs text-gray-500">It will be added to Non-Working Inventory and taken off the delivered count (stock is not changed).</p>
+          <div className="flex gap-3 pt-1">
+            <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Move to Non-Working</Button>
           </div>
         </form>
       </div>
