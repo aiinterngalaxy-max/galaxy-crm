@@ -737,35 +737,40 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   }
 
   // ── Add-on: client wants more of an item after the original order ───────────
+  // The add-on is ONE number that gets overwritten (3 +1, then set to 2 -> 3 +2). Total ordered = quotation qty + add-on.
   const doAddOn = async (order: OrderItem, qty: number, note: string) => {
-    if (!Number.isInteger(qty) || qty <= 0) { toast.error('Enter how many more the client wants'); return }
+    if (!Number.isInteger(qty) || qty < 0) { toast.error('Enter the extra quantity (0 or more)'); return }
+    const base = order.orderedQty - (order.addedQty ?? 0)
+    if (base + qty < order.deliveredQty) {
+      toast.error(`Can't set: ${order.deliveredQty} already delivered, total would be ${base + qty}`)
+      return
+    }
     try {
       await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), {
-        orderedQty: increment(qty),
-        addedQty: increment(qty),
-        addOnLog: arrayUnion({ qty, note: note.trim(), by: userName, date: new Date().toISOString() }),
+        orderedQty: base + qty,
+        addedQty: qty,
+        addOnLog: qty > 0 ? [{ qty, note: note.trim(), by: userName, date: new Date().toISOString() }] : [],
       })
-      toast.success(`Added +${qty} to ${order.itemName}`)
+      toast.success(qty > 0 ? `Add-on set to +${qty}` : 'Add-on removed')
       setAddOnTarget(null)
     } catch (err) {
-      toast.error('Failed to add')
+      toast.error('Failed to save')
       console.error(err)
     }
   }
 
-  // ── Remove a wrongly-typed add-on (logIdx = its position in addOnLog; -1 = old add-on with no log entry) ──
-  const doRemoveAddOn = async (order: OrderItem, logIdx: number, qty: number) => {
+  const doRemoveAddOn = async (order: OrderItem) => {
+    const qty = order.addedQty ?? 0
     if (order.orderedQty - qty < order.deliveredQty) {
       toast.error(`Can't remove: ${order.deliveredQty} already delivered, ordered would drop to ${order.orderedQty - qty}`)
       return
     }
     if (!window.confirm(`Remove the +${qty} add-on from ${order.itemName}?`)) return
     try {
-      const log = (order.addOnLog ?? []).filter((_, i) => i !== logIdx)
       await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), {
-        orderedQty: increment(-qty),
-        addedQty: increment(-qty),
-        addOnLog: log,
+        orderedQty: order.orderedQty - qty,
+        addedQty: 0,
+        addOnLog: [],
       })
       toast.success(`Removed +${qty}`)
     } catch (err) {
@@ -980,25 +985,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                         {(() => {
                           const added = o.addedQty ?? 0
                           if (added <= 0) return o.orderedQty
-                          // Show the quotation qty, then each add-on separately: 3 +1 +2 = 6
-                          const chips = (o.addOnLog ?? []).map((a, li) => ({ li, qty: a.qty, tip: [a.note, a.by, a.date ? new Date(a.date).toLocaleDateString('en-IN') : ''].filter(Boolean).join(' · ') }))
-                          const logged = chips.reduce((n, c) => n + c.qty, 0)
-                          if (logged < added) chips.unshift({ li: -1, qty: added - logged, tip: 'Add-on' })
+                          // quotation qty + the single add-on, e.g. "3 +2" (total ordered = 5, shown on hover)
+                          const tip = [o.addOnLog?.[0]?.note, o.addOnLog?.[0]?.by, `Total ordered ${o.orderedQty}`].filter(Boolean).join(' · ')
                           return (
                             <>
                               <span title="As per quotation">{o.orderedQty - added}</span>
-                              {chips.map((c, i) => (
-                                canManage ? (
-                                  <button key={i} type="button" onClick={() => doRemoveAddOn(o, c.li, c.qty)}
-                                    title={(c.tip ? c.tip + ' — ' : '') + 'click to remove'}
-                                    className="ml-1 inline-flex items-center gap-0.5 text-sky-400 font-medium hover:text-red-400">
-                                    +{c.qty}<X className="w-2.5 h-2.5 opacity-60" />
-                                  </button>
-                                ) : (
-                                  <span key={i} className="ml-1 text-sky-400 font-medium" title={c.tip}>+{c.qty}</span>
-                                )
-                              ))}
-                              <span className="ml-1.5 text-gray-200 font-semibold" title="Total ordered">= {o.orderedQty}</span>
+                              {canManage ? (
+                                <button type="button" onClick={() => doRemoveAddOn(o)}
+                                  title={tip + ' — click to remove'}
+                                  className="ml-1 inline-flex items-center gap-0.5 text-sky-400 font-medium hover:text-red-400">
+                                  +{added}<X className="w-2.5 h-2.5 opacity-60" />
+                                </button>
+                              ) : (
+                                <span className="ml-1 text-sky-400 font-medium" title={tip}>+{added}</span>
+                              )}
                             </>
                           )
                         })()}
@@ -1840,8 +1840,9 @@ function AddOnModal({ order, onConfirm, onClose }: {
   onConfirm: (qty: number, note: string) => Promise<void> | void
   onClose: () => void
 }) {
-  const [qty, setQty] = useState('1')
-  const [note, setNote] = useState('')
+  const base = order.orderedQty - (order.addedQty ?? 0)
+  const [qty, setQty] = useState(String(order.addedQty && order.addedQty > 0 ? order.addedQty : 1))
+  const [note, setNote] = useState(order.addOnLog?.[0]?.note ?? '')
   const [saving, setSaving] = useState(false)
   const added = Number(qty) > 0 ? Number(qty) : 0
 
@@ -1862,22 +1863,23 @@ function AddOnModal({ order, onConfirm, onClose }: {
         <div className="bg-gray-800/50 rounded-xl p-3 space-y-1">
           <p className="text-xs font-medium text-gray-200">{order.itemName}</p>
           <p className="text-xs text-gray-500">
-            {order.itemCode} · Ordered: <span className="text-gray-200 font-medium">{order.orderedQty}</span>
-            {' '}→ <span className="text-sky-400 font-medium">{order.orderedQty + added}</span>
+            {order.itemCode} · Quotation: <span className="text-gray-200 font-medium">{base}</span>
+            {' '}· Total will be <span className="text-sky-400 font-medium">{base + added}</span>
           </p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           <div>
             <label className="form-label">Extra quantity client wants *</label>
-            <input autoFocus type="number" min="1" className="form-input" value={qty} onChange={e => setQty(e.target.value)} />
+            <input autoFocus type="number" min="0" className="form-input" value={qty} onChange={e => setQty(e.target.value)} />
           </div>
           <div>
             <label className="form-label">Note (optional)</label>
             <input className="form-input" placeholder="e.g. client added one more room" value={note} onChange={e => setNote(e.target.value)} />
           </div>
+          <p className="text-xs text-gray-500">This replaces any earlier add-on (3 +1, then set 2 → 3 +2). Enter 0 to remove it.</p>
           <div className="flex gap-3 pt-1">
             <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Add</Button>
+            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Save</Button>
           </div>
         </form>
       </div>
