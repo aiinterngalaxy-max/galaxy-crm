@@ -26,6 +26,7 @@ interface OrderItem {
   orderedQty: number
   deliveredQty: number
   addedQty?: number // total units the client added on after the original order
+  addOnLog?: { qty: number; note?: string; by?: string; date?: string }[]
 }
 
 type CurtainMotorType = 'standard' | 'tabular'
@@ -955,10 +956,23 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                         {o.itemName}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-gray-400 text-right whitespace-nowrap">
-                        {o.orderedQty}
-                        {(o.addedQty ?? 0) > 0 && (
-                          <span className="ml-1 text-[10px] text-sky-400" title={`Original ${o.orderedQty - (o.addedQty ?? 0)} + ${o.addedQty} add-on`}>(+{o.addedQty})</span>
-                        )}
+                        {(() => {
+                          const added = o.addedQty ?? 0
+                          if (added <= 0) return o.orderedQty
+                          // Show the quotation qty, then each add-on separately: 3 +1 +2 = 6
+                          const chips = (o.addOnLog ?? []).map(a => ({ qty: a.qty, tip: [a.note, a.by, a.date ? new Date(a.date).toLocaleDateString('en-IN') : ''].filter(Boolean).join(' · ') }))
+                          const logged = chips.reduce((n, c) => n + c.qty, 0)
+                          if (logged < added) chips.unshift({ qty: added - logged, tip: 'Add-on' })
+                          return (
+                            <>
+                              <span title="As per quotation">{o.orderedQty - added}</span>
+                              {chips.map((c, i) => (
+                                <span key={i} className="ml-1 text-sky-400 font-medium" title={c.tip}>+{c.qty}</span>
+                              ))}
+                              <span className="ml-1.5 text-gray-200 font-semibold" title="Total ordered">= {o.orderedQty}</span>
+                            </>
+                          )
+                        })()}
                         {canManage && (
                           <button type="button" onClick={() => setAddOnTarget(o)} title="Client wants more? Add on"
                             className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded bg-sky-900/40 text-sky-400 hover:bg-sky-900/70 align-middle">
