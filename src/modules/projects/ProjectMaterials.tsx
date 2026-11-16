@@ -1729,14 +1729,17 @@ function ReturnModal({ orders, initialId, onConfirm, onClose }: {
 }) {
   const [orderId, setOrderId] = useState(initialId)
   const [qty, setQty] = useState('1')
+  const [reasonType, setReasonType] = useState<'' | 'Non working' | 'Not needed' | 'Other'>('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const order = orders.find(o => o.id === orderId) ?? orders[0]
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!reasonType) { toast.error('Select why it was returned'); return }
+    if (reasonType === 'Other' && !note.trim()) { toast.error('Write the reason'); return }
     setSaving(true)
-    await onConfirm(order, Number(qty), note)
+    await onConfirm(order, Number(qty), reasonType === 'Other' ? note.trim() : reasonType)
     setSaving(false)
   }
 
@@ -1762,8 +1765,19 @@ function ReturnModal({ orders, initialId, onConfirm, onClose }: {
           </div>
           <div>
             <label className="form-label">Why was it returned? *</label>
-            <textarea className="form-input resize-none" rows={3} placeholder="e.g. broken, not responding, wrong colour…"
-              value={note} onChange={e => setNote(e.target.value)} />
+            <div className="space-y-2">
+              {(['Non working', 'Not needed', 'Other'] as const).map(opt => (
+                <label key={opt} className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+                  <input type="radio" name="return-reason" className="accent-amber-500"
+                    checked={reasonType === opt} onChange={() => setReasonType(opt)} />
+                  {opt}
+                </label>
+              ))}
+            </div>
+            {reasonType === 'Other' && (
+              <textarea autoFocus className="form-input resize-none mt-2" rows={3} placeholder="Write the reason…"
+                value={note} onChange={e => setNote(e.target.value)} />
+            )}
           </div>
           <p className="text-xs text-gray-500">Saved to Non-Working Inventory and taken off the Delivered count (stock is not changed).</p>
           <div className="flex gap-3 pt-1">
