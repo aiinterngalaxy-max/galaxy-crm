@@ -753,6 +753,27 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
   }
 
+  // ── Remove a wrongly-typed add-on (logIdx = its position in addOnLog; -1 = old add-on with no log entry) ──
+  const doRemoveAddOn = async (order: OrderItem, logIdx: number, qty: number) => {
+    if (order.orderedQty - qty < order.deliveredQty) {
+      toast.error(`Can't remove: ${order.deliveredQty} already delivered, ordered would drop to ${order.orderedQty - qty}`)
+      return
+    }
+    if (!window.confirm(`Remove the +${qty} add-on from ${order.itemName}?`)) return
+    try {
+      const log = (order.addOnLog ?? []).filter((_, i) => i !== logIdx)
+      await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), {
+        orderedQty: increment(-qty),
+        addedQty: increment(-qty),
+        addOnLog: log,
+      })
+      toast.success(`Removed +${qty}`)
+    } catch (err) {
+      toast.error('Failed to remove')
+      console.error(err)
+    }
+  }
+
   // ── Bulk dispatch ─────────────────────────────────────────────────────────────
   const doBulkDispatch = async (rows: { order: OrderItem; qty: number }[]) => {
     try {
@@ -960,14 +981,22 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                           const added = o.addedQty ?? 0
                           if (added <= 0) return o.orderedQty
                           // Show the quotation qty, then each add-on separately: 3 +1 +2 = 6
-                          const chips = (o.addOnLog ?? []).map(a => ({ qty: a.qty, tip: [a.note, a.by, a.date ? new Date(a.date).toLocaleDateString('en-IN') : ''].filter(Boolean).join(' · ') }))
+                          const chips = (o.addOnLog ?? []).map((a, li) => ({ li, qty: a.qty, tip: [a.note, a.by, a.date ? new Date(a.date).toLocaleDateString('en-IN') : ''].filter(Boolean).join(' · ') }))
                           const logged = chips.reduce((n, c) => n + c.qty, 0)
-                          if (logged < added) chips.unshift({ qty: added - logged, tip: 'Add-on' })
+                          if (logged < added) chips.unshift({ li: -1, qty: added - logged, tip: 'Add-on' })
                           return (
                             <>
                               <span title="As per quotation">{o.orderedQty - added}</span>
                               {chips.map((c, i) => (
-                                <span key={i} className="ml-1 text-sky-400 font-medium" title={c.tip}>+{c.qty}</span>
+                                canManage ? (
+                                  <button key={i} type="button" onClick={() => doRemoveAddOn(o, c.li, c.qty)}
+                                    title={(c.tip ? c.tip + ' — ' : '') + 'click to remove'}
+                                    className="ml-1 inline-flex items-center gap-0.5 text-sky-400 font-medium hover:text-red-400">
+                                    +{c.qty}<X className="w-2.5 h-2.5 opacity-60" />
+                                  </button>
+                                ) : (
+                                  <span key={i} className="ml-1 text-sky-400 font-medium" title={c.tip}>+{c.qty}</span>
+                                )
                               ))}
                               <span className="ml-1.5 text-gray-200 font-semibold" title="Total ordered">= {o.orderedQty}</span>
                             </>
