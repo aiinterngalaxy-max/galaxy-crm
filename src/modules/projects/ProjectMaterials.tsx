@@ -901,11 +901,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             <Stat label="Pending Value" value={formatCurrency(totals.pendingValue)} />
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[70vh]">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-800">
-                  <th className="px-3 py-2.5 w-8">
+                  <th className="px-3 py-2.5 w-8 sticky top-0 z-10 bg-gray-900">
                     <input type="checkbox"
                       className="accent-indigo-500"
                       checked={selectedIds.size === orderItems.filter(o => o.orderedQty - o.deliveredQty > 0).length && selectedIds.size > 0}
@@ -916,7 +916,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                     />
                   </th>
                   {['Code', 'Item', 'Ordered', 'Delivered', 'Pending', 'In Stock', canManage ? 'Return' : '', ''].map(h => (
-                    <th key={h} className="px-4 py-2.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
+                    <th key={h} className="px-4 py-2.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap sticky top-0 z-10 bg-gray-900 shadow-[0_1px_0_0_rgba(255,255,255,0.08)]">{h}</th>
                   ))}
                 </tr>
               </thead>
