@@ -721,31 +721,61 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const doReturn = async (order: OrderItem, qty: number, note: string) => {
     if (!Number.isFinite(qty) || qty <= 0) { toast.error('Enter the quantity received back'); return }
     if (!note.trim()) { toast.error('Write a note about the return'); return }
+    // A return first cancels the "+N" extra (3 dispatched on a 2 order = 2 +1; return 1 -> back to 2),
+    // anything beyond the extra just lowers Delivered so the item shows as pending again.
+    const added = order.addedQty ?? 0
+    const newAdded = Math.max(0, added - qty)
+    const orderPatch = {
+      deliveredQty: Math.max(0, order.deliveredQty - qty),
+      addedQty: newAdded,
+      orderedQty: order.orderedQty - (added - newAdded),
+    }
+    const orderRef = doc(db, 'projects', projectId, 'orderItems', order.id)
     try {
-      const batch = writeBatch(db)
-      // A return first cancels the "+N" extra (3 dispatched on a 2 order = 2 +1; return 1 -> back to 2),
-      // anything beyond the extra just lowers Delivered so the item shows as pending again.
-      const added = order.addedQty ?? 0
-      const newAdded = Math.max(0, added - qty)
-      batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), {
-        deliveredQty: Math.max(0, order.deliveredQty - qty),
-        addedQty: newAdded,
-        orderedQty: order.orderedQty - (added - newAdded),
-      })
-      batch.set(doc(collection(db, 'projects', projectId, 'faultyItems')), {
-        itemCode: order.itemCode,
-        itemName: order.itemName,
-        qty,
-        reason: note.trim(),
-        reportedByName: userName,
-        source: 'returned-to-office',
-        createdAt: serverTimestamp(),
-      })
-      await batch.commit()
-      toast.success(`${qty} × ${order.itemName} moved to Non-Working Inventory`)
+      if (note.trim() === 'Not needed') {
+        // Perfectly good item coming back: put it back into stock (In Stock goes up), not into Non-Working Inventory.
+        await runTransaction(db, async (tx) => {
+          const invRef = doc(db, 'inventory', order.itemId)
+          const invSnap = await tx.get(invRef)
+          if (!invSnap.exists()) throw new Error('Inventory item no longer exists')
+          const inv = invSnap.data() as InventoryItem
+          const newImported = inv.importedQty + qty
+          const newClosing = closingOf({ ...inv, importedQty: newImported })
+          tx.update(invRef, {
+            importedQty: newImported,
+            closingStock: newClosing,
+            stockStatus: computeStatus(newClosing, inv.reorderLevel),
+            ...movementStamp('import', serverTimestamp()),
+            updatedAt: serverTimestamp(),
+          })
+          tx.update(orderRef, orderPatch)
+          tx.set(doc(collection(db, 'stockTransactions')), {
+            itemId: order.itemId, itemCode: order.itemCode, itemName: order.itemName,
+            type: 'import', txnKind: 'returned', quantity: qty, projectId,
+            note: `Project ${projectCode} — returned to office (not needed)`,
+            recordedBy: userId, recordedByName: userName,
+            createdAt: serverTimestamp(),
+          })
+        })
+        toast.success(`${qty} × ${order.itemName} added back to stock`)
+      } else {
+        const batch = writeBatch(db)
+        batch.update(orderRef, orderPatch)
+        batch.set(doc(collection(db, 'projects', projectId, 'faultyItems')), {
+          itemCode: order.itemCode,
+          itemName: order.itemName,
+          qty,
+          reason: note.trim(),
+          reportedByName: userName,
+          source: 'returned-to-office',
+          createdAt: serverTimestamp(),
+        })
+        await batch.commit()
+        toast.success(`${qty} × ${order.itemName} moved to Non-Working Inventory`)
+      }
       setReturnTarget(null)
     } catch (err) {
-      toast.error('Failed to log return')
+      toast.error(err instanceof Error ? err.message : 'Failed to log return')
       console.error(err)
     }
   }
@@ -1770,7 +1800,7 @@ function ReturnModal({ orders, initialId, onConfirm, onClose }: {
                 value={note} onChange={e => setNote(e.target.value)} />
             )}
           </div>
-          <p className="text-xs text-gray-500">Saved to Non-Working Inventory and taken off the Delivered count (stock is not changed).</p>
+          <p className="text-xs text-gray-500">Non working / Other → goes to Non-Working Inventory. Not needed → goes back into stock. Either way it's taken off the Delivered count.</p>
           <div className="flex gap-3 pt-1">
             <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" className="flex-1" loading={saving}>Save</Button>
