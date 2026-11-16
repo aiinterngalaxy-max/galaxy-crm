@@ -112,17 +112,6 @@ export const DEFAULT_WORKFLOW_STAGES: Omit<WorkflowStage, 'id' | 'paymentAmount'
     deadline: '',
   },
   {
-    title: 'Material Procurement',
-    orderIndex: 1,
-    paymentPercent: 0,
-    tasks: [
-      { id: 't1', label: 'Materials ordered', completed: false },
-      { id: 't2', label: 'Materials delivered to site', completed: false },
-    ],
-    notes: '',
-    deadline: '',
-  },
-  {
     title: 'Conduit & Civil Work',
     orderIndex: 2,
     paymentPercent: 30,
@@ -332,7 +321,9 @@ export function ProjectDetail() {
             supplierNotes: p.supplierNotes || '',
           })
         }
+        // The 'Material Procurement' step was retired (materials are tracked in Materials & Delivery) — hide it on existing projects too.
         const stages = stagesSnap.docs.map(d => ({ id: d.id, ...d.data() }) as WorkflowStage)
+          .filter(st => (st.title || '').trim().toLowerCase() !== 'material procurement')
         setWorkflowStages(stages)
         setReports(repSnap.docs.map(d => ({ id: d.id, ...d.data() }) as SiteReport))
         const allUsers = workersSnap.docs.map(d => ({ id: d.id, ...d.data() }) as AppUser)
