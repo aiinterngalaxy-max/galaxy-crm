@@ -723,7 +723,15 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     if (!note.trim()) { toast.error('Write a note about the return'); return }
     try {
       const batch = writeBatch(db)
-      batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), { deliveredQty: Math.max(0, order.deliveredQty - qty) })
+      // A return first cancels the "+N" extra (3 dispatched on a 2 order = 2 +1; return 1 -> back to 2),
+      // anything beyond the extra just lowers Delivered so the item shows as pending again.
+      const added = order.addedQty ?? 0
+      const newAdded = Math.max(0, added - qty)
+      batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), {
+        deliveredQty: Math.max(0, order.deliveredQty - qty),
+        addedQty: newAdded,
+        orderedQty: order.orderedQty - (added - newAdded),
+      })
       batch.set(doc(collection(db, 'projects', projectId, 'faultyItems')), {
         itemCode: order.itemCode,
         itemName: order.itemName,
