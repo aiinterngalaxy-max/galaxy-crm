@@ -222,6 +222,14 @@ const PANEL_DICTIONARY: Record<string, string> = {
   // "Galaxy Intelligent Fan Controller With 1 Switch" intentionally left unmapped for now.
 }
 
+// Dispatching more than the quotation quantity is allowed: the extra shows beside Ordered as "+N" and is
+// simply overwritten (recomputed) on every dispatch — extra = delivered beyond the quotation qty.
+function dispatchPatch(order: OrderItem, newDelivered: number) {
+  const base = order.orderedQty - (order.addedQty ?? 0)
+  const added = Math.max(order.addedQty ?? 0, newDelivered - base, 0)
+  return { deliveredQty: newDelivered, orderedQty: base + added, addedQty: added }
+}
+
 interface ProjectMaterialsProps {
   projectId: string
   projectCode: string
@@ -237,7 +245,6 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [importing, setImporting] = useState(false)
   const [dispatchTarget, setDispatchTarget] = useState<OrderItem | null>(null)
   const [returnTarget, setReturnTarget] = useState<OrderItem | null>(null)
-  const [addOnTarget, setAddOnTarget] = useState<OrderItem | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkDispatchOpen, setBulkDispatchOpen] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
@@ -668,8 +675,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
   // ── Dispatch (partial delivery) → deduct stock + log transaction ──────────────
   const doDispatch = async (order: OrderItem, qty: number) => {
-    const pending = order.orderedQty - order.deliveredQty
-    if (qty <= 0 || qty > pending) { toast.error(`Enter 1–${pending} units`); return }
+    if (!Number.isInteger(qty) || qty <= 0) { toast.error('Enter a quantity of 1 or more'); return }
     try {
       await runTransaction(db, async (tx) => {
         const invRef = doc(db, 'inventory', order.itemId)
@@ -688,7 +694,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           ...movementStamp('issue', serverTimestamp()),
           updatedAt: serverTimestamp(),
         })
-        tx.update(orderRef, { deliveredQty: order.deliveredQty + qty })
+        tx.update(orderRef, dispatchPatch(order, order.deliveredQty + qty))
         const txRef = doc(collection(db, 'stockTransactions'))
         tx.set(txRef, {
           itemId: order.itemId,
@@ -737,48 +743,6 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   }
 
   // ── Add-on: client wants more of an item after the original order ───────────
-  // The add-on is ONE number that gets overwritten (3 +1, then set to 2 -> 3 +2). Total ordered = quotation qty + add-on.
-  const doAddOn = async (order: OrderItem, qty: number, note: string) => {
-    if (!Number.isInteger(qty) || qty < 0) { toast.error('Enter the extra quantity (0 or more)'); return }
-    const base = order.orderedQty - (order.addedQty ?? 0)
-    if (base + qty < order.deliveredQty) {
-      toast.error(`Can't set: ${order.deliveredQty} already delivered, total would be ${base + qty}`)
-      return
-    }
-    try {
-      await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), {
-        orderedQty: base + qty,
-        addedQty: qty,
-        addOnLog: qty > 0 ? [{ qty, note: note.trim(), by: userName, date: new Date().toISOString() }] : [],
-      })
-      toast.success(qty > 0 ? `Add-on set to +${qty}` : 'Add-on removed')
-      setAddOnTarget(null)
-    } catch (err) {
-      toast.error('Failed to save')
-      console.error(err)
-    }
-  }
-
-  const doRemoveAddOn = async (order: OrderItem) => {
-    const qty = order.addedQty ?? 0
-    if (order.orderedQty - qty < order.deliveredQty) {
-      toast.error(`Can't remove: ${order.deliveredQty} already delivered, ordered would drop to ${order.orderedQty - qty}`)
-      return
-    }
-    if (!window.confirm(`Remove the +${qty} add-on from ${order.itemName}?`)) return
-    try {
-      await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), {
-        orderedQty: order.orderedQty - qty,
-        addedQty: 0,
-        addOnLog: [],
-      })
-      toast.success(`Removed +${qty}`)
-    } catch (err) {
-      toast.error('Failed to remove')
-      console.error(err)
-    }
-  }
-
   // ── Bulk dispatch ─────────────────────────────────────────────────────────────
   const doBulkDispatch = async (rows: { order: OrderItem; qty: number }[]) => {
     try {
@@ -798,9 +762,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
             ...movementStamp('issue', serverTimestamp()),
             updatedAt: serverTimestamp(),
           })
-          tx.update(doc(db, 'projects', projectId, 'orderItems', order.id), {
-            deliveredQty: order.deliveredQty + qty,
-          })
+          tx.update(doc(db, 'projects', projectId, 'orderItems', order.id), dispatchPatch(order, order.deliveredQty + qty))
           tx.set(doc(collection(db, 'stockTransactions')), {
             itemId: order.itemId, itemCode: order.itemCode, itemName: order.itemName,
             type: 'issue', quantity: qty, projectId,
@@ -982,32 +944,12 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                         {o.itemName}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-gray-400 text-right whitespace-nowrap">
-                        {(() => {
-                          const added = o.addedQty ?? 0
-                          if (added <= 0) return o.orderedQty
-                          // quotation qty + the single add-on, e.g. "3 +2" (total ordered = 5, shown on hover)
-                          const tip = [o.addOnLog?.[0]?.note, o.addOnLog?.[0]?.by, `Total ordered ${o.orderedQty}`].filter(Boolean).join(' · ')
-                          return (
-                            <>
-                              <span title="As per quotation">{o.orderedQty - added}</span>
-                              {canManage ? (
-                                <button type="button" onClick={() => doRemoveAddOn(o)}
-                                  title={tip + ' — click to remove'}
-                                  className="ml-1 inline-flex items-center gap-0.5 text-sky-400 font-medium hover:text-red-400">
-                                  +{added}<X className="w-2.5 h-2.5 opacity-60" />
-                                </button>
-                              ) : (
-                                <span className="ml-1 text-sky-400 font-medium" title={tip}>+{added}</span>
-                              )}
-                            </>
-                          )
-                        })()}
-                        {canManage && (
-                          <button type="button" onClick={() => setAddOnTarget(o)} title="Client wants more? Add on"
-                            className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded bg-sky-900/40 text-sky-400 hover:bg-sky-900/70 align-middle">
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        )}
+                        {(o.addedQty ?? 0) > 0 ? (
+                          <>
+                            <span title="As per quotation">{o.orderedQty - (o.addedQty ?? 0)}</span>
+                            <span className="ml-1 text-sky-400 font-medium" title={`Extra beyond quotation — total ${o.orderedQty}`}>+{o.addedQty}</span>
+                          </>
+                        ) : o.orderedQty}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-green-400 text-right">{o.deliveredQty}</td>
                       <td className="px-4 py-2.5 text-right">
@@ -1025,16 +967,17 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                         </td>
                       )}
                       <td className="px-4 py-2.5 text-right">
-                        {done ? (
-                          <span className="inline-flex items-center gap-1 text-xs text-green-400"><Check className="w-3.5 h-3.5" /> Done</span>
-                        ) : canManage ? (
-                          <button
-                            onClick={() => setDispatchTarget(o)}
-                            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-indigo-900/30 text-indigo-400 hover:bg-indigo-900/50 transition-colors"
-                          >
-                            <Truck className="w-3.5 h-3.5" /> Dispatch
-                          </button>
-                        ) : null}
+                        <div className="flex items-center justify-end gap-2">
+                          {done && <span className="inline-flex items-center gap-1 text-xs text-green-400"><Check className="w-3.5 h-3.5" /> Done</span>}
+                          {canManage && (
+                            <button
+                              onClick={() => setDispatchTarget(o)}
+                              className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-indigo-900/30 text-indigo-400 hover:bg-indigo-900/50 transition-colors"
+                            >
+                              <Truck className="w-3.5 h-3.5" /> Dispatch
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )
@@ -1095,11 +1038,6 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           onConfirm={qty => doDispatch(dispatchTarget, qty)}
           onClose={() => setDispatchTarget(null)}
         />
-      )}
-
-      {/* Add-on modal */}
-      {addOnTarget && (
-        <AddOnModal order={addOnTarget} onConfirm={(q, n) => doAddOn(addOnTarget, q, n)} onClose={() => setAddOnTarget(null)} />
       )}
 
       {/* Return to office modal */}
@@ -1578,7 +1516,7 @@ function BulkDispatchModal({ orders, invById, onConfirm, onClose }: {
                   </p>
                 </div>
                 <input
-                  type="number" min="0" max={Math.min(pending, stock)}
+                  type="number" min="0" max={stock}
                   className="form-input text-xs w-20 shrink-0" placeholder="Qty"
                   value={qtys[o.id] ?? ''}
                   onChange={e => setQtys(q => ({ ...q, [o.id]: e.target.value }))}
@@ -1717,7 +1655,7 @@ function DispatchModal({ order, stock, onConfirm, onClose }: {
   const pending = order.orderedQty - order.deliveredQty
   const [qty, setQty] = useState(String(Math.min(pending, stock) || ''))
   const [saving, setSaving] = useState(false)
-  const max = Math.min(pending, stock)
+  const max = stock
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1746,10 +1684,12 @@ function DispatchModal({ order, stock, onConfirm, onClose }: {
               autoFocus type="number" min="1" max={max} className="form-input"
               value={qty} onChange={e => setQty(e.target.value)}
             />
-            {stock < pending && (
+            {stock < pending ? (
               <p className="text-xs text-red-400 mt-1 flex items-center gap-1">
                 <AlertTriangle className="w-3 h-3" /> Stock ({stock}) is below pending ({pending}) — dispatch what's available now, rest stays pending.
               </p>
+            ) : (
+              <p className="text-xs text-gray-500 mt-1">More than pending is fine — the extra shows as +N next to Ordered.</p>
             )}
           </div>
           <div className="flex gap-3 pt-1">
@@ -1833,56 +1773,3 @@ function ReturnModal({ orders, initialId, onConfirm, onClose }: {
   )
 }
 
-// ─── Add-on modal ───────────────────────────────────────────────────────────────
-
-function AddOnModal({ order, onConfirm, onClose }: {
-  order: OrderItem
-  onConfirm: (qty: number, note: string) => Promise<void> | void
-  onClose: () => void
-}) {
-  const base = order.orderedQty - (order.addedQty ?? 0)
-  const [qty, setQty] = useState(String(order.addedQty && order.addedQty > 0 ? order.addedQty : 1))
-  const [note, setNote] = useState(order.addOnLog?.[0]?.note ?? '')
-  const [saving, setSaving] = useState(false)
-  const added = Number(qty) > 0 ? Number(qty) : 0
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-    await onConfirm(Number(qty), note)
-    setSaving(false)
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)' }}>
-      <div className="glass-card w-full max-w-sm rounded-2xl p-6 space-y-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-100 flex items-center gap-2"><Plus className="w-5 h-5 text-sky-400" /> Add-on Order</h2>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-300"><X className="w-5 h-5" /></button>
-        </div>
-        <div className="bg-gray-800/50 rounded-xl p-3 space-y-1">
-          <p className="text-xs font-medium text-gray-200">{order.itemName}</p>
-          <p className="text-xs text-gray-500">
-            {order.itemCode} · Quotation: <span className="text-gray-200 font-medium">{base}</span>
-            {' '}· Total will be <span className="text-sky-400 font-medium">{base + added}</span>
-          </p>
-        </div>
-        <form onSubmit={submit} className="space-y-4">
-          <div>
-            <label className="form-label">Extra quantity client wants *</label>
-            <input autoFocus type="number" min="0" className="form-input" value={qty} onChange={e => setQty(e.target.value)} />
-          </div>
-          <div>
-            <label className="form-label">Note (optional)</label>
-            <input className="form-input" placeholder="e.g. client added one more room" value={note} onChange={e => setNote(e.target.value)} />
-          </div>
-          <p className="text-xs text-gray-500">This replaces any earlier add-on (3 +1, then set 2 → 3 +2). Enter 0 to remove it.</p>
-          <div className="flex gap-3 pt-1">
-            <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="primary" className="flex-1" loading={saving}>Save</Button>
-          </div>
-        </form>
-      </div>
-    </div>
-  )
-}
