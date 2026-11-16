@@ -359,62 +359,6 @@ export function PartnerDetail() {
             <StatCard label="Pipeline" value={pipelineValue > 0 ? formatCurrencyShort(pipelineValue) : '₹0'} icon={<Clock className="w-5 h-5 text-violet-400" />} iconBg="bg-violet-500/20" />
           </div>
 
-          {/* Leads table */}
-          <div data-tour="partner-leads"><Card padding="none" className="overflow-hidden">
-            <div className="p-5 border-b border-gray-800 flex items-center justify-between">
-              <h3 className="section-header">Leads from this Partner ({totalLeads})</h3>
-              <Link
-                to={`/leads?partnerId=${partner.id}`}
-                className="text-xs text-gold-400 hover:text-gold-300 transition-colors"
-              >
-                View all
-              </Link>
-            </div>
-
-            {leads.length === 0 ? (
-              <div className="px-5 py-10">
-                <EmptyState
-                  icon={<Users className="w-6 h-6" />}
-                  title="No leads yet"
-                  description="When you add a lead from this partner, it will appear here"
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-gray-800">
-                {sortedLeads.map(lead => {
-                  const statusCfg = LEAD_STATUS_CONFIG[lead.status]
-                  return (
-                    <Link
-                      key={lead.id}
-                      to={`/leads/${lead.id}`}
-                      className="flex items-center gap-4 px-5 py-3.5 hover:bg-white/[0.02] transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-200 truncate">{lead.name}</p>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {lead.address && (
-                            <p className="text-xs text-gray-500 truncate">{lead.address}</p>
-                          )}
-                          {lead.propertySize && (
-                            <span className="text-xs text-gray-600">· {lead.propertySize}</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        {lead.estimatedBudget && (
-                          <p className="text-sm text-gray-300 hidden sm:block">{formatCurrencyShort(lead.estimatedBudget)}</p>
-                        )}
-                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusCfg.color} ${statusCfg.bg}`}>
-                          {statusCfg.label}
-                        </span>
-                      </div>
-                    </Link>
-                  )
-                })}
-              </div>
-            )}
-          </Card></div>
-
           {/* Activity timeline */}
           <Card padding="none">
             <div className="p-5 border-b border-gray-800 flex items-center justify-between">
