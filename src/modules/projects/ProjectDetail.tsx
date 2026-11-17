@@ -261,30 +261,6 @@ export function ProjectDetail() {
   const [regeneratingCode, setRegeneratingCode] = useState(false)
 
   // SO link
-  const [soRefreshKey, setSoRefreshKey] = useState(0)
-  const [soData, setSoData] = useState<{ fetchedAt: string; sheets: { name: string; rows: string[][] }[] } | null>(null)
-  const [soError, setSoError] = useState('')
-  const [soLoading, setSoLoading] = useState(false)
-  const [soSheetIdx, setSoSheetIdx] = useState(0)
-  const soLinkValue: string = (project as any)?.soLink || ''
-  useEffect(() => {
-    const t = setInterval(() => setSoRefreshKey(k => k + 1), 60000)
-    return () => clearInterval(t)
-  }, [])
-  useEffect(() => {
-    if (!soLinkValue) { setSoData(null); setSoError(''); return }
-    let cancelled = false
-    setSoLoading(true)
-    fetch(`/api/so-data?url=${encodeURIComponent(soLinkValue)}`)
-      .then(async r => {
-        const j = await r.json().catch(() => ({}))
-        if (!r.ok) throw new Error(j.error || 'Could not fetch SO data')
-        if (!cancelled) { setSoData(j); setSoError('') }
-      })
-      .catch(e => { if (!cancelled) setSoError(e.message || 'Could not fetch SO data') })
-      .finally(() => { if (!cancelled) setSoLoading(false) })
-    return () => { cancelled = true }
-  }, [soLinkValue, soRefreshKey])
   const [showSoLinkModal, setShowSoLinkModal] = useState(false)
   const [soLinkInput, setSoLinkInput] = useState('')
   const [savingSoLink, setSavingSoLink] = useState(false)
@@ -988,50 +964,6 @@ export function ProjectDetail() {
           )}
         </div>
       </div>
-
-      {/* ── SO data (fetched from the Drive link) ── */}
-      {(project as any).soLink && (
-        <Card>
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <p className="text-sm font-medium text-gray-200">Sales Order Details</p>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Fetched from the Drive link; updates automatically when the SO changes.
-                {soData && ` Last synced ${new Date(soData.fetchedAt).toLocaleTimeString()}.`}
-              </p>
-            </div>
-            <Button size="sm" variant="secondary" loading={soLoading} icon={<RefreshCw className="w-3.5 h-3.5" />}
-              onClick={() => setSoRefreshKey(k => k + 1)}>Refresh</Button>
-          </div>
-          {soError && <p className="text-xs text-red-400">{soError}</p>}
-          {soData && soData.sheets.length > 1 && (
-            <div className="flex gap-1.5 flex-wrap mb-2">
-              {soData.sheets.map((sh, i) => (
-                <button key={sh.name} onClick={() => setSoSheetIdx(i)}
-                  className={`px-2.5 py-1 text-xs rounded-md border ${i === soSheetIdx ? 'border-gray-500 bg-gray-700 text-gray-100' : 'border-gray-800 text-gray-400 hover:bg-gray-800'}`}>
-                  {sh.name}
-                </button>
-              ))}
-            </div>
-          )}
-          {soData && soData.sheets[soSheetIdx] && (
-            <div className="overflow-auto max-h-[480px] rounded-lg border border-gray-800">
-              <table className="w-full text-xs text-gray-300">
-                <tbody>
-                  {soData.sheets[soSheetIdx].rows.map((row, ri) => (
-                    <tr key={ri} className={ri === 0 ? 'bg-gray-800/60 font-medium text-gray-100' : 'border-t border-gray-800'}>
-                      {row.map((cell, ci) => (
-                        <td key={ci} className="px-2.5 py-1.5 whitespace-nowrap align-top">{cell}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {soData && soData.sheets.length === 0 && <p className="text-xs text-gray-500">The file has no data.</p>}
-        </Card>
-      )}
 
       {/* ── Progress Bar ── */}
       <div data-tour="progress-overview"><Card>
