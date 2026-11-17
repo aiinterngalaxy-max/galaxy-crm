@@ -24,22 +24,6 @@ import {
   PROJECT_STATUS_CONFIG, MILESTONE_STATUS_CONFIG,
   formatCurrency, formatDate, canManageProjects
 } from '../../lib/utils'
-/** Turn a Google Drive/Docs/Sheets share link into an embeddable preview URL. */
-function soEmbedUrl(link: string): string | null {
-  const id = (re: RegExp) => link.match(re)?.[1]
-  const sheet = id(/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/)
-  if (sheet) return `https://docs.google.com/spreadsheets/d/${sheet}/preview`
-  const docx = id(/docs\.google\.com\/document\/d\/([\w-]+)/)
-  if (docx) return `https://docs.google.com/document/d/${docx}/preview`
-  const slides = id(/docs\.google\.com\/presentation\/d\/([\w-]+)/)
-  if (slides) return `https://docs.google.com/presentation/d/${slides}/preview`
-  const folder = id(/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([\w-]+)/)
-  if (folder) return `https://drive.google.com/embeddedfolderview?id=${folder}#list`
-  const file = id(/drive\.google\.com\/file\/d\/([\w-]+)/) || id(/drive\.google\.com\/open\?id=([\w-]+)/)
-  if (file) return `https://drive.google.com/file/d/${file}/preview`
-  return null
-}
-
 import type { Project, Milestone, MilestoneStatus, SiteReport, User as AppUser } from '../../types'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { ProjectMaterials } from './ProjectMaterials'
@@ -278,10 +262,29 @@ export function ProjectDetail() {
 
   // SO link
   const [soRefreshKey, setSoRefreshKey] = useState(0)
+  const [soData, setSoData] = useState<{ fetchedAt: string; sheets: { name: string; rows: string[][] }[] } | null>(null)
+  const [soError, setSoError] = useState('')
+  const [soLoading, setSoLoading] = useState(false)
+  const [soSheetIdx, setSoSheetIdx] = useState(0)
+  const soLinkValue: string = (project as any)?.soLink || ''
   useEffect(() => {
     const t = setInterval(() => setSoRefreshKey(k => k + 1), 60000)
     return () => clearInterval(t)
   }, [])
+  useEffect(() => {
+    if (!soLinkValue) { setSoData(null); setSoError(''); return }
+    let cancelled = false
+    setSoLoading(true)
+    fetch(`/api/so-data?url=${encodeURIComponent(soLinkValue)}`)
+      .then(async r => {
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || 'Could not fetch SO data')
+        if (!cancelled) { setSoData(j); setSoError('') }
+      })
+      .catch(e => { if (!cancelled) setSoError(e.message || 'Could not fetch SO data') })
+      .finally(() => { if (!cancelled) setSoLoading(false) })
+    return () => { cancelled = true }
+  }, [soLinkValue, soRefreshKey])
   const [showSoLinkModal, setShowSoLinkModal] = useState(false)
   const [soLinkInput, setSoLinkInput] = useState('')
   const [savingSoLink, setSavingSoLink] = useState(false)
@@ -986,26 +989,47 @@ export function ProjectDetail() {
         </div>
       </div>
 
-      {/* ── SO (live from Drive) ── */}
+      {/* ── SO data (fetched from the Drive link) ── */}
       {(project as any).soLink && (
         <Card>
           <div className="flex items-center justify-between mb-3">
             <div>
-              <p className="text-sm font-medium text-gray-200">Sales Order (live from Drive)</p>
-              <p className="text-xs text-gray-500 mt-0.5">Shows the current version of the linked file; refreshes every minute.</p>
+              <p className="text-sm font-medium text-gray-200">Sales Order Details</p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Fetched from the Drive link; updates automatically when the SO changes.
+                {soData && ` Last synced ${new Date(soData.fetchedAt).toLocaleTimeString()}.`}
+              </p>
             </div>
-            <Button size="sm" variant="secondary" icon={<RefreshCw className="w-3.5 h-3.5" />}
+            <Button size="sm" variant="secondary" loading={soLoading} icon={<RefreshCw className="w-3.5 h-3.5" />}
               onClick={() => setSoRefreshKey(k => k + 1)}>Refresh</Button>
           </div>
-          {soEmbedUrl(String((project as any).soLink)) ? (
-            <iframe key={soRefreshKey} src={soEmbedUrl(String((project as any).soLink))!}
-              title="Sales Order" className="w-full h-[600px] rounded-lg border border-gray-800 bg-white" />
-          ) : (
-            <p className="text-xs text-gray-500">This link can't be previewed here. Use "Open SO" to view it.</p>
+          {soError && <p className="text-xs text-red-400">{soError}</p>}
+          {soData && soData.sheets.length > 1 && (
+            <div className="flex gap-1.5 flex-wrap mb-2">
+              {soData.sheets.map((sh, i) => (
+                <button key={sh.name} onClick={() => setSoSheetIdx(i)}
+                  className={`px-2.5 py-1 text-xs rounded-md border ${i === soSheetIdx ? 'border-gray-500 bg-gray-700 text-gray-100' : 'border-gray-800 text-gray-400 hover:bg-gray-800'}`}>
+                  {sh.name}
+                </button>
+              ))}
+            </div>
           )}
-          <p className="text-[11px] text-gray-600 mt-2">
-            If it shows a sign-in or access error, set the Drive file to "Anyone with the link can view".
-          </p>
+          {soData && soData.sheets[soSheetIdx] && (
+            <div className="overflow-auto max-h-[480px] rounded-lg border border-gray-800">
+              <table className="w-full text-xs text-gray-300">
+                <tbody>
+                  {soData.sheets[soSheetIdx].rows.map((row, ri) => (
+                    <tr key={ri} className={ri === 0 ? 'bg-gray-800/60 font-medium text-gray-100' : 'border-t border-gray-800'}>
+                      {row.map((cell, ci) => (
+                        <td key={ci} className="px-2.5 py-1.5 whitespace-nowrap align-top">{cell}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {soData && soData.sheets.length === 0 && <p className="text-xs text-gray-500">The file has no data.</p>}
         </Card>
       )}
 
