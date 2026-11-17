@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import {
   ArrowLeft, Plus, CheckCircle2, Circle, Lock, ChevronDown, ChevronUp,
   Camera, Copy, RefreshCw, MapPin, Phone, User, Upload, Trash2, AlertTriangle,
-  ExternalLink
+  ExternalLink, Link2
 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -270,6 +270,11 @@ export function ProjectDetail() {
 
   // Access code
   const [regeneratingCode, setRegeneratingCode] = useState(false)
+
+  // SO link
+  const [showSoLinkModal, setShowSoLinkModal] = useState(false)
+  const [soLinkInput, setSoLinkInput] = useState('')
+  const [savingSoLink, setSavingSoLink] = useState(false)
 
   // Report form
   const [showReportForm, setShowReportForm] = useState(false)
@@ -880,6 +885,28 @@ export function ProjectDetail() {
     }
   }
 
+  // ── SO (quotation) Drive link ────────────────────────────────────────────────
+
+  const saveSoLink = async () => {
+    if (!id) return
+    let link = soLinkInput.trim()
+    if (link && !/^https?:\/\//i.test(link)) link = `https://${link}`
+    if (link) {
+      try { new URL(link) } catch { toast.error('Enter a valid link'); return }
+    }
+    setSavingSoLink(true)
+    try {
+      await updateDoc(doc(db, 'projects', id), { soLink: link, updatedAt: serverTimestamp() })
+      setProject(prev => prev ? { ...prev, soLink: link } as Project : null)
+      toast.success(link ? 'SO link saved' : 'SO link removed')
+      setShowSoLinkModal(false)
+    } catch {
+      toast.error('Failed to save SO link')
+    } finally {
+      setSavingSoLink(false)
+    }
+  }
+
   // ── Render ───────────────────────────────────────────────────────────────────
 
   if (loading) return <PageLoader />
@@ -925,6 +952,18 @@ export function ProjectDetail() {
           </p>
         </div>
         <div className="flex gap-2">
+          {(project as any).soLink && (
+            <a href={(project as any).soLink} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700">
+              <ExternalLink className="w-3.5 h-3.5" /> Open SO
+            </a>
+          )}
+          {canManage && (
+            <Button size="sm" variant="secondary" icon={<Link2 className="w-3.5 h-3.5" />}
+              onClick={() => { setSoLinkInput((project as any).soLink || ''); setShowSoLinkModal(true) }}>
+              {(project as any).soLink ? 'Edit SO Link' : 'Upload SO Link'}
+            </Button>
+          )}
           {canManage && (
             <Button data-tour="add-btn" size="sm" variant="secondary" icon={<Camera className="w-3.5 h-3.5" />}
               onClick={() => setShowReportForm(true)}>
@@ -1710,6 +1749,20 @@ export function ProjectDetail() {
           <Input label="Payment Amount (₹)" type="number" min={0} value={newStagePayAmt}
             onChange={e => setNewStagePayAmt(Number(e.target.value))} />
         </div>
+      </Modal>
+
+      {/* ── SO Link Modal ── */}
+      <Modal open={showSoLinkModal} onClose={() => setShowSoLinkModal(false)} title="SO Link (Drive)" size="md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowSoLinkModal(false)}>Cancel</Button>
+            <Button onClick={saveSoLink} loading={savingSoLink}>Save Link</Button>
+          </>
+        }
+      >
+        <Input label="Google Drive link to the quotation / SO" placeholder="https://drive.google.com/…"
+          value={soLinkInput} onChange={e => setSoLinkInput(e.target.value)} />
+        <p className="text-xs text-gray-500 mt-2">Clear the field and save to remove the link.</p>
       </Modal>
 
       {/* ── Site Report Modal ── */}
