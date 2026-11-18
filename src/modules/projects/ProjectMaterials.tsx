@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette, Undo2, Plus } from 'lucide-react'
+import { Package, Upload, Truck, X, AlertTriangle, Check, Trash2, Palette, Undo2, Plus, RefreshCw } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import {
@@ -14,6 +14,7 @@ import { cn } from '../../lib/utils'
 import { closingOf, movementStamp } from '../../lib/stock'
 import { extractQuotationPdf, dimensionToFeet, type Dimension, type QuotationExtractionResult, type QuotationItem } from '../../lib/quotationPdfExtraction'
 import { QuotationReviewModal } from './QuotationReviewModal'
+import { fetchSoItems } from '../../lib/soSheetParse'
 
 // ─── Types ───────────────────────────────────────────────────────────────────────
 
@@ -236,9 +237,13 @@ interface ProjectMaterialsProps {
   canManage: boolean
   userId: string
   userName: string
+  /** SO / quotation sheet link — when set, order items live-sync from it. */
+  soLink?: string
 }
 
-export function ProjectMaterials({ projectId, projectCode, canManage, userId, userName }: ProjectMaterialsProps) {
+const SO_SYNC_INTERVAL_MS = 60_000
+
+export function ProjectMaterials({ projectId, projectCode, canManage, userId, userName, soLink }: ProjectMaterialsProps) {
   const [inventory, setInventory] = useState<InventoryItem[]>([])
   const [orderItems, setOrderItems] = useState<OrderItem[]>([])
   const [mapping, setMapping] = useState<MappingRow[] | null>(null)
@@ -255,13 +260,20 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [showColorsModal, setShowColorsModal] = useState(false)
   const [savingColors, setSavingColors] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [lastSynced, setLastSynced] = useState<Date | null>(null)
+  const [syncError, setSyncError] = useState('')
+  const [loaded, setLoaded] = useState({ inv: false, orders: false })
+  const syncingRef = useRef(false)
 
   useEffect(() => {
     const unsubInv = onSnapshot(query(collection(db, 'inventory'), orderBy('itemCode')), snap => {
       setInventory(snap.docs.map(d => ({ id: d.id, ...d.data() }) as InventoryItem))
+      setLoaded(l => ({ ...l, inv: true }))
     })
     const unsubOrders = onSnapshot(query(collection(db, 'projects', projectId, 'orderItems'), orderBy('itemName')), snap => {
       setOrderItems(snap.docs.map(d => ({ id: d.id, ...d.data() }) as OrderItem))
+      setLoaded(l => ({ ...l, orders: true }))
     })
     const unsubProject = onSnapshot(doc(db, 'projects', projectId), snap => {
       const saved = snap.data()?.colorSelections as ColorSelections | undefined
@@ -832,6 +844,123 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
   }
 
+  // ── Live sync from the SO / quotation sheet ─────────────────────────────────
+  // The SO link is the source of truth for ordered qty + price: rows added to the
+  // sheet appear here, edited qty/price update, rows removed from the sheet are
+  // removed here (only if nothing was delivered yet). deliveredQty is never
+  // touched by a sync, and items not tied to the sheet (manual / PDF) are left alone.
+  const syncFromSo = async (manual = false) => {
+    if (!soLink || syncingRef.current || !loaded.inv || !loaded.orders) return
+    syncingRef.current = true
+    setSyncing(true)
+    try {
+      const items = await fetchSoItems(soLink)
+      let rows = resolveExtractionToMapping(items)
+      rows = rows.map((r, i) => {
+        const alt = items[i]?.altLabel
+        if (r.isGeneric && alt) {
+          const second = resolveExtractionToMapping([{ ...items[i], label: alt }])[0]
+          if (second && !second.isGeneric) return second
+        }
+        return r
+      })
+
+      // Aggregate rows → one entry per inventory item code
+      const wanted = new Map<string, { itemCode: string; itemName: string; productLine: string; category: string; material: string; color: string; qty: number; price: number }>()
+      for (const m of rows) {
+        if (!(m.orderedQty > 0)) continue
+        let itemCode: string, itemName: string, productLine: string, category: string
+        if (!m.isCurtain && !m.isGeneric && m.module && m.module !== 'CURTAIN' && m.color) {
+          itemCode = buildElysiaItemCode(m.module, m.color, m.material)
+          itemName = buildElysiaItemName(m.module, m.color)
+          productLine = 'elysia'
+          category = isSocketModule(m.module) ? 'SOCKET' : m.module
+        } else {
+          const code = (m.isGeneric ? m.genericItemCode : m.csvLabel)?.trim().toUpperCase()
+          if (!code) continue
+          itemCode = code
+          itemName = (m.isGeneric ? m.genericItemName?.trim() : m.csvLabel.trim()) || code
+          productLine = 'other'; category = code
+        }
+        const prev = wanted.get(itemCode)
+        if (prev) { prev.qty += m.orderedQty; if (m.unitPrice > 0) prev.price = m.unitPrice }
+        else wanted.set(itemCode, { itemCode, itemName, productLine, category, material: m.material, color: m.color, qty: m.orderedQty, price: m.unitPrice })
+      }
+      if (!wanted.size) throw new Error('No usable item rows in the sheet')
+
+      const existingByCode = new Map((orderItems as (OrderItem & { source?: string })[]).map(o => [o.itemCode, o]))
+      const batch = writeBatch(db)
+      let added = 0, updated = 0, removed = 0
+
+      for (const w of wanted.values()) {
+        const ex = existingByCode.get(w.itemCode)
+        if (ex) {
+          const changed = ex.orderedQty - (ex.addedQty ?? 0) !== w.qty || (w.price > 0 && ex.unitPrice !== w.price)
+          if (changed || ex.source !== 'sheet') {
+            batch.update(doc(db, 'projects', projectId, 'orderItems', ex.id), {
+              orderedQty: w.qty + (ex.addedQty ?? 0), ...(w.price > 0 ? { unitPrice: w.price } : {}), source: 'sheet',
+            })
+            if (changed) updated++
+          }
+          continue
+        }
+        const inv = inventory.find(i => i.itemCode.trim().toUpperCase() === w.itemCode.toUpperCase())
+        let itemId = inv?.id
+        if (!itemId) {
+          const ref = await addDoc(collection(db, 'inventory'), {
+            itemCode: w.itemCode, category: w.category, itemName: w.itemName, location: '',
+            material: w.productLine === 'elysia' ? w.material : '', color: w.productLine === 'elysia' ? w.color : '',
+            productLine: w.productLine,
+            openingStock: 0, importedQty: 0, issuedQty: 0, closingStock: 0, reorderLevel: 0,
+            stockStatus: computeStatus(0, 0),
+            createdBy: userId, createdByName: userName,
+            createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+          })
+          itemId = ref.id
+        }
+        batch.set(doc(collection(db, 'projects', projectId, 'orderItems')), {
+          itemId, itemCode: w.itemCode, itemName: inv?.itemName ?? w.itemName,
+          unitPrice: w.price, orderedQty: w.qty, deliveredQty: 0,
+          source: 'sheet', createdAt: serverTimestamp(),
+        })
+        added++
+      }
+      for (const o of orderItems as (OrderItem & { source?: string })[]) {
+        if (o.source === 'sheet' && !wanted.has(o.itemCode) && o.deliveredQty === 0) {
+          batch.delete(doc(db, 'projects', projectId, 'orderItems', o.id))
+          removed++
+        }
+      }
+      const total = added + updated + removed
+      if (total > 0 || orderItems.some(o => (o as { source?: string }).source !== 'sheet' && wanted.has(o.itemCode))) await batch.commit()
+      setLastSynced(new Date())
+      setSyncError('')
+      if (manual || total > 0) {
+        toast.success(total > 0 ? `SO synced — ${added} added, ${updated} updated, ${removed} removed` : 'SO is already up to date')
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sync failed'
+      setSyncError(msg)
+      if (manual) toast.error(msg)
+      console.error(err)
+    } finally {
+      syncingRef.current = false
+      setSyncing(false)
+    }
+  }
+
+  // Latest-closure ref so the timer below never runs a stale copy.
+  const syncRef = useRef(syncFromSo)
+  syncRef.current = syncFromSo
+  useEffect(() => {
+    if (!soLink || !canManage || !loaded.inv || !loaded.orders) return
+    syncRef.current()
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') syncRef.current() }, SO_SYNC_INTERVAL_MS)
+    const onVisible = () => { if (document.visibilityState === 'visible') syncRef.current() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+  }, [soLink, canManage, loaded.inv, loaded.orders])
+
   // ── Totals ────────────────────────────────────────────────────────────────────
   const totals = useMemo(() => {
     let ordered = 0, delivered = 0, orderValue = 0, deliveredValue = 0
@@ -851,6 +980,14 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           <h3 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
             <Package className="w-4 h-4 text-indigo-400" /> Materials &amp; Delivery
           </h3>
+          {soLink && (
+            <p className="text-xs text-gray-500 mt-1 flex items-center gap-1.5">
+              <span className={cn('inline-block w-1.5 h-1.5 rounded-full', syncError ? 'bg-red-400' : 'bg-green-400 animate-pulse')} />
+              {syncError
+                ? <span className="text-red-400">SO sync failed: {syncError}</span>
+                : <>Live from SO link{lastSynced ? ` · synced ${lastSynced.toLocaleTimeString()}` : ' · syncing…'}</>}
+            </p>
+          )}
           {parsingFile && parsingProgress && (
             <p className="text-xs text-gray-500 mt-1 flex items-center gap-1.5">
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
@@ -869,6 +1006,12 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
               {orderItems.length > 0 && (
                 <Button size="sm" variant="ghost" icon={<Trash2 className="w-3.5 h-3.5 text-red-400" />} onClick={clearOrder}>
                   <span className="text-red-400">Clear Order</span>
+                </Button>
+              )}
+              {soLink && (
+                <Button size="sm" variant="secondary" icon={<RefreshCw className={cn('w-3.5 h-3.5', syncing && 'animate-spin')} />}
+                  disabled={syncing} onClick={() => syncFromSo(true)}>
+                  Sync SO
                 </Button>
               )}
               <Button

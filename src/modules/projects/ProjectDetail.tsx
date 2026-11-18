@@ -1684,6 +1684,7 @@ export function ProjectDetail() {
             canManage={canManage}
             userId={user.id}
             userName={user.name}
+            soLink={(project as any).soLink || undefined}
           />
         </div>
       )}
