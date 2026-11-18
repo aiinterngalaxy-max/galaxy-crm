@@ -65,7 +65,7 @@ export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
       if (!cols) continue
       const cols_ = cols
       const row = rows[r]
-      const cell = (k: string) => (cols_[k] === undefined ? '' : String(row[cols[k]] ?? '').trim())
+      const cell = (k: string) => (cols_[k] === undefined ? '' : String(row[cols_[k]] ?? '').trim())
       const code = cell('code')
       const name = cell('name')
       const qty = cols_.qty === undefined ? null : num(row[cols_.qty])
