@@ -20,7 +20,7 @@ const COL_PATTERNS: Record<string, RegExp> = {
   code:   /^(part code|item code|product code|model|model no|sku|code|part no|part number)$/,
   name:   /^(description|panel|item|item name|product|product name|particulars|name|details|item description)$/,
   qty:    /^(qty|quantity|nos|no of units|units|ordered|ordered qty)$/,
-  rate:   /^(rate|price|unit price|unit rate|mrp|unit cost|rate inr|price inr)$/,
+  rate:   /^(rate|price|unit price|unit rate|mrp|unit cost|rate inr|price inr|rate after discount|discounted rate|net rate|offer rate)$/,
   amount: /^(amount|total|line total|total amount|amount inr|value)$/,
   room:   /^(room|area|location|zone|space)$/,
   status: /^(status|delivery status|delivered|delivery)$/,
@@ -43,34 +43,35 @@ export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
   wb.SheetNames.forEach((sheetName, sIdx) => {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sheetName], { header: 1, defval: '', blankrows: false })
 
-    // Header row = first row (in the top 60) that has a qty column plus a code or name column.
-    let headerIdx = -1
-    let cols: Record<string, number> = {}
-    for (let r = 0; r < Math.min(rows.length, 60); r++) {
+    const detectHeader = (row: unknown[]): Record<string, number> | null => {
       const found: Record<string, number> = {}
-      rows[r].forEach((cell, c) => {
+      row.forEach((cell, c) => {
         const h = norm(cell)
-        if (!h) return
+        if (!h || typeof cell !== 'string') return
         for (const [key, re] of Object.entries(COL_PATTERNS)) {
           if (re.test(h) && found[key] === undefined) found[key] = c
         }
       })
-      if (found.qty !== undefined && (found.code !== undefined || found.name !== undefined)) {
-        headerIdx = r; cols = found; break
-      }
+      return found.qty !== undefined && (found.code !== undefined || found.name !== undefined) ? found : null
     }
-    if (headerIdx < 0) return
 
+    // A sheet can hold several tables (e.g. "Smart Locks", "Lights"), each with its
+    // own header row, so the header is re-detected on every row, not just once.
+    let cols: Record<string, number> | null = null
     let currentRoom = ''
-    for (let r = headerIdx + 1; r < rows.length; r++) {
+    for (let r = 0; r < rows.length; r++) {
+      const hdr = detectHeader(rows[r])
+      if (hdr) { cols = hdr; continue }
+      if (!cols) continue
+      const cols_ = cols
       const row = rows[r]
-      const cell = (k: string) => (cols[k] === undefined ? '' : String(row[cols[k]] ?? '').trim())
+      const cell = (k: string) => (cols_[k] === undefined ? '' : String(row[cols[k]] ?? '').trim())
       const code = cell('code')
       const name = cell('name')
-      const qty = cols.qty === undefined ? null : num(row[cols.qty])
+      const qty = cols_.qty === undefined ? null : num(row[cols_.qty])
 
       // A row with text but no qty/rate/amount is a room/section heading — remember it.
-      if (!qty && (code || name) && num(row[cols.rate ?? -1]) == null && num(row[cols.amount ?? -1]) == null && cols.room === undefined) {
+      if (!qty && (code || name) && num(row[cols_.rate ?? -1]) == null && num(row[cols_.amount ?? -1]) == null && cols_.room === undefined) {
         currentRoom = name || code
         continue
       }
@@ -91,8 +92,8 @@ export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
         description: '',
         quantity: qty,
         width: null, height: null, length: null,
-        unitPrice: cols.rate === undefined ? null : num(row[cols.rate]),
-        amount: cols.amount === undefined ? null : num(row[cols.amount]),
+        unitPrice: cols_.rate === undefined ? null : num(row[cols_.rate]),
+        amount: cols_.amount === undefined ? null : num(row[cols_.amount]),
         discount: null, tax: null,
         status,
         sourcePage: sIdx + 1,
@@ -113,6 +114,7 @@ const TOTAL_RANK: [RegExp, number][] = [
   [/grand total/, 4],
   [/(total payable|net payable|net total|total amount|total with gst|total incl|total inc)/, 3],
   [/^total$/, 2],
+  [/^sub ?total$/, 1],
 ]
 
 /** Finds the grand total and balance/pending rows anywhere in the workbook. */

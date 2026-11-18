@@ -892,7 +892,8 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           productLine = 'other'; category = code
         }
         const prev = wanted.get(itemCode)
-        if (prev) { prev.qty += m.orderedQty; if (m.unitPrice > 0) prev.price = m.unitPrice }
+        // Same product listed at different rates → weighted-average rate, so qty × rate still equals the sheet's value.
+        if (prev) { prev.price = (prev.price * prev.qty + m.unitPrice * m.orderedQty) / (prev.qty + m.orderedQty); prev.qty += m.orderedQty }
         else wanted.set(itemCode, { itemCode, itemName, productLine, category, material: m.material, color: m.color, qty: m.orderedQty, price: m.unitPrice })
       }
       if (!wanted.size) throw new Error('No usable item rows in the sheet')
