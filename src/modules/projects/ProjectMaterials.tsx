@@ -14,7 +14,7 @@ import { cn } from '../../lib/utils'
 import { closingOf, movementStamp } from '../../lib/stock'
 import { extractQuotationPdf, dimensionToFeet, type Dimension, type QuotationExtractionResult, type QuotationItem } from '../../lib/quotationPdfExtraction'
 import { QuotationReviewModal } from './QuotationReviewModal'
-import { fetchSoItems } from '../../lib/soSheetParse'
+import { fetchSoSheet } from '../../lib/soSheetParse'
 
 // ─── Types ───────────────────────────────────────────────────────────────────────
 
@@ -239,11 +239,13 @@ interface ProjectMaterialsProps {
   userName: string
   /** SO / quotation sheet link — when set, order items live-sync from it. */
   soLink?: string
+  /** Called after each successful sync with the sheet's grand total / pending balance. */
+  onSoTotals?: (t: { total: number; pending: number | null }) => void
 }
 
 const SO_SYNC_INTERVAL_MS = 60_000
 
-export function ProjectMaterials({ projectId, projectCode, canManage, userId, userName, soLink }: ProjectMaterialsProps) {
+export function ProjectMaterials({ projectId, projectCode, canManage, userId, userName, soLink, onSoTotals }: ProjectMaterialsProps) {
   const [inventory, setInventory] = useState<InventoryItem[]>([])
   const [orderItems, setOrderItems] = useState<OrderItem[]>([])
   const [mapping, setMapping] = useState<MappingRow[] | null>(null)
@@ -265,6 +267,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [syncError, setSyncError] = useState('')
   const [loaded, setLoaded] = useState({ inv: false, orders: false })
   const syncingRef = useRef(false)
+  const projectTotals = useRef<{ total: number | null; pending: number | null }>({ total: null, pending: null })
 
   useEffect(() => {
     const unsubInv = onSnapshot(query(collection(db, 'inventory'), orderBy('itemCode')), snap => {
@@ -277,6 +280,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     })
     const unsubProject = onSnapshot(doc(db, 'projects', projectId), snap => {
       const saved = snap.data()?.colorSelections as ColorSelections | undefined
+      projectTotals.current = { total: snap.data()?.totalValue ?? null, pending: snap.data()?.soPendingAmount ?? null }
       setColorSelections(saved ?? emptyColorSelections)
     })
     return () => { unsubInv(); unsubOrders(); unsubProject() }
@@ -854,7 +858,12 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     syncingRef.current = true
     setSyncing(true)
     try {
-      const items = await fetchSoItems(soLink)
+      const { items, totals } = await fetchSoSheet(soLink)
+      onSoTotals?.(totals)
+      if (totals.total > 0 && (projectTotals.current.total !== totals.total || projectTotals.current.pending !== totals.pending)) {
+        projectTotals.current = { total: totals.total, pending: totals.pending }
+        await updateDoc(doc(db, 'projects', projectId), { totalValue: totals.total, soPendingAmount: totals.pending, updatedAt: serverTimestamp() })
+      }
       let rows = resolveExtractionToMapping(items)
       rows = rows.map((r, i) => {
         const alt = items[i]?.altLabel

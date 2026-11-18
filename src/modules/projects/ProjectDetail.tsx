@@ -1004,7 +1004,7 @@ export function ProjectDetail() {
                 workflowStages (not the denormalized project.stagesPaidAmount) so it
                 updates the instant a stage's payment is marked received, with no reload. */}
             <p className="text-xs text-red-400 font-medium mt-1">
-              {formatCurrency(totalValue - stagesPaidAmount(workflowStages))} pending
+              {formatCurrency((project as any).soPendingAmount ?? (totalValue - stagesPaidAmount(workflowStages)))} pending
             </p>
           </div>
         </div>
@@ -1685,6 +1685,8 @@ export function ProjectDetail() {
             userId={user.id}
             userName={user.name}
             soLink={(project as any).soLink || undefined}
+            onSoTotals={t => setProject(prev => prev && ((prev as any).totalValue !== t.total || (prev as any).soPendingAmount !== t.pending) && t.total > 0
+              ? { ...prev, totalValue: t.total, soPendingAmount: t.pending } as any : prev)}
           />
         </div>
       )}
