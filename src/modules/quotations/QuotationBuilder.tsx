@@ -13,7 +13,28 @@ import { PricingSummary } from './builder/PricingSummary'
 import { computePricing } from '../../lib/pricingEngine'
 import { PRESETS, ACTIVE_PRESETS } from '../../data/presets'
 import { formatCurrency } from '../../lib/utils'
-import { db, collection, addDoc, getDocs, serverTimestamp, doc, getDoc, updateDoc, uploadBase64 } from '../../lib/firebase'
+import { db, collection, addDoc, getDocs, serverTimestamp, doc, getDoc, updateDoc } from '../../lib/firebase'
+import { uploadToCloudinary } from '../../lib/cloudinaryUpload'
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [head, body = ''] = dataUrl.split(',')
+  const mime = /data:([^;]+)/.exec(head)?.[1] || 'application/octet-stream'
+  const bin = atob(body)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new Blob([bytes], { type: mime })
+}
+
+/** Deep-removes undefined values (Firestore rejects them), leaving Dates / sentinels untouched */
+function stripUndefined(v: any): any {
+  if (Array.isArray(v)) return v.map(x => (x === undefined ? null : stripUndefined(x)))
+  if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+    const out: Record<string, any> = {}
+    for (const [k, val] of Object.entries(v)) if (val !== undefined) out[k] = stripUndefined(val)
+    return out
+  }
+  return v
+}
 import { nextQuotationCode } from '../../lib/counters'
 import { useAuth } from '../../contexts/AuthContext'
 import toast from 'react-hot-toast'
@@ -956,14 +977,8 @@ export function QuotationBuilder() {
       if (quote.floorPlan?.data?.startsWith('data:')) {
         try {
           const quotePath = isEditMode ? editId! : `tmp_${Date.now()}`
-          floorPlanUrl = await Promise.race([
-            uploadBase64(
-              `floor-plans/${quotePath}.${quote.floorPlan.mimeType === 'application/pdf' ? 'pdf' : quote.floorPlan.mimeType.split('/')[1] || 'jpg'}`,
-              quote.floorPlan.data,
-              quote.floorPlan.mimeType
-            ),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Upload timeout')), 15000)),
-          ])
+          const ext = quote.floorPlan.mimeType === 'application/pdf' ? 'pdf' : quote.floorPlan.mimeType.split('/')[1] || 'jpg'
+          floorPlanUrl = (await uploadToCloudinary(dataUrlToBlob(quote.floorPlan.data), `floor-plan-${quotePath}.${ext}`, undefined, 10 * 1024 * 1024)).url
         } catch {
           // Storage upload failed — fall back to base64 in Firestore if small enough
           // Firestore document limit is 1MB; base64 inflates by ~33%
@@ -982,13 +997,13 @@ export function QuotationBuilder() {
       let pdfUrl: string | null = quote.pdfUrl || null
       if (quote.pdfAttachment?.data) {
         try {
-          const quotePath = isEditMode ? editId! : `tmp_${Date.now()}`
-          pdfUrl = await Promise.race([
-            uploadBase64(`quotation-pdfs/${quotePath}.pdf`, quote.pdfAttachment.data, 'application/pdf'),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Upload timeout')), 30000)),
-          ])
-        } catch {
-          toast.error('PDF upload failed — quotation saved without PDF attachment')
+          pdfUrl = (await uploadToCloudinary(
+            dataUrlToBlob(quote.pdfAttachment.data),
+            quote.pdfAttachment.fileName || 'quotation.pdf',
+          )).url
+        } catch (err) {
+          console.error('PDF upload failed', err)
+          toast.error(`PDF upload failed — quotation saved without PDF attachment (${err instanceof Error ? err.message : 'unknown error'})`)
         }
       }
 
@@ -1016,7 +1031,7 @@ export function QuotationBuilder() {
 
       const status = 'draft'
 
-      const payload = {
+      const rawPayload = {
         customerId:         quote.customerId,
         customerName:       quote.customerName,
         leadId:             quote.leadId || null,
@@ -1046,6 +1061,8 @@ export function QuotationBuilder() {
         lineItems,
         updatedAt:          serverTimestamp(),
       }
+      // Firestore throws on `undefined` anywhere in the document
+      const payload = stripUndefined(rawPayload) as typeof rawPayload
 
       if (isEditMode && editId) {
         // Get current version to increment
@@ -1073,7 +1090,8 @@ export function QuotationBuilder() {
 
       navigate('/quotations')
     } catch (err) {
-      toast.error(isEditMode ? 'Failed to update quotation' : 'Failed to save quotation')
+      const reason = err instanceof Error ? err.message : String(err)
+      toast.error(`${isEditMode ? 'Failed to update quotation' : 'Failed to save quotation'}: ${reason.slice(0, 160)}`, { duration: 9000 })
       console.error(err)
     } finally {
       setSaving(false)
