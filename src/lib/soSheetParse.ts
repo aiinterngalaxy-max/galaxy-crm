@@ -36,6 +36,11 @@ function num(v: unknown): number | null {
 
 const SKIP_NAME = /^(total|sub ?total|grand total|gst|igst|cgst|sgst|tax|discount|round off|net)\b/i
 
+// Service / charge lines are not products and must never reach Materials & Delivery
+// (e.g. "Installation & Setup Charges", "Installation Instruction & Setup Charges").
+// Matched anywhere in the item name or part code.
+const SKIP_SERVICE = /\b(installation|setup|set up|charges?|instructions?|labou?r|service)\b/i
+
 export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
   const wb = XLSX.read(buf, { type: 'array' })
   const out: SheetQuotationItem[] = []
@@ -78,6 +83,7 @@ export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
       if (!qty || qty <= 0) continue
       const label = name || code
       if (!label || SKIP_NAME.test(label)) continue
+      if (SKIP_SERVICE.test(label) || SKIP_SERVICE.test(code)) continue
 
       const statusRaw = cell('status').toLowerCase()
       const status: QuotationItem['status'] =
