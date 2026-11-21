@@ -28,6 +28,7 @@ interface OrderItem {
   deliveredQty: number
   addedQty?: number // total units the client added on after the original order
   addOnLog?: { qty: number; note?: string; by?: string; date?: string }[]
+  source?: string // 'sheet' when the row came from the live SO sheet
 }
 
 type CurtainMotorType = 'standard' | 'tabular'
@@ -268,6 +269,10 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [loaded, setLoaded] = useState({ inv: false, orders: false })
   const syncingRef = useRef(false)
   const projectTotals = useRef<{ total: number | null; pending: number | null }>({ total: null, pending: null })
+  // Item codes the user deleted from a sheet-linked order. The live sync skips these so a deleted row
+  // does not reappear on the next sync; "Restore deleted" clears the list.
+  const ignoredCodesRef = useRef<string[]>([])
+  const [ignoredCount, setIgnoredCount] = useState(0)
 
   useEffect(() => {
     const unsubInv = onSnapshot(query(collection(db, 'inventory'), orderBy('itemCode')), snap => {
@@ -281,6 +286,9 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     const unsubProject = onSnapshot(doc(db, 'projects', projectId), snap => {
       const saved = snap.data()?.colorSelections as ColorSelections | undefined
       projectTotals.current = { total: snap.data()?.totalValue ?? null, pending: snap.data()?.soPendingAmount ?? null }
+      const ignored = (snap.data()?.soIgnoredCodes as string[] | undefined) ?? []
+      ignoredCodesRef.current = ignored
+      setIgnoredCount(ignored.length)
       setColorSelections(saved ?? emptyColorSelections)
     })
     return () => { unsubInv(); unsubOrders(); unsubProject() }
@@ -834,6 +842,42 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
   }
 
+  // ── Delete a single order item ────────────────────────────────────────────────
+  // For rows that came from the live SO sheet the code is also remembered on the project so the
+  // next sync does not add the row back. Stock that was already dispatched is NOT restored.
+  const deleteOrderItem = async (o: OrderItem) => {
+    const warn = o.deliveredQty > 0
+      ? `\n\n${o.deliveredQty} unit(s) were already dispatched. Their stock is NOT added back — use Return first if the items came back.`
+      : ''
+    if (!window.confirm(`Delete "${o.itemName}" from this order? This cannot be undone.${warn}`)) return
+    try {
+      const batch = writeBatch(db)
+      batch.delete(doc(db, 'projects', projectId, 'orderItems', o.id))
+      if (o.source === 'sheet') {
+        batch.update(doc(db, 'projects', projectId), { soIgnoredCodes: arrayUnion(o.itemCode.trim().toUpperCase()), updatedAt: serverTimestamp() })
+      }
+      await batch.commit()
+      setSelectedIds(s => { const next = new Set(s); next.delete(o.id); return next })
+      toast.success(`Deleted ${o.itemName}`)
+    } catch (err) {
+      toast.error('Failed to delete item')
+      console.error(err)
+    }
+  }
+
+  // Bring back everything that was deleted from a sheet-linked order, then re-sync from the sheet.
+  const restoreDeleted = async () => {
+    try {
+      await updateDoc(doc(db, 'projects', projectId), { soIgnoredCodes: [], updatedAt: serverTimestamp() })
+      ignoredCodesRef.current = []
+      setIgnoredCount(0)
+      await syncFromSo(true)
+    } catch (err) {
+      toast.error('Failed to restore deleted items')
+      console.error(err)
+    }
+  }
+
   // ── Clear all order items ─────────────────────────────────────────────────────
   const clearOrder = async () => {
     if (!window.confirm('Delete all order items for this project? This cannot be undone.')) return
@@ -896,7 +940,10 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
         if (prev) { prev.price = (prev.price * prev.qty + m.unitPrice * m.orderedQty) / (prev.qty + m.orderedQty); prev.qty += m.orderedQty }
         else wanted.set(itemCode, { itemCode, itemName, productLine, category, material: m.material, color: m.color, qty: m.orderedQty, price: m.unitPrice })
       }
-      if (!wanted.size) throw new Error('No usable item rows in the sheet')
+      // Items the user deleted stay deleted — they are not re-added from the sheet.
+      const ignoredUpper = new Set(ignoredCodesRef.current.map(c => c.trim().toUpperCase()))
+      for (const key of [...wanted.keys()]) if (ignoredUpper.has(key.trim().toUpperCase())) wanted.delete(key)
+      if (!wanted.size && !ignoredCodesRef.current.length) throw new Error('No usable item rows in the sheet')
 
       const existingByCode = new Map((orderItems as (OrderItem & { source?: string })[]).map(o => [o.itemCode, o]))
       const batch = writeBatch(db)
@@ -1022,6 +1069,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                 <Button size="sm" variant="secondary" icon={<RefreshCw className={cn('w-3.5 h-3.5', syncing && 'animate-spin')} />}
                   disabled={syncing} onClick={() => syncFromSo(true)}>
                   Sync SO
+                </Button>
+              )}
+              {soLink && ignoredCount > 0 && (
+                <Button size="sm" variant="ghost" onClick={restoreDeleted} disabled={syncing}>
+                  Restore deleted ({ignoredCount})
                 </Button>
               )}
               <Button
@@ -1166,6 +1218,15 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
                               className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-indigo-900/30 text-indigo-400 hover:bg-indigo-900/50 transition-colors"
                             >
                               <Truck className="w-3.5 h-3.5" /> Dispatch
+                            </button>
+                          )}
+                          {canManage && (
+                            <button
+                              onClick={() => deleteOrderItem(o)}
+                              title="Delete this item from the order"
+                              className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-red-900/30 text-red-400 hover:bg-red-900/50 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
                             </button>
                           )}
                         </div>
