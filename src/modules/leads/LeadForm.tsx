@@ -49,8 +49,6 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>
 
 const CUSTOM_ASSIGNEE = '__custom__'
-const KETAN_ASSIGNEE = '__ketan__'
-const KETAN_NAME = 'ketan shah' // canonical lower-case spelling used across the Leads page
 
 interface LeadFormProps {
   onSuccess: () => void
@@ -192,7 +190,6 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       const leadCode = await nextLeadCode()
 
       const isCustomAssignee = data.assignedTo === CUSTOM_ASSIGNEE
-      const isKetan = data.assignedTo === KETAN_ASSIGNEE
       const assignedUser = bdUsers.find(u => u.id === data.assignedTo)
       const selectedPartner = partners.find(p => p.id === data.partnerId)
 
@@ -221,8 +218,8 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
         propertySize: data.propertySize || null,
         estimatedBudget: data.estimatedBudget || null,
         tier: data.tier || null,
-        assignedTo: isCustomAssignee || isKetan ? '' : data.assignedTo,
-        assignedToName: isKetan ? KETAN_NAME : isCustomAssignee ? customAssigneeName.trim() : (assignedUser?.name || null),
+        assignedTo: isCustomAssignee ? '' : data.assignedTo,
+        assignedToName: isCustomAssignee ? customAssigneeName.trim() : (assignedUser?.name || null),
         partnerId: selectedPartner?.id || null,
         partnerName: selectedPartner ? (selectedPartner.firmName || selectedPartner.name) : null,
         notes: data.notes || null,
@@ -260,12 +257,8 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
     }
   }
 
-  // Ketan Shah has no login in the users list, so offer him as a fixed entry
-  // (same stored name the Leads page already uses) unless he does exist as a user.
-  const hasKetanUser = bdUsers.some(u => u.name.trim().toLowerCase() === KETAN_NAME)
   const userOptions = [
     ...bdUsers.map(u => ({ value: u.id, label: u.name })),
-    ...(hasKetanUser ? [] : [{ value: KETAN_ASSIGNEE, label: 'Ketan Shah' }]),
     { value: CUSTOM_ASSIGNEE, label: '+ Add new name' },
   ]
   const assignedTo = watch('assignedTo')
