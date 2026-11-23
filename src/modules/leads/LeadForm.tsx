@@ -49,6 +49,9 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>
 
 const CUSTOM_ASSIGNEE = '__custom__'
+// Names that always show in the "Assign To" list even though they have no login
+// (saved by name only, like "+ Add new name"). Add more entries here as needed.
+const FIXED_ASSIGNEES = [{ value: '__fixed_ketan_shah__', name: 'Ketan Shah' }]
 
 interface LeadFormProps {
   onSuccess: () => void
@@ -191,6 +194,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
 
       const isCustomAssignee = data.assignedTo === CUSTOM_ASSIGNEE
       const assignedUser = bdUsers.find(u => u.id === data.assignedTo)
+      const fixedAssignee = FIXED_ASSIGNEES.find(f => f.value === data.assignedTo)
       const selectedPartner = partners.find(p => p.id === data.partnerId)
 
       const aiScore = calculateLeadScore({
@@ -218,8 +222,10 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
         propertySize: data.propertySize || null,
         estimatedBudget: data.estimatedBudget || null,
         tier: data.tier || null,
-        assignedTo: isCustomAssignee ? '' : data.assignedTo,
-        assignedToName: isCustomAssignee ? customAssigneeName.trim() : (assignedUser?.name || null),
+        assignedTo: isCustomAssignee || fixedAssignee ? '' : data.assignedTo,
+        assignedToName: fixedAssignee
+          ? fixedAssignee.name
+          : isCustomAssignee ? customAssigneeName.trim() : (assignedUser?.name || null),
         partnerId: selectedPartner?.id || null,
         partnerName: selectedPartner ? (selectedPartner.firmName || selectedPartner.name) : null,
         notes: data.notes || null,
@@ -259,6 +265,9 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
 
   const userOptions = [
     ...bdUsers.map(u => ({ value: u.id, label: u.name })),
+    ...FIXED_ASSIGNEES
+      .filter(f => !bdUsers.some(u => u.name.trim().toLowerCase() === f.name.toLowerCase()))
+      .map(f => ({ value: f.value, label: f.name })),
     { value: CUSTOM_ASSIGNEE, label: '+ Add new name' },
   ]
   const assignedTo = watch('assignedTo')
