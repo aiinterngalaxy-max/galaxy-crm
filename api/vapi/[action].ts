@@ -749,11 +749,16 @@ function callSlotsFor(name: string): number[] {
 const SLOT_LEAD_MIN = 60   // a call may be queued this long before its time (the voice server holds it)
 const SLOT_GRACE_MIN = 75  // and is still placed this long after it if the triggers ran late
 
+// MASTER KILL SWITCH (23 Nov 2026, Krish): the AI voice agent no longer places automatic calls
+// (work-report calls or "please call me back" calls). Manual calls from the CRM are unaffected.
+const AUTO_CALLS_DISABLED = true
+
 async function handleDailyCalls(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'unauthorized' })
   }
+  if (AUTO_CALLS_DISABLED) return res.status(200).json({ skipped: true, reason: 'automatic AI calls are discontinued' })
   // Replaced by the "please call me back" flow (handleCallbackCron).
   if (CALLBACK_MODE) {
     return res.status(200).json({ skipped: true, reason: 'daily calls are now the call-me-back flow (callback-cron)' })
@@ -937,6 +942,7 @@ async function handleCallbackCron(req: VercelRequest, res: VercelResponse) {
   if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'unauthorized' })
   }
+  if (AUTO_CALLS_DISABLED) return res.status(200).json({ skipped: true, reason: 'automatic AI calls are discontinued' })
   const now = Date.now()
   const today = istDateKey(now)
   const istMidnightUtc = Date.parse(`${today}T00:00:00Z`) - 330 * 60_000

@@ -9,8 +9,6 @@ name: Please-call-me-back campaign
 # in api/vapi/[action].ts (handleCallbackCron) — this workflow just pings it,
 # same pattern as follow-up-push.yml.
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
 jobs:
