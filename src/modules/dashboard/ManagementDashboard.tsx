@@ -65,10 +65,167 @@ const MODULE_GROUPS: ModuleGroup[] = [
   },
 ]
 
+// ── Premium look helpers ─────────────────────────────────────────────────────
+const GCARD = 'rounded-2xl border border-gold-500/25 bg-gradient-to-br from-gray-900 via-gray-950 to-black shadow-[0_0_28px_-14px_rgba(212,175,55,0.45)]'
+const GOLD = '#E6B93C'
+
+const SOURCE_LABELS: Record<string, string> = {
+  referral: 'Referral', partner: 'Partner', google_ads: 'Google Ads', linkedin: 'LinkedIn',
+  meta_ads: 'Meta Ads', instagram: 'Instagram', facebook: 'Facebook', justdial: 'Justdial',
+  indiamart: 'IndiaMART', cold_call: 'Cold Call', breville: 'Breville', other: 'Other',
+}
+const DONUT_COLORS = ['#E6B93C', '#a855f7', '#3b82f6', '#22c55e', '#6b7280']
+
+function toMs(ts: unknown): number {
+  const t = ts as { toDate?: () => Date } | string | number | undefined | null
+  if (!t) return 0
+  const d = typeof t === 'object' && t.toDate ? t.toDate() : new Date(t as string | number)
+  const ms = d.getTime()
+  return Number.isNaN(ms) ? 0 : ms
+}
+
+function Sparkline({ data, color }: { data: number[]; color: string }) {
+  const w = 120, h = 36
+  const max = Math.max(...data, 1)
+  const pts = data.map((v, i) => [(i / (data.length - 1)) * w, h - 3 - (v / max) * (h - 8)] as const)
+  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+  const gid = `sp-${color.replace('#', '')}`
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-9" preserveAspectRatio="none" aria-hidden>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.35" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={`${line} L${w},${h} L0,${h} Z`} fill={`url(#${gid})`} />
+      <path d={line} fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
+function KpiCard({ label, value, sub, trend, data, color, icon, onClick }: {
+  label: string; value: string; sub?: string; trend: number | null; data: number[]; color: string; icon: ReactNode; onClick: () => void
+}) {
+  return (
+    <button onClick={onClick} className={cn(GCARD, 'p-4 text-left hover:border-gold-500/50 transition-colors overflow-hidden')}>
+      <div className="flex items-center gap-3">
+        <span className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ background: `${color}22`, color }}>{icon}</span>
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-white leading-none">{value}</span>
+            {trend !== null && (
+              <span className={cn('text-[11px] font-semibold', trend >= 0 ? 'text-green-400' : 'text-red-400')}>
+                {trend >= 0 ? '▲' : '▼'} {Math.abs(trend)}%
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-400 mt-1">{label}{sub ? ` · ${sub}` : ''}</p>
+        </div>
+      </div>
+      <div className="mt-2 -mb-1"><Sparkline data={data} color={color} /></div>
+    </button>
+  )
+}
+
+function SalesChart({ data }: { data: number[] }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const W = 520, H = 210, padL = 34, padR = 16, padT = 20, padB = 28
+  const rawMax = Math.max(...data, 1)
+  const step = rawMax <= 5 ? 1 : rawMax <= 20 ? 5 : rawMax <= 50 ? 10 : 25
+  const max = Math.ceil(rawMax / step) * step
+  const x = (i: number) => padL + (i / (data.length - 1)) * (W - padL - padR)
+  const y = (v: number) => padT + (1 - v / max) * (H - padT - padB)
+  const line = data.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(' ')
+  const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step)
+  const active = hover ?? data.length - 1
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+      <defs>
+        <linearGradient id="sales-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={GOLD} stopOpacity="0.35" />
+          <stop offset="100%" stopColor={GOLD} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {ticks.map(t => (
+        <g key={t}>
+          <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#ffffff" strokeOpacity="0.07" />
+          <text x={padL - 8} y={y(t) + 3} textAnchor="end" fontSize="10" fill="#6b7280">{t}</text>
+        </g>
+      ))}
+      <path d={`${line} L${x(data.length - 1)},${y(0)} L${x(0)},${y(0)} Z`} fill="url(#sales-fill)" />
+      <path d={line} fill="none" stroke={GOLD} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      {data.map((v, i) => (
+        <g key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+          <rect x={x(i) - 30} y={padT} width="60" height={H - padT - padB} fill="transparent" />
+          <circle cx={x(i)} cy={y(v)} r={i === active ? 5 : 3.5} fill={GOLD} stroke="#000" strokeWidth="1.5" />
+          <text x={x(i)} y={H - 8} textAnchor="middle" fontSize="10" fill="#9ca3af">Week {i + 1}</text>
+        </g>
+      ))}
+      <g transform={`translate(${Math.min(Math.max(x(active), 44), W - 44)},${Math.max(y(data[active]) - 30, 2)})`}>
+        <rect x="-38" y="0" width="76" height="20" rx="5" fill="#1f1f1f" stroke={GOLD} strokeOpacity="0.5" />
+        <text x="0" y="14" textAnchor="middle" fontSize="11" fontWeight="600" fill="#fff">{data[active]} Leads</text>
+      </g>
+    </svg>
+  )
+}
+
+function SourceDonut({ items, total }: { items: { label: string; value: number }[]; total: number }) {
+  const r = 52, c = 2 * Math.PI * r
+  const sum = Math.max(items.reduce((s, i) => s + i.value, 0), 1)
+  let offset = 0
+  if (items.length === 0) return <p className="text-xs text-gray-500 py-8 text-center">No lead data yet</p>
+  return (
+    <div className="flex items-center gap-4">
+      <div className="relative w-36 h-36 shrink-0">
+        <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
+          <circle cx="70" cy="70" r={r} fill="none" stroke="#ffffff" strokeOpacity="0.06" strokeWidth="16" />
+          {items.map((it, i) => {
+            const len = (it.value / sum) * c
+            const el = (
+              <circle key={it.label} cx="70" cy="70" r={r} fill="none" stroke={DONUT_COLORS[i % DONUT_COLORS.length]}
+                strokeWidth="16" strokeDasharray={`${Math.max(len - 2, 0)} ${c}`} strokeDashoffset={-offset} />
+            )
+            offset += len
+            return el
+          })}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-2xl font-bold text-white leading-none">{total}</span>
+          <span className="text-[10px] text-gray-500 mt-1">Leads</span>
+        </div>
+      </div>
+      <ul className="flex-1 space-y-2 min-w-0">
+        {items.map((it, i) => (
+          <li key={it.label} className="flex items-center gap-2 text-xs">
+            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
+            <span className="text-gray-300 flex-1 truncate">{it.label}</span>
+            <span className="text-gray-400 font-medium">{Math.round((it.value / sum) * 100)}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function SummaryCard({ icon, title, big, sub, cta, onClick }: {
+  icon: ReactNode; title: string; big: number | string; sub: string; cta: string; onClick: () => void
+}) {
+  return (
+    <div className={cn(GCARD, 'p-5 relative overflow-hidden flex flex-col')}>
+      <div className="absolute -right-4 -bottom-4 text-gold-500/10 [&>svg]:w-28 [&>svg]:h-28">{icon}</div>
+      <h3 className="text-sm font-semibold text-white flex items-center gap-2 text-gold-300"><span className="text-gold-400">{icon}</span> {title}</h3>
+      <p className="text-4xl font-bold text-white mt-2 leading-none">{big}</p>
+      <p className="text-xs text-gray-400 mt-1.5 flex-1">{sub}</p>
+      <button onClick={onClick} className="relative mt-3 self-start text-xs px-4 py-1.5 rounded-full border border-gold-500/60 text-gold-300 hover:bg-gold-500/10 transition-colors">{cta} →</button>
+    </div>
+  )
+}
+
 export function ManagementDashboard() {
   const navigate = useNavigate()
   const { user, role, rolePermissions } = useAuth()
-  const [counts, setCounts] = useState<Partial<Record<'partners' | 'customers' | 'quotations', number>>>({})
+  const [counts, setCounts] = useState<Partial<Record<'partners' | 'customers' | 'quotations' | 'quotationsMonth', number>>>({})
   const [leads, setLeads] = useState<Lead[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [invoices, setInvoices] = useState<Invoice[]>([])
@@ -106,6 +263,10 @@ export function ManagementDashboard() {
         .then(r => { if (!cancelled) setCounts(c => ({ ...c, [name]: r.data().count })) })
         .catch(() => {})
     })
+    const ms = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+    getCountFromServer(query(collection(db, 'quotations'), where('createdAt', '>=', Timestamp.fromDate(ms))))
+      .then(r => { if (!cancelled) setCounts(c => ({ ...c, quotationsMonth: r.data().count })) })
+      .catch(() => {})
     return () => { cancelled = true }
   }, [])
 
@@ -172,86 +333,146 @@ export function ManagementDashboard() {
   const greeting = () => {
     const h = new Date().getHours()
     const name = user?.name?.split(' ')[0] || 'Sir'
-    if (h < 12) return `Good morning, ${name}`
-    if (h < 17) return `Good afternoon, ${name}`
-    return `Good evening, ${name}`
+    if (h < 12) return `Good Morning, ${name}`
+    if (h < 17) return `Good Afternoon, ${name}`
+    return `Good Evening, ${name}`
   }
 
   const winRate = wonThisMonth.length + lostThisMonth.length > 0
     ? Math.round(wonThisMonth.length / (wonThisMonth.length + lostThisMonth.length) * 100)
     : null
 
+  // ── Chart data ────────────────────────────────────────────────────────────
+  const DAY = 24 * 60 * 60 * 1000
+  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  const stats = useMemo(() => {
+    const n = Date.now()
+    const ms = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime()
+    const lms = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).getTime()
+    // 8 weekly buckets, oldest → newest
+    const bucket = (items: { ts: unknown; v?: number }[]) => {
+      const out = Array(8).fill(0) as number[]
+      items.forEach(({ ts, v }) => {
+        const t = toMs(ts)
+        if (!t) return
+        const idx = 7 - Math.floor((n - t) / (7 * DAY))
+        if (idx >= 0 && idx < 8) out[idx] += v ?? 1
+      })
+      return out
+    }
+    const inMonth = (ts: unknown, from: number, to: number) => { const t = toMs(ts); return t >= from && t < to }
+    const mkTrend = (cur: number, prev: number) => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null)
+
+    const leadsCur = leads.filter(l => inMonth(l.createdAt, ms, Infinity))
+    const leadsPrev = leads.filter(l => inMonth(l.createdAt, lms, ms))
+    const projCur = projects.filter(p => inMonth(p.createdAt, ms, Infinity)).length
+    const projPrev = projects.filter(p => inMonth(p.createdAt, lms, ms)).length
+    const pipeCur = leadsCur.reduce((s, l) => s + (l.estimatedBudget || 0), 0)
+    const pipePrev = leadsPrev.reduce((s, l) => s + (l.estimatedBudget || 0), 0)
+    const wonCur = leads.filter(l => l.status === 'won' && inMonth(l.updatedAt, ms, Infinity)).length
+    const wonPrev = leads.filter(l => l.status === 'won' && inMonth(l.updatedAt, lms, ms)).length
+
+    const sourceMap: Record<string, number> = {}
+    leads.forEach(l => { const k = l.source || 'other'; sourceMap[k] = (sourceMap[k] || 0) + 1 })
+    const sorted = Object.entries(sourceMap).sort((a, b) => b[1] - a[1])
+    const top = sorted.slice(0, 4).map(([k, v]) => ({ label: SOURCE_LABELS[k] || k, value: v }))
+    const rest = sorted.slice(4).reduce((s, [, v]) => s + v, 0)
+    if (rest > 0) top.push({ label: 'Other', value: rest })
+
+    return {
+      leadsWeekly: bucket(leads.map(l => ({ ts: l.createdAt }))),
+      projWeekly: bucket(projects.map(p => ({ ts: p.createdAt }))),
+      pipeWeekly: bucket(leads.map(l => ({ ts: l.createdAt, v: l.estimatedBudget || 0 }))),
+      wonWeekly: bucket(leads.filter(l => l.status === 'won').map(l => ({ ts: l.updatedAt }))),
+      leadsTrend: mkTrend(leadsCur.length, leadsPrev.length),
+      projTrend: mkTrend(projCur, projPrev),
+      pipeTrend: mkTrend(pipeCur, pipePrev),
+      wonTrend: mkTrend(wonCur, wonPrev),
+      newLeadsMonth: leadsCur.length,
+      sources: top,
+    }
+  }, [leads, projects])
+
+  const monthLabel = now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+  const topSource = stats.sources[0]
+  const alertRows = [
+    { color: '#ef4444', label: `${followUpsDue.length} Follow-up${followUpsDue.length === 1 ? '' : 's'} overdue`, tag: 'Today', show: followUpsDue.length > 0, to: '/leads' },
+    { color: '#f59e0b', label: `${atRiskProjects.length} Project${atRiskProjects.length === 1 ? '' : 's'} at risk`, tag: 'Projects', show: atRiskProjects.length > 0, to: '/projects' },
+    { color: '#f59e0b', label: `${overdueInvoices.length} Invoice${overdueInvoices.length === 1 ? '' : 's'} overdue`, tag: formatCurrencyShort(totalOutstanding), show: overdueInvoices.length > 0, to: '/accounts' },
+    { color: '#3b82f6', label: `${hotLeads.length} Hot lead${hotLeads.length === 1 ? '' : 's'} (score ≥ 70)`, tag: 'Leads', show: hotLeads.length > 0, to: '/leads' },
+  ].filter(r => r.show)
+
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* Hero */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-400">Galaxy Home Automation CRM</p>
-          <h1 className="page-title mt-1">{greeting()}</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Company overview · {now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-white">{greeting()}!</h1>
+          <p className="text-sm text-gray-400 mt-1">Here&apos;s your business overview for {monthLabel}</p>
         </div>
-        <div className="flex items-center gap-2">
-          {canSee('leads') && (
-            <button onClick={() => navigate('/leads')} className="btn-secondary flex items-center gap-1.5 text-xs">
-              <Users2 className="w-3.5 h-3.5" /> View Leads
-            </button>
-          )}
-          {canSee('quotations') && (
-            <button onClick={() => navigate('/quotations/new')} className="btn-primary flex items-center gap-1.5 text-xs">
-              <Plus className="w-3.5 h-3.5" /> New Quotation
-            </button>
+        <p className="text-sm font-medium text-gold-400 hidden sm:block">Smart Living. Powered by Galaxy.</p>
+      </div>
+
+      {/* KPI cards */}
+      <div data-tour="stat-cards" className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+        <KpiCard label="Active Leads" value={String(activeLeads.length)} trend={stats.leadsTrend} data={stats.leadsWeekly} color="#E6B93C" icon={<Users2 className="w-6 h-6" />} onClick={() => navigate('/leads')} />
+        <KpiCard label="Projects" value={String(activeProjects.length)} trend={stats.projTrend} data={stats.projWeekly} color="#a855f7" icon={<FolderKanban className="w-6 h-6" />} onClick={() => navigate('/projects')} />
+        <KpiCard label="Pipeline Value" value={formatCurrencyShort(pipelineValue)} trend={stats.pipeTrend} data={stats.pipeWeekly} color="#22c55e" icon={<TrendingUp className="w-6 h-6" />} onClick={() => navigate('/leads')} />
+        <KpiCard label="Deals Won" value={String(wonThisMonth.length)} sub="this month" trend={stats.wonTrend} data={stats.wonWeekly} color="#E6B93C" icon={<Trophy className="w-6 h-6" />} onClick={() => navigate('/leads')} />
+      </div>
+
+      {/* Sales performance + Lead source + Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className={cn(GCARD, 'p-5 lg:col-span-5')}>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2"><TrendingUp className="w-4 h-4 text-gold-400" /> Sales Performance</h2>
+            <button onClick={() => navigate('/leads')} className="text-[11px] text-gold-400 hover:text-gold-300 flex items-center gap-1">View Details <ArrowRight className="w-3 h-3" /></button>
+          </div>
+          <p className="text-[11px] text-gray-500 mb-1">New leads per week · last 4 weeks</p>
+          <SalesChart data={stats.leadsWeekly.slice(4)} />
+        </div>
+
+        <div className={cn(GCARD, 'p-5 lg:col-span-4')}>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2"><Target className="w-4 h-4 text-gold-400" /> Lead Source</h2>
+            <button onClick={() => navigate('/leads')} className="text-[11px] text-gold-400 hover:text-gold-300 flex items-center gap-1">View Details <ArrowRight className="w-3 h-3" /></button>
+          </div>
+          <SourceDonut items={stats.sources} total={leads.length} />
+        </div>
+
+        <div className={cn(GCARD, 'p-5 lg:col-span-3')}>
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2 mb-3"><Bell className="w-4 h-4 text-gold-400" /> Follow-ups &amp; Alerts</h2>
+          {alertRows.length === 0 ? (
+            <div className="flex items-center gap-2 text-sm text-gray-400 py-4"><CheckCircle2 className="w-4 h-4 text-green-500" /> All clear. Nothing urgent.</div>
+          ) : (
+            <div className="space-y-1">
+              {alertRows.map(r => (
+                <button key={r.label} onClick={() => navigate(r.to)} className="w-full flex items-center gap-3 py-2.5 border-b border-gray-800/70 last:border-0 text-left hover:bg-white/5 rounded px-1 transition-colors">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: r.color, boxShadow: `0 0 8px ${r.color}` }} />
+                  <span className="text-xs text-gray-200 flex-1">{r.label}</span>
+                  <span className="text-[10px] text-gray-500">{r.tag}</span>
+                </button>
+              ))}
+            </div>
           )}
         </div>
       </div>
 
-      {/* Follow-up alert banner */}
-      {followUpsDue.length > 0 && (
-        <div onClick={() => navigate('/leads')}
-          className="flex items-center gap-3 px-4 py-3 rounded-xl border border-yellow-800 bg-yellow-900/20 cursor-pointer hover:bg-yellow-900/30 transition-colors">
-          <CalendarCheck className="w-4 h-4 text-yellow-400 shrink-0" />
-          <p className="text-sm text-yellow-300 font-medium">
-            {followUpsDue.length} follow-up{followUpsDue.length > 1 ? 's' : ''} due today or overdue
-          </p>
-          <span className="ml-auto text-xs text-yellow-600 flex items-center gap-1">View leads <ChevronRight className="w-3 h-3" /></span>
+      {/* Quick summary cards + insights */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard icon={<Users2 className="w-5 h-5" />} title="Leads" big={activeLeads.length} sub={`${stats.newLeadsMonth} new this month`} cta="View Leads" onClick={() => navigate('/leads')} />
+        <SummaryCard icon={<FolderKanban className="w-5 h-5" />} title="Projects" big={activeProjects.length} sub="Active Projects" cta="View Projects" onClick={() => navigate('/projects')} />
+        <SummaryCard icon={<FileText className="w-5 h-5" />} title="Quotations" big={counts.quotations ?? '–'} sub={counts.quotationsMonth !== undefined ? `${counts.quotationsMonth} created this month` : 'Total quotations'} cta="View Quotations" onClick={() => navigate('/quotations')} />
+        <div className="rounded-2xl p-5 border border-gold-500/50 bg-gradient-to-br from-gold-900/30 via-black to-black shadow-[0_0_30px_-10px_rgba(212,175,55,0.5)] flex flex-col">
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-gold-400" /> Galaxy Insights</h3>
+          <ul className="mt-2 space-y-1.5 text-xs text-gray-300 flex-1">
+            {hotLeads.length > 0 && <li>• {hotLeads.length} hot lead{hotLeads.length === 1 ? '' : 's'} are waiting for your team.</li>}
+            {topSource && <li>• {topSource.label} is your top lead source ({Math.round((topSource.value / Math.max(leads.length, 1)) * 100)}%).</li>}
+            {followUpsDue.length > 0 && <li>• {followUpsDue.length} follow-up{followUpsDue.length === 1 ? '' : 's'} overdue. Clear them first.</li>}
+            {hotLeads.length === 0 && !topSource && followUpsDue.length === 0 && <li>• No insights yet. Add leads to get started.</li>}
+          </ul>
+          <button onClick={() => navigate('/leads')} className="mt-3 self-start text-xs px-4 py-1.5 rounded-full border border-gold-500/60 text-gold-300 hover:bg-gold-500/10 transition-colors">View Leads →</button>
         </div>
-      )}
-
-      {/* KPI Row */}
-      <div data-tour="stat-cards" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Pipeline Value"
-          value={formatCurrencyShort(pipelineValue)}
-          subValue={`${activeLeads.length} active leads`}
-          icon={<TrendingUp className="w-5 h-5 text-indigo-400" />}
-          iconBg="bg-indigo-900/40"
-          onClick={() => navigate('/leads')}
-        />
-        <StatCard
-          label="Leads This Week"
-          value={leadsThisWeek.length}
-          subValue={`${hotLeads.length} hot (score ≥ 70)`}
-          icon={<Users2 className="w-5 h-5 text-green-400" />}
-          iconBg="bg-green-900/40"
-          onClick={() => navigate('/leads')}
-        />
-        <StatCard
-          label="Active Projects"
-          value={activeProjects.length}
-          subValue={atRiskProjects.length > 0 ? `${atRiskProjects.length} at risk` : 'All on track'}
-          icon={<FolderKanban className="w-5 h-5 text-violet-400" />}
-          iconBg="bg-violet-900/40"
-          trend={atRiskProjects.length > 0 ? { value: `${atRiskProjects.length} at risk`, up: false } : undefined}
-          onClick={() => navigate('/projects')}
-        />
-        <StatCard
-          label="Outstanding"
-          value={formatCurrencyShort(totalOutstanding)}
-          subValue={`${overdueInvoices.length} overdue`}
-          icon={<Receipt className="w-5 h-5 text-yellow-400" />}
-          iconBg="bg-yellow-900/40"
-          trend={overdueInvoices.length > 0 ? { value: `${overdueInvoices.length} overdue`, up: false } : undefined}
-          onClick={() => navigate('/projects')}
-        />
       </div>
 
       {/* CRM map: what the system contains */}
