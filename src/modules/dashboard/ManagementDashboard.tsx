@@ -3,20 +3,72 @@ import {
   TrendingUp, Users2, FolderKanban, Receipt, AlertTriangle,
   ArrowRight, CheckCircle2, Clock, ChevronRight, Trophy,
   CalendarCheck, Target, ThumbsUp, ThumbsDown,
+  Building2, UserSquare2, FileText, ClipboardList, PlayCircle, Sparkles,
+  Package, Calculator, UserCog, MapPin, Bell, Megaphone, Plus,
 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { StatCard, Card } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { TeamLocationCard } from './TeamLocationCard'
 import { useNavigate } from 'react-router-dom'
 import { db, collection, query, where, orderBy, limit, getDocs, onSnapshot } from '../../lib/firebase'
-import { Timestamp } from 'firebase/firestore'
-import { formatCurrencyShort, formatCurrency, PROJECT_STATUS_CONFIG, LEAD_STATUS_CONFIG, cn } from '../../lib/utils'
-import type { Lead, Project, Invoice } from '../../types'
+import { Timestamp, getCountFromServer } from 'firebase/firestore'
+import { formatCurrencyShort, formatCurrency, PROJECT_STATUS_CONFIG, LEAD_STATUS_CONFIG, cn, canAccess } from '../../lib/utils'
+import type { Lead, Project, Invoice, UserRole } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
+
+interface ModuleTile {
+  label: string
+  desc: string
+  path: string
+  module: string
+  icon: ReactNode
+  countKey?: 'leads' | 'projects' | 'partners' | 'customers' | 'quotations'
+  countLabel?: string
+}
+
+interface ModuleGroup { title: string; blurb: string; tiles: ModuleTile[] }
+
+const ic = 'w-4 h-4'
+const MODULE_GROUPS: ModuleGroup[] = [
+  {
+    title: 'Sales & Growth',
+    blurb: 'Find, win and nurture clients',
+    tiles: [
+      { label: 'Leads', desc: 'Every enquiry with AI score, follow-ups and status', path: '/leads', module: 'leads', icon: <Users2 className={ic} />, countKey: 'leads', countLabel: 'active' },
+      { label: 'B2B Campaign', desc: 'Outreach campaigns to architects & builders', path: '/b2b-campaign', module: 'b2b-campaign', icon: <Megaphone className={ic} /> },
+      { label: 'B2B Partners', desc: 'Partner network, referrals and commissions', path: '/partners', module: 'partners', icon: <Building2 className={ic} />, countKey: 'partners', countLabel: 'partners' },
+      { label: 'Customers', desc: 'Client records, history and documents', path: '/customers', module: 'customers', icon: <UserSquare2 className={ic} />, countKey: 'customers', countLabel: 'customers' },
+      { label: 'Quotations', desc: 'Build quotes, BOQ and PDF proposals', path: '/quotations', module: 'quotations', icon: <FileText className={ic} />, countKey: 'quotations', countLabel: 'quotes' },
+    ],
+  },
+  {
+    title: 'Delivery & Field',
+    blurb: 'Execute projects and track the team',
+    tiles: [
+      { label: 'Projects', desc: 'Installations, materials, delivery and risk', path: '/projects', module: 'projects', icon: <FolderKanban className={ic} />, countKey: 'projects', countLabel: 'in progress' },
+      { label: 'Team Location', desc: 'Live map of field employees', path: '/projects/team-map', module: 'projects', icon: <MapPin className={ic} /> },
+      { label: 'Daily Reports', desc: 'End-of-day work reports from the team', path: '/daily-reports', module: 'daily-reports', icon: <ClipboardList className={ic} /> },
+      { label: 'Demo Log', desc: 'Demo visits and customer feedback', path: '/demo-log', module: 'demo-log', icon: <PlayCircle className={ic} /> },
+      { label: 'Inventory', desc: 'Stock by brand: Elysia, Vitrum, Ariss & more', path: '/inventory', module: 'inventory', icon: <Package className={ic} /> },
+    ],
+  },
+  {
+    title: 'Business & Marketing',
+    blurb: 'Money, people and brand',
+    tiles: [
+      { label: 'Accounts', desc: 'Invoices, payments and documents', path: '/accounts', module: 'accounts', icon: <Calculator className={ic} /> },
+      { label: 'HR', desc: 'Hiring, resumes and employee records', path: '/hr', module: 'hr', icon: <UserCog className={ic} /> },
+      { label: 'Content Studio', desc: 'Ideas, scripts, video editing & calendar', path: '/content-studio', module: 'content-studio', icon: <Sparkles className={ic} /> },
+      { label: 'Notifications', desc: 'Alerts and activity across the CRM', path: '/notifications', module: 'notifications', icon: <Bell className={ic} /> },
+    ],
+  },
+]
 
 export function ManagementDashboard() {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, role, rolePermissions } = useAuth()
+  const [counts, setCounts] = useState<Partial<Record<'partners' | 'customers' | 'quotations', number>>>({})
   const [leads, setLeads] = useState<Lead[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [invoices, setInvoices] = useState<Invoice[]>([])
@@ -45,6 +97,23 @@ export function ManagementDashboard() {
 
     return () => leadsUnsub()
   }, [])
+
+  // Cheap aggregate counts (no document reads) for the module map
+  useEffect(() => {
+    let cancelled = false
+    ;(['partners', 'customers', 'quotations'] as const).forEach(name => {
+      getCountFromServer(collection(db, name))
+        .then(r => { if (!cancelled) setCounts(c => ({ ...c, [name]: r.data().count })) })
+        .catch(() => {})
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  const canSee = (module: string) =>
+    role === 'super_admin' ||
+    (rolePermissions && role && rolePermissions[role]
+      ? rolePermissions[role].includes(module)
+      : !!role && canAccess(role as UserRole, module))
 
   // ── Computed metrics ──────────────────────────────────────────────────────
 
@@ -115,9 +184,24 @@ export function ManagementDashboard() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="page-title">{greeting()}</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Live company snapshot · {now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-400">Galaxy Home Automation CRM</p>
+          <h1 className="page-title mt-1">{greeting()}</h1>
+          <p className="text-sm text-gray-500 mt-0.5">Company overview · {now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {canSee('leads') && (
+            <button onClick={() => navigate('/leads')} className="btn-secondary flex items-center gap-1.5 text-xs">
+              <Users2 className="w-3.5 h-3.5" /> View Leads
+            </button>
+          )}
+          {canSee('quotations') && (
+            <button onClick={() => navigate('/quotations/new')} className="btn-primary flex items-center gap-1.5 text-xs">
+              <Plus className="w-3.5 h-3.5" /> New Quotation
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Follow-up alert banner */}
@@ -168,6 +252,58 @@ export function ManagementDashboard() {
           trend={overdueInvoices.length > 0 ? { value: `${overdueInvoices.length} overdue`, up: false } : undefined}
           onClick={() => navigate('/projects')}
         />
+      </div>
+
+      {/* CRM map: what the system contains */}
+      <section data-tour="crm-modules" className="space-y-3">
+        <div>
+          <h2 className="section-header">Everything in your CRM</h2>
+          <p className="text-xs text-gray-500 mt-0.5">Click any area to open it. Numbers update live.</p>
+        </div>
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          {MODULE_GROUPS.map(group => {
+            const tiles = group.tiles.filter(t => canSee(t.module))
+            if (tiles.length === 0) return null
+            return (
+              <Card key={group.title} padding="none">
+                <div className="px-5 py-3.5 border-b border-gray-800">
+                  <h3 className="text-sm font-semibold text-gray-100">{group.title}</h3>
+                  <p className="text-[11px] text-gray-500">{group.blurb}</p>
+                </div>
+                <div className="p-2">
+                  {tiles.map(t => {
+                    const count =
+                      t.countKey === 'leads' ? (loading ? undefined : activeLeads.length)
+                      : t.countKey === 'projects' ? (loading ? undefined : activeProjects.length)
+                      : t.countKey ? counts[t.countKey as 'partners' | 'customers' | 'quotations'] : undefined
+                    return (
+                      <button key={t.label} onClick={() => navigate(t.path)}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left hover:bg-gray-800/60 transition-colors group">
+                        <span className="w-8 h-8 rounded-lg bg-gold-900/30 text-gold-400 flex items-center justify-center shrink-0">{t.icon}</span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium text-gray-100">{t.label}</span>
+                          <span className="block text-[11px] text-gray-500 truncate">{t.desc}</span>
+                        </span>
+                        {count !== undefined && (
+                          <span className="text-right shrink-0">
+                            <span className="block text-sm font-bold text-gray-100 leading-none">{count}</span>
+                            <span className="block text-[10px] text-gray-600 mt-0.5">{t.countLabel}</span>
+                          </span>
+                        )}
+                        <ChevronRight className="w-3.5 h-3.5 text-gray-700 group-hover:text-gold-400 shrink-0" />
+                      </button>
+                    )
+                  })}
+                </div>
+              </Card>
+            )
+          })}
+        </div>
+      </section>
+
+      <div className="pt-2">
+        <h2 className="section-header">Performance &amp; activity</h2>
+        <p className="text-xs text-gray-500 mt-0.5">How sales and projects are doing right now.</p>
       </div>
 
       {/* Won / Lost this month + BD Leaderboard */}
@@ -344,7 +480,10 @@ export function ManagementDashboard() {
         </Card>
       </div>
 
-      <TeamLocationCard />
+      <div>
+        <h2 className="section-header mb-3">Team &amp; field</h2>
+        <TeamLocationCard />
+      </div>
 
       {/* Project Health */}
       <Card padding="none">
