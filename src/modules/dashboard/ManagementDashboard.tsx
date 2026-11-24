@@ -208,16 +208,20 @@ function SourceDonut({ items, total }: { items: { label: string; value: number }
   )
 }
 
-function SummaryCard({ icon, title, big, sub, cta, onClick }: {
-  icon: ReactNode; title: string; big: number | string; sub: string; cta: string; onClick: () => void
+function SummaryCard({ icon, title, big, sub, cta, image, onClick }: {
+  icon: ReactNode; title: string; big: number | string; sub: string; cta: string; image: string; onClick: () => void
 }) {
   return (
-    <div className={cn(GCARD, 'p-5 relative overflow-hidden flex flex-col')}>
-      <div className="absolute -right-4 -bottom-4 text-gold-500/10 [&>svg]:w-28 [&>svg]:h-28">{icon}</div>
-      <h3 className="text-sm font-semibold text-white flex items-center gap-2 text-gold-300"><span className="text-gold-400">{icon}</span> {title}</h3>
-      <p className="text-4xl font-bold text-white mt-2 leading-none">{big}</p>
-      <p className="text-xs text-gray-400 mt-1.5 flex-1">{sub}</p>
-      <button onClick={onClick} className="relative mt-3 self-start text-xs px-4 py-1.5 rounded-full border border-gold-500/60 text-gold-300 hover:bg-gold-500/10 transition-colors">{cta} →</button>
+    <div className={cn(GCARD, 'p-5 relative overflow-hidden flex flex-col min-h-[170px]')}>
+      {/* photo on the right, faded into the card on the left */}
+      <div aria-hidden className="absolute inset-y-0 right-0 w-3/5 bg-cover bg-center opacity-70"
+        style={{ backgroundImage: `url(${image})` }} />
+      <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-gray-950 via-gray-950/85 to-black/20" />
+      <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+      <h3 className="relative text-sm font-semibold flex items-center gap-2 text-gold-300"><span className="text-gold-400">{icon}</span> {title}</h3>
+      <p className="relative text-4xl font-bold text-white mt-2 leading-none">{big}</p>
+      <p className="relative text-xs text-gray-300 mt-1.5 flex-1">{sub}</p>
+      <button onClick={onClick} className="relative mt-3 self-start text-xs px-4 py-1.5 rounded-full border border-gold-500/60 bg-black/40 text-gold-300 hover:bg-gold-500/10 transition-colors">{cta} →</button>
     </div>
   )
 }
@@ -460,9 +464,9 @@ export function ManagementDashboard() {
 
       {/* Quick summary cards + insights */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <SummaryCard icon={<Users2 className="w-5 h-5" />} title="Leads" big={activeLeads.length} sub={`${stats.newLeadsMonth} new this month`} cta="View Leads" onClick={() => navigate('/leads')} />
-        <SummaryCard icon={<FolderKanban className="w-5 h-5" />} title="Projects" big={activeProjects.length} sub="Active Projects" cta="View Projects" onClick={() => navigate('/projects')} />
-        <SummaryCard icon={<FileText className="w-5 h-5" />} title="Quotations" big={counts.quotations ?? '–'} sub={counts.quotationsMonth !== undefined ? `${counts.quotationsMonth} created this month` : 'Total quotations'} cta="View Quotations" onClick={() => navigate('/quotations')} />
+        <SummaryCard icon={<Users2 className="w-5 h-5" />} title="Leads" big={activeLeads.length} sub={`${stats.newLeadsMonth} new this month`} cta="View Leads" image="/images/dashboard/home.jpg" onClick={() => navigate('/leads')} />
+        <SummaryCard icon={<FolderKanban className="w-5 h-5" />} title="Projects" big={activeProjects.length} sub="Active Projects" cta="View Projects" image="/images/dashboard/building.jpg" onClick={() => navigate('/projects')} />
+        <SummaryCard icon={<FileText className="w-5 h-5" />} title="Quotations" big={counts.quotations ?? '–'} sub={counts.quotationsMonth !== undefined ? `${counts.quotationsMonth} created this month` : 'Total quotations'} cta="View Quotations" image="/images/dashboard/quotation.jpg" onClick={() => navigate('/quotations')} />
         <div className="rounded-2xl p-5 border border-gold-500/50 bg-gradient-to-br from-gold-900/30 via-black to-black shadow-[0_0_30px_-10px_rgba(212,175,55,0.5)] flex flex-col">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-gold-400" /> Galaxy Insights</h3>
           <ul className="mt-2 space-y-1.5 text-xs text-gray-300 flex-1">
