@@ -1,0 +1,175 @@
+import { useState, useMemo } from 'react'
+import { LayoutList, Upload, Link2, Download } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { Card } from '../../components/ui/Card'
+import { Button } from '../../components/ui/Button'
+import { db, collection, getDocs } from '../../lib/firebase'
+import { extractQuotationPdf } from '../../lib/quotationPdfExtraction'
+import { fetchSoSheet } from '../../lib/soSheetParse'
+import { cn } from '../../lib/utils'
+import {
+  groupByRoom, totals, buildRoomWisePdf,
+  type SheetInput, type CatalogProduct,
+} from '../../lib/roomWiseSheet'
+
+type Mode = 'pdf' | 'link'
+
+export function RoomWiseSheetPage() {
+  const [mode, setMode] = useState<Mode>('link')
+  const [file, setFile] = useState<File | null>(null)
+  const [link, setLink] = useState('')
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState('')
+  const [items, setItems] = useState<SheetInput[] | null>(null)
+  const [products, setProducts] = useState<CatalogProduct[]>([])
+
+  const groups = useMemo(() => (items ? groupByRoom(items, products) : []), [items, products])
+  const sum = useMemo(() => totals(groups), [groups])
+  const withoutPhoto = groups.reduce((n, g) => n + g.lines.filter(l => !l.imageUrl).length, 0)
+
+  const fetchItems = async () => {
+    setBusy(true); setItems(null); setProgress('')
+    try {
+      let list: SheetInput[]
+      if (mode === 'link') {
+        if (!link.trim()) throw new Error('Paste the SO link first')
+        list = (await fetchSoSheet(link.trim())).items.map(i => ({ room: i.room, label: i.label, altLabel: i.altLabel, quantity: i.quantity }))
+      } else {
+        if (!file) throw new Error('Choose the quotation PDF first')
+        const res = await extractQuotationPdf(file, setProgress)
+        list = res.items.map(i => ({ room: i.room, label: i.label, quantity: i.quantity }))
+      }
+      // Product photos come from the CRM catalog; if it can't be read the sheet still prints without photos.
+      try {
+        const snap = await getDocs(collection(db, 'products'))
+        setProducts(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<CatalogProduct, 'id'>) })))
+      } catch {
+        setProducts([])
+        toast.error('Could not read the product catalog — photos will be blank')
+      }
+      if (!list.length) throw new Error('No products with a quantity were found')
+      setItems(list)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not read the quotation')
+    } finally {
+      setBusy(false); setProgress('')
+    }
+  }
+
+  const download = async () => {
+    setBusy(true)
+    try {
+      const blob = await buildRoomWisePdf(groups, title.trim())
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `${(title.trim() || 'Quotation').replace(/[^\w\- ]+/g, '').trim() || 'Quotation'}-RoomWise.pdf`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+    } catch {
+      toast.error('Could not build the PDF')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="p-6 space-y-5 max-w-4xl mx-auto">
+      <div>
+        <h1 className="text-xl font-bold text-gray-100 flex items-center gap-2">
+          <LayoutList className="w-5 h-5 text-amber-400" /> Room-wise Sheet
+        </h1>
+        <p className="text-xs text-gray-500 mt-0.5">Upload a quotation PDF or paste the SO link — get every room with its products, photos and quantities as a PDF</p>
+      </div>
+
+      <Card>
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            {([['link', 'SO link', Link2], ['pdf', 'Quotation PDF', Upload]] as const).map(([m, label, Icon]) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={cn(
+                  'px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors',
+                  mode === m ? 'bg-indigo-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-gray-200',
+                )}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+
+          {mode === 'link' ? (
+            <input
+              className="form-input text-sm w-full"
+              placeholder="Paste the Google Sheet SO link (shared as “anyone with the link can view”)"
+              value={link}
+              onChange={e => setLink(e.target.value)}
+            />
+          ) : (
+            <input
+              type="file"
+              accept="application/pdf"
+              className="form-input text-sm w-full"
+              onChange={e => setFile(e.target.files?.[0] ?? null)}
+            />
+          )}
+
+          <input
+            className="form-input text-sm w-full"
+            placeholder="Client / project name (printed on the PDF and used as the file name)"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+          />
+
+          <div className="flex items-center gap-3 flex-wrap">
+            <Button variant="primary" loading={busy && !items} onClick={fetchItems} disabled={busy}>
+              Fetch products
+            </Button>
+            {progress && <span className="text-xs text-gray-500">{progress}</span>}
+          </div>
+        </div>
+      </Card>
+
+      {items && (
+        <>
+          <Card>
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex gap-6 text-sm">
+                <div><div className="text-2xl font-bold text-gray-100">{sum.rooms}</div><div className="text-xs text-gray-500">Rooms</div></div>
+                <div><div className="text-2xl font-bold text-gray-100">{sum.products}</div><div className="text-xs text-gray-500">Products</div></div>
+                <div><div className="text-2xl font-bold text-gray-100">{sum.qty}</div><div className="text-xs text-gray-500">Total qty</div></div>
+              </div>
+              <Button variant="primary" icon={<Download className="w-4 h-4" />} loading={busy} onClick={download}>
+                Download PDF
+              </Button>
+            </div>
+            {withoutPhoto > 0 && (
+              <p className="text-xs text-amber-400 mt-3">{withoutPhoto} product{withoutPhoto === 1 ? '' : 's'} not found in the catalog — printed without a photo.</p>
+            )}
+          </Card>
+
+          {groups.map(g => (
+            <Card key={g.room} padding="none">
+              <div className="px-4 py-2.5 border-b border-gray-800 flex justify-between">
+                <span className="text-sm font-semibold text-amber-300">{g.room}</span>
+                <span className="text-xs text-gray-500">{g.lines.length} product{g.lines.length === 1 ? '' : 's'} · qty {g.lines.reduce((s, l) => s + l.qty, 0)}</span>
+              </div>
+              <ul className="divide-y divide-gray-800/50">
+                {g.lines.map(l => (
+                  <li key={l.name} className="px-4 py-2 flex items-center gap-3">
+                    {l.imageUrl
+                      ? <img src={l.imageUrl} alt="" className="w-10 h-10 object-contain rounded bg-white" />
+                      : <div className="w-10 h-10 rounded bg-gray-800 text-[9px] text-gray-600 flex items-center justify-center">no photo</div>}
+                    <span className="flex-1 text-xs text-gray-200">{l.name}</span>
+                    <span className="text-sm font-semibold text-amber-400">× {l.qty}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ))}
+        </>
+      )}
+    </div>
+  )
+}
