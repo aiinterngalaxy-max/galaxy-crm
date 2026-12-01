@@ -6,6 +6,7 @@ import { Toaster } from 'react-hot-toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { useFollowUpNotifier } from '../../hooks/useFollowUpNotifier'
 import { useFollowUpReminders } from '../../hooks/useFollowUpReminders'
+import { usePaymentDue } from '../../hooks/usePaymentDue'
 import { usePaymentBehindReminders } from '../../hooks/usePaymentBehindReminders'
 import { useContentDueReminders } from '../../hooks/useContentDueReminders'
 import { useScrollRestoration } from '../../hooks/useScrollRestoration'
@@ -13,6 +14,7 @@ import { useLocationTracking } from '../../hooks/useLocationTracking'
 import { HelpTour } from '../ui/HelpTour'
 import { CRMChatbot } from '../../modules/chatbot/CRMChatbot'
 import { FollowUpBell } from './FollowUpBell'
+import { PaymentDueBell } from './PaymentDueBell'
 import { StaleLocationBanner } from './StaleLocationBanner'
 import { NewVersionBanner } from './NewVersionBanner'
 
@@ -24,7 +26,8 @@ export function Layout() {
   const isBD = ['super_admin', 'management', 'bd_exec', 'dept_head'].includes(role ?? '')
   useFollowUpNotifier(user?.id, isBD)
   useFollowUpReminders()
-  usePaymentBehindReminders()
+  const { due: paymentDue } = usePaymentDue()
+  usePaymentBehindReminders(paymentDue)
   // Same roles Content Studio's own notifications already reach (super_admin
   // + marketing team) — no point reminding someone about a video due date
   // when nothing else in the pipeline notifies them either.
@@ -69,6 +72,7 @@ export function Layout() {
             }}
           />
           <FollowUpBell />
+          <PaymentDueBell due={paymentDue} />
           <NewVersionBanner />
           <StaleLocationBanner />
           <main ref={mainRef} className="flex-1 overflow-y-auto">

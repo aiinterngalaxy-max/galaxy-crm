@@ -112,11 +112,17 @@ export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
 export interface SoTotals {
   /** Grand total of the quotation. */
   total: number
-  /** Balance / pending / due amount if the sheet states one, else null. */
+  /** Balance / pending / due amount if the sheet states one (0 when fully paid), else null. */
   pending: number | null
+  /** "Total received" / amount paid so far, if the sheet states one, else null. */
+  received: number | null
 }
 
+const RECEIVED_LABEL = /(total received|amount received|received amt|received amount|total paid|amount paid|payments? received)/
+const ZEROISH = (c: unknown) => c === 0 || (typeof c === 'string' && /^[\s\-–—₹0.,]*$/.test(c) && /[-–—0]/.test(c))
+
 const TOTAL_RANK: [RegExp, number][] = [
+  [/total receivable/, 5],
   [/grand total/, 4],
   [/(total payable|net payable|net total|total amount|total with gst|total incl|total inc)/, 3],
   [/^total$/, 2],
@@ -128,6 +134,7 @@ export function parseSoTotals(buf: ArrayBuffer, items: SheetQuotationItem[]): So
   const wb = XLSX.read(buf, { type: 'array' })
   let total = 0, totalRank = 0
   let pending: number | null = null
+  let received: number | null = null
   for (const name of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '', blankrows: false })
     for (const row of rows) {
@@ -137,15 +144,26 @@ export function parseSoTotals(buf: ArrayBuffer, items: SheetQuotationItem[]): So
       // rightmost number after the label = the amount for that row
       let amt: number | null = null
       for (let c = row.length - 1; c > labelIdx; c--) { const n = num(row[c]); if (n != null && n !== 0) { amt = n; break } }
-      if (amt == null) continue
-      if (/(balance|pending|outstanding|amount due|balance due)/.test(label)) { pending = amt; continue }
+      const isBalance = /(balance|pending|outstanding|amount due|balance due)/.test(label)
+      // A fully-paid balance is 0 / "-" — the loop above skips zeros, so without this
+      // a cleared balance never registered and the project looked unpaid forever.
+      if (amt == null) {
+        if (isBalance && row.slice(labelIdx + 1).some(ZEROISH)) pending = 0
+        continue
+      }
+      if (RECEIVED_LABEL.test(label)) { received = amt; continue }
+      if (isBalance) { pending = amt; continue }
       for (const [re, rank] of TOTAL_RANK) {
         if (re.test(label) && rank >= totalRank) { total = amt; totalRank = rank }
       }
     }
   }
   if (!total) total = items.reduce((sum, i) => sum + (i.amount ?? ((i.unitPrice ?? 0) * (i.quantity ?? 0))), 0)
-  return { total: Math.round(total), pending: pending == null ? null : Math.round(pending) }
+  return {
+    total: Math.round(total),
+    pending: pending == null ? null : Math.round(pending),
+    received: received == null ? null : Math.round(received),
+  }
 }
 
 /**

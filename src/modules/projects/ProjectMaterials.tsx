@@ -241,7 +241,7 @@ interface ProjectMaterialsProps {
   /** SO / quotation sheet link — when set, order items live-sync from it. */
   soLink?: string
   /** Called after each successful sync with the sheet's grand total / pending balance. */
-  onSoTotals?: (t: { total: number; pending: number | null }) => void
+  onSoTotals?: (t: { total: number; pending: number | null; received?: number | null }) => void
 }
 
 const SO_SYNC_INTERVAL_MS = 60_000
@@ -268,7 +268,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const [syncError, setSyncError] = useState('')
   const [loaded, setLoaded] = useState({ inv: false, orders: false })
   const syncingRef = useRef(false)
-  const projectTotals = useRef<{ total: number | null; pending: number | null }>({ total: null, pending: null })
+  const projectTotals = useRef<{ total: number | null; pending: number | null; received: number | null }>({ total: null, pending: null, received: null })
   // Item codes the user deleted from a sheet-linked order. The live sync skips these so a deleted row
   // does not reappear on the next sync; "Restore deleted" clears the list.
   const ignoredCodesRef = useRef<string[]>([])
@@ -285,7 +285,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     })
     const unsubProject = onSnapshot(doc(db, 'projects', projectId), snap => {
       const saved = snap.data()?.colorSelections as ColorSelections | undefined
-      projectTotals.current = { total: snap.data()?.totalValue ?? null, pending: snap.data()?.soPendingAmount ?? null }
+      projectTotals.current = { total: snap.data()?.totalValue ?? null, pending: snap.data()?.soPendingAmount ?? null, received: snap.data()?.soReceivedAmount ?? null }
       const ignored = (snap.data()?.soIgnoredCodes as string[] | undefined) ?? []
       ignoredCodesRef.current = ignored
       setIgnoredCount(ignored.length)
@@ -904,9 +904,9 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     try {
       const { items, totals } = await fetchSoSheet(soLink)
       onSoTotals?.(totals)
-      if (totals.total > 0 && (projectTotals.current.total !== totals.total || projectTotals.current.pending !== totals.pending)) {
-        projectTotals.current = { total: totals.total, pending: totals.pending }
-        await updateDoc(doc(db, 'projects', projectId), { totalValue: totals.total, soPendingAmount: totals.pending, updatedAt: serverTimestamp() })
+      if (totals.total > 0 && (projectTotals.current.total !== totals.total || projectTotals.current.pending !== totals.pending || projectTotals.current.received !== totals.received)) {
+        projectTotals.current = { total: totals.total, pending: totals.pending, received: totals.received }
+        await updateDoc(doc(db, 'projects', projectId), { totalValue: totals.total, soPendingAmount: totals.pending, soReceivedAmount: totals.received, updatedAt: serverTimestamp() })
       }
       let rows = resolveExtractionToMapping(items)
       rows = rows.map((r, i) => {

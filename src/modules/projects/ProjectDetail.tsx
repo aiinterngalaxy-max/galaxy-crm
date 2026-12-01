@@ -296,6 +296,7 @@ export function ProjectDetail() {
   const [sheetSyncError, setSheetSyncError] = useState('')
   const [sheetSyncing, setSheetSyncing] = useState(false)
   const sheetSyncBusy = useRef(false)
+  const lastSheetSyncMs = useRef(0)
   const [receivedInput, setReceivedInput] = useState(0)
   const [editValueInput, setEditValueInput] = useState(0)
 
@@ -388,13 +389,15 @@ export function ProjectDetail() {
   const projTotalValue = (project as any)?.totalValue || (project as any)?.projectValue || 0
   const amountReceived: number = (project as any)?.amountReceived || 0
   const sheetPending: number | null = (project as any)?.soPendingAmount ?? null
-  const paymentComplete = isFullyPaid(sheetPending, projTotalValue, amountReceived)
+  const sheetReceived: number | null = (project as any)?.soReceivedAmount ?? null
+  const paymentComplete = isFullyPaid(sheetPending, projTotalValue, sheetReceived ?? amountReceived)
   const progressPercent = workflowStages.length
     ? gatedPercent(completedCount, workflowStages.length, paymentComplete)
     : (project as any)?.completionPercent ?? 0
   // Payment should keep pace with the work: paid% vs work-done%. More than 5 points
   // behind turns red. Work % is the raw stage completion (not the 99% gated figure).
-  const paidAmountNow = sheetPending != null ? Math.max(0, projTotalValue - sheetPending) : amountReceived
+  const paidAmountNow = sheetReceived != null ? sheetReceived
+    : sheetPending != null ? Math.max(0, projTotalValue - sheetPending) : amountReceived
   const paidPercent = projTotalValue > 0 ? Math.min(100, Math.round((paidAmountNow / projTotalValue) * 100)) : 0
   const workPercent = workflowStages.length ? Math.round((completedCount / workflowStages.length) * 100) : 0
   const paymentBehind = projTotalValue > 0 && paidPercent < workPercent - 5
@@ -425,12 +428,13 @@ export function ProjectDetail() {
     try {
       const t = await fetchSoTotals(soLinkUrl)
       setLastSheetSync(new Date())
+      lastSheetSyncMs.current = Date.now()
       setSheetSyncError('')
       const cur = projRef.current as any
-      if (t.total > 0 && (cur?.totalValue !== t.total || (cur?.soPendingAmount ?? null) !== t.pending)) {
-        setProject(prev => prev ? { ...prev, totalValue: t.total, soPendingAmount: t.pending } as any : prev)
+      if (t.total > 0 && (cur?.totalValue !== t.total || (cur?.soPendingAmount ?? null) !== t.pending || (cur?.soReceivedAmount ?? null) !== t.received)) {
+        setProject(prev => prev ? { ...prev, totalValue: t.total, soPendingAmount: t.pending, soReceivedAmount: t.received } as any : prev)
         if (canManage) {
-          await updateDoc(doc(db, 'projects', id), { totalValue: t.total, soPendingAmount: t.pending, updatedAt: serverTimestamp() })
+          await updateDoc(doc(db, 'projects', id), { totalValue: t.total, soPendingAmount: t.pending, soReceivedAmount: t.received, updatedAt: serverTimestamp() })
         }
       }
     } catch (e: any) {
@@ -445,7 +449,11 @@ export function ProjectDetail() {
   useEffect(() => {
     if (!soLinkUrl) return
     refreshRef.current()
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') refreshRef.current() }, 30_000)
+    // The sheet can be ~15MB, so poll every 60s and skip a tick if the Materials sync
+    // (which reads the same sheet) already refreshed it in the last 50s.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSheetSyncMs.current > 50_000) refreshRef.current()
+    }, 60_000)
     const onVisible = () => { if (document.visibilityState === 'visible') refreshRef.current() }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
@@ -1155,8 +1163,8 @@ export function ProjectDetail() {
         {/* 100% stays locked until the client has paid in full (per the SO sheet). */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
-            {sheetPending != null ? (
-              <span className="text-gray-400">Paid per SO sheet: <span className="text-green-400 font-medium">{formatCurrency(Math.max(0, projTotalValue - sheetPending))}</span> of {formatCurrency(projTotalValue)}</span>
+            {(sheetPending != null || sheetReceived != null) ? (
+              <span className="text-gray-400">Paid per SO sheet: <span className="text-green-400 font-medium">{formatCurrency(paidAmountNow)}</span> of {formatCurrency(projTotalValue)}</span>
             ) : (
               <>
                 <span className="text-gray-400">Client payment received:</span>
@@ -1862,8 +1870,13 @@ export function ProjectDetail() {
             userId={user.id}
             userName={user.name}
             soLink={(project as any).soLink || undefined}
-            onSoTotals={t => setProject(prev => prev && ((prev as any).totalValue !== t.total || (prev as any).soPendingAmount !== t.pending) && t.total > 0
-              ? { ...prev, totalValue: t.total, soPendingAmount: t.pending } as any : prev)}
+            onSoTotals={t => {
+              lastSheetSyncMs.current = Date.now()
+              setLastSheetSync(new Date())
+              setSheetSyncError('')
+              setProject(prev => prev && ((prev as any).totalValue !== t.total || (prev as any).soPendingAmount !== t.pending || ((prev as any).soReceivedAmount ?? null) !== (t.received ?? null)) && t.total > 0
+                ? { ...prev, totalValue: t.total, soPendingAmount: t.pending, soReceivedAmount: t.received ?? null } as any : prev)
+            }}
           />
         </div>
       )}

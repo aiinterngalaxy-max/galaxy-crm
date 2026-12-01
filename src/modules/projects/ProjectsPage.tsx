@@ -320,10 +320,11 @@ export function ProjectsPage() {
             : (project.completionPercent ?? 0)
           const soPending = (project as any).soPendingAmount as number | null | undefined
           const tv = project.totalValue || (project as any).projectValue || 0
-          const fullyPaid = soPending != null ? soPending <= 0 : tv > 0 && (project.amountReceived ?? 0) >= tv
+          const soReceived = (project as any).soReceivedAmount as number | null | undefined
+          const fullyPaid = soPending != null ? soPending <= 0 : tv > 0 && (soReceived ?? project.amountReceived ?? 0) >= tv
           const pct = rawPct >= 100 && !fullyPaid ? 99 : rawPct
           const paidPct = tv > 0
-            ? Math.min(100, Math.round(((soPending != null ? Math.max(0, tv - soPending) : (project.amountReceived ?? 0)) / tv) * 100))
+            ? Math.min(100, Math.round(((soReceived != null ? soReceived : soPending != null ? Math.max(0, tv - soPending) : (project.amountReceived ?? 0)) / tv) * 100))
             : null
           const payBehind = paidPct != null && paidPct < rawPct - 5
           const sd = startDate(project)

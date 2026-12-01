@@ -1,75 +1,42 @@
 import { useEffect, useRef } from 'react'
-import { collection, query, where, getDocs } from 'firebase/firestore'
-import { db } from '../lib/firebase'
 import { useAuth } from '../contexts/AuthContext'
 import { createNotificationIfNew } from '../lib/notifyHelpers'
-import { paymentVsWork } from '../lib/paymentProgress'
-import type { Project, UserRole } from '../types'
-
-// Roles that can see project money. A project_manager only hears about their own
-// projects; everyone else here is notified for every project that is behind.
-const ROLES: UserRole[] = ['super_admin', 'management', 'dept_head', 'project_manager']
-const FIRED_KEY = 'galaxy_crm_fired_payment_behind'
-
-function getFired(): Set<string> {
-  try { return new Set(JSON.parse(sessionStorage.getItem(FIRED_KEY) || '[]')) } catch { return new Set() }
-}
-function markFired(id: string) {
-  try { const s = getFired(); s.add(id); sessionStorage.setItem(FIRED_KEY, JSON.stringify([...s])) } catch { /* ignore */ }
-}
+import { formatCurrency } from '../lib/utils'
+import type { PaymentDueItem } from './usePaymentDue'
 
 /**
- * Payment should always be ahead of the work. Once per session (and once per day per
- * project, via createNotificationIfNew) this raises a "Payment behind work" in-app
- * notification — plus a browser pop-up when permission is granted — for every active
- * project whose paid % trails its work-done % by more than the leeway.
- * Uses only the denormalized project fields, so it never reads workflow subcollections.
+ * Adds each client who still owes payment to the in-app notification list (bell +
+ * Notifications page) - at most once per project per day, via createNotificationIfNew,
+ * so it comes back every day until the balance is cleared. The banner / browser
+ * pop-up are handled by PaymentDueBell.
  */
-export function usePaymentBehindReminders() {
+export function usePaymentBehindReminders(due: PaymentDueItem[]) {
   const { user } = useAuth()
-  const ran = useRef(false)
+  const doneFor = useRef('')
+  const key = due.map(d => d.project.id).join('|')
 
   useEffect(() => {
-    if (!user || ran.current || !ROLES.includes(user.role)) return
-    ran.current = true
+    if (!user || due.length === 0 || doneFor.current === key) return
+    doneFor.current = key
     const me = user
-
-    async function run() {
+    const run = async () => {
       try {
-        const base = collection(db, 'projects')
-        const snap = await getDocs(me.role === 'project_manager' ? query(base, where('assignedPM', '==', me.id)) : base)
-        const behind = snap.docs
-          .map(d => ({ id: d.id, ...d.data() }) as Project)
-          .filter(p => !['completed', 'cancelled'].includes(p.status as string))
-          .map(p => ({ p, r: paymentVsWork(p) }))
-          .filter(x => x.r.behind)
-
-        const canPopup = 'Notification' in window
-        if (canPopup && Notification.permission === 'default') {
-          try { await Notification.requestPermission() } catch { /* ignore */ }
-        }
-        const fired = getFired()
-
-        for (const { p, r } of behind) {
-          const name = p.title || p.projectCode || 'Project'
-          const body = `"${name}": site is ${r.workPercent}% done but only ${r.paidPercent}% paid — payment should stay ahead of the work.`
+        for (const d of due) {
+          const name = d.project.title || d.project.projectCode || 'Project'
           await createNotificationIfNew({
             recipientId: me.id,
             type: 'payment_behind',
-            title: 'Payment Behind Work',
-            body,
+            title: 'Payment Pending',
+            body: `"${name}": ${formatCurrency(d.balance)} still to be received - site is ${d.workPercent}% done, ${d.paidPercent}% paid. Follow up with the client.`,
             relatedEntityType: 'project',
-            relatedEntityId: p.id,
+            relatedEntityId: d.project.id,
           })
-          if (canPopup && Notification.permission === 'granted' && !fired.has(p.id)) {
-            new Notification('Galaxy CRM — Payment Behind Work', { body, icon: '/galaxy-logo.png', tag: `paybehind-${p.id}` })
-            markFired(p.id)
-          }
         }
       } catch (err) {
         console.warn('[usePaymentBehindReminders] failed:', err)
       }
     }
     run()
-  }, [user])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, key])
 }
