@@ -338,6 +338,8 @@ export interface Project {
   // views (e.g. the CRM assistant) get per-project collected amounts without a
   // collectionGroup scan over every project's workflow stages.
   stagesPaidAmount?: number
+  // Manually entered client payment; fallback when the SO sheet has no balance figure.
+  amountReceived?: number
   // Site info
   city?: string
   siteAddress?: string

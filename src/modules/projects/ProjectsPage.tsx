@@ -315,9 +315,13 @@ export function ProjectsPage() {
         {filtered.map((project, idx) => {
           const wfTotal = project.workflowTotal
           const wfDone = project.workflowDone ?? 0
-          const pct = wfTotal && wfTotal > 0
+          const rawPct = wfTotal && wfTotal > 0
             ? Math.round((wfDone / wfTotal) * 100)
             : (project.completionPercent ?? 0)
+          const soPending = (project as any).soPendingAmount as number | null | undefined
+          const tv = project.totalValue || (project as any).projectValue || 0
+          const fullyPaid = soPending != null ? soPending <= 0 : tv > 0 && (project.amountReceived ?? 0) >= tv
+          const pct = rawPct >= 100 && !fullyPaid ? 99 : rawPct
           const sd = startDate(project)
           const city = project.city || ''
           const phone = project.clientContact || ''

@@ -97,6 +97,21 @@ function stagesPaidAmount(stages: WorkflowStage[]): number {
   return stages.reduce((sum, s) => s.status === 'completed' ? sum + (s.paymentAmount || 0) : sum, 0)
 }
 
+// Paid-in-full test. The SO sheet's Balance/Pending figure (synced onto the project
+// as soPendingAmount) is the source of truth; with no sheet figure we fall back to
+// the manually entered amountReceived vs project value.
+function isFullyPaid(pendingFromSheet: number | null | undefined, totalValue: number, received: number): boolean {
+  if (pendingFromSheet != null) return pendingFromSheet <= 0
+  return totalValue > 0 && received >= totalValue
+}
+
+// Progress % from stage completion, but never 100% until the client has paid in full.
+function gatedPercent(done: number, total: number, fullyPaid: boolean): number {
+  if (!total) return 0
+  const raw = Math.round((done / total) * 100)
+  return raw >= 100 && !fullyPaid ? 99 : raw
+}
+
 // ─── Default Galaxy Stages ─────────────────────────────────────────────────────
 
 export const DEFAULT_WORKFLOW_STAGES: Omit<WorkflowStage, 'id' | 'paymentAmount' | 'status'>[] = [
@@ -275,6 +290,8 @@ export function ProjectDetail() {
 
   // Project value edit
   const [editingValue, setEditingValue] = useState(false)
+  const [editingReceived, setEditingReceived] = useState(false)
+  const [receivedInput, setReceivedInput] = useState(0)
   const [editValueInput, setEditValueInput] = useState(0)
 
   // Add stage form
@@ -363,9 +380,14 @@ export function ProjectDetail() {
   // ── Overall progress ─────────────────────────────────────────────────────────
 
   const completedCount = workflowStages.filter(s => s.status === 'completed').length
+  const projTotalValue = (project as any)?.totalValue || (project as any)?.projectValue || 0
+  const amountReceived: number = (project as any)?.amountReceived || 0
+  const sheetPending: number | null = (project as any)?.soPendingAmount ?? null
+  const paymentComplete = isFullyPaid(sheetPending, projTotalValue, amountReceived)
   const progressPercent = workflowStages.length
-    ? Math.round((completedCount / workflowStages.length) * 100)
+    ? gatedPercent(completedCount, workflowStages.length, paymentComplete)
     : (project as any)?.completionPercent ?? 0
+  const tasksAllDone = workflowStages.length > 0 && completedCount === workflowStages.length
 
   // ── Stage locking logic ──────────────────────────────────────────────────────
 
@@ -377,6 +399,37 @@ export function ProjectDetail() {
     if (!prevDone) return 'locked'
     return stages[idx].status === 'completed' ? 'completed' : 'in_progress'
   }
+
+  // ── Client payment gate ──────────────────────────────────────────────────────
+
+  async function saveAmountReceived(value: number) {
+    if (!id) return
+    const amt = Math.max(0, Number(value) || 0)
+    const full = isFullyPaid(sheetPending, projTotalValue, amt)
+    try {
+      await updateDoc(doc(db, 'projects', id), {
+        amountReceived: amt,
+        ...(workflowStages.length ? { completionPercent: gatedPercent(completedCount, workflowStages.length, full) } : {}),
+        updatedAt: serverTimestamp(),
+      })
+      setProject(prev => prev ? { ...prev, amountReceived: amt } as any : prev)
+      toast.success(full ? 'Payment complete' : 'Payment received updated')
+    } catch {
+      toast.error('Failed to update payment')
+    }
+  }
+
+  // The sheet sync can change the pending balance without anyone touching a checkbox —
+  // keep the saved completion % (used by the Projects list + chatbot) in step.
+  useEffect(() => {
+    if (!id || !canManage || !workflowStages.length || !project) return
+    const pct = gatedPercent(completedCount, workflowStages.length, paymentComplete)
+    if ((project as any).completionPercent === pct) return
+    updateDoc(doc(db, 'projects', id), { completionPercent: pct })
+      .then(() => setProject(prev => prev ? { ...prev, completionPercent: pct } as any : prev))
+      .catch(() => { /* best-effort */ })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentComplete, completedCount, workflowStages.length])
 
   // ── Stage reorder ────────────────────────────────────────────────────────────
 
@@ -427,7 +480,7 @@ export function ProjectDetail() {
       })
       // Update project completion
       const newCompleted = updated.filter(s => s.status === 'completed').length
-      const pct = updated.length ? Math.round((newCompleted / updated.length) * 100) : 0
+      const pct = gatedPercent(newCompleted, updated.length, paymentComplete)
       await updateDoc(doc(db, 'projects', id), {
         completionPercent: pct,
         workflowTotal: updated.length,
@@ -513,7 +566,7 @@ export function ProjectDetail() {
       const remaining = workflowStages.filter(s => s.id !== stageId)
       setWorkflowStages(remaining)
       const done = remaining.filter(s => s.status === 'completed').length
-      const pct = remaining.length ? Math.round((done / remaining.length) * 100) : 0
+      const pct = gatedPercent(done, remaining.length, paymentComplete)
       await updateDoc(doc(db, 'projects', id), {
         completionPercent: pct,
         workflowTotal: remaining.length,
@@ -606,7 +659,7 @@ export function ProjectDetail() {
       setWorkflowStages(merged)
       // Keep the project's headline completion figure in sync with the new stage count.
       const done = merged.filter(s => s.status === 'completed').length
-      const pct = merged.length ? Math.round((done / merged.length) * 100) : 0
+      const pct = gatedPercent(done, merged.length, paymentComplete)
       await updateDoc(doc(db, 'projects', id), {
         completionPercent: pct,
         workflowTotal: merged.length,
@@ -1013,6 +1066,41 @@ export function ProjectDetail() {
             className="h-full bg-gradient-to-r from-indigo-600 to-indigo-400 rounded-full transition-all duration-500"
             style={{ width: `${progressPercent}%` }}
           />
+        </div>
+
+        {/* 100% stays locked until the client has paid in full (per the SO sheet). */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            {sheetPending != null ? (
+              <span className="text-gray-400">Paid per SO sheet: <span className="text-green-400 font-medium">{formatCurrency(Math.max(0, projTotalValue - sheetPending))}</span> of {formatCurrency(projTotalValue)}</span>
+            ) : (
+              <>
+                <span className="text-gray-400">Client payment received:</span>
+                {canManage && editingReceived ? (
+                  <input type="number" autoFocus value={receivedInput}
+                    onChange={e => setReceivedInput(Number(e.target.value))}
+                    onBlur={async () => { await saveAmountReceived(receivedInput); setEditingReceived(false) }}
+                    onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                    className="bg-gray-800 border border-indigo-500 rounded px-2 py-0.5 text-xs text-green-400 font-medium w-32 focus:outline-none" />
+                ) : (
+                  <button onClick={() => { if (canManage) { setReceivedInput(amountReceived); setEditingReceived(true) } }}
+                    className={`text-green-400 font-medium ${canManage ? 'hover:underline cursor-pointer' : ''}`}
+                    title={canManage ? 'No pending figure in the SO sheet — click to enter the amount received' : undefined}>
+                    {formatCurrency(amountReceived)}
+                  </button>
+                )}
+                <span className="text-gray-500">of {formatCurrency(projTotalValue)}</span>
+              </>
+            )}
+          </div>
+          {paymentComplete ? (
+            <span className="text-green-400 font-medium">Payment complete</span>
+          ) : (
+            <span className="text-red-400 font-medium">
+              {formatCurrency(sheetPending ?? Math.max(0, projTotalValue - amountReceived))} balance due
+              {tasksAllDone ? ' — all tasks done, 100% unlocks when fully paid' : ''}
+            </span>
+          )}
         </div>
       </Card></div>
 
