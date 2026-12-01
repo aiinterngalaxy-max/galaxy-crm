@@ -36,6 +36,7 @@ export const VEHICLES: Vehicle[] = [
   { name: '26 Seater Non-AC TT',         category: 'Tempo Traveller', type: 'traveller', seats: 26, minKmPerDay: 300, ratePerKm: 32, permitPerDay: 1200, driverAllowancePerDay: 600, perDayRate: 11400, localRate: 5000 },
   // Buses
   { name: '20 Seater AC Bus',            category: 'Bus',             type: 'bus',       seats: 20, minKmPerDay: 300, ratePerKm: 39, permitPerDay: 1500, driverAllowancePerDay: 600, perDayRate: 13800, localRate: 6000 },
+  { name: '20 Seater Non-AC Bus',        category: 'Bus',             type: 'bus',       seats: 20, minKmPerDay: 300, ratePerKm: 39, permitPerDay: 1500, driverAllowancePerDay: 600, perDayRate: 13800, localRate: 6000 },
   { name: '27 Seater AC Bus',            category: 'Bus',             type: 'bus',       seats: 27, minKmPerDay: 300, ratePerKm: 39, permitPerDay: 1500, driverAllowancePerDay: 600, perDayRate: 13800, localRate: 6000 },
   { name: '30 Seater AC Bus',            category: 'Bus',             type: 'bus',       seats: 30, minKmPerDay: 300, ratePerKm: 40, permitPerDay: 1500, driverAllowancePerDay: 600, perDayRate: 14100, localRate: 6500 },
   { name: '35 Seater AC Bus',            category: 'Bus',             type: 'bus',       seats: 35, minKmPerDay: 300, ratePerKm: 47, permitPerDay: 1500, driverAllowancePerDay: 600, perDayRate: 16200, localRate: 7500 },
