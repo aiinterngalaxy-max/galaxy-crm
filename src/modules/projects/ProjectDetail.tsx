@@ -1123,7 +1123,10 @@ export function ProjectDetail() {
         {projTotalValue > 0 && (
           <div className="mt-2">
             <div className="flex justify-between text-[11px] mb-1">
-              <span className="text-gray-500">Payment received</span>
+              <span className="text-gray-400">
+                Payment received: <span className={paymentBehind ? 'text-red-400 font-semibold' : 'text-green-400 font-semibold'}>{formatCurrency(paidAmountNow)}</span>
+                <span className="text-gray-500"> of {formatCurrency(projTotalValue)}</span>
+              </span>
               <span className={paymentBehind ? 'text-red-400 font-semibold' : 'text-green-400 font-semibold'}>{paidPercent}%</span>
             </div>
             <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
