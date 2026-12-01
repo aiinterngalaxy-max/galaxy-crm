@@ -322,6 +322,10 @@ export function ProjectsPage() {
           const tv = project.totalValue || (project as any).projectValue || 0
           const fullyPaid = soPending != null ? soPending <= 0 : tv > 0 && (project.amountReceived ?? 0) >= tv
           const pct = rawPct >= 100 && !fullyPaid ? 99 : rawPct
+          const paidPct = tv > 0
+            ? Math.min(100, Math.round(((soPending != null ? Math.max(0, tv - soPending) : (project.amountReceived ?? 0)) / tv) * 100))
+            : null
+          const payBehind = paidPct != null && paidPct < rawPct - 5
           const sd = startDate(project)
           const city = project.city || ''
           const phone = project.clientContact || ''
@@ -363,7 +367,7 @@ export function ProjectsPage() {
               <p className="text-sm text-gray-500 mb-4">{project.customerName}</p>
 
               {/* Progress */}
-              <div className="flex items-center gap-3 mb-4">
+              <div className="flex items-center gap-3 mb-4" title={paidPct != null ? `Work ${rawPct}% · Paid ${paidPct}%` : undefined}>
                 <div className="flex-1 h-2 bg-gray-800 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-yellow-400 rounded-full transition-all"
@@ -371,6 +375,7 @@ export function ProjectsPage() {
                   />
                 </div>
                 <span className="text-sm font-semibold text-gray-300 w-10 text-right">{pct}%</span>
+                {payBehind && <span className="text-[11px] font-semibold text-red-400 whitespace-nowrap">Paid {paidPct}%</span>}
               </div>
 
               {/* Meta */}

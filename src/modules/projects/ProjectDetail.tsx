@@ -387,6 +387,12 @@ export function ProjectDetail() {
   const progressPercent = workflowStages.length
     ? gatedPercent(completedCount, workflowStages.length, paymentComplete)
     : (project as any)?.completionPercent ?? 0
+  // Payment should keep pace with the work: paid% vs work-done%. More than 5 points
+  // behind turns red. Work % is the raw stage completion (not the 99% gated figure).
+  const paidAmountNow = sheetPending != null ? Math.max(0, projTotalValue - sheetPending) : amountReceived
+  const paidPercent = projTotalValue > 0 ? Math.min(100, Math.round((paidAmountNow / projTotalValue) * 100)) : 0
+  const workPercent = workflowStages.length ? Math.round((completedCount / workflowStages.length) * 100) : 0
+  const paymentBehind = projTotalValue > 0 && paidPercent < workPercent - 5
   const tasksAllDone = workflowStages.length > 0 && completedCount === workflowStages.length
 
   // ── Stage locking logic ──────────────────────────────────────────────────────
@@ -1068,6 +1074,19 @@ export function ProjectDetail() {
           />
         </div>
 
+        {projTotalValue > 0 && (
+          <div className="mt-2">
+            <div className="flex justify-between text-[11px] mb-1">
+              <span className="text-gray-500">Payment received</span>
+              <span className={paymentBehind ? 'text-red-400 font-semibold' : 'text-green-400 font-semibold'}>{paidPercent}%</span>
+            </div>
+            <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
+              <div className={`h-full rounded-full transition-all duration-500 ${paymentBehind ? 'bg-red-500' : 'bg-green-500'}`}
+                style={{ width: `${paidPercent}%` }} />
+            </div>
+          </div>
+        )}
+
         {/* 100% stays locked until the client has paid in full (per the SO sheet). */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
@@ -1095,6 +1114,11 @@ export function ProjectDetail() {
           </div>
           {paymentComplete ? (
             <span className="text-green-400 font-medium">Payment complete</span>
+          ) : paymentBehind ? (
+            <span className="text-red-400 font-semibold">
+              ⚠ Payment behind work — paid {paidPercent}% but site is {workPercent}% done
+              ({formatCurrency(sheetPending ?? Math.max(0, projTotalValue - amountReceived))} balance due)
+            </span>
           ) : (
             <span className="text-red-400 font-medium">
               {formatCurrency(sheetPending ?? Math.max(0, projTotalValue - amountReceived))} balance due
