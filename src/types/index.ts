@@ -581,6 +581,7 @@ export type NotificationType =
   | 'quotation_approval'
   | 'project_created'
   | 'payment_received'
+  | 'payment_behind'
   | 'invoice_overdue'
   | 'site_issue'
   | 'lead_assigned'
