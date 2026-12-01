@@ -28,6 +28,7 @@ import type { Project, Milestone, MilestoneStatus, SiteReport, User as AppUser }
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { ProjectMaterials } from './ProjectMaterials'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
+import { fetchSoTotals } from '../../lib/soSheetParse'
 import toast from 'react-hot-toast'
 
 // A row from the 'suppliers' master list (see SuppliersPage.tsx) — only the
@@ -291,6 +292,10 @@ export function ProjectDetail() {
   // Project value edit
   const [editingValue, setEditingValue] = useState(false)
   const [editingReceived, setEditingReceived] = useState(false)
+  const [lastSheetSync, setLastSheetSync] = useState<Date | null>(null)
+  const [sheetSyncError, setSheetSyncError] = useState('')
+  const [sheetSyncing, setSheetSyncing] = useState(false)
+  const sheetSyncBusy = useRef(false)
   const [receivedInput, setReceivedInput] = useState(0)
   const [editValueInput, setEditValueInput] = useState(0)
 
@@ -405,6 +410,47 @@ export function ProjectDetail() {
     if (!prevDone) return 'locked'
     return stages[idx].status === 'completed' ? 'completed' : 'in_progress'
   }
+
+  // ── Live SO-sheet refresh ────────────────────────────────────────────────────
+  // Whatever changes in the Google Sheet (total, paid, balance) is pulled in here:
+  // on open, every 30s while the tab is visible, and the moment the tab regains focus.
+  // Runs for every viewer (not just managers); only managers write it back to Firestore.
+  const soLinkUrl: string = (project as any)?.soLink || ''
+  const projRef = useRef(project)
+  projRef.current = project
+  async function refreshFromSheet() {
+    if (!id || !soLinkUrl || sheetSyncBusy.current) return
+    sheetSyncBusy.current = true
+    setSheetSyncing(true)
+    try {
+      const t = await fetchSoTotals(soLinkUrl)
+      setLastSheetSync(new Date())
+      setSheetSyncError('')
+      const cur = projRef.current as any
+      if (t.total > 0 && (cur?.totalValue !== t.total || (cur?.soPendingAmount ?? null) !== t.pending)) {
+        setProject(prev => prev ? { ...prev, totalValue: t.total, soPendingAmount: t.pending } as any : prev)
+        if (canManage) {
+          await updateDoc(doc(db, 'projects', id), { totalValue: t.total, soPendingAmount: t.pending, updatedAt: serverTimestamp() })
+        }
+      }
+    } catch (e: any) {
+      setSheetSyncError(e?.message || 'Could not read the SO sheet')
+    } finally {
+      sheetSyncBusy.current = false
+      setSheetSyncing(false)
+    }
+  }
+  const refreshRef = useRef(refreshFromSheet)
+  refreshRef.current = refreshFromSheet
+  useEffect(() => {
+    if (!soLinkUrl) return
+    refreshRef.current()
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') refreshRef.current() }, 30_000)
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshRef.current() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible) }
+  }, [soLinkUrl, canManage])
 
   // ── Client payment gate ──────────────────────────────────────────────────────
 
@@ -1084,6 +1130,22 @@ export function ProjectDetail() {
               <div className={`h-full rounded-full transition-all duration-500 ${paymentBehind ? 'bg-red-500' : 'bg-green-500'}`}
                 style={{ width: `${paidPercent}%` }} />
             </div>
+          </div>
+        )}
+
+        {soLinkUrl && (
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-gray-500">
+            <span>
+              {sheetSyncError
+                ? <span className="text-yellow-500">SO sheet not readable: {sheetSyncError}</span>
+                : lastSheetSync
+                  ? `Synced with SO sheet · ${lastSheetSync.toLocaleTimeString()}`
+                  : 'Reading SO sheet…'}
+            </span>
+            <button onClick={() => refreshFromSheet()} disabled={sheetSyncing}
+              className="text-indigo-400 hover:underline disabled:opacity-50">
+              {sheetSyncing ? 'Refreshing…' : '↻ Refresh now'}
+            </button>
           </div>
         )}
 

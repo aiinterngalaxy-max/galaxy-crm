@@ -39,7 +39,7 @@ export default async function handler(req: Request) {
 
   for (const url of candidates) {
     try {
-      const r = await fetch(url, { redirect: 'follow' })
+      const r = await fetch(url, { redirect: 'follow', cache: 'no-store' })
       const type = r.headers.get('content-type') || ''
       if (r.ok && !type.includes('text/html')) {
         return new Response(await r.arrayBuffer(), {

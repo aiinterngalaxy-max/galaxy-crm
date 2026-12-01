@@ -148,6 +148,22 @@ export function parseSoTotals(buf: ArrayBuffer, items: SheetQuotationItem[]): So
   return { total: Math.round(total), pending: pending == null ? null : Math.round(pending) }
 }
 
+/**
+ * Just the grand total + pending balance, with no requirement that item rows exist.
+ * Used by the project page's live refresh so a payment change is picked up even if
+ * the item table can't be parsed. Cache-busted so a fresh copy of the sheet is read.
+ */
+export async function fetchSoTotals(link: string): Promise<SoTotals> {
+  const res = await fetch(`/api/sheet-fetch?link=${encodeURIComponent(link)}&t=${Date.now()}`, { cache: 'no-store' })
+  if (!res.ok) {
+    let msg = 'Could not read the SO link'
+    try { msg = (await res.json()).error || msg } catch { /* keep default */ }
+    throw new Error(msg)
+  }
+  const buf = await res.arrayBuffer()
+  return parseSoTotals(buf, parseSoWorkbook(buf))
+}
+
 /** Fetch via the /api/sheet-fetch proxy and parse. Throws with a user-readable message. */
 export async function fetchSoSheet(link: string): Promise<{ items: SheetQuotationItem[]; totals: SoTotals }> {
   const res = await fetch(`/api/sheet-fetch?link=${encodeURIComponent(link)}`)
