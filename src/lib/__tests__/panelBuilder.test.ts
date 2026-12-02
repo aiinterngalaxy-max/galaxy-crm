@@ -1,0 +1,51 @@
+import { describe, it, expect } from 'vitest'
+import {
+  EMPTY_WIZARD, placeAccessory, removeAccessory, tabsFor, keysFor, isStepValid, clearStep, moduleCount, usedModules, accessorySummary,
+} from '../../modules/projects/icons/iconsData'
+
+const sized = { ...EMPTY_WIZARD, size: '6 Module', sizeVariant: '6 Module' }
+
+describe('panel builder', () => {
+  it('reads module counts and which accessory tabs fit', () => {
+    expect(moduleCount('12 Module')).toBe(12)
+    expect(tabsFor('2 Module')).toEqual([2])
+    expect(tabsFor('4 Module')).toEqual([2, 4])
+    expect(tabsFor('8 Module')).toEqual([2, 4, 6])
+  })
+
+  it('counts keys from the accessory name', () => {
+    expect(keysFor('2 Switch')).toBe(2)
+    expect(keysFor('4 Scene Controller')).toBe(4)
+    expect(keysFor('Bell')).toBe(1)
+  })
+
+  it('places accessories until the panel is full, and removes them with their icons', () => {
+    let w = placeAccessory(sized, 2, '2 Switch').next
+    w = placeAccessory(w, 4, '4 Switch').next
+    expect(usedModules(w.accessories)).toBe(6)
+    const full = placeAccessory(w, 2, 'Bell')
+    expect(full.ok).toBe(false)
+    const id = w.accessories[0].id
+    const withIcon = { ...w, icons: { [`${id}:0`]: 'num-1', 'other:0': 'num-2' } }
+    const after = removeAccessory(withIcon, id)
+    expect(after.accessories).toHaveLength(1)
+    expect(after.icons).toEqual({ 'other:0': 'num-2' })
+  })
+
+  it('validates steps and clears a step with what depends on it', () => {
+    expect(isStepValid(0, EMPTY_WIZARD)).toBe(false)
+    expect(isStepValid(3, sized)).toBe(false)
+    expect(isStepValid(4, EMPTY_WIZARD)).toBe(true)
+    const w = placeAccessory(sized, 2, '2 Switch').next
+    expect(isStepValid(3, w)).toBe(true)
+    const cleared = clearStep(2, w)
+    expect(cleared.size).toBe('')
+    expect(cleared.accessories).toEqual([])
+  })
+
+  it('groups the order summary by modular size', () => {
+    let w = placeAccessory(sized, 2, '2 Switch').next
+    w = placeAccessory(w, 2, 'Bell').next
+    expect(accessorySummary(w.accessories)).toEqual([{ group: '2 Modular', items: '2 Switch, Bell' }])
+  })
+})

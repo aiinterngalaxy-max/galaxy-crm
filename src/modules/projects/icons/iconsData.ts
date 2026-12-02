@@ -1,0 +1,170 @@
+/**
+ * Data + pure helpers for the "Create your own panel" builder (Projects → Icons).
+ * Mirrors the SwitchCraft flow: Panel → Material → Size → Accessories → Icons → Color → Technology → Cart.
+ */
+
+export const STEP_TITLES = [
+  'Create your own panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Select Technology', 'Your Cart',
+] as const
+export const STEP_LABELS = ['Panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Technology', 'Cart'] as const
+
+export const PANELS = ['Touch Panel', 'Edge', 'Color', 'Royal Edge'] as const
+export const MATERIALS = ['Glass', 'Acrylic'] as const
+export const TECHNOLOGIES = ['Remote Based', 'Tuya', 'Zigbee'] as const
+
+export interface SizeOption {
+  value: string
+  /** boxes drawn in the little red outline icon: [columns, rows] */
+  layout: [number, number]
+  variants: string[]
+}
+
+export const SIZES: SizeOption[] = [
+  { value: '2 Module', layout: [1, 1], variants: [] },
+  { value: '3 Module', layout: [2, 1], variants: [] },
+  { value: '4 Module', layout: [2, 1], variants: ['4 Module', '4 Module 1 Socket (6A)', '4 Module 1 Socket (16A)'] },
+  { value: '6 Module', layout: [3, 1], variants: ['6 Module', '6 Module 1 Socket (6A)', '6 Module 2 Socket (6A+6A)', '6 Module 1 Socket (16A)', '6 Module 2 Socket (16A+6A)', '6 Module 2 Socket (16A+16A)'] },
+  { value: '8 Module', layout: [4, 1], variants: ['8 Module', '8 Module 1 Socket (6A)', '8 Module 2 Socket (6A+6A)', '8 Module 1 Socket (16A)', '8 Module 2 Socket (16A+6A)', '8 Module 2 Socket (16A+16A)'] },
+  { value: '12 Module', layout: [3, 2], variants: ['12 Module', '12 Module 2 Socket H (6A+6A)', '12 Module 2 Socket V (6A+6A)'] },
+]
+
+export const COLORS: Array<{ name: string; hex: string }> = [
+  { name: 'Black', hex: '#000000' },
+  { name: 'White', hex: '#ffffff' },
+  { name: 'Grey', hex: '#a3a3a3' },
+  { name: 'Royal Blue', hex: '#4c4b8f' },
+  { name: 'Gold', hex: '#c8a97a' },
+  { name: 'Light Gray', hex: '#d4d4d4' },
+]
+
+/** Accessory modules available as tabs: 2, 4 and 6 module accessories. */
+export const ACCESSORY_TABS = [2, 4, 6] as const
+
+/**
+ * The 2 Modular list is taken from the live site. The 4 / 6 Modular lists were NOT opened there,
+ * so they follow the same pattern and must be replaced with the real names.
+ */
+export function accessoriesFor(tab: number): string[] {
+  if (tab === 2) {
+    return ['2 Switch', '2 Switch 1 HV', '2 TW', '2 HV', 'Bell', 'Curtain', '2 Dimmer(Phase Cut)', '4 Scene Controller', '4 Switch (2-Module)', '2 Curtain']
+  }
+  return [`${tab} Switch`, `${tab} Switch 1 HV`, `${tab} TW`, `${tab} HV`, 'Bell', 'Curtain', `${tab} Dimmer(Phase Cut)`, '4 Scene Controller']
+}
+
+/** Number of keys (buttons) an accessory shows on the panel: its leading number, else 1. */
+export function keysFor(name: string): number {
+  const m = name.match(/^(\d+)\s/)
+  return m ? Math.min(8, Number(m[1])) : 1
+}
+
+export interface Placed {
+  id: string
+  tab: number          // 2 / 4 / 6 Modular
+  name: string
+  span: number         // modules it occupies
+  keys: number
+}
+
+export interface Wizard {
+  panel: string
+  material: string
+  size: string
+  sizeVariant: string
+  accessories: Placed[]
+  /** `${placedId}:${keyIndex}` → icon id */
+  icons: Record<string, string>
+  color: string
+  technology: string
+  qty: number
+  note: string
+}
+
+export const EMPTY_WIZARD: Wizard = {
+  panel: '', material: '', size: '', sizeVariant: '', accessories: [], icons: {}, color: '', technology: '', qty: 1, note: '',
+}
+
+export const moduleCount = (size: string) => Number(size.match(/^(\d+)/)?.[1] ?? 0)
+export const usedModules = (list: Placed[]) => list.reduce((n, p) => n + p.span, 0)
+
+/** Tabs that fit in the chosen size (a 4 Modular accessory needs at least a 4 Module panel). */
+export const tabsFor = (size: string) => ACCESSORY_TABS.filter(t => t <= moduleCount(size))
+
+export function placeAccessory(w: Wizard, tab: number, name: string): { next: Wizard; ok: boolean } {
+  const modules = moduleCount(w.size)
+  if (usedModules(w.accessories) + tab > modules) return { next: w, ok: false }
+  const id = `a${Date.now().toString(36)}${w.accessories.length}`
+  return { next: { ...w, accessories: [...w.accessories, { id, tab, name, span: tab, keys: keysFor(name) }] }, ok: true }
+}
+
+export function removeAccessory(w: Wizard, id: string): Wizard {
+  const icons = Object.fromEntries(Object.entries(w.icons).filter(([k]) => !k.startsWith(`${id}:`)))
+  return { ...w, accessories: w.accessories.filter(p => p.id !== id), icons }
+}
+
+export function isStepValid(step: number, w: Wizard): boolean {
+  switch (step) {
+    case 0: return !!w.panel
+    case 1: return !!w.material
+    case 2: return !!w.size
+    case 3: return w.accessories.length > 0
+    case 4: return true
+    case 5: return !!w.color
+    case 6: return !!w.technology
+    default: return false
+  }
+}
+
+/** Short value shown above a finished step's circle. */
+export function caption(step: number, w: Wizard): string {
+  switch (step) {
+    case 0: return w.panel
+    case 1: return w.material
+    case 2: return w.size
+    case 5: return w.color
+    case 6: return w.technology
+    default: return ''
+  }
+}
+
+/** Resets one step's choices (and anything that depended on them). */
+export function clearStep(step: number, w: Wizard): Wizard {
+  switch (step) {
+    case 0: return { ...w, panel: '' }
+    case 1: return { ...w, material: '' }
+    case 2: return { ...w, size: '', sizeVariant: '', accessories: [], icons: {} }
+    case 3: return { ...w, accessories: [], icons: {} }
+    case 4: return { ...w, icons: {} }
+    case 5: return { ...w, color: '' }
+    case 6: return { ...w, technology: '' }
+    default: return { ...w, qty: 1, note: '' }
+  }
+}
+
+/** "2 Modular: 2 Switch, Bell" lines for the order summary. */
+export function accessorySummary(list: Placed[]): Array<{ group: string; items: string }> {
+  const groups = new Map<number, string[]>()
+  list.forEach(p => groups.set(p.tab, [...(groups.get(p.tab) ?? []), p.name]))
+  return [...groups].map(([tab, names]) => ({ group: `${tab} Modular`, items: names.join(', ') }))
+}
+
+/**
+ * The live site shows a ₹ price (e.g. ₹ 4,345 for 6 Module / Touch Panel / Glass / 2 Switch / Black / Remote Based)
+ * but its price list was not captured. Fill PRICE_RATES to switch the price on; until then it returns null.
+ */
+export const PRICE_RATES: null | { base: Record<string, number>; perAccessory: number; technology: Record<string, number> } = null
+
+export function computePrice(w: Wizard): number | null {
+  if (!PRICE_RATES || !w.size) return null
+  const base = PRICE_RATES.base[w.size]
+  if (base == null) return null
+  return base + w.accessories.length * PRICE_RATES.perAccessory + (PRICE_RATES.technology[w.technology] ?? 0)
+}
+
+export const rupees = (n: number | null) => (n == null ? '₹ —' : `₹ ${n.toLocaleString('en-IN')}`)
+
+/** Light colours need dark outlines on the preview. */
+export function isLight(hex: string): boolean {
+  const n = parseInt(hex.slice(1), 16)
+  const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)
+  return lum > 150
+}
