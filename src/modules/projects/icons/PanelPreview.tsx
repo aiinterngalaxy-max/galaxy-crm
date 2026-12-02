@@ -75,11 +75,6 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                     className="absolute inset-0 hover:bg-white/5 transition-colors"
                     aria-label={`Touch ${k + 1}`}
                   >
-                    {/* LED dot in the corner, as on the real plate */}
-                    <span
-                      className="absolute w-3 h-1.5 rounded-full"
-                      style={{ [c.v]: 9, [c.h]: 9, background: tone, boxShadow: `0 0 5px ${tone}` } as React.CSSProperties}
-                    />
                     {icon && (
                       <span
                         role="img"
@@ -215,10 +210,6 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                         }}
                       />
                     )}
-                    <span
-                      className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-3.5 h-[3px] rounded-full"
-                      style={{ background: icon ? (lit ? onColor(light) : OFF) : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)', boxShadow: icon ? `0 0 6px ${lit ? (light ? 'transparent' : '#fff') : OFF}` : undefined }}
-                    />
                   </button>
                   {icon && onClearIcon && (
                     <button
@@ -270,7 +261,7 @@ export async function previewToPng(
 ): Promise<string> {
   const slabCount = placed.length === 1 && placed[0].id === 'touch' ? elysiaSlabs(placed[0].keys) : 0
   if (slabCount) {
-    const hx = colorHex(color), lt = isLight(hx)
+    const hx = colorHex(color)
     const SW = 280, SH = 140, pad2 = 10, gap2 = 4
     const W2 = SW + pad2 * 2, H2 = slabCount * SH + (slabCount - 1) * gap2 + pad2 * 2
     const cv = document.createElement('canvas'); cv.width = W2; cv.height = H2
@@ -286,9 +277,6 @@ export async function previewToPng(
         const right = q % 2 === 1, bottom = q >= 2
         const cx0 = sx + (right ? SW / 2 : 0), cy0 = sy + (bottom ? SH / 2 : 0)
         const ic = iconById(icons[`touch:${si * 4 + q}`] ?? '')
-        const tone = ic ? OFF : lt ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.9)'
-        x.fillStyle = tone
-        x.beginPath(); x.roundRect(right ? cx0 + SW / 2 - 9 - 12 : cx0 + 9, bottom ? cy0 + SH / 2 - 9 - 6 : cy0 + 9, 12, 6, 3); x.fill()
         const img = ic ? await loadImage(ic.src) : null
         if (img) {
           const tint = document.createElement('canvas'); tint.width = tint.height = 128
@@ -374,8 +362,6 @@ export async function previewToPng(
         tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
         g.drawImage(tint, kx + kw / 2 - s / 2, ky + kh / 2 - s / 2 - 4, s, s)
       }
-      g.fillStyle = img ? OFF : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)'
-      g.beginPath(); g.roundRect(kx + kw / 2 - 7, ky + kh - 9, 14, 3, 2); g.fill()
     }
     slot += touch ? modules : p.span
   }
