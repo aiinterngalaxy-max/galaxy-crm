@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, elysiaGrid, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -23,11 +24,18 @@ export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.he
 /** keys inside a block: one row when they fit the block's modules, otherwise two rows */
 const keyColumns = (keys: number, span: number) => (keys <= span ? keys : Math.ceil(keys / 2))
 
+/** icon colour: orange when the key is off, white when it is on (dark on light plates, which would hide white) */
+const OFF = '#ff8a1f'
+const onColor = (light: boolean) => (light ? '#1f2937' : '#ffffff')
+
 const SHEEN = 'linear-gradient(135deg, rgba(255,255,255,.28) 0%, rgba(255,255,255,0) 38%, rgba(0,0,0,.20) 100%)'
 
 export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
+  const [on, setOn] = useState<Record<string, boolean>>({})
   const modules = moduleCount(size) || 6
-  const cols = Math.min(modules, 6)
+  // an Elysia plate is laid out by its touch grid, not by modules
+  const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
+  const cols = touch ? touch[0] : Math.min(modules, 6)
   const sockets = socketsOf(variant ?? '')
   const free = Math.max(0, modules - usedModules(placed) - sockets.length * SOCKET_MODULES)
   const hex = colorHex(color)
@@ -36,12 +44,12 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const recess = light ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.07)'
   const edge = light ? 'rgba(0,0,0,.16)' : 'rgba(255,255,255,.14)'
   const ink = light ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.8)'
-  const iconFilter = light ? 'invert(.8)' : undefined
 
   return (
     <div
-      className="w-full max-w-[560px]"
+      className="w-full"
       style={{
+        maxWidth: touch ? touch[0] * 128 + 32 : 560,
         background: `${SHEEN}, ${hex}`,
         borderRadius: 16,
         padding: 14,
@@ -70,22 +78,23 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         ))}
 
         {placed.map(p => {
-          const kc = keyColumns(p.keys, p.span)
+          const kc = touch ? touch[0] : keyColumns(p.keys, p.span)
           return (
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
+                const lit = !!on[`${p.id}:${k}`]
                 return (
                   <div key={k} className="relative flex">
                   <button
                     type="button"
-                    onClick={() => onKey?.(p.id, k)}
-                    className="relative w-full rounded-md flex items-center justify-center min-h-[76px] hover:brightness-125 transition"
+                    onClick={() => (onKey ? onKey(p.id, k) : icon && setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })))}
+                    className={`relative w-full rounded-md flex items-center justify-center min-h-[76px] hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
                     style={{
                       background: light ? 'linear-gradient(160deg,rgba(255,255,255,.9),rgba(0,0,0,.06))' : 'linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02))',
                       boxShadow: light ? 'inset 0 1px 0 #fff, inset 0 -1px 2px rgba(0,0,0,.2)' : 'inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 3px rgba(0,0,0,.45)',
@@ -93,10 +102,23 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                     }}
                     aria-label={`${p.name} key ${k + 1}`}
                   >
-                    {icon && <img src={icon.src} alt={icon.name} className="w-7 h-7 object-contain" style={{ filter: iconFilter, opacity: .95 }} />}
+                    {icon && (
+                      <span
+                        role="img"
+                        aria-label={icon.name}
+                        className="w-8 h-8 block transition-colors"
+                        style={{
+                          background: lit ? onColor(light) : OFF,
+                          WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
+                          WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
+                          WebkitMaskPosition: 'center', maskPosition: 'center',
+                          filter: lit && !light ? 'drop-shadow(0 0 5px rgba(255,255,255,.7))' : 'drop-shadow(0 0 4px rgba(255,138,31,.5))',
+                        }}
+                      />
+                    )}
                     <span
                       className="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-3.5 h-[3px] rounded-full"
-                      style={{ background: icon ? '#7dd3fc' : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)', boxShadow: icon ? '0 0 6px #38bdf8' : undefined }}
+                      style={{ background: icon ? (lit ? onColor(light) : OFF) : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)', boxShadow: icon ? `0 0 6px ${lit ? (light ? 'transparent' : '#fff') : OFF}` : undefined }}
                     />
                   </button>
                   {icon && onClearIcon && (
@@ -148,9 +170,11 @@ export async function previewToPng(
   size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {},
 ): Promise<string> {
   const modules = moduleCount(size) || 6
-  const cols = Math.min(modules, 6)
-  const rows = Math.ceil(modules / cols)
-  const slotW = 120, slotH = 130, gap = 8, pad = 20
+  const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
+  const cols = touch ? touch[0] : Math.min(modules, 6)
+  const rows = touch ? 1 : Math.ceil(modules / cols)
+  const slotW = touch ? 124 : 120, gap = 8, pad = 20
+  const slotH = touch ? touch[1] * 124 : 130
   const W = pad * 2 + cols * slotW + (cols - 1) * gap
   const H = pad * 2 + rows * slotH + (rows - 1) * gap
   const c = document.createElement('canvas')
@@ -193,9 +217,9 @@ export async function previewToPng(
   }
 
   for (const p of placed) {
-    const { x, y, w } = cell(slot, p.span)
+    const { x, y, w } = cell(slot, touch ? cols : p.span)
     block(x, y, w)
-    const kc = keyColumns(p.keys, p.span)
+    const kc = touch ? touch[0] : keyColumns(p.keys, p.span)
     const kr = Math.ceil(p.keys / kc)
     const kw = (w - 12 - (kc - 1) * 6) / kc
     const kh = (slotH - 12 - (kr - 1) * 6) / kr
@@ -210,15 +234,18 @@ export async function previewToPng(
       const icon = iconById(icons[`${p.id}:${k}`] ?? '')
       const img = icon ? await loadImage(icon.src) : null
       if (img) {
+        // keys are off in the downloaded image, so the icon is orange
         const s = Math.min(36, kw - 16, kh - 24)
-        if (light) g.filter = 'invert(0.8)'
-        g.drawImage(img, kx + kw / 2 - s / 2, ky + kh / 2 - s / 2 - 4, s, s)
-        g.filter = 'none'
+        const tint = document.createElement('canvas'); tint.width = tint.height = 128
+        const tg = tint.getContext('2d')!
+        tg.drawImage(img, 0, 0, 128, 128)
+        tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
+        g.drawImage(tint, kx + kw / 2 - s / 2, ky + kh / 2 - s / 2 - 4, s, s)
       }
-      g.fillStyle = img ? '#7dd3fc' : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)'
+      g.fillStyle = img ? OFF : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)'
       g.beginPath(); g.roundRect(kx + kw / 2 - 7, ky + kh - 9, 14, 3, 2); g.fill()
     }
-    slot += p.span
+    slot += touch ? modules : p.span
   }
 
   for (; slot < modules; slot++) {

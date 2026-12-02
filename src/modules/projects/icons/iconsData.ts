@@ -41,8 +41,11 @@ export const SIZES: SizeOption[] = [
 ]
 
 /** Elysia panels are chosen by touch count rather than module size. */
+/** [columns, rows] of touch keys on an Elysia plate */
+export const elysiaGrid = (n: number): [number, number] =>
+  n <= 3 ? [n, 1] : n === 4 ? [2, 2] : n === 6 ? [3, 2] : [4, Math.ceil(n / 4)]
 export const ELYSIA_SIZES: SizeOption[] = [1, 2, 3, 4, 6, 8].map(n => ({
-  value: `${n} Touch`, layout: [Math.min(n, 4), Math.ceil(n / 4)] as [number, number], variants: [],
+  value: `${n} Touch`, layout: elysiaGrid(n), variants: [],
 }))
 export const sizesFor = (panel: string): SizeOption[] => (panel === 'Elysia' ? ELYSIA_SIZES : SIZES)
 
