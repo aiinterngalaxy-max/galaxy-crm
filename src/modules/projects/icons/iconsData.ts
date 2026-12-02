@@ -15,9 +15,14 @@ export const ELYSIA_MATERIALS = ['Aluminum', 'Skin', 'PC'] as const
 export const materialsFor = (panel: string): readonly string[] =>
   panel === 'Elysia' ? ELYSIA_MATERIALS : panel ? MATERIALS : []
 export const TECHNOLOGIES = ['Remote Based', 'Tuya', 'Zigbee'] as const
-/** Technologies offered for a panel: Elysia Aluminum is Zigbee only. */
+/**
+ * Technologies offered for a panel. Elysia Aluminum is Zigbee only; Vitrum (Touch Panel in Glass)
+ * is WiFi and Zigbee only.
+ */
 export const technologiesFor = (panel: string, material: string): readonly string[] =>
-  panel === 'Elysia' && material === 'Aluminum' ? ['Zigbee'] : TECHNOLOGIES
+  panel === 'Elysia' && material === 'Aluminum' ? ['Zigbee']
+  : panel === 'Touch Panel' && material === 'Glass' ? ['WiFi', 'Zigbee']
+  : TECHNOLOGIES
 
 export interface SizeOption {
   value: string
