@@ -76,11 +76,6 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                     className="absolute inset-0 hover:bg-white/5 transition-colors"
                     aria-label={`Touch ${k + 1}`}
                   >
-                    {/* the four corner dots of the real 8 Touch plate */}
-                    <span
-                      className="absolute w-2.5 h-1.5 rounded-full"
-                      style={{ [c.v]: 9, [c.h]: 9, background: light ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.92)', boxShadow: light ? undefined : '0 0 4px rgba(255,255,255,.6)' } as React.CSSProperties}
-                    />
                     {icon && (
                       <span
                         role="img"
@@ -268,7 +263,7 @@ export async function previewToPng(
 ): Promise<string> {
   const slabCount = placed.length === 1 && placed[0].id === 'touch' ? elysiaSlabs(placed[0].keys) : 0
   if (slabCount) {
-    const hx = colorHex(color), lt = isLight(hx)
+    const hx = colorHex(color)
     const SW = 280, SH = 140, pad2 = 10, gap2 = 4
     const W2 = SW + pad2 * 2, H2 = slabCount * SH + (slabCount - 1) * gap2 + pad2 * 2
     const cv = document.createElement('canvas'); cv.width = W2; cv.height = H2
@@ -284,8 +279,6 @@ export async function previewToPng(
         const right = q % 2 === 1, bottom = q >= 2
         const cx0 = sx + (right ? SW / 2 : 0), cy0 = sy + (bottom ? SH / 2 : 0)
         const ic = iconById(icons[`touch:${si * 4 + q}`] ?? '')
-        x.fillStyle = lt ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.92)'
-        x.beginPath(); x.roundRect(right ? cx0 + SW / 2 - 9 - 10 : cx0 + 9, bottom ? cy0 + SH / 2 - 9 - 6 : cy0 + 9, 10, 6, 3); x.fill()
         const img = ic ? await loadImage(ic.src) : null
         if (img) {
           const tint = document.createElement('canvas'); tint.width = tint.height = 128
