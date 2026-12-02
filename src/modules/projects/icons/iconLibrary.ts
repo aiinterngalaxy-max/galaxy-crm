@@ -31,3 +31,10 @@ export function iconsCsv(): string {
   const rows = ICON_CATEGORIES.flatMap(c => c.icons.map(i => c.name + ',' + i.name.replace(/^\w+ /, '') + ',' + i.name))
   return ['Set,Number,Name', ...rows].join('\n')
 }
+
+/** Icon sets that may be used for a panel: Elysia Aluminum -> Elysia icons, Elysia Skin -> Skin icons, otherwise all sets. */
+export function iconSetsFor(panel: string, material: string): string[] {
+  if (panel === 'Elysia' && material === 'Aluminum') return ['Elysia']
+  if (panel === 'Elysia' && material === 'Skin') return ['Skin']
+  return ICON_CATEGORIES.map(c => c.name)
+}
