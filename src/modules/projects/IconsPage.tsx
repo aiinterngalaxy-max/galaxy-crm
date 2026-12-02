@@ -103,7 +103,14 @@ export function IconsPage() {
   const [step, setStep] = useState(0)
   const [w, setW] = useState<Wizard>(EMPTY_WIZARD)
   const [autoNext, setAutoNext] = useState(false)
-  const [cartCount, setCartCount] = useState(0)
+  const [cart, setCart] = useState<Array<{ id: string; w: Wizard }>>(() => {
+    try { return JSON.parse(localStorage.getItem('icons-cart') || '[]') } catch { return [] }
+  })
+  const saveCart = (next: Array<{ id: string; w: Wizard }>) => {
+    setCart(next)
+    try { localStorage.setItem('icons-cart', JSON.stringify(next)) } catch { /* storage unavailable */ }
+  }
+  const cartCount = cart.reduce((n, c) => n + c.w.qty, 0)
   const [accTab, setAccTab] = useState<number | null>(null)
   const [iconTab, setIconTab] = useState(ICON_CATEGORIES[0].name)
   const [iconSearch, setIconSearch] = useState('')
@@ -354,6 +361,27 @@ export function IconsPage() {
         </div>
       </div>
 
+      {cart.length > 0 && (
+        <Card>
+          <div className="space-y-2">
+            <h3 className="text-sm font-bold text-gray-200">In your cart ({cart.length})</h3>
+            {cart.map((c, i) => (
+              <div key={c.id} className="flex items-center justify-between gap-3 text-sm rounded-lg bg-gray-950/60 px-3 py-2">
+                <div className="min-w-0">
+                  <span className="text-gray-500 mr-2">{i + 1}.</span>
+                  <b className="text-gray-100">{c.w.sizeVariant || c.w.size}</b>
+                  <span className="text-gray-400"> · {c.w.panel} · {c.w.material} · {c.w.color || '—'} · {c.w.technology} · Qty {c.w.qty}</span>
+                  <div className="text-xs text-gray-500 truncate">
+                    {accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
+                  </div>
+                </div>
+                <button className="text-xs text-red-400 hover:text-red-300 shrink-0" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <Card>
         <div className="space-y-5">
           <div className="flex items-start gap-4 flex-wrap">
@@ -399,7 +427,10 @@ export function IconsPage() {
               ) : (
                 <>
                   <Button variant="secondary" disabled={!w.size} onClick={downloadPreview}>Download Preview</Button>
-                  <Button variant="secondary" disabled={!w.size} onClick={() => { setCartCount(n => n + w.qty); toast.success('Added to cart', { id: 'pick' }) }}>Add to Cart</Button>
+                  <Button variant="secondary" disabled={!w.size} onClick={() => {
+                    saveCart([...cart, { id: `c${Date.now().toString(36)}`, w }])
+                    toast.success('Added to cart', { id: 'pick' })
+                  }}>Add to Cart</Button>
                   <Button variant="warning" onClick={() => toast('Placing orders is not connected yet', { id: 'pick' })}>Place Order</Button>
                 </>
               )}
