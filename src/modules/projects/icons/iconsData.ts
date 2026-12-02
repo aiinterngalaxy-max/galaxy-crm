@@ -9,7 +9,7 @@ export const STEP_TITLES = [
 export const STEP_LABELS = ['Panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Technology', 'Cart'] as const
 
 export const PANELS = ['Touch Panel', 'Edge', 'Color', 'Royal Edge'] as const
-export const MATERIALS = ['Glass', 'Acrylic'] as const
+export const MATERIALS = ['Glass', 'Acrylic', 'Aluminum PC'] as const
 export const TECHNOLOGIES = ['Remote Based', 'Tuya', 'Zigbee'] as const
 
 export interface SizeOption {
