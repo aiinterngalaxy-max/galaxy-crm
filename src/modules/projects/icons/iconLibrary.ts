@@ -1,53 +1,25 @@
-import {
-  Plug, Usb, Zap, BatteryCharging, Lightbulb, Lamp, Fan, Tv, Wind, Power, Moon, Sun, Bell, Home,
-  Music, Lock, Camera, Wifi, Thermometer, Droplets, Flame, Coffee, Clapperboard, type LucideIcon,
-} from 'lucide-react'
-
+/**
+ * Icon artwork from the Galaxy sheets: "Elysia" (aluminium panel) and "Skin" (skin finish) are kept
+ * as two separate sets. Files live in public/icons/{elysia,skin}; names follow the number on the sheet.
+ * "My Icons" is for the user's own uploads and starts empty.
+ */
 export interface PanelIcon {
   id: string
   name: string
-  /** a line icon, or plain text for the Numbers tab */
-  glyph: LucideIcon | string
+  /** image path under /icons (white line art on transparent) */
+  src: string
 }
 
-/**
- * Placeholder library: the live site's real icon artwork was not captured, so each category uses
- * generic line icons. "My Icons" is for the user's own uploads and starts empty.
- */
+const ELYSIA = ["1", "2", "3", "4", "5", "6", "7", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "25", "26", "27", "28", "29", "30", "32", "32b", "33", "34", "35", "36", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "50", "52", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111"]
+const SKIN = ["1", "2", "02(2)", "2b", "3", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "18b", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "34.2", "35", "36", "37", "38", "39", "40", "41", "41b", "42", "43", "44", "45", "46", "47", "48", "49", "50"]
+
+const elysiaIcon = (n: string): PanelIcon => ({ id: 'elysia-' + n, name: 'Elysia ' + n, src: '/icons/elysia/e' + n.padStart(3, '0') + '.png' })
+// file names replace "(" and ")" so "02(2)" is stored as s02_2.png
+const skinIcon = (n: string): PanelIcon => ({ id: 'skin-' + n, name: 'Skin ' + n, src: '/icons/skin/s' + n.replace('(', '_').replace(')', '') + '.png' })
+
 export const ICON_CATEGORIES: Array<{ name: string; icons: PanelIcon[] }> = [
-  { name: 'Accessories', icons: [
-    { id: 'acc-socket', name: 'Socket', glyph: Plug }, { id: 'acc-usb', name: 'USB', glyph: Usb },
-    { id: 'acc-charger', name: 'EV Charger', glyph: BatteryCharging }, { id: 'acc-power', name: 'Power', glyph: Power },
-    { id: 'acc-bell', name: 'Bell', glyph: Bell }, { id: 'acc-lock', name: 'Lock', glyph: Lock },
-  ] },
-  { name: 'Lamp', icons: [
-    { id: 'lamp-table', name: 'Table Lamp', glyph: Lamp }, { id: 'lamp-bulb', name: 'Bulb', glyph: Lightbulb },
-    { id: 'lamp-night', name: 'Night Lamp', glyph: Moon },
-  ] },
-  { name: 'Lighting', icons: [
-    { id: 'light-bulb', name: 'Light', glyph: Lightbulb }, { id: 'light-day', name: 'Day Light', glyph: Sun },
-    { id: 'light-night', name: 'Night Light', glyph: Moon }, { id: 'light-zap', name: 'Switch', glyph: Zap },
-  ] },
-  { name: 'Fan', icons: [
-    { id: 'fan-main', name: 'Fan', glyph: Fan }, { id: 'fan-wind', name: 'Fan Speed', glyph: Wind },
-  ] },
-  { name: 'Scene', icons: [
-    { id: 'scene-home', name: 'Home', glyph: Home }, { id: 'scene-movie', name: 'Movie', glyph: Clapperboard },
-    { id: 'scene-music', name: 'Music', glyph: Music }, { id: 'scene-night', name: 'Good Night', glyph: Moon },
-  ] },
-  { name: 'Appliances', icons: [
-    { id: 'app-tv', name: 'TV', glyph: Tv }, { id: 'app-ac', name: 'AC', glyph: Thermometer },
-    { id: 'app-geyser', name: 'Geyser', glyph: Droplets }, { id: 'app-heater', name: 'Heater', glyph: Flame },
-    { id: 'app-coffee', name: 'Coffee Maker', glyph: Coffee }, { id: 'app-camera', name: 'Camera', glyph: Camera },
-    { id: 'app-wifi', name: 'Wi-Fi', glyph: Wifi },
-  ] },
-  { name: 'Numbers', icons: Array.from({ length: 10 }, (_, i) => ({ id: `num-${i + 1}`, name: String(i + 1), glyph: String(i + 1) })) },
-  { name: 'COB Lights', icons: [
-    { id: 'cob-1', name: 'COB Light', glyph: Lightbulb }, { id: 'cob-2', name: 'COB Strip', glyph: Zap },
-  ] },
-  { name: 'BLDC Fan', icons: [
-    { id: 'bldc-1', name: 'BLDC Fan', glyph: Fan }, { id: 'bldc-2', name: 'BLDC Speed', glyph: Wind },
-  ] },
+  { name: 'Elysia', icons: ELYSIA.map(elysiaIcon) },
+  { name: 'Skin', icons: SKIN.map(skinIcon) },
   { name: 'My Icons', icons: [] },
 ]
 
@@ -56,6 +28,6 @@ export const iconById = (id: string) => ALL_ICONS.find(i => i.id === id)
 
 /** CSV for "Download Icons List". */
 export function iconsCsv(): string {
-  const rows = ICON_CATEGORIES.flatMap(c => c.icons.map((i, n) => `${c.name},${n + 1},${i.name}`))
-  return ['Category,Number,Name', ...rows].join('\n')
+  const rows = ICON_CATEGORIES.flatMap(c => c.icons.map(i => c.name + ',' + i.name.replace(/^\w+ /, '') + ',' + i.name))
+  return ['Set,Number,Name', ...rows].join('\n')
 }

@@ -56,7 +56,6 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           >
             {Array.from({ length: p.keys }, (_, k) => {
               const icon = iconById(icons[`${p.id}:${k}`] ?? '')
-              const Glyph = icon && typeof icon.glyph !== 'string' ? icon.glyph : null
               return (
                 <button
                   key={k}
@@ -66,7 +65,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   className="w-9 h-9 rounded-lg hover:brightness-110 text-white flex items-center justify-center text-sm font-semibold"
                   aria-label={`${p.name} key ${k + 1}`}
                 >
-                  {Glyph ? <Glyph className="w-4 h-4" /> : icon ? String(icon.glyph) : null}
+                  {icon ? <img src={icon.src} alt={icon.name} className="w-6 h-6 object-contain" /> : null}
                 </button>
               )
             })}

@@ -274,12 +274,11 @@ export function IconsPage() {
             <div className="rounded-xl bg-gray-950/60 p-3 flex flex-wrap gap-2 min-h-[56px]">
               {visibleIcons.length === 0 && <p className="text-xs text-gray-600 p-2">{iconTab === 'My Icons' && !iconSearch ? 'Your own icons will appear here.' : 'No icons found.'}</p>}
               {visibleIcons.map(ic => {
-                const Glyph = typeof ic.glyph === 'string' ? null : ic.glyph
                 return (
                   <button key={ic.id} type="button" title={ic.name} onClick={() => { setPickedIcon(ic); say(`Icon picked: ${ic.name} — now click a key`) }}
                     className={cn('w-11 h-11 rounded-lg bg-gray-900 border flex items-center justify-center text-sky-400 font-semibold',
                       pickedIcon?.id === ic.id ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600')}>
-                    {Glyph ? <Glyph className="w-5 h-5" /> : String(ic.glyph)}
+                    <img src={ic.src} alt={ic.name} className="w-7 h-7 object-contain" loading="lazy" />
                   </button>
                 )
               })}
