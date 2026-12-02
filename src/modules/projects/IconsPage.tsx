@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, TECHNOLOGIES, COLORS,
+  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, TECHNOLOGIES, colorsFor, elysiaTouches,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -14,6 +14,10 @@ import { ICON_CATEGORIES, iconsCsv, type PanelIcon } from './icons/iconLibrary'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 
 const LAST = STEP_LABELS.length - 1
+const ACC_STEP = 3
+/** Elysia has no Accessories step */
+const nextStep = (s: number, elysia: boolean) => Math.min(LAST, s + 1 === ACC_STEP && elysia ? s + 2 : s + 1)
+const prevStep = (s: number, elysia: boolean) => Math.max(0, s - 1 === ACC_STEP && elysia ? s - 2 : s - 1)
 
 // ─── small building blocks ─────────────────────────────────────────────────────
 
@@ -70,7 +74,7 @@ function Stepper({ step, reached, w, onGo }: { step: number; reached: number; w:
   return (
     <div className="overflow-x-auto pb-1">
       <div className="flex items-start min-w-[640px]">
-        {STEP_LABELS.map((label, i) => {
+        {STEP_LABELS.map((label, i) => ({ label, i })).filter(x => !(w.panel === 'Elysia' && x.i === ACC_STEP)).map(({ label, i }, pos) => {
           const done = i <= limit && i !== step && i < (firstInvalid === -1 ? LAST : firstInvalid)
           const canGo = i <= limit && i !== step
           const cap = done ? caption(i, w) : ''
@@ -87,7 +91,7 @@ function Stepper({ step, reached, w, onGo }: { step: number; reached: number; w:
                     i === step ? 'bg-yellow-600 text-white' : done ? 'bg-yellow-700 text-white' : 'bg-gray-800 text-gray-500')}
                   aria-label={`Step ${i + 1}: ${label}`}
                 >
-                  {done ? <Check className="w-4 h-4" /> : i + 1}
+                  {done ? <Check className="w-4 h-4" /> : pos + 1}
                 </button>
                 <div className={cn('flex-1 h-0.5', i === LAST ? 'bg-transparent' : i < step ? 'bg-yellow-600' : 'bg-gray-800')} />
               </div>
@@ -133,12 +137,14 @@ export function IconsPage() {
     if (msg) say(msg)
     if (autoNext && canAdvance && step < LAST) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(s => Math.min(LAST, s + 1)), 350)
+      advance.current = setTimeout(() => setStep(s => nextStep(s, w.panel === 'Elysia')), 350)
     }
   }
   /** click again to deselect */
   const toggle = (key: 'panel' | 'material' | 'color' | 'technology', value: string, label: string) =>
-    key === 'panel' ? pickPanel(value) : w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
+    key === 'panel' ? pickPanel(value)
+    : key === 'material' && w.material !== value ? set({ material: value, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '' }, `${label} selected: ${value}`)
+    : w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
 
   /** a different panel has its own materials and sizes, so everything chosen after it is reset */
   const pickPanel = (value: string) => {
@@ -148,19 +154,19 @@ export function IconsPage() {
     say(`Panel selected: ${value}`)
     if (autoNext) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(s => Math.min(LAST, s + 1)), 350)
+      advance.current = setTimeout(() => setStep(s => nextStep(s, w.panel === 'Elysia')), 350)
     }
   }
 
   const pickSize = (value: string, variants: string[]) => {
     if (w.size === value) return
     // a different size has a different number of slots, so what was placed no longer applies
-    setW(p => ({ ...p, size: value, sizeVariant: variants[0] ?? value, accessories: [], icons: {} }))
+    setW(p => ({ ...p, size: value, sizeVariant: variants[0] ?? value, accessories: p.panel === 'Elysia' ? elysiaTouches(value) : [], icons: {} }))
     setAccTab(null)
     say(`Size selected: ${value}`)
     if (autoNext && !variants.length) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(3), 350)
+      advance.current = setTimeout(() => setStep(w.panel === 'Elysia' ? 4 : 3), 350)
     }
   }
 
@@ -179,6 +185,14 @@ export function IconsPage() {
     if (!pickedIcon) { toast.error('Pick an icon first, then click a key', { id: 'pick' }); return }
     setW(p => ({ ...p, icons: { ...p.icons, [`${placedId}:${keyIndex}`]: pickedIcon.id } }))
     say(`Icon set: ${pickedIcon.name}`)
+  }
+
+  const clearIcon = (placedId: string, keyIndex: number) => {
+    setW(p => {
+      const { [`${placedId}:${keyIndex}`]: _gone, ...rest } = p.icons
+      return { ...p, icons: rest }
+    })
+    say('Icon removed')
   }
 
   const visibleIcons = useMemo(() => {
@@ -210,6 +224,7 @@ export function IconsPage() {
       icons={w.icons}
       color={step >= 5 ? w.color : undefined}
       onKey={opts?.interactive ? assignIcon : undefined}
+      onClearIcon={opts?.interactive ? clearIcon : undefined}
       onRemove={step === 3 ? id => setW(p => removeAccessory(p, id)) : undefined}
     />
   )
@@ -311,7 +326,7 @@ export function IconsPage() {
           <div className="space-y-4">
             <Tabs items={['Material Color']} value="Material Color" onChange={() => {}} />
             <div className="rounded-xl bg-gray-950/60 p-4 grid grid-cols-2 md:grid-cols-4 gap-3">
-              {COLORS.map(c => (
+              {colorsFor(w.panel, w.material).map(c => (
                 <OptionCard key={c.name} label="Material Color" fill={c.hex} dark={['Black', 'Blue', 'Red', 'Wooden', 'Rose Gold'].includes(c.name)}
                   selected={w.color === c.name} onClick={() => toggle('color', c.name, 'Color')}>{c.name}</OptionCard>
               ))}
@@ -342,11 +357,11 @@ export function IconsPage() {
                 {([['Panel', w.panel], ['Material', w.material], ['Size', w.sizeVariant || w.size], ['Technology', w.technology]] as const).map(([k, v]) => (
                   <div key={k} className="flex justify-between"><span className="text-gray-500">{k}</span><span className="text-gray-200">{v || '—'}</span></div>
                 ))}
-                <div className="pt-2 border-t border-gray-800">
+                {w.panel !== 'Elysia' && <div className="pt-2 border-t border-gray-800">
                   <div className="text-gray-400 font-semibold mb-1">Accessories</div>
                   {accessorySummary(w.accessories).map(g => <div key={g.group}><b className="text-gray-300">{g.group}:</b> <span className="text-gray-200">{g.items}</span></div>)}
                   {w.accessories.length === 0 && <span className="text-gray-600">—</span>}
-                </div>
+                </div>}
                 <div className="pt-2 border-t border-gray-800">
                   <div className="text-gray-400 font-semibold mb-1">Color</div>
                   <b className="text-gray-300">Material Color:</b> <span className="text-gray-200">{w.color || '—'}</span>
@@ -390,7 +405,7 @@ export function IconsPage() {
                   <b className="text-gray-100">{c.w.sizeVariant || c.w.size}</b>
                   <span className="text-gray-400"> · {c.w.panel} · {c.w.material} · {c.w.color || '—'} · {c.w.technology} · Qty {c.w.qty}</span>
                   <div className="text-xs text-gray-500 truncate">
-                    {accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
+                    {c.w.panel === 'Elysia' ? `${c.w.size} · ${Object.keys(c.w.icons).length} icon(s)` : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
                   </div>
                 </div>
                 <button className="text-xs text-red-400 hover:text-red-300 shrink-0" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
@@ -439,9 +454,9 @@ export function IconsPage() {
               <Trash2 className="w-4 h-4" /> Clear Selection
             </button>
             <div className="flex items-center gap-2 flex-wrap">
-              <Button variant="secondary" disabled={step === 0} onClick={() => setStep(s => Math.max(0, s - 1))}>Back</Button>
+              <Button variant="secondary" disabled={step === 0} onClick={() => setStep(s => prevStep(s, w.panel === 'Elysia'))}>Back</Button>
               {step < LAST ? (
-                <Button variant="warning" disabled={!valid} onClick={() => setStep(s => Math.min(LAST, s + 1))}>Next</Button>
+                <Button variant="warning" disabled={!valid} onClick={() => setStep(s => nextStep(s, w.panel === 'Elysia'))}>Next</Button>
               ) : (
                 <>
                   <Button variant="secondary" disabled={!w.size} onClick={downloadPreview}>Download Preview</Button>
