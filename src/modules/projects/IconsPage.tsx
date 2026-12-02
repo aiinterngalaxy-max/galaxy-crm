@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, STEP_TITLES, PANELS, MATERIALS, TECHNOLOGIES, SIZES, COLORS,
+  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, TECHNOLOGIES, COLORS,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -138,7 +138,19 @@ export function IconsPage() {
   }
   /** click again to deselect */
   const toggle = (key: 'panel' | 'material' | 'color' | 'technology', value: string, label: string) =>
-    w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
+    key === 'panel' ? pickPanel(value) : w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
+
+  /** a different panel has its own materials and sizes, so everything chosen after it is reset */
+  const pickPanel = (value: string) => {
+    if (w.panel === value) { setW(p => ({ ...p, panel: '' })); return }
+    setW(p => ({ ...p, panel: value, material: '', size: '', sizeVariant: '', accessories: [], icons: {} }))
+    setAccTab(null)
+    say(`Panel selected: ${value}`)
+    if (autoNext) {
+      if (advance.current) clearTimeout(advance.current)
+      advance.current = setTimeout(() => setStep(s => Math.min(LAST, s + 1)), 350)
+    }
+  }
 
   const pickSize = (value: string, variants: string[]) => {
     if (w.size === value) return
@@ -216,13 +228,14 @@ export function IconsPage() {
       case 1:
         return (
           <div className="flex flex-wrap gap-3 rounded-xl bg-gray-950/60 p-4">
-            {MATERIALS.map((m, i) => <OptionCard key={m} label={`Material ${i + 1}`} selected={w.material === m} onClick={() => toggle('material', m, 'Material')}>{m}</OptionCard>)}
+            {!w.panel && <p className="text-sm text-gray-500">Choose a panel first (step 1).</p>}
+            {materialsFor(w.panel).map((m, i) => <OptionCard key={m} label={`Material ${i + 1}`} selected={w.material === m} onClick={() => toggle('material', m, 'Material')}>{m}</OptionCard>)}
           </div>
         )
       case 2:
         return (
           <div className="rounded-xl bg-gray-950/60 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {SIZES.map((s, i) => (
+            {sizesFor(w.panel).map((s, i) => (
               <div key={s.value} className="space-y-1.5">
                 <button
                   type="button"
