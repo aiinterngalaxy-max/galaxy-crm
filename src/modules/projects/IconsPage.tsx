@@ -1,109 +1,417 @@
-import { useState } from 'react'
-import { ArrowLeft, Check } from 'lucide-react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Check, Download, Minus, Plus, Search, Trash2 } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
+import {
+  STEP_LABELS, STEP_TITLES, PANELS, MATERIALS, TECHNOLOGIES, SIZES, COLORS,
+  EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
+  accessorySummary, computePrice, rupees, type Wizard,
+} from './icons/iconsData'
+import { ICON_CATEGORIES, iconsCsv, type PanelIcon } from './icons/iconLibrary'
+import { PanelPreview, previewToPng } from './icons/PanelPreview'
 
-// "Create your own panel" builder. Only the first step (Panel) is built so far.
-const STEPS = ['Panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Technology', 'Cart'] as const
+const LAST = STEP_LABELS.length - 1
 
-const PANEL_TYPES = ['Touch Panel'] as const
-const EDGES = ['Royal Edge'] as const
+// ─── small building blocks ─────────────────────────────────────────────────────
 
-interface Selection {
-  panelType: string
-  edge: string
+function OptionCard({ label, children, selected, onClick, fill, dark }: {
+  label?: string; children: ReactNode; selected: boolean; onClick: () => void; fill?: string; dark?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={fill ? { background: fill } : undefined}
+      className={cn(
+        'min-w-[170px] px-5 py-3 rounded-xl border text-left transition-colors',
+        !fill && 'bg-gray-900',
+        selected ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600',
+      )}
+    >
+      {label && <div className={cn('text-[11px]', fill ? (dark ? 'text-gray-300' : 'text-gray-600') : 'text-gray-500')}>{label}</div>}
+      <div className={cn('text-xl font-bold', fill ? (dark ? 'text-white' : 'text-gray-900') : 'text-gray-100')}>{children}</div>
+    </button>
+  )
 }
 
-const EMPTY: Selection = { panelType: PANEL_TYPES[0], edge: EDGES[0] }
+function Tabs({ items, value, onChange }: { items: string[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-x-5 border-b border-gray-800">
+      {items.map(t => (
+        <button
+          key={t}
+          type="button"
+          onClick={() => onChange(t)}
+          className={cn('pb-2 text-sm font-medium -mb-px border-b-2 transition-colors',
+            value === t ? 'text-yellow-400 border-yellow-500' : 'text-gray-500 border-transparent hover:text-gray-300')}
+        >
+          {t}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function MiniLayout({ cols, rows }: { cols: number; rows: number }) {
+  return (
+    <div className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${cols}, 14px)` }}>
+      {Array.from({ length: cols * rows }, (_, i) => <div key={i} className="h-3.5 border border-red-500 rounded-[2px]" />)}
+    </div>
+  )
+}
+
+function Stepper({ step, w, onGo }: { step: number; w: Wizard; onGo: (i: number) => void }) {
+  return (
+    <div className="overflow-x-auto pb-1">
+      <div className="flex items-start min-w-[640px]">
+        {STEP_LABELS.map((label, i) => {
+          const done = i < step
+          const cap = done ? caption(i, w) : ''
+          return (
+            <div key={label} className="flex-1 flex flex-col items-center relative">
+              <div className="h-4 text-[10px] text-yellow-400 truncate max-w-[90px]">{cap}</div>
+              <div className="flex items-center w-full">
+                <div className={cn('flex-1 h-0.5', i === 0 ? 'bg-transparent' : i <= step ? 'bg-yellow-600' : 'bg-gray-800')} />
+                <button
+                  type="button"
+                  disabled={!done}
+                  onClick={() => onGo(i)}
+                  className={cn('w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0',
+                    i === step ? 'bg-yellow-600 text-white' : done ? 'bg-yellow-700 text-white' : 'bg-gray-800 text-gray-500')}
+                  aria-label={`Step ${i + 1}: ${label}`}
+                >
+                  {done ? <Check className="w-4 h-4" /> : i + 1}
+                </button>
+                <div className={cn('flex-1 h-0.5', i === LAST ? 'bg-transparent' : i < step ? 'bg-yellow-600' : 'bg-gray-800')} />
+              </div>
+              <div className={cn('mt-1 text-[11px]', i === step ? 'text-gray-100 font-medium' : 'text-gray-500')}>{label}</div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// ─── page ──────────────────────────────────────────────────────────────────────
 
 export function IconsPage() {
   const goBack = useGoBack('/projects')
   const [step, setStep] = useState(0)
-  const [sel, setSel] = useState<Selection>(EMPTY)
+  const [w, setW] = useState<Wizard>(EMPTY_WIZARD)
+  const [autoNext, setAutoNext] = useState(false)
+  const [cartCount, setCartCount] = useState(0)
+  const [accTab, setAccTab] = useState<number | null>(null)
+  const [iconTab, setIconTab] = useState(ICON_CATEGORIES[0].name)
+  const [iconSearch, setIconSearch] = useState('')
+  const [pickedIcon, setPickedIcon] = useState<PanelIcon | null>(null)
+  const [showNote, setShowNote] = useState(false)
+  const advance = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const valid = isStepValid(step, w)
+  const price = computePrice(w)
+
+  const say = (msg: string) => toast.success(msg, { id: 'pick' })
+  const set = (patch: Partial<Wizard>, msg?: string, canAdvance = true) => {
+    setW(prev => ({ ...prev, ...patch }))
+    if (msg) say(msg)
+    if (autoNext && canAdvance && step < LAST) {
+      if (advance.current) clearTimeout(advance.current)
+      advance.current = setTimeout(() => setStep(s => Math.min(LAST, s + 1)), 350)
+    }
+  }
+  /** click again to deselect */
+  const toggle = (key: 'panel' | 'material' | 'color' | 'technology', value: string, label: string) =>
+    w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
+
+  const pickSize = (value: string, variants: string[]) => {
+    if (w.size === value) return
+    // a different size has a different number of slots, so what was placed no longer applies
+    setW(p => ({ ...p, size: value, sizeVariant: variants[0] ?? value, accessories: [], icons: {} }))
+    setAccTab(null)
+    say(`Size selected: ${value}`)
+    if (autoNext && !variants.length) {
+      if (advance.current) clearTimeout(advance.current)
+      advance.current = setTimeout(() => setStep(3), 350)
+    }
+  }
+
+  const tabs = tabsFor(w.size)
+  const activeTab = accTab && tabs.includes(accTab as 2 | 4 | 6) ? accTab : tabs[0]
+
+  const addAccessory = (name: string) => {
+    if (!activeTab) return
+    const { next, ok } = placeAccessory(w, activeTab, name)
+    if (!ok) { toast.error('Not enough free modules for that accessory', { id: 'pick' }); return }
+    setW(next)
+    say(`Accessory added: ${name}`)
+  }
+
+  const assignIcon = (placedId: string, keyIndex: number) => {
+    if (!pickedIcon) { toast.error('Pick an icon first, then click a key', { id: 'pick' }); return }
+    setW(p => ({ ...p, icons: { ...p.icons, [`${placedId}:${keyIndex}`]: pickedIcon.id } }))
+    say(`Icon set: ${pickedIcon.name}`)
+  }
+
+  const visibleIcons = useMemo(() => {
+    const q = iconSearch.trim().toLowerCase()
+    if (q) return ICON_CATEGORIES.flatMap(c => c.icons).filter(i => i.name.toLowerCase().includes(q) || i.id.toLowerCase().includes(q))
+    return ICON_CATEGORIES.find(c => c.name === iconTab)?.icons ?? []
+  }, [iconTab, iconSearch])
+
+  const downloadIcons = () => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([iconsCsv()], { type: 'text/csv' }))
+    a.download = 'icons-list.csv'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+  }
+
+  const downloadPreview = () => {
+    const a = document.createElement('a')
+    a.href = previewToPng(w.size, w.accessories, w.color)
+    a.download = 'panel-preview.png'
+    a.click()
+  }
+
+  const preview = (opts?: { interactive?: boolean }) => (
+    <PanelPreview
+      size={w.size}
+      placed={w.accessories}
+      icons={w.icons}
+      color={step >= 5 ? w.color : undefined}
+      onKey={opts?.interactive ? assignIcon : undefined}
+      onRemove={step === 3 ? id => setW(p => removeAccessory(p, id)) : undefined}
+    />
+  )
+
+  const noSize = <p className="text-sm text-gray-500 py-6">Choose a size first (step 3).</p>
+
+  // ─── the eight steps ───
+  const body = (() => {
+    switch (step) {
+      case 0:
+        return (
+          <div className="flex flex-wrap gap-3 rounded-xl bg-gray-950/60 p-4">
+            {PANELS.map(p => <OptionCard key={p} selected={w.panel === p} onClick={() => toggle('panel', p, 'Panel')}>{p}</OptionCard>)}
+          </div>
+        )
+      case 1:
+        return (
+          <div className="flex flex-wrap gap-3 rounded-xl bg-gray-950/60 p-4">
+            {MATERIALS.map((m, i) => <OptionCard key={m} label={`Material ${i + 1}`} selected={w.material === m} onClick={() => toggle('material', m, 'Material')}>{m}</OptionCard>)}
+          </div>
+        )
+      case 2:
+        return (
+          <div className="rounded-xl bg-gray-950/60 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {SIZES.map((s, i) => (
+              <div key={s.value} className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => pickSize(s.value, s.variants)}
+                  className={cn('w-full px-5 py-3 rounded-xl border bg-gray-900 flex items-center justify-between text-left transition-colors',
+                    w.size === s.value ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600')}
+                >
+                  <div>
+                    <div className="text-[11px] text-gray-500">Size {i + 1}</div>
+                    <div className="text-xl font-bold text-gray-100">{s.value}</div>
+                  </div>
+                  <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />
+                </button>
+                {s.variants.length > 0 && (
+                  <select
+                    className="form-input text-sm w-full"
+                    value={w.size === s.value ? w.sizeVariant : s.variants[0]}
+                    onChange={e => { if (w.size !== s.value) pickSize(s.value, s.variants); setW(p => ({ ...p, sizeVariant: e.target.value })) }}
+                  >
+                    {s.variants.map(v => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                )}
+              </div>
+            ))}
+          </div>
+        )
+      case 3:
+        return !w.size ? noSize : (
+          <div className="space-y-4">
+            <Tabs items={tabs.map(t => `${t} Modular`)} value={`${activeTab} Modular`} onChange={v => setAccTab(Number(v[0]))} />
+            <div className="rounded-xl bg-gray-950/60 p-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+              {accessoriesFor(activeTab).map(name => (
+                <button key={name} type="button" onClick={() => addAccessory(name)}
+                  className="px-4 py-3 rounded-xl border border-gray-800 bg-gray-900 hover:border-yellow-500 text-left transition-colors">
+                  <div className="text-[11px] text-gray-500">{activeTab} Modular</div>
+                  <div className="text-sm font-bold text-gray-100">{name}</div>
+                </button>
+              ))}
+            </div>
+            {preview()}
+            <p className="text-xs text-gray-500">Click an accessory to place it. Use the red × on a block to remove it.</p>
+          </div>
+        )
+      case 4:
+        return !w.size ? noSize : (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
+                <input className="form-input pl-8 text-sm w-full" placeholder="Search icons by name or number" value={iconSearch} onChange={e => setIconSearch(e.target.value)} />
+              </div>
+              <Button variant="warning" icon={<Download className="w-4 h-4" />} onClick={downloadIcons}>Download Icons List</Button>
+            </div>
+            <Tabs items={ICON_CATEGORIES.map(c => c.name)} value={iconSearch ? '' : iconTab} onChange={v => { setIconSearch(''); setIconTab(v) }} />
+            <div className="rounded-xl bg-gray-950/60 p-3 flex flex-wrap gap-2 min-h-[56px]">
+              {visibleIcons.length === 0 && <p className="text-xs text-gray-600 p-2">{iconTab === 'My Icons' && !iconSearch ? 'Your own icons will appear here.' : 'No icons found.'}</p>}
+              {visibleIcons.map(ic => {
+                const Glyph = typeof ic.glyph === 'string' ? null : ic.glyph
+                return (
+                  <button key={ic.id} type="button" title={ic.name} onClick={() => { setPickedIcon(ic); say(`Icon picked: ${ic.name} — now click a key`) }}
+                    className={cn('w-11 h-11 rounded-lg bg-gray-900 border flex items-center justify-center text-sky-400 font-semibold',
+                      pickedIcon?.id === ic.id ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600')}>
+                    {Glyph ? <Glyph className="w-5 h-5" /> : String(ic.glyph)}
+                  </button>
+                )
+              })}
+            </div>
+            {preview({ interactive: true })}
+            <p className="text-xs text-gray-500">Pick an icon, then click a blue key on the panel to give it that icon. Icons are optional.</p>
+          </div>
+        )
+      case 5:
+        return (
+          <div className="space-y-4">
+            <Tabs items={['Material Color']} value="Material Color" onChange={() => {}} />
+            <div className="rounded-xl bg-gray-950/60 p-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+              {COLORS.map(c => (
+                <OptionCard key={c.name} label="Material Color" fill={c.hex} dark={['Black', 'Royal Blue'].includes(c.name)}
+                  selected={w.color === c.name} onClick={() => toggle('color', c.name, 'Color')}>{c.name}</OptionCard>
+              ))}
+            </div>
+            {w.size && preview()}
+          </div>
+        )
+      case 6:
+        return (
+          <div className="space-y-4">
+            {w.size && preview()}
+            <div className="rounded-xl bg-gray-950/60 p-4 flex flex-wrap gap-3">
+              {TECHNOLOGIES.map(t => <OptionCard key={t} label="Technology" selected={w.technology === t} onClick={() => toggle('technology', t, 'Technology')}>{t}</OptionCard>)}
+            </div>
+            <p className="text-2xl font-bold text-green-400">{rupees(price)}</p>
+          </div>
+        )
+      default:
+        return (
+          <div className="grid lg:grid-cols-[1fr_360px] gap-6 items-start">
+            <div>{w.size ? preview() : noSize}</div>
+            <Card>
+              <div className="space-y-3 text-sm">
+                <div className="flex justify-between items-baseline">
+                  <h3 className="text-lg font-bold text-gray-200">Order Summary</h3>
+                  <span className="text-xs text-gray-400">Qty: {w.qty}</span>
+                </div>
+                {([['Panel', w.panel], ['Material', w.material], ['Size', w.sizeVariant || w.size], ['Technology', w.technology]] as const).map(([k, v]) => (
+                  <div key={k} className="flex justify-between"><span className="text-gray-500">{k}</span><span className="text-gray-200">{v || '—'}</span></div>
+                ))}
+                <div className="pt-2 border-t border-gray-800">
+                  <div className="text-gray-400 font-semibold mb-1">Accessories</div>
+                  {accessorySummary(w.accessories).map(g => <div key={g.group}><b className="text-gray-300">{g.group}:</b> <span className="text-gray-200">{g.items}</span></div>)}
+                  {w.accessories.length === 0 && <span className="text-gray-600">—</span>}
+                </div>
+                <div className="pt-2 border-t border-gray-800">
+                  <div className="text-gray-400 font-semibold mb-1">Color</div>
+                  <b className="text-gray-300">Material Color:</b> <span className="text-gray-200">{w.color || '—'}</span>
+                </div>
+                <div className="pt-2 border-t border-gray-800">
+                  <div className="text-gray-400 font-semibold mb-1">Price Breakdown</div>
+                  <div className="flex justify-between"><span className="text-gray-500">Base Price</span><span>{rupees(price)}</span></div>
+                  <div className="flex justify-between font-bold text-gray-100 text-base mt-1"><span>Grand Total</span><span>{rupees(price == null ? null : price * w.qty)}</span></div>
+                </div>
+                <p className="text-[11px] italic text-gray-500">Courier charges will be considered extra and this price excludes the courier charges.</p>
+              </div>
+            </Card>
+          </div>
+        )
+    }
+  })()
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <button onClick={goBack} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-100 hover:bg-gray-800" aria-label="Back to projects">
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <h1 className="page-title">Create your own panel</h1>
-      </div>
-
-      {/* Step bar */}
-      <div className="flex flex-wrap gap-2">
-        {STEPS.map((label, i) => (
-          <button
-            key={label}
-            onClick={() => i <= step && setStep(i)}
-            disabled={i > step}
-            className={cn(
-              'px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors',
-              i === step ? 'bg-yellow-600 text-white' : i < step ? 'bg-gray-800 text-gray-200 hover:bg-gray-700' : 'bg-gray-900 text-gray-600 cursor-not-allowed',
-            )}
-          >
-            <span className="text-[10px] opacity-70">{i < step ? <Check className="w-3 h-3" /> : i + 1}</span>
-            {label}
+    <div className="space-y-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3">
+          <button onClick={goBack} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-100 hover:bg-gray-800" aria-label="Back to projects">
+            <ArrowLeft className="w-5 h-5" />
           </button>
-        ))}
+          <h1 className="page-title">Icons</h1>
+        </div>
+        <div className="flex items-center gap-5 text-xs text-gray-400">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={autoNext} onChange={e => setAutoNext(e.target.checked)} /> Auto-select Next
+          </label>
+          <label className="flex items-center gap-2 opacity-60 cursor-not-allowed">
+            <input type="checkbox" disabled /> Auto (AI) Mode
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-semibold">COMING SOON</span>
+          </label>
+          {cartCount > 0 && <span className="px-2 py-1 rounded-full bg-gray-800 text-gray-200">Cart: {cartCount}</span>}
+        </div>
       </div>
 
       <Card>
-        {step === 0 ? (
-          <div className="space-y-6">
-            <div>
-              <p className="text-xs uppercase tracking-wider text-gray-500 mb-2">Panel</p>
-              <div className="flex flex-wrap gap-3">
-                {PANEL_TYPES.map(t => (
-                  <button
-                    key={t}
-                    onClick={() => setSel(s => ({ ...s, panelType: t }))}
-                    className={cn('px-5 py-3 rounded-xl border text-sm font-medium transition-colors',
-                      sel.panelType === t ? 'border-yellow-500 bg-yellow-500/10 text-yellow-300' : 'border-gray-800 text-gray-300 hover:border-gray-600')}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
+        <div className="space-y-5">
+          <div className="flex items-start gap-4 flex-wrap">
+            <div className="flex items-center gap-2 min-w-[190px] pt-5">
+              <div className="w-1 h-6 rounded bg-green-500" />
+              <h2 className="text-base font-bold text-gray-100">{STEP_TITLES[step]}</h2>
             </div>
-
-            <div>
-              <p className="text-xs uppercase tracking-wider text-gray-500 mb-2">Edge</p>
-              <div className="flex flex-wrap gap-3">
-                {EDGES.map(e => (
-                  <button
-                    key={e}
-                    onClick={() => setSel(s => ({ ...s, edge: e }))}
-                    className={cn('px-5 py-3 rounded-xl border text-sm font-medium transition-colors',
-                      sel.edge === e ? 'border-yellow-500 bg-yellow-500/10 text-yellow-300' : 'border-gray-800 text-gray-300 hover:border-gray-600')}
-                  >
-                    {e}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button onClick={() => setSel({ panelType: '', edge: '' })} className="text-xs text-gray-500 hover:text-gray-200 underline">
-              Clear Selection
-            </button>
+            <div className="flex-1 min-w-[320px]"><Stepper step={step} w={w} onGo={setStep} /></div>
           </div>
-        ) : (
-          <p className="py-16 text-center text-sm text-gray-500">{STEPS[step]} step — coming next.</p>
-        )}
-      </Card>
 
-      <div className="flex justify-between">
-        <Button variant="secondary" onClick={() => setStep(s => Math.max(0, s - 1))} disabled={step === 0}>Back</Button>
-        <Button
-          variant="warning"
-          onClick={() => setStep(s => Math.min(STEPS.length - 1, s + 1))}
-          disabled={step === 0 ? !(sel.panelType && sel.edge) : step === STEPS.length - 1}
-        >
-          Next
-        </Button>
-      </div>
+          {body}
+
+          {step === LAST && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-4 flex-wrap">
+                <span className="text-2xl font-bold text-green-400">{rupees(price)}</span>
+                <div className="flex items-center gap-2 text-sm text-gray-300">
+                  QTY
+                  <button className="w-7 h-7 rounded bg-gray-800 hover:bg-gray-700 flex items-center justify-center" onClick={() => setW(p => ({ ...p, qty: Math.max(1, p.qty - 1) }))} aria-label="Decrease"><Minus className="w-3.5 h-3.5" /></button>
+                  <span className="w-6 text-center">{w.qty}</span>
+                  <button className="w-7 h-7 rounded bg-gray-800 hover:bg-gray-700 flex items-center justify-center" onClick={() => setW(p => ({ ...p, qty: p.qty + 1 }))} aria-label="Increase"><Plus className="w-3.5 h-3.5" /></button>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => setShowNote(v => !v)}>Add Order Note</Button>
+              </div>
+              {showNote && (
+                <textarea className="form-input text-sm w-full" rows={2} placeholder="Order note" value={w.note} onChange={e => setW(p => ({ ...p, note: e.target.value }))} />
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-gray-800">
+            <button
+              type="button"
+              onClick={() => { setW(p => clearStep(step, p)); toast('Selection cleared', { id: 'pick' }) }}
+              className="px-3 py-2 rounded-md border border-red-500/60 text-red-400 hover:bg-red-500/10 text-sm flex items-center gap-1.5"
+            >
+              <Trash2 className="w-4 h-4" /> Clear Selection
+            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button variant="secondary" disabled={step === 0} onClick={() => setStep(s => Math.max(0, s - 1))}>Back</Button>
+              {step < LAST ? (
+                <Button variant="warning" disabled={!valid} onClick={() => setStep(s => Math.min(LAST, s + 1))}>Next</Button>
+              ) : (
+                <>
+                  <Button variant="secondary" disabled={!w.size} onClick={downloadPreview}>Download Preview</Button>
+                  <Button variant="secondary" disabled={!w.size} onClick={() => { setCartCount(n => n + w.qty); toast.success('Added to cart', { id: 'pick' }) }}>Add to Cart</Button>
+                  <Button variant="warning" onClick={() => toast('Placing orders is not connected yet', { id: 'pick' })}>Place Order</Button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </Card>
     </div>
   )
 }
