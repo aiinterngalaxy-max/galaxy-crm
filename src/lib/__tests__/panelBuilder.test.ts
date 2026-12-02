@@ -74,3 +74,13 @@ describe('Elysia panel', () => {
     expect(m.isStepValid(3, { ...EMPTY_WIZARD, panel: 'Elysia', size: '1 Touch' })).toBe(true)
   })
 })
+
+describe('Elysia without accessories', () => {
+  it('builds its touch keys from the size and drops Wooden from Aluminum', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    expect(m.elysiaTouches('4 Touch')).toEqual([{ id: 'touch', tab: 4, name: '4 Touch', span: 4, keys: 4 }])
+    expect(m.colorsFor('Elysia', 'Aluminum').some(c => c.name === 'Wooden')).toBe(false)
+    expect(m.colorsFor('Elysia', 'Skin').some(c => c.name === 'Wooden')).toBe(true)
+    expect(m.colorsFor('Touch Panel', 'Glass')).toHaveLength(10)
+  })
+})

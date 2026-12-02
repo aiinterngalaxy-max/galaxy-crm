@@ -14,6 +14,8 @@ interface Props {
   onKey?: (placedId: string, keyIndex: number) => void
   /** clicking the small x on a block */
   onRemove?: (placedId: string) => void
+  /** clicking the small x on a key that has an icon (to take the icon off) */
+  onClearIcon?: (placedId: string, keyIndex: number) => void
 }
 
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
@@ -23,7 +25,7 @@ const keyColumns = (keys: number, span: number) => (keys <= span ? keys : Math.c
 
 const SHEEN = 'linear-gradient(135deg, rgba(255,255,255,.28) 0%, rgba(255,255,255,0) 38%, rgba(0,0,0,.20) 100%)'
 
-export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove }: Props) {
+export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
   const modules = moduleCount(size) || 6
   const cols = Math.min(modules, 6)
   const sockets = socketsOf(variant ?? '')
@@ -79,11 +81,11 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
                 return (
+                  <div key={k} className="relative flex">
                   <button
-                    key={k}
                     type="button"
                     onClick={() => onKey?.(p.id, k)}
-                    className="relative rounded-md flex items-center justify-center min-h-[76px] hover:brightness-125 transition"
+                    className="relative w-full rounded-md flex items-center justify-center min-h-[76px] hover:brightness-125 transition"
                     style={{
                       background: light ? 'linear-gradient(160deg,rgba(255,255,255,.9),rgba(0,0,0,.06))' : 'linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02))',
                       boxShadow: light ? 'inset 0 1px 0 #fff, inset 0 -1px 2px rgba(0,0,0,.2)' : 'inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 3px rgba(0,0,0,.45)',
@@ -97,6 +99,18 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                       style={{ background: icon ? '#7dd3fc' : light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)', boxShadow: icon ? '0 0 6px #38bdf8' : undefined }}
                     />
                   </button>
+                  {icon && onClearIcon && (
+                    <button
+                      type="button"
+                      onClick={() => onClearIcon(p.id, k)}
+                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow"
+                      aria-label={`Remove icon from key ${k + 1}`}
+                      title="Remove this icon"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  </div>
                 )
               })}
               {onRemove && (

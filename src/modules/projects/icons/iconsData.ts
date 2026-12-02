@@ -51,6 +51,16 @@ export const COLORS: Array<{ name: string; hex: string }> = [
   { name: 'Wooden', hex: '#8b5a2b' },
 ]
 
+/** Colours offered for a panel: Elysia Aluminum does not come in Wooden. */
+export const colorsFor = (panel: string, material: string) =>
+  panel === 'Elysia' && material === 'Aluminum' ? COLORS.filter(c => c.name !== 'Wooden') : COLORS
+
+/** Elysia has no Accessories step: an N Touch panel is simply N touch keys on one block. */
+export function elysiaTouches(size: string): Placed[] {
+  const n = Number(size.match(/^(\d+)/)?.[1] ?? 0)
+  return n ? [{ id: 'touch', tab: n, name: size, span: n, keys: n }] : []
+}
+
 /** Accessory modules available as tabs: 2, 4 and 6 module accessories. */
 export const ACCESSORY_TABS = [2, 4, 6] as const
 
