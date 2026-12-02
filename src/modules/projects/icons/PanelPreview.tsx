@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, elysiaGrid, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, elysiaGrid, elysiaSlabs, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -30,6 +30,93 @@ const onColor = (light: boolean) => (light ? '#1f2937' : '#ffffff')
 
 const SHEEN = 'linear-gradient(135deg, rgba(255,255,255,.28) 0%, rgba(255,255,255,0) 38%, rgba(0,0,0,.20) 100%)'
 
+/** Elysia 4 / 8 Touch: stacked glass slabs, a touch zone (LED dot + icon) in each corner. */
+function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
+  slabs: number; hex: string; light: boolean; icons: Record<string, string>; on: Record<string, boolean>
+  onKey: (id: string, k: number) => void; onClearIcon?: (id: string, k: number) => void
+}) {
+  const slab = hex === '#000000' ? '#2b2b2f' : hex
+  const lineEdge = light ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.1)'
+  const corner = [
+    { v: 'top', h: 'left' }, { v: 'top', h: 'right' }, { v: 'bottom', h: 'left' }, { v: 'bottom', h: 'right' },
+  ] as const
+  return (
+    <div
+      className="w-full"
+      style={{
+        maxWidth: 300, background: `${SHEEN}, ${hex}`, borderRadius: 6, padding: 8,
+        boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.25)',
+        border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.06)',
+      }}
+    >
+      <div className="flex flex-col gap-1">
+        {Array.from({ length: slabs }, (_, si) => (
+          <div
+            key={si}
+            className="relative w-full"
+            style={{
+              aspectRatio: '2 / 1', borderRadius: 3, border: `1px solid ${lineEdge}`,
+              background: `linear-gradient(165deg, rgba(255,255,255,.16), rgba(255,255,255,.03) 45%, rgba(0,0,0,.28)), ${slab}`,
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,.18), inset 0 -1px 2px rgba(0,0,0,.5)',
+            }}
+          >
+            {corner.map((c, q) => {
+              const k = si * 4 + q
+              const id = 'touch'
+              const icon = iconById(icons[`${id}:${k}`] ?? '')
+              const lit = !!on[`${id}:${k}`]
+              const tone = icon ? (lit ? onColor(light) : OFF) : light ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.9)'
+              const pos = { [c.v]: 0, [c.h]: 0 } as Record<string, number>
+              return (
+                <div key={q} className="absolute w-1/2 h-1/2" style={pos}>
+                  <button
+                    type="button"
+                    onClick={() => onKey(id, k)}
+                    className="absolute inset-0 hover:bg-white/5 transition-colors"
+                    aria-label={`Touch ${k + 1}`}
+                  >
+                    {/* LED dot in the corner, as on the real plate */}
+                    <span
+                      className="absolute w-3 h-1.5 rounded-full"
+                      style={{ [c.v]: 9, [c.h]: 9, background: tone, boxShadow: `0 0 5px ${tone}` } as React.CSSProperties}
+                    />
+                    {icon && (
+                      <span
+                        role="img"
+                        aria-label={icon.name}
+                        className="absolute w-7 h-7 block transition-colors"
+                        style={{
+                          [c.v]: '28%', [c.h]: '26%', background: tone,
+                          WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
+                          WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
+                          WebkitMaskPosition: 'center', maskPosition: 'center',
+                          filter: `drop-shadow(0 0 4px ${lit && !light ? 'rgba(255,255,255,.6)' : 'rgba(255,138,31,.5)'})`,
+                        } as React.CSSProperties}
+                      />
+                    )}
+                  </button>
+                  {icon && onClearIcon && (
+                    <button
+                      type="button"
+                      onClick={() => onClearIcon(id, k)}
+                      className="absolute w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow"
+                      style={{ [c.v === 'top' ? 'bottom' : 'top']: 3, [c.h === 'left' ? 'right' : 'left']: 3 } as React.CSSProperties}
+                      aria-label={`Remove icon from touch ${k + 1}`}
+                      title="Remove this icon"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
   const [on, setOn] = useState<Record<string, boolean>>({})
   const modules = moduleCount(size) || 6
@@ -44,6 +131,15 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const recess = light ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.07)'
   const edge = light ? 'rgba(0,0,0,.16)' : 'rgba(255,255,255,.14)'
   const ink = light ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.8)'
+
+  const slabs = placed.length === 1 && placed[0].id === 'touch' ? elysiaSlabs(placed[0].keys) : 0
+  if (slabs) return (
+    <SlabPlate
+      slabs={slabs} hex={hex} light={light} icons={icons} on={on}
+      onKey={(id, k) => (onKey ? onKey(id, k) : icons[`${id}:${k}`] && setOn(o => ({ ...o, [`${id}:${k}`]: !o[`${id}:${k}`] })))}
+      onClearIcon={onClearIcon}
+    />
+  )
 
   return (
     <div
@@ -169,6 +265,39 @@ const loadImage = (src: string) =>
 export async function previewToPng(
   size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {},
 ): Promise<string> {
+  const slabCount = placed.length === 1 && placed[0].id === 'touch' ? elysiaSlabs(placed[0].keys) : 0
+  if (slabCount) {
+    const hx = colorHex(color), lt = isLight(hx)
+    const SW = 280, SH = 140, pad2 = 10, gap2 = 4
+    const W2 = SW + pad2 * 2, H2 = slabCount * SH + (slabCount - 1) * gap2 + pad2 * 2
+    const cv = document.createElement('canvas'); cv.width = W2; cv.height = H2
+    const x = cv.getContext('2d')!
+    x.fillStyle = hx; x.beginPath(); x.roundRect(0, 0, W2, H2, 8); x.fill()
+    for (let si = 0; si < slabCount; si++) {
+      const sx = pad2, sy = pad2 + si * (SH + gap2)
+      x.fillStyle = hx === '#000000' ? '#2b2b2f' : hx; x.beginPath(); x.roundRect(sx, sy, SW, SH, 4); x.fill()
+      const gr = x.createLinearGradient(sx, sy, sx + SW * .4, sy + SH)
+      gr.addColorStop(0, 'rgba(255,255,255,.16)'); gr.addColorStop(.45, 'rgba(255,255,255,.03)'); gr.addColorStop(1, 'rgba(0,0,0,.28)')
+      x.fillStyle = gr; x.beginPath(); x.roundRect(sx, sy, SW, SH, 4); x.fill()
+      for (let q = 0; q < 4; q++) {
+        const right = q % 2 === 1, bottom = q >= 2
+        const cx0 = sx + (right ? SW / 2 : 0), cy0 = sy + (bottom ? SH / 2 : 0)
+        const ic = iconById(icons[`touch:${si * 4 + q}`] ?? '')
+        const tone = ic ? OFF : lt ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.9)'
+        x.fillStyle = tone
+        x.beginPath(); x.roundRect(right ? cx0 + SW / 2 - 9 - 12 : cx0 + 9, bottom ? cy0 + SH / 2 - 9 - 6 : cy0 + 9, 12, 6, 3); x.fill()
+        const img = ic ? await loadImage(ic.src) : null
+        if (img) {
+          const tint = document.createElement('canvas'); tint.width = tint.height = 128
+          const tg = tint.getContext('2d')!
+          tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
+          const is = 28
+          x.drawImage(tint, right ? cx0 + SW / 2 - SW / 2 * .26 - is : cx0 + SW / 2 * .26, bottom ? cy0 + SH / 2 - SH / 2 * .28 - is : cy0 + SH / 2 * .28, is, is)
+        }
+      }
+    }
+    return cv.toDataURL('image/png')
+  }
   const modules = moduleCount(size) || 6
   const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
   const cols = touch ? touch[0] : Math.min(modules, 6)
