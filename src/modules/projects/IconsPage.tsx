@@ -195,9 +195,9 @@ export function IconsPage() {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000)
   }
 
-  const downloadPreview = () => {
+  const downloadPreview = async () => {
     const a = document.createElement('a')
-    a.href = previewToPng(w.size, w.accessories, w.color, w.sizeVariant)
+    a.href = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons)
     a.download = 'panel-preview.png'
     a.click()
   }
