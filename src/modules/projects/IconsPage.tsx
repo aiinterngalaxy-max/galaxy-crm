@@ -82,13 +82,18 @@ function MiniSlabs({ slabs }: { slabs: number }) {
   )
 }
 
-/** 3 Touch: two boxes stacked on the left, one tall box on the right */
-function MiniTri() {
+/** 1 / 2 / 3 Touch: a square split into 1, 2 tall halves, or 2 left + 1 tall right */
+function MiniTri({ n }: { n: number }) {
+  const box = 'border border-red-500 rounded-[2px]'
   return (
-    <div className="grid gap-0.5 w-8 h-8" style={{ gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr' }}>
-      <div className="border border-red-500 rounded-[2px]" />
-      <div className="border border-red-500 rounded-[2px]" style={{ gridRow: '1 / 3', gridColumn: 2 }} />
-      <div className="border border-red-500 rounded-[2px]" />
+    <div className="grid gap-0.5 w-8 h-8" style={{ gridTemplateColumns: n === 1 ? '1fr' : '1fr 1fr', gridTemplateRows: n === 3 ? '1fr 1fr' : '1fr' }}>
+      {n === 3 ? (
+        <>
+          <div className={box} />
+          <div className={box} style={{ gridRow: '1 / 3', gridColumn: 2 }} />
+          <div className={box} />
+        </>
+      ) : Array.from({ length: n }, (_, i) => <div key={i} className={box} />)}
     </div>
   )
 }
@@ -288,7 +293,7 @@ export function IconsPage() {
                     <div className="text-[11px] text-gray-500">Size {i + 1}</div>
                     <div className="text-xl font-bold text-gray-100">{s.value}</div>
                   </div>
-                  {w.panel === 'Elysia' && elysiaTri(moduleCount(s.value)) ? <MiniTri /> : w.panel === 'Elysia' && elysiaSlabs(moduleCount(s.value)) ? <MiniSlabs slabs={elysiaSlabs(moduleCount(s.value))} /> : <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />}
+                  {w.panel === 'Elysia' && elysiaTri(moduleCount(s.value)) ? <MiniTri n={moduleCount(s.value)} /> : w.panel === 'Elysia' && elysiaSlabs(moduleCount(s.value)) ? <MiniSlabs slabs={elysiaSlabs(moduleCount(s.value))} /> : <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />}
                 </button>
                 {s.variants.length > 0 && (
                   <select

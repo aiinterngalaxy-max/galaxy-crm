@@ -116,16 +116,18 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
   )
 }
 
-/** Elysia 3 Touch: square plate, two touches stacked on the left and one tall touch on the right. */
-function TriPlate({ hex, light, icons, on, onKey, onClearIcon }: {
-  hex: string; light: boolean; icons: Record<string, string>; on: Record<string, boolean>
+/** Elysia 1 / 2 / 3 Touch: a square plate cut into 1, 2 (tall halves) or 3 (two left + one tall right) touches. */
+function TriPlate({ n, hex, light, icons, on, onKey, onClearIcon }: {
+  n: number; hex: string; light: boolean; icons: Record<string, string>; on: Record<string, boolean>
   onKey: (id: string, k: number) => void; onClearIcon?: (id: string, k: number) => void
 }) {
   const [hover, setHover] = useState<string | null>(null)
   const glass = hex === '#000000' ? '#2b2b2f' : hex
   const edge = light ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.12)'
   // key 0 top-left, key 1 bottom-left, key 2 the tall one on the right
-  const cells = [{ col: 1, row: '1 / 2' }, { col: 1, row: '2 / 3' }, { col: 2, row: '1 / 3' }]
+  const cells = n === 1 ? [{ col: 1, row: '1 / 2' }]
+    : n === 2 ? [{ col: 1, row: '1 / 2' }, { col: 2, row: '1 / 2' }]
+    : [{ col: 1, row: '1 / 2' }, { col: 1, row: '2 / 3' }, { col: 2, row: '1 / 3' }]
   return (
     <div
       className="w-full"
@@ -135,7 +137,7 @@ function TriPlate({ hex, light, icons, on, onKey, onClearIcon }: {
         border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.06)',
       }}
     >
-      <div className="grid w-full h-full gap-1" style={{ gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr' }}>
+      <div className="grid w-full h-full gap-1" style={{ gridTemplateColumns: n === 1 ? '1fr' : '1fr 1fr', gridTemplateRows: n === 3 ? '1fr 1fr' : '1fr' }}>
         {cells.map((c, k) => {
           const id = 'touch'
           const icon = iconById(icons[`${id}:${k}`] ?? '')
@@ -214,7 +216,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const toggleOrPlace = (id: string, k: number) =>
     icons[`${id}:${k}`] ? setOn(o => ({ ...o, [`${id}:${k}`]: !o[`${id}:${k}`] })) : onKey?.(id, k)
   if (isTouchPlate && elysiaTri(placed[0].keys)) return (
-    <TriPlate hex={hex} light={light} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
+    <TriPlate n={placed[0].keys} hex={hex} light={light} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
   )
   const slabs = isTouchPlate ? elysiaSlabs(placed[0].keys) : 0
   if (slabs) return (
@@ -351,8 +353,11 @@ export async function previewToPng(
     const cv = document.createElement('canvas'); cv.width = cv.height = S + pd * 2
     const x = cv.getContext('2d')!
     x.fillStyle = hx; x.beginPath(); x.roundRect(0, 0, S + pd * 2, S + pd * 2, 8); x.fill()
-    const zones = [[pd, pd, cell3, cell3], [pd, pd + cell3 + gp, cell3, cell3], [pd + cell3 + gp, pd, cell3, S]]
-    for (let k = 0; k < 3; k++) {
+    const nT = placed[0].keys
+    const zones = nT === 1 ? [[pd, pd, S, S]]
+      : nT === 2 ? [[pd, pd, cell3, S], [pd + cell3 + gp, pd, cell3, S]]
+      : [[pd, pd, cell3, cell3], [pd, pd + cell3 + gp, cell3, cell3], [pd + cell3 + gp, pd, cell3, S]]
+    for (let k = 0; k < nT; k++) {
       const [zx, zy, zw, zh] = zones[k]
       x.fillStyle = hx === '#000000' ? '#2b2b2f' : hx; x.beginPath(); x.roundRect(zx, zy, zw, zh, 4); x.fill()
       const gr = x.createLinearGradient(zx, zy, zx + zw * .4, zy + zh)
