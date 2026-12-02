@@ -96,16 +96,19 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                     )}
                   </button>
                   {icon && onClearIcon && (
-                    <button
-                      type="button"
-                      onClick={() => onClearIcon(id, k)}
-                      className="absolute w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow"
-                      style={{ [c.v === 'top' ? 'bottom' : 'top']: 3, [c.h === 'left' ? 'right' : 'left']: 3 } as React.CSSProperties}
-                      aria-label={`Remove icon from touch ${k + 1}`}
-                      title="Remove this icon"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                    // sits on the icon's top corner nearest the slab centre, so it never floats in the middle
+                    <div className="absolute w-7 h-7 pointer-events-none" style={{ [c.v]: '28%', [c.h]: '26%' } as React.CSSProperties}>
+                      <button
+                        type="button"
+                        onClick={() => onClearIcon(id, k)}
+                        className="pointer-events-auto absolute -top-2 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow"
+                        style={{ [c.h === 'left' ? 'right' : 'left']: -8 } as React.CSSProperties}
+                        aria-label={`Remove icon from touch ${k + 1}`}
+                        title="Remove this icon"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   )}
                 </div>
               )
