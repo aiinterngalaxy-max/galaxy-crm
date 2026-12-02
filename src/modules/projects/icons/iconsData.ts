@@ -86,12 +86,22 @@ export const EMPTY_WIZARD: Wizard = {
 export const moduleCount = (size: string) => Number(size.match(/^(\d+)/)?.[1] ?? 0)
 export const usedModules = (list: Placed[]) => list.reduce((n, p) => n + p.span, 0)
 
+/** Sockets built into a size variant, e.g. "6 Module 2 Socket (16A+6A)" -> ['16A', '6A']. */
+export function socketsOf(variant: string): string[] {
+  if (!/Socket/i.test(variant)) return []
+  const amps = variant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
+  const count = Number(variant.match(/Module\s+(\d+)\s+Socket/i)?.[1] ?? 1)
+  return Array.from({ length: count }, (_, i) => amps[i] ?? amps[0] ?? '6A')
+}
+/** Each socket takes 2 modules of the panel. */
+export const SOCKET_MODULES = 2
+
 /** Tabs that fit in the chosen size (a 4 Modular accessory needs at least a 4 Module panel). */
 export const tabsFor = (size: string) => ACCESSORY_TABS.filter(t => t <= moduleCount(size))
 
 export function placeAccessory(w: Wizard, tab: number, name: string): { next: Wizard; ok: boolean } {
   const modules = moduleCount(w.size)
-  if (usedModules(w.accessories) + tab > modules) return { next: w, ok: false }
+  if (usedModules(w.accessories) + socketsOf(w.sizeVariant).length * SOCKET_MODULES + tab > modules) return { next: w, ok: false }
   const id = `a${Date.now().toString(36)}${w.accessories.length}`
   return { next: { ...w, accessories: [...w.accessories, { id, tab, name, span: tab, keys: keysFor(name) }] }, ok: true }
 }

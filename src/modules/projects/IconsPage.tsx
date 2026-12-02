@@ -172,7 +172,7 @@ export function IconsPage() {
 
   const downloadPreview = () => {
     const a = document.createElement('a')
-    a.href = previewToPng(w.size, w.accessories, w.color)
+    a.href = previewToPng(w.size, w.accessories, w.color, w.sizeVariant)
     a.download = 'panel-preview.png'
     a.click()
   }
@@ -180,6 +180,7 @@ export function IconsPage() {
   const preview = (opts?: { interactive?: boolean }) => (
     <PanelPreview
       size={w.size}
+      variant={w.sizeVariant}
       placed={w.accessories}
       icons={w.icons}
       color={step >= 5 ? w.color : undefined}
@@ -325,12 +326,6 @@ export function IconsPage() {
                   <div className="text-gray-400 font-semibold mb-1">Color</div>
                   <b className="text-gray-300">Material Color:</b> <span className="text-gray-200">{w.color || '—'}</span>
                 </div>
-                <div className="pt-2 border-t border-gray-800">
-                  <div className="text-gray-400 font-semibold mb-1">Price Breakdown</div>
-                  <div className="flex justify-between"><span className="text-gray-500">Base Price</span><span>{rupees(price)}</span></div>
-                  <div className="flex justify-between font-bold text-gray-100 text-base mt-1"><span>Grand Total</span><span>{rupees(price == null ? null : price * w.qty)}</span></div>
-                </div>
-                <p className="text-[11px] italic text-gray-500">Courier charges will be considered extra and this price excludes the courier charges.</p>
               </div>
             </Card>
           </div>
