@@ -1,9 +1,11 @@
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
   size: string
+  /** chosen size variant; may include built-in sockets */
+  variant?: string
   placed: Placed[]
   icons: Record<string, string>
   /** chosen colour name; the panel is black until one is picked */
@@ -16,10 +18,11 @@ interface Props {
 
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
 
-export function PanelPreview({ size, placed, icons, color, onKey, onRemove }: Props) {
+export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove }: Props) {
   const modules = moduleCount(size) || 6
   const cols = Math.min(modules, 6)
-  const free = Math.max(0, modules - usedModules(placed))
+  const sockets = socketsOf(variant ?? '')
+  const free = Math.max(0, modules - usedModules(placed) - sockets.length * SOCKET_MODULES)
   const hex = colorHex(color)
   const line = isLight(hex) ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.85)'
 
@@ -29,6 +32,21 @@ export function PanelPreview({ size, placed, icons, color, onKey, onRemove }: Pr
         className="grid gap-2 rounded-lg p-2 min-h-[130px]"
         style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, border: `1.5px dashed ${line}` }}
       >
+        {sockets.map((amp, i) => (
+          <div
+            key={`socket-${i}`}
+            className="rounded-md flex flex-col items-center justify-center gap-1 p-2"
+            style={{ gridColumn: `span ${Math.min(SOCKET_MODULES, cols)}`, border: `1px dashed ${line}` }}
+            title={`${amp} Socket`}
+          >
+            <div className="relative w-14 h-14 rounded-lg" style={{ background: '#e5e7eb', boxShadow: 'inset 0 0 0 2px #9ca3af' }}>
+              <span className="absolute left-1/2 top-2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-gray-700" />
+              <span className="absolute left-2 bottom-3 w-1.5 h-1.5 rounded-full bg-gray-700" />
+              <span className="absolute right-2 bottom-3 w-1.5 h-1.5 rounded-full bg-gray-700" />
+            </div>
+            <span className="text-[10px] font-semibold" style={{ color: line }}>{amp} Socket</span>
+          </div>
+        ))}
         {placed.map(p => (
           <div
             key={p.id}
@@ -73,7 +91,7 @@ export function PanelPreview({ size, placed, icons, color, onKey, onRemove }: Pr
 }
 
 /** Draws the same preview to a PNG for "Download Preview". */
-export function previewToPng(size: string, placed: Placed[], color?: string): string {
+export function previewToPng(size: string, placed: Placed[], color?: string, variant?: string): string {
   const modules = moduleCount(size) || 6
   const cols = Math.min(modules, 6)
   const rows = Math.ceil(modules / cols)
@@ -91,6 +109,17 @@ export function previewToPng(size: string, placed: Placed[], color?: string): st
   g.strokeRect(pad - 8, pad - 8, W - 2 * (pad - 8), H - 2 * (pad - 8))
 
   let slotIndex = 0
+  socketsOf(variant ?? '').forEach(amp => {
+    const { x, y, w } = cell(slotIndex, SOCKET_MODULES)
+    g.setLineDash([6, 5]); g.strokeStyle = line; g.strokeRect(x, y, w, slot)
+    g.setLineDash([])
+    g.fillStyle = '#e5e7eb'; g.beginPath(); g.roundRect(x + w / 2 - 28, y + 10, 56, 56, 8); g.fill()
+    g.fillStyle = '#374151'
+    ;[[x + w / 2, y + 22], [x + w / 2 - 16, y + 50], [x + w / 2 + 16, y + 50]].forEach(([cx, cy]) => { g.beginPath(); g.arc(cx, cy, 3.5, 0, 7); g.fill() })
+    g.fillStyle = line; g.font = '11px sans-serif'; g.textAlign = 'center'; g.fillText(`${amp} Socket`, x + w / 2, y + slot - 8)
+    g.setLineDash([6, 5])
+    slotIndex += SOCKET_MODULES
+  })
   const cell = (i: number, span: number) => {
     const r = Math.floor(i / cols), col = i % cols
     return { x: pad + col * (slot + gap), y: pad + r * (slot + gap), w: span * slot + (span - 1) * gap }

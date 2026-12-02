@@ -49,3 +49,16 @@ describe('panel builder', () => {
     expect(accessorySummary(w.accessories)).toEqual([{ group: '2 Modular', items: '2 Switch, Bell' }])
   })
 })
+
+describe('built-in sockets', () => {
+  it('reads sockets from the size variant and reserves 2 modules each', async () => {
+    const { socketsOf } = await import('../../modules/projects/icons/iconsData')
+    expect(socketsOf('4 Module')).toEqual([])
+    expect(socketsOf('4 Module 1 Socket (6A)')).toEqual(['6A'])
+    expect(socketsOf('6 Module 2 Socket (16A+6A)')).toEqual(['16A', '6A'])
+    const w = { ...EMPTY_WIZARD, size: '4 Module', sizeVariant: '4 Module 1 Socket (6A)' }
+    const a = placeAccessory(w, 2, '2 Switch')
+    expect(a.ok).toBe(true)
+    expect(placeAccessory(a.next, 2, 'Bell').ok).toBe(false)
+  })
+})
