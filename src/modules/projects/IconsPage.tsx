@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, Download, Minus, Plus, Search, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -63,12 +63,16 @@ function MiniLayout({ cols, rows }: { cols: number; rows: number }) {
   )
 }
 
-function Stepper({ step, w, onGo }: { step: number; w: Wizard; onGo: (i: number) => void }) {
+function Stepper({ step, reached, w, onGo }: { step: number; reached: number; w: Wizard; onGo: (i: number) => void }) {
+  // Any step already visited can be reopened, as long as every step before it is still complete.
+  const firstInvalid = STEP_LABELS.findIndex((_, j) => j < LAST && !isStepValid(j, w))
+  const limit = Math.min(reached, firstInvalid === -1 ? LAST : firstInvalid)
   return (
     <div className="overflow-x-auto pb-1">
       <div className="flex items-start min-w-[640px]">
         {STEP_LABELS.map((label, i) => {
-          const done = i < step
+          const done = i <= limit && i !== step && i < (firstInvalid === -1 ? LAST : firstInvalid)
+          const canGo = i <= limit && i !== step
           const cap = done ? caption(i, w) : ''
           return (
             <div key={label} className="flex-1 flex flex-col items-center relative">
@@ -77,7 +81,7 @@ function Stepper({ step, w, onGo }: { step: number; w: Wizard; onGo: (i: number)
                 <div className={cn('flex-1 h-0.5', i === 0 ? 'bg-transparent' : i <= step ? 'bg-yellow-600' : 'bg-gray-800')} />
                 <button
                   type="button"
-                  disabled={!done}
+                  disabled={!canGo}
                   onClick={() => onGo(i)}
                   className={cn('w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0',
                     i === step ? 'bg-yellow-600 text-white' : done ? 'bg-yellow-700 text-white' : 'bg-gray-800 text-gray-500')}
@@ -101,6 +105,8 @@ function Stepper({ step, w, onGo }: { step: number; w: Wizard; onGo: (i: number)
 export function IconsPage() {
   const goBack = useGoBack('/projects')
   const [step, setStep] = useState(0)
+  const [reached, setReached] = useState(0)
+  useEffect(() => { setReached(r => Math.max(r, step)) }, [step])
   const [w, setW] = useState<Wizard>(EMPTY_WIZARD)
   const [autoNext, setAutoNext] = useState(false)
   const [cart, setCart] = useState<Array<{ id: string; w: Wizard }>>(() => {
@@ -388,7 +394,7 @@ export function IconsPage() {
               <div className="w-1 h-6 rounded bg-green-500" />
               <h2 className="text-base font-bold text-gray-100">{STEP_TITLES[step]}</h2>
             </div>
-            <div className="flex-1 min-w-[320px]"><Stepper step={step} w={w} onGo={setStep} /></div>
+            <div className="flex-1 min-w-[320px]"><Stepper step={step} reached={reached} w={w} onGo={setStep} /></div>
           </div>
 
           {body}
