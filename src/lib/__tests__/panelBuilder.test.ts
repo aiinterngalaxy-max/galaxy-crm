@@ -109,3 +109,10 @@ describe('Elysia slabs', () => {
     expect(ELYSIA_SIZES.find(s => s.value === '8 Touch')?.layout).toEqual([1, 2])
   })
 })
+
+describe('Elysia 3 Touch', () => {
+  it('is its own plate shape', async () => {
+    const { elysiaTri } = await import('../../modules/projects/icons/iconsData')
+    expect([1, 2, 3, 4, 6, 8].map(elysiaTri)).toEqual([false, false, true, false, false, false])
+  })
+})
