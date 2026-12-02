@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, elysiaSlabs, moduleCount,
+  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, elysiaSlabs, elysiaTri, moduleCount,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -73,11 +73,22 @@ function MiniSlabs({ slabs }: { slabs: number }) {
   return (
     <div className="flex flex-col gap-0.5">
       {Array.from({ length: slabs }, (_, i) => (
-        <div key={i} className="relative w-12 h-6 border border-red-500 rounded-[2px]">
+        <div key={i} className={`relative border border-red-500 rounded-[2px] ${slabs === 1 ? 'w-8 h-8' : 'w-12 h-6'}`}>
           <span className={`${dot} top-0.5 left-0.5`} /><span className={`${dot} top-0.5 right-0.5`} />
           <span className={`${dot} bottom-0.5 left-0.5`} /><span className={`${dot} bottom-0.5 right-0.5`} />
         </div>
       ))}
+    </div>
+  )
+}
+
+/** 3 Touch: two boxes stacked on the left, one tall box on the right */
+function MiniTri() {
+  return (
+    <div className="grid gap-0.5 w-8 h-8" style={{ gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr' }}>
+      <div className="border border-red-500 rounded-[2px]" />
+      <div className="border border-red-500 rounded-[2px]" style={{ gridRow: '1 / 3', gridColumn: 2 }} />
+      <div className="border border-red-500 rounded-[2px]" />
     </div>
   )
 }
@@ -277,7 +288,7 @@ export function IconsPage() {
                     <div className="text-[11px] text-gray-500">Size {i + 1}</div>
                     <div className="text-xl font-bold text-gray-100">{s.value}</div>
                   </div>
-                  {w.panel === 'Elysia' && elysiaSlabs(moduleCount(s.value)) ? <MiniSlabs slabs={elysiaSlabs(moduleCount(s.value))} /> : <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />}
+                  {w.panel === 'Elysia' && elysiaTri(moduleCount(s.value)) ? <MiniTri /> : w.panel === 'Elysia' && elysiaSlabs(moduleCount(s.value)) ? <MiniSlabs slabs={elysiaSlabs(moduleCount(s.value))} /> : <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />}
                 </button>
                 {s.variants.length > 0 && (
                   <select
