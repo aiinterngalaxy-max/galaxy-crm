@@ -48,8 +48,8 @@ export const elysiaGrid = (n: number): [number, number] =>
  * 4 and 8 Touch plates are made of big glass slabs, each with 4 touch zones at its corners
  * (4 Touch = 1 slab, 8 Touch = 2 slabs stacked). Other counts are laid out as a plain grid.
  */
-/** 3 Touch: two stacked touches on the left, one tall touch on the right */
-export const elysiaTri = (n: number) => n === 3
+/** 1, 2 and 3 Touch are square plates: 1 = one touch, 2 = two tall halves side by side, 3 = two stacked on the left + one tall on the right */
+export const elysiaTri = (n: number) => n >= 1 && n <= 3
 export const elysiaSlabs = (n: number) => (n === 4 ? 1 : n === 8 ? 2 : 0)
 export const ELYSIA_SIZES: SizeOption[] = [1, 2, 3, 4, 6, 8].map(n => ({
   value: `${n} Touch`, layout: elysiaSlabs(n) ? [1, elysiaSlabs(n)] as [number, number] : elysiaGrid(n), variants: [],
