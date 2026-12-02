@@ -35,6 +35,7 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
   slabs: number; hex: string; light: boolean; icons: Record<string, string>; on: Record<string, boolean>
   onKey: (id: string, k: number) => void; onClearIcon?: (id: string, k: number) => void
 }) {
+  const [hover, setHover] = useState<string | null>(null)
   const slab = hex === '#000000' ? '#2b2b2f' : hex
   const lineEdge = light ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.1)'
   const corner = [
@@ -64,11 +65,11 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
               const k = si * 4 + q
               const id = 'touch'
               const icon = iconById(icons[`${id}:${k}`] ?? '')
-              const lit = !!on[`${id}:${k}`]
+              const lit = !!on[`${id}:${k}`] || hover === `${id}:${k}`
               const tone = icon ? (lit ? onColor(light) : OFF) : light ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.9)'
               const pos = { [c.v]: 0, [c.h]: 0 } as Record<string, number>
               return (
-                <div key={q} className="absolute w-1/2 h-1/2" style={pos}>
+                <div key={q} className="absolute w-1/2 h-1/2" style={pos} onMouseEnter={() => setHover(`${id}:${k}`)} onMouseLeave={() => setHover(null)}>
                   <button
                     type="button"
                     onClick={() => onKey(id, k)}
@@ -117,6 +118,7 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
 
 export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
   const [on, setOn] = useState<Record<string, boolean>>({})
+  const [hover, setHover] = useState<string | null>(null)
   const modules = moduleCount(size) || 6
   // an Elysia plate is laid out by its touch grid, not by modules
   const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
@@ -182,9 +184,9 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             >
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
-                const lit = !!on[`${p.id}:${k}`]
+                const lit = !!on[`${p.id}:${k}`] || hover === `${p.id}:${k}`
                 return (
-                  <div key={k} className="relative flex">
+                  <div key={k} className="relative flex" onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
                   <button
                     type="button"
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
