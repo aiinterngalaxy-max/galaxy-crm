@@ -136,7 +136,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   if (slabs) return (
     <SlabPlate
       slabs={slabs} hex={hex} light={light} icons={icons} on={on}
-      onKey={(id, k) => (onKey ? onKey(id, k) : icons[`${id}:${k}`] && setOn(o => ({ ...o, [`${id}:${k}`]: !o[`${id}:${k}`] })))}
+      onKey={(id, k) => (icons[`${id}:${k}`] ? setOn(o => ({ ...o, [`${id}:${k}`]: !o[`${id}:${k}`] })) : onKey?.(id, k))}
       onClearIcon={onClearIcon}
     />
   )
@@ -189,7 +189,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   <div key={k} className="relative flex">
                   <button
                     type="button"
-                    onClick={() => (onKey ? onKey(p.id, k) : icon && setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })))}
+                    onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
                     className={`relative w-full rounded-md flex items-center justify-center min-h-[76px] hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
                     style={{
                       background: light ? 'linear-gradient(160deg,rgba(255,255,255,.9),rgba(0,0,0,.06))' : 'linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02))',
