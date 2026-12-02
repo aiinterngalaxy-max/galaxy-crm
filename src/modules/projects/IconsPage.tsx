@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches,
+  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, elysiaSlabs, moduleCount,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -63,6 +63,21 @@ function MiniLayout({ cols, rows }: { cols: number; rows: number }) {
   return (
     <div className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${cols}, 14px)` }}>
       {Array.from({ length: cols * rows }, (_, i) => <div key={i} className="h-3.5 border border-red-500 rounded-[2px]" />)}
+    </div>
+  )
+}
+
+/** 4 / 8 Touch: each slab is one box with a dot in each corner, like the real plate */
+function MiniSlabs({ slabs }: { slabs: number }) {
+  const dot = 'absolute w-1 h-1 rounded-full bg-red-500'
+  return (
+    <div className="flex flex-col gap-0.5">
+      {Array.from({ length: slabs }, (_, i) => (
+        <div key={i} className="relative w-12 h-6 border border-red-500 rounded-[2px]">
+          <span className={`${dot} top-0.5 left-0.5`} /><span className={`${dot} top-0.5 right-0.5`} />
+          <span className={`${dot} bottom-0.5 left-0.5`} /><span className={`${dot} bottom-0.5 right-0.5`} />
+        </div>
+      ))}
     </div>
   )
 }
@@ -262,7 +277,7 @@ export function IconsPage() {
                     <div className="text-[11px] text-gray-500">Size {i + 1}</div>
                     <div className="text-xl font-bold text-gray-100">{s.value}</div>
                   </div>
-                  <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />
+                  {w.panel === 'Elysia' && elysiaSlabs(moduleCount(s.value)) ? <MiniSlabs slabs={elysiaSlabs(moduleCount(s.value))} /> : <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />}
                 </button>
                 {s.variants.length > 0 && (
                   <select
