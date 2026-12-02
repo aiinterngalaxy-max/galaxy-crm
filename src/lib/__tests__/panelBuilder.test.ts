@@ -94,3 +94,10 @@ describe('technology by material', () => {
     expect(m.technologiesFor('Touch Panel', 'Acrylic')).toEqual(['Remote Based', 'Tuya', 'Zigbee'])
   })
 })
+
+describe('Elysia touch grid', () => {
+  it('lays touches out as 1, 2, 3 in a row, 4 as 2x2, 6 as 3x2, 8 as 4x2', async () => {
+    const { elysiaGrid } = await import('../../modules/projects/icons/iconsData')
+    expect([1, 2, 3, 4, 6, 8].map(n => elysiaGrid(n))).toEqual([[1, 1], [2, 1], [3, 1], [2, 2], [3, 2], [4, 2]])
+  })
+})
