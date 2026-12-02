@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, TECHNOLOGIES, colorsFor, elysiaTouches,
+  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -143,7 +143,7 @@ export function IconsPage() {
   /** click again to deselect */
   const toggle = (key: 'panel' | 'material' | 'color' | 'technology', value: string, label: string) =>
     key === 'panel' ? pickPanel(value)
-    : key === 'material' && w.material !== value ? set({ material: value, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '' }, `${label} selected: ${value}`)
+    : key === 'material' && w.material !== value ? set({ material: value, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '', technology: technologiesFor(w.panel, value).includes(w.technology) ? w.technology : '' }, `${label} selected: ${value}`)
     : w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
 
   /** a different panel has its own materials and sizes, so everything chosen after it is reset */
@@ -339,7 +339,7 @@ export function IconsPage() {
           <div className="space-y-4">
             {w.size && preview()}
             <div className="rounded-xl bg-gray-950/60 p-4 flex flex-wrap gap-3">
-              {TECHNOLOGIES.map(t => <OptionCard key={t} label="Technology" selected={w.technology === t} onClick={() => toggle('technology', t, 'Technology')}>{t}</OptionCard>)}
+              {technologiesFor(w.panel, w.material).map(t => <OptionCard key={t} label="Technology" selected={w.technology === t} onClick={() => toggle('technology', t, 'Technology')}>{t}</OptionCard>)}
             </div>
             <p className="text-2xl font-bold text-green-400">{rupees(price)}</p>
           </div>
