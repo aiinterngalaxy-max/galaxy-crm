@@ -90,6 +90,7 @@ describe('technology by material', () => {
     const m = await import('../../modules/projects/icons/iconsData')
     expect(m.technologiesFor('Elysia', 'Aluminum')).toEqual(['Zigbee'])
     expect(m.technologiesFor('Elysia', 'Skin')).toEqual(['Remote Based', 'Tuya', 'Zigbee'])
-    expect(m.technologiesFor('Touch Panel', 'Glass')).toEqual(['Remote Based', 'Tuya', 'Zigbee'])
+    expect(m.technologiesFor('Touch Panel', 'Glass')).toEqual(['WiFi', 'Zigbee'])
+    expect(m.technologiesFor('Touch Panel', 'Acrylic')).toEqual(['Remote Based', 'Tuya', 'Zigbee'])
   })
 })
