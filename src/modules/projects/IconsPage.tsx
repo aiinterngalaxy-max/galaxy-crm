@@ -294,7 +294,7 @@ export function IconsPage() {
             <Tabs items={['Material Color']} value="Material Color" onChange={() => {}} />
             <div className="rounded-xl bg-gray-950/60 p-4 grid grid-cols-2 md:grid-cols-4 gap-3">
               {COLORS.map(c => (
-                <OptionCard key={c.name} label="Material Color" fill={c.hex} dark={['Black', 'Royal Blue'].includes(c.name)}
+                <OptionCard key={c.name} label="Material Color" fill={c.hex} dark={['Black', 'Blue', 'Red', 'Wooden', 'Rose Gold'].includes(c.name)}
                   selected={w.color === c.name} onClick={() => toggle('color', c.name, 'Color')}>{c.name}</OptionCard>
               ))}
             </div>
