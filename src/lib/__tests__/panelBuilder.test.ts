@@ -116,3 +116,12 @@ describe('Elysia 1-3 Touch', () => {
     expect([1, 2, 3, 4, 6, 8].map(elysiaTri)).toEqual([true, true, true, false, false, false])
   })
 })
+
+describe('icon set by material', () => {
+  it('Aluminum opens Elysia icons, Skin opens Skin icons', async () => {
+    const { iconSetsFor } = await import('../../modules/projects/icons/iconLibrary')
+    expect(iconSetsFor('Elysia', 'Aluminum')).toEqual(['Elysia'])
+    expect(iconSetsFor('Elysia', 'Skin')).toEqual(['Skin'])
+    expect(iconSetsFor('Touch Panel', 'Glass')).toContain('Skin')
+  })
+})

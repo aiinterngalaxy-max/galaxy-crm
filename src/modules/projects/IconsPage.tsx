@@ -10,7 +10,7 @@ import {
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
-import { ICON_CATEGORIES, iconsCsv, type PanelIcon } from './icons/iconLibrary'
+import { ICON_CATEGORIES, iconsCsv, iconSetsFor, type PanelIcon } from './icons/iconLibrary'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 
 const LAST = STEP_LABELS.length - 1
@@ -174,7 +174,7 @@ export function IconsPage() {
   /** click again to deselect */
   const toggle = (key: 'panel' | 'material' | 'color' | 'technology', value: string, label: string) =>
     key === 'panel' ? pickPanel(value)
-    : key === 'material' && w.material !== value ? set({ material: value, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '', technology: technologiesFor(w.panel, value).includes(w.technology) ? w.technology : '' }, `${label} selected: ${value}`)
+    : key === 'material' && w.material !== value ? (setPickedIcon(null), set({ material: value, icons: {}, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '', technology: technologiesFor(w.panel, value).includes(w.technology) ? w.technology : '' }, `${label} selected: ${value}`))
     : w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
 
   /** a different panel has its own materials and sizes, so everything chosen after it is reset */
@@ -226,11 +226,15 @@ export function IconsPage() {
     say('Icon removed')
   }
 
+  // the material decides which icon set(s) open
+  const allowedSets = iconSetsFor(w.panel, w.material)
+  const activeIconTab = allowedSets.includes(iconTab) ? iconTab : allowedSets[0]
   const visibleIcons = useMemo(() => {
     const q = iconSearch.trim().toLowerCase()
-    if (q) return ICON_CATEGORIES.flatMap(c => c.icons).filter(i => i.name.toLowerCase().includes(q) || i.id.toLowerCase().includes(q))
-    return ICON_CATEGORIES.find(c => c.name === iconTab)?.icons ?? []
-  }, [iconTab, iconSearch])
+    const pool = ICON_CATEGORIES.filter(c => allowedSets.includes(c.name))
+    if (q) return pool.flatMap(c => c.icons).filter(i => i.name.toLowerCase().includes(q) || i.id.toLowerCase().includes(q))
+    return pool.find(c => c.name === activeIconTab)?.icons ?? []
+  }, [activeIconTab, iconSearch, allowedSets.join('|')])
 
   const downloadIcons = () => {
     const a = document.createElement('a')
@@ -335,9 +339,9 @@ export function IconsPage() {
               </div>
               <Button variant="warning" icon={<Download className="w-4 h-4" />} onClick={downloadIcons}>Download Icons List</Button>
             </div>
-            <Tabs items={ICON_CATEGORIES.map(c => c.name)} value={iconSearch ? '' : iconTab} onChange={v => { setIconSearch(''); setIconTab(v) }} />
+            <Tabs items={allowedSets} value={iconSearch ? '' : activeIconTab} onChange={v => { setIconSearch(''); setIconTab(v) }} />
             <div className="rounded-xl bg-gray-950/60 p-3 flex flex-wrap gap-2 min-h-[56px]">
-              {visibleIcons.length === 0 && <p className="text-xs text-gray-600 p-2">{iconTab === 'My Icons' && !iconSearch ? 'Your own icons will appear here.' : 'No icons found.'}</p>}
+              {visibleIcons.length === 0 && <p className="text-xs text-gray-600 p-2">{activeIconTab === 'My Icons' && !iconSearch ? 'Your own icons will appear here.' : 'No icons found.'}</p>}
               {visibleIcons.map(ic => {
                 return (
                   <button key={ic.id} type="button" title={ic.name} onClick={() => { setPickedIcon(ic); say(`Icon picked: ${ic.name} — now click a key`) }}
