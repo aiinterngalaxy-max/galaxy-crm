@@ -8,8 +8,12 @@ export const STEP_TITLES = [
 ] as const
 export const STEP_LABELS = ['Panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Technology', 'Cart'] as const
 
-export const PANELS = ['Touch Panel', 'Edge', 'Color', 'Royal Edge'] as const
+export const PANELS = ['Touch Panel', 'Elysia'] as const
 export const MATERIALS = ['Glass', 'Acrylic'] as const
+export const ELYSIA_MATERIALS = ['Aluminum', 'Skin', 'PC'] as const
+/** Materials offered for the chosen panel (Touch Panel: Glass/Acrylic; Elysia: Aluminum/Skin/PC). */
+export const materialsFor = (panel: string): readonly string[] =>
+  panel === 'Elysia' ? ELYSIA_MATERIALS : panel ? MATERIALS : []
 export const TECHNOLOGIES = ['Remote Based', 'Tuya', 'Zigbee'] as const
 
 export interface SizeOption {
@@ -27,6 +31,12 @@ export const SIZES: SizeOption[] = [
   { value: '8 Module', layout: [4, 1], variants: ['8 Module', '8 Module 1 Socket (6A)', '8 Module 2 Socket (6A+6A)', '8 Module 1 Socket (16A)', '8 Module 2 Socket (16A+6A)', '8 Module 2 Socket (16A+16A)'] },
   { value: '12 Module', layout: [3, 2], variants: ['12 Module', '12 Module 2 Socket H (6A+6A)', '12 Module 2 Socket V (6A+6A)'] },
 ]
+
+/** Elysia panels are chosen by touch count rather than module size. */
+export const ELYSIA_SIZES: SizeOption[] = [1, 2, 3, 4, 6, 8].map(n => ({
+  value: `${n} Touch`, layout: [Math.min(n, 4), Math.ceil(n / 4)] as [number, number], variants: [],
+}))
+export const sizesFor = (panel: string): SizeOption[] => (panel === 'Elysia' ? ELYSIA_SIZES : SIZES)
 
 export const COLORS: Array<{ name: string; hex: string }> = [
   { name: 'Black', hex: '#000000' },
@@ -120,7 +130,7 @@ export function isStepValid(step: number, w: Wizard): boolean {
     case 0: return !!w.panel
     case 1: return !!w.material
     case 2: return !!w.size
-    case 3: return w.accessories.length > 0
+    case 3: return w.panel === 'Elysia' || w.accessories.length > 0 // Elysia accessories are optional
     case 4: return true
     case 5: return !!w.color
     case 6: return !!w.technology

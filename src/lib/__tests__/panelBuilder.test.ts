@@ -62,3 +62,15 @@ describe('built-in sockets', () => {
     expect(placeAccessory(a.next, 2, 'Bell').ok).toBe(false)
   })
 })
+
+describe('Elysia panel', () => {
+  it('has its own materials and touch sizes', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    expect(m.PANELS).toEqual(['Touch Panel', 'Elysia'])
+    expect(m.materialsFor('Elysia')).toEqual(['Aluminum', 'Skin', 'PC'])
+    expect(m.materialsFor('Touch Panel')).toEqual(['Glass', 'Acrylic'])
+    expect(m.sizesFor('Elysia').map(s => s.value)).toEqual(['1 Touch', '2 Touch', '3 Touch', '4 Touch', '6 Touch', '8 Touch'])
+    expect(m.moduleCount('6 Touch')).toBe(6)
+    expect(m.isStepValid(3, { ...EMPTY_WIZARD, panel: 'Elysia', size: '1 Touch' })).toBe(true)
+  })
+})
