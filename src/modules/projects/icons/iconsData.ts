@@ -32,9 +32,13 @@ export const COLORS: Array<{ name: string; hex: string }> = [
   { name: 'Black', hex: '#000000' },
   { name: 'White', hex: '#ffffff' },
   { name: 'Grey', hex: '#a3a3a3' },
-  { name: 'Royal Blue', hex: '#4c4b8f' },
+  { name: 'Silver', hex: '#c0c0c0' },
   { name: 'Gold', hex: '#c8a97a' },
-  { name: 'Light Gray', hex: '#d4d4d4' },
+  { name: 'Orange', hex: '#f97316' },
+  { name: 'Blue', hex: '#2563eb' },
+  { name: 'Red', hex: '#dc2626' },
+  { name: 'Rose Gold', hex: '#b76e79' },
+  { name: 'Wooden', hex: '#8b5a2b' },
 ]
 
 /** Accessory modules available as tabs: 2, 4 and 6 module accessories. */
