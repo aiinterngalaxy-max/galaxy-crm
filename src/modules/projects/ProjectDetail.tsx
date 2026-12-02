@@ -28,6 +28,7 @@ import type { Project, Milestone, MilestoneStatus, SiteReport, User as AppUser }
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { ProjectMaterials } from './ProjectMaterials'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
+import { ProjectRoomWise } from './ProjectRoomWise'
 import { fetchSoTotals } from '../../lib/soSheetParse'
 import toast from 'react-hot-toast'
 
@@ -1879,6 +1880,14 @@ export function ProjectDetail() {
             }}
           />
         </div>
+      )}
+
+      {/* ── Room-wise Sheet ── */}
+      {user && (
+        <ProjectRoomWise
+          soLink={(project as any).soLink || undefined}
+          projectName={(project as any).projectCode || project.title}
+        />
       )}
 
       {/* ── Non-Working Inventory ── */}

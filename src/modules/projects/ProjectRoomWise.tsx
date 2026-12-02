@@ -14,11 +14,11 @@ import {
 
 type Mode = 'pdf' | 'link'
 
-export function RoomWiseSheetPage() {
-  const [mode, setMode] = useState<Mode>('link')
+export function ProjectRoomWise({ soLink, projectName }: { soLink?: string; projectName: string }) {
+  const [mode, setMode] = useState<Mode>(soLink ? 'link' : 'pdf')
   const [file, setFile] = useState<File | null>(null)
-  const [link, setLink] = useState('')
-  const [title, setTitle] = useState('')
+  const [link, setLink] = useState(soLink || '')
+  const [title, setTitle] = useState(projectName)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState('')
   const [items, setItems] = useState<SheetInput[] | null>(null)
@@ -74,12 +74,12 @@ export function RoomWiseSheetPage() {
   }
 
   return (
-    <div className="p-6 space-y-5 max-w-4xl mx-auto">
+    <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-bold text-gray-100 flex items-center gap-2">
-          <LayoutList className="w-5 h-5 text-amber-400" /> Room-wise Sheet
-        </h1>
-        <p className="text-xs text-gray-500 mt-0.5">Upload a quotation PDF or paste the SO link — get every room with its products, photos and quantities as a PDF</p>
+        <h3 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
+          <LayoutList className="w-4 h-4 text-amber-400" /> Room-wise Sheet
+        </h3>
+        <p className="text-xs text-gray-500 mt-0.5">Every room with its products, photos and quantities, from this project's SO link or a quotation PDF — download as PDF</p>
       </div>
 
       <Card>

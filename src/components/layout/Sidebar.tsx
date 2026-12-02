@@ -44,7 +44,6 @@ const NAV_ITEMS: NavItem[] = [
       { label: 'Curtains',     path: '/inventory/curtains' },
       { label: 'General',      path: '/inventory/general' },
       { label: 'Lights',       path: '/inventory/lights' },
-      { label: 'Room-wise Sheet', path: '/inventory/room-wise' },
       { label: '⚠ Non-Working', path: '/inventory/non-working' },
     ],
   },
