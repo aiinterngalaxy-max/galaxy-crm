@@ -101,3 +101,11 @@ describe('Elysia touch grid', () => {
     expect([1, 2, 3, 4, 6, 8].map(n => elysiaGrid(n))).toEqual([[1, 1], [2, 1], [3, 1], [2, 2], [3, 2], [4, 2]])
   })
 })
+
+describe('Elysia slabs', () => {
+  it('4 Touch is one slab and 8 Touch is two', async () => {
+    const { elysiaSlabs, ELYSIA_SIZES } = await import('../../modules/projects/icons/iconsData')
+    expect([1, 2, 3, 4, 6, 8].map(elysiaSlabs)).toEqual([0, 0, 0, 1, 0, 2])
+    expect(ELYSIA_SIZES.find(s => s.value === '8 Touch')?.layout).toEqual([1, 2])
+  })
+})
