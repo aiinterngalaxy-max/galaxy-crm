@@ -38,3 +38,25 @@ export function iconSetsFor(panel: string, material: string): string[] {
   if (panel === 'Elysia' && material === 'Skin') return ['Skin']
   return ICON_CATEGORIES.map(c => c.name)
 }
+
+/** What the well-known icons switch. Other icons have no entry, so their wire-load name is typed by hand. */
+const LOAD_NAMES: Record<string, string> = {
+  // Elysia
+  'elysia-1': 'Power', 'elysia-3': 'Light', 'elysia-4': 'Garden', 'elysia-6': 'Fan', 'elysia-7': 'AC', 'elysia-14': 'Wall Light',
+  'elysia-17': 'Coffee', 'elysia-19': 'Sleep', 'elysia-20': 'Sunrise', 'elysia-22': 'Night', 'elysia-28': 'Light', 'elysia-29': 'Cove Light',
+  'elysia-32': 'Spot Light', 'elysia-32b': 'Spot Light', 'elysia-35': 'Night', 'elysia-39': 'Light', 'elysia-40': 'Light', 'elysia-41': 'Study',
+  'elysia-43': 'Movie', 'elysia-44': 'Chandelier', 'elysia-46': 'Dining', 'elysia-48': 'Night', 'elysia-54': 'AC', 'elysia-56': 'Curtain',
+  'elysia-57': 'Curtain', 'elysia-59': 'Gaming', 'elysia-61': 'Music', 'elysia-62': 'Hanging Light', 'elysia-63': 'Cove Light',
+  'elysia-64': 'Ceiling Light', 'elysia-65': 'Chandelier', 'elysia-66': 'Movie', 'elysia-68': 'Table Lamp', 'elysia-71': 'AC',
+  'elysia-72': 'Curtain', 'elysia-73': 'Curtain', 'elysia-74': 'Night', 'elysia-75': 'Coffee', 'elysia-76': 'Blinds', 'elysia-79': 'Stairs',
+  'elysia-81': 'Blind', 'elysia-87': 'Living', 'elysia-88': 'Wall Light', 'elysia-89': 'Fan', 'elysia-90': 'Fan', 'elysia-91': 'Sleep',
+  'elysia-96': 'Home', 'elysia-97': 'TV', 'elysia-98': 'Stairs', 'elysia-104': 'Socket', 'elysia-105': 'Spot Light', 'elysia-106': 'Bell',
+  'elysia-107': 'Chandelier', 'elysia-109': 'Socket', 'elysia-111': 'Spot Light',
+  // Skin
+  'skin-02(2)': 'Cove Light', 'skin-1': 'Hanging Light', 'skin-10': 'AC', 'skin-11': 'Curtain', 'skin-12': 'Curtain', 'skin-13': 'Garden',
+  'skin-14': 'Coffee', 'skin-15': 'Blinds', 'skin-16': 'Light', 'skin-22': 'Power', 'skin-26': 'Living', 'skin-27': 'Wall Light',
+  'skin-28': 'Alarm', 'skin-29': 'Dining', 'skin-2b': 'Cove Light', 'skin-3': 'Ceiling Light', 'skin-30': 'Sleep', 'skin-33': 'Study',
+  'skin-34': 'Fan', 'skin-34.2': 'Fan', 'skin-35': 'TV', 'skin-36': 'Stairs', 'skin-45': 'Spot Light', 'skin-46': 'Socket', 'skin-47': 'Bell',
+  'skin-48': 'Socket', 'skin-5': 'Movie', 'skin-7': 'Table Lamp', 'skin-9': 'Sunrise',
+}
+export const loadNameFor = (iconId?: string) => (iconId ? LOAD_NAMES[iconId] ?? '' : '')

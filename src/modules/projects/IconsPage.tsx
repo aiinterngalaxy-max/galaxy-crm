@@ -12,7 +12,7 @@ import {
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
 import { ICON_CATEGORIES, iconsCsv, iconSetsFor, type PanelIcon } from './icons/iconLibrary'
-import { buildIconChartPdf, keyIds } from './icons/iconChartPdf'
+import { buildIconChartPdf, keyIds, loadLabel } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 
 const LAST = STEP_LABELS.length - 1
@@ -548,12 +548,12 @@ export function IconsPage() {
               </div>
               {keyIds(w).length > 0 && (
                 <div className="space-y-1">
-                  <div className="text-xs text-gray-400">Wire load of each touch (optional, e.g. COB, FAN, COVE)</div>
+                  <div className="text-xs text-gray-400">Wire load of each touch (fills in by itself for known icons like Music, Fan, Curtain — type it for other icons)</div>
                   <div className="flex flex-wrap gap-2">
                     {keyIds(w).map((id, i) => (
                       <input
                         key={id} className="form-input text-xs w-28" placeholder={`Touch ${i + 1}`}
-                        value={(w.loads ?? {})[id] ?? ''} onChange={e => setW(p => ({ ...p, loads: { ...(p.loads ?? {}), [id]: e.target.value } }))}
+                        value={loadLabel(w, id)} onChange={e => setW(p => ({ ...p, loads: { ...(p.loads ?? {}), [id]: e.target.value } }))}
                       />
                     ))}
                   </div>
