@@ -1,6 +1,7 @@
 import type { Wizard } from './iconsData'
 import { elysiaGrid } from './iconsData'
 import { iconById } from './iconLibrary'
+import { previewToPng } from './PanelPreview'
 
 /** Every key on a panel, in order: `${placedId}:${index}`. */
 export const keyIds = (w: Wizard): string[] =>
@@ -80,6 +81,14 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   return { url: c.toDataURL('image/png'), w: c.width, h: c.height }
 }
 
+/** The faceplate drawn like the builder preview: its shape, chosen colour and icons. */
+async function plateImage(w: Wizard): Promise<{ url: string; w: number; h: number } | null> {
+  if (!w.size) return null
+  const url = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons)
+  const im = await loadImage(url)
+  return im ? { url, w: im.naturalWidth, h: im.naturalHeight } : null
+}
+
 /** Landscape A4 icon chart, room by room: area, panel, icon chart, wire load chart, colour, qty. */
 export async function buildIconChartPdf(items: Wizard[], client: string): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
@@ -116,10 +125,13 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
     sr += 1
     let first = true
     for (const w of grp.items) {
-      const icons = await chartImage(w, 'icons')
+      // the real plate (shape, colour, icons) as it looks in the builder
+      const plate = await plateImage(w)
       const loads = await chartImage(w, 'loads')
       const scale = 0.42 // px -> pt
-      const rowH = Math.max(34, (icons ? icons.h * scale : 0) + 12)
+      const pScale = plate ? Math.min(cols[3].w - 20, 120) / Math.max(plate.w, plate.h) : 0
+      const numbers = keyIds(w).map(id => iconById(w.icons[id] ?? '')).filter(Boolean).map(i => iconNumber(i!.name)).join(', ')
+      const rowH = Math.max(34, (plate ? plate.h * pScale : 0) + (numbers ? 24 : 12))
       if (y + rowH > PH - M) { doc.addPage(); y = header() }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
@@ -131,7 +143,14 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
       doc.text(panelLabel(w), x0(2) + cols[2].w / 2, y + rowH / 2 - 2, { align: 'center' })
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
       doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, y + rowH / 2 + 10, { align: 'center', maxWidth: cols[2].w - 6 })
-      if (icons) doc.addImage(icons.url, 'PNG', x0(3) + (cols[3].w - icons.w * scale) / 2, y + 6, icons.w * scale, icons.h * scale)
+      if (plate) {
+        doc.addImage(plate.url, 'PNG', x0(3) + (cols[3].w - plate.w * pScale) / 2, y + 6, plate.w * pScale, plate.h * pScale)
+        if (numbers) {
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
+          doc.text(`Icons: ${numbers}`, x0(3) + cols[3].w / 2, y + 6 + plate.h * pScale + 10, { align: 'center', maxWidth: cols[3].w - 8 })
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
+        }
+      }
       if (loads) doc.addImage(loads.url, 'PNG', x0(4) + (cols[4].w - loads.w * scale) / 2, y + 6, loads.w * scale, loads.h * scale)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
       doc.text((w.color || '—').toUpperCase(), x0(5) + cols[5].w / 2, y + rowH / 2 + 3, { align: 'center' })

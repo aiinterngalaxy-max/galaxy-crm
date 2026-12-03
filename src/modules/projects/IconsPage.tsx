@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLocation } from 'react-router-dom'
 import { ArrowLeft, Check, Download, Minus, Plus, Search, ShoppingCart, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -15,6 +16,27 @@ import { buildIconChartPdf, keyIds } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 
 const LAST = STEP_LABELS.length - 1
+const ROOMS = ['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony']
+
+/** Room dropdown with an "Other" choice that opens a box to type any room name. */
+function RoomPicker({ value, onChange, extra = [] }: { value: string; onChange: (v: string) => void; extra?: string[] }) {
+  const options = [...new Set([...ROOMS, ...extra])]
+  const [other, setOther] = useState(false)
+  const custom = other || (!!value && !options.includes(value))
+  return (
+    <div className="space-y-1.5">
+      <select
+        className="form-input text-sm w-full" value={custom ? '__other' : value}
+        onChange={e => { if (e.target.value === '__other') { setOther(true); onChange('') } else { setOther(false); onChange(e.target.value) } }}
+      >
+        <option value="">Select room…</option>
+        {options.map(r => <option key={r} value={r}>{r}</option>)}
+        <option value="__other">Other…</option>
+      </select>
+      {custom && <input className="form-input text-sm w-full" placeholder="Type the room / area name" value={value} onChange={e => onChange(e.target.value)} autoFocus />}
+    </div>
+  )
+}
 const ACC_STEP = 3
 /** Elysia has no Accessories step */
 const nextStep = (s: number, elysia: boolean) => Math.min(LAST, s + 1 === ACC_STEP && elysia ? s + 2 : s + 1)
@@ -158,7 +180,12 @@ export function IconsPage() {
   const [iconSearch, setIconSearch] = useState('')
   const [pickedIcon, setPickedIcon] = useState<PanelIcon | null>(null)
   const [showNote, setShowNote] = useState(false)
-  const [client, setClient] = useState(() => { try { return localStorage.getItem('icons-client') || '' } catch { return '' } })
+  // opened from a project: its client name is filled in automatically
+  const fromProject = (useLocation().state as { client?: string } | null)?.client?.trim()
+  const [client, setClient] = useState(() => {
+    if (fromProject) { try { localStorage.setItem('icons-client', fromProject) } catch { /* ignore */ } return fromProject }
+    try { return localStorage.getItem('icons-client') || '' } catch { return '' }
+  })
   const [busy, setBusy] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -509,10 +536,7 @@ export function IconsPage() {
               <div className="grid md:grid-cols-2 gap-3">
                 <label className="text-xs text-gray-400 space-y-1 block">
                   Area / room for this panel
-                  <input
-                    className="form-input text-sm w-full" list="icon-rooms" placeholder="e.g. Ground – Live n Dine"
-                    value={w.area ?? ''} onChange={e => setW(p => ({ ...p, area: e.target.value }))}
-                  />
+                  <RoomPicker value={w.area ?? ''} onChange={v => setW(p => ({ ...p, area: v }))} extra={cart.map(c => c.w.area || '').filter(Boolean)} />
                 </label>
                 <label className="text-xs text-gray-400 space-y-1 block">
                   Client / project name (printed on the PDF)
@@ -568,10 +592,6 @@ export function IconsPage() {
         </div>
       </Card>
 
-      <datalist id="icon-rooms">
-        {[...new Set(['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony', ...cart.map(c => c.w.area || '').filter(Boolean)])].map(r => <option key={r} value={r} />)}
-      </datalist>
-
       {cartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Cart">
           <div className="absolute inset-0 bg-black/60" onClick={() => setCartOpen(false)} />
@@ -600,11 +620,12 @@ export function IconsPage() {
                   </div>
                   <label className="text-xs text-gray-400 block">
                     Where it goes (room)
-                    <input
-                      className="form-input text-sm w-full mt-1" list="icon-rooms" placeholder="e.g. Living, Master Bedroom"
-                      value={c.w.area ?? ''}
-                      onChange={e => saveCart(cart.map(x => (x.id === c.id ? { ...x, w: { ...x.w, area: e.target.value } } : x)))}
-                    />
+                    <div className="mt-1">
+                      <RoomPicker
+                        value={c.w.area ?? ''} extra={cart.map(x => x.w.area || '').filter(Boolean)}
+                        onChange={v => saveCart(cart.map(x => (x.id === c.id ? { ...x, w: { ...x.w, area: v } } : x)))}
+                      />
+                    </div>
                   </label>
                   <div className="text-right">
                     <button className="text-xs text-red-400 hover:text-red-300" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
