@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Check, Download, Minus, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Check, Download, Minus, Plus, Search, ShoppingCart, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -160,6 +160,7 @@ export function IconsPage() {
   const [showNote, setShowNote] = useState(false)
   const [client, setClient] = useState(() => { try { return localStorage.getItem('icons-client') || '' } catch { return '' } })
   const [busy, setBusy] = useState(false)
+  const [cartOpen, setCartOpen] = useState(false)
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const valid = isStepValid(step, w)
@@ -448,7 +449,15 @@ export function IconsPage() {
             <input type="checkbox" disabled /> Auto (AI) Mode
             <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-semibold">COMING SOON</span>
           </label>
-          {cartCount > 0 && <span className="px-2 py-1 rounded-full bg-gray-800 text-gray-200">Cart: {cartCount}</span>}
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-100 text-sm font-medium"
+            aria-label="Open cart"
+          >
+            <ShoppingCart className="w-4 h-4" /> Cart
+            {cartCount > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-yellow-600 text-white text-[10px] flex items-center justify-center">{cartCount}</span>}
+          </button>
         </div>
       </div>
 
@@ -504,9 +513,6 @@ export function IconsPage() {
                     className="form-input text-sm w-full" list="icon-rooms" placeholder="e.g. Ground – Live n Dine"
                     value={w.area ?? ''} onChange={e => setW(p => ({ ...p, area: e.target.value }))}
                   />
-                  <datalist id="icon-rooms">
-                    {[...new Set(['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony', ...cart.map(c => c.w.area || '').filter(Boolean)])].map(r => <option key={r} value={r} />)}
-                  </datalist>
                 </label>
                 <label className="text-xs text-gray-400 space-y-1 block">
                   Client / project name (printed on the PDF)
@@ -561,6 +567,57 @@ export function IconsPage() {
           </div>
         </div>
       </Card>
+
+      <datalist id="icon-rooms">
+        {[...new Set(['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony', ...cart.map(c => c.w.area || '').filter(Boolean)])].map(r => <option key={r} value={r} />)}
+      </datalist>
+
+      {cartOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Cart">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setCartOpen(false)} />
+          <aside className="relative w-full max-w-[460px] h-full bg-gray-950 border-l border-gray-800 flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
+              <h2 className="text-base font-bold text-gray-100 flex items-center gap-2"><ShoppingCart className="w-4 h-4" /> Cart ({cart.length})</h2>
+              <button onClick={() => setCartOpen(false)} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-100 hover:bg-gray-800" aria-label="Close cart"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {cart.length === 0 && <p className="text-sm text-gray-500">Nothing here yet. Build a panel and click Add to Cart.</p>}
+              {cart.map((c, i) => (
+                <div key={c.id} className="rounded-xl border border-gray-800 bg-gray-900 p-3 space-y-2">
+                  <div className="flex gap-3">
+                    <div className="shrink-0 overflow-hidden" style={{ width: 120, height: 120 }}>
+                      <div style={{ width: 270, transform: 'scale(.44)', transformOrigin: 'top left' }}>
+                        <PanelPreview size={c.w.size} variant={c.w.sizeVariant} placed={c.w.accessories} icons={c.w.icons} color={c.w.color} />
+                      </div>
+                    </div>
+                    <div className="min-w-0 text-xs space-y-0.5">
+                      <div className="text-sm font-bold text-gray-100">{i + 1}. {c.w.sizeVariant || c.w.size}</div>
+                      <div className="text-gray-400">{c.w.panel} · {c.w.material}</div>
+                      <div className="text-gray-400">{c.w.color || '—'} · {c.w.technology || '—'}</div>
+                      <div className="text-gray-500">{c.w.panel === 'Elysia' ? `${Object.keys(c.w.icons).length} icon(s)` : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}</div>
+                      <div className="text-gray-300">Qty {c.w.qty}</div>
+                    </div>
+                  </div>
+                  <label className="text-xs text-gray-400 block">
+                    Where it goes (room)
+                    <input
+                      className="form-input text-sm w-full mt-1" list="icon-rooms" placeholder="e.g. Living, Master Bedroom"
+                      value={c.w.area ?? ''}
+                      onChange={e => saveCart(cart.map(x => (x.id === c.id ? { ...x, w: { ...x.w, area: e.target.value } } : x)))}
+                    />
+                  </label>
+                  <div className="text-right">
+                    <button className="text-xs text-red-400 hover:text-red-300" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="p-4 border-t border-gray-800">
+              <Button variant="warning" className="w-full" disabled={busy || cart.length === 0} onClick={downloadPdf}>{busy ? 'Making PDF…' : 'Download PDF'}</Button>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   )
 }
