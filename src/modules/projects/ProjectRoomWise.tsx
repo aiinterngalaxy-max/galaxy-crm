@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
-import { LayoutList, Upload, Link2, Download } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { LayoutList, Upload, Link2, Download, Shapes } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +16,7 @@ import {
 type Mode = 'pdf' | 'link'
 
 export function ProjectRoomWise({ soLink, projectName }: { soLink?: string; projectName: string }) {
+  const navigate = useNavigate()
   const [mode, setMode] = useState<Mode>(soLink ? 'link' : 'pdf')
   const [file, setFile] = useState<File | null>(null)
   const [link, setLink] = useState(soLink || '')
@@ -97,6 +99,12 @@ export function ProjectRoomWise({ soLink, projectName }: { soLink?: string; proj
                 <Icon className="w-3.5 h-3.5" /> {label}
               </button>
             ))}
+            <button
+              onClick={() => navigate('/projects/icons')}
+              className="px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors bg-gray-800 text-gray-400 hover:text-gray-200"
+            >
+              <Shapes className="w-3.5 h-3.5" /> Icons
+            </button>
           </div>
 
           {mode === 'link' ? (

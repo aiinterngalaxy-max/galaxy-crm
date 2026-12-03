@@ -11,6 +11,7 @@ import {
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
 import { ICON_CATEGORIES, iconsCsv, iconSetsFor, type PanelIcon } from './icons/iconLibrary'
+import { buildIconChartPdf, keyIds } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 
 const LAST = STEP_LABELS.length - 1
@@ -157,6 +158,8 @@ export function IconsPage() {
   const [iconSearch, setIconSearch] = useState('')
   const [pickedIcon, setPickedIcon] = useState<PanelIcon | null>(null)
   const [showNote, setShowNote] = useState(false)
+  const [client, setClient] = useState(() => { try { return localStorage.getItem('icons-client') || '' } catch { return '' } })
+  const [busy, setBusy] = useState(false)
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const valid = isStepValid(step, w)
@@ -242,6 +245,26 @@ export function IconsPage() {
     a.download = 'icons-list.csv'
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+  }
+
+  /** Room-wise icon chart for everything in the cart (or the panel being built, if the cart is empty). */
+  const downloadPdf = async () => {
+    const items = cart.length ? cart.map(c => c.w) : w.size ? [w] : []
+    if (!items.length) { toast.error('Build a panel first', { id: 'pick' }); return }
+    setBusy(true)
+    try {
+      const blob = await buildIconChartPdf(items, client.trim())
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `icon-chart${client.trim() ? '-' + client.trim().replace(/\s+/g, '-') : ''}.pdf`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+      say('Icon chart downloaded')
+    } catch (e) {
+      toast.error(`Could not make the PDF: ${(e as Error).message}`, { id: 'pick' })
+    } finally {
+      setBusy(false)
+    }
   }
 
   const downloadPreview = async () => {
@@ -437,7 +460,7 @@ export function IconsPage() {
               <div key={c.id} className="flex items-center justify-between gap-3 text-sm rounded-lg bg-gray-950/60 px-3 py-2">
                 <div className="min-w-0">
                   <span className="text-gray-500 mr-2">{i + 1}.</span>
-                  <b className="text-gray-100">{c.w.sizeVariant || c.w.size}</b>
+                  <b className="text-gray-100">{c.w.area ? `${c.w.area} — ` : ''}{c.w.sizeVariant || c.w.size}</b>
                   <span className="text-gray-400"> · {c.w.panel} · {c.w.material} · {c.w.color || '—'} · {c.w.technology} · Qty {c.w.qty}</span>
                   <div className="text-xs text-gray-500 truncate">
                     {c.w.panel === 'Elysia' ? `${c.w.size} · ${Object.keys(c.w.icons).length} icon(s)` : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
@@ -474,6 +497,38 @@ export function IconsPage() {
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => setShowNote(v => !v)}>Add Order Note</Button>
               </div>
+              <div className="grid md:grid-cols-2 gap-3">
+                <label className="text-xs text-gray-400 space-y-1 block">
+                  Area / room for this panel
+                  <input
+                    className="form-input text-sm w-full" list="icon-rooms" placeholder="e.g. Ground – Live n Dine"
+                    value={w.area ?? ''} onChange={e => setW(p => ({ ...p, area: e.target.value }))}
+                  />
+                  <datalist id="icon-rooms">
+                    {[...new Set(['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony', ...cart.map(c => c.w.area || '').filter(Boolean)])].map(r => <option key={r} value={r} />)}
+                  </datalist>
+                </label>
+                <label className="text-xs text-gray-400 space-y-1 block">
+                  Client / project name (printed on the PDF)
+                  <input
+                    className="form-input text-sm w-full" placeholder="e.g. Mr Praveen Pundkar" value={client}
+                    onChange={e => { setClient(e.target.value); try { localStorage.setItem('icons-client', e.target.value) } catch { /* ignore */ } }}
+                  />
+                </label>
+              </div>
+              {keyIds(w).length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-xs text-gray-400">Wire load of each touch (optional, e.g. COB, FAN, COVE)</div>
+                  <div className="flex flex-wrap gap-2">
+                    {keyIds(w).map((id, i) => (
+                      <input
+                        key={id} className="form-input text-xs w-28" placeholder={`Touch ${i + 1}`}
+                        value={(w.loads ?? {})[id] ?? ''} onChange={e => setW(p => ({ ...p, loads: { ...(p.loads ?? {}), [id]: e.target.value } }))}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
               {showNote && (
                 <textarea className="form-input text-sm w-full" rows={2} placeholder="Order note" value={w.note} onChange={e => setW(p => ({ ...p, note: e.target.value }))} />
               )}
@@ -499,7 +554,7 @@ export function IconsPage() {
                     saveCart([...cart, { id: `c${Date.now().toString(36)}`, w }])
                     toast.success('Added to cart', { id: 'pick' })
                   }}>Add to Cart</Button>
-                  <Button variant="warning" onClick={() => toast('Placing orders is not connected yet', { id: 'pick' })}>Place Order</Button>
+                  <Button variant="warning" disabled={busy} onClick={downloadPdf}>{busy ? 'Making PDF…' : 'Download PDF'}</Button>
                 </>
               )}
             </div>

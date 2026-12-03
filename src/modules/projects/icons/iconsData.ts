@@ -119,10 +119,14 @@ export interface Wizard {
   technology: string
   qty: number
   note: string
+  /** room / area this panel goes in (for the icon-chart PDF) */
+  area?: string
+  /** `${placedId}:${keyIndex}` → what that key switches, e.g. COB, FAN */
+  loads?: Record<string, string>
 }
 
 export const EMPTY_WIZARD: Wizard = {
-  panel: '', material: '', size: '', sizeVariant: '', accessories: [], icons: {}, color: '', technology: '', qty: 1, note: '',
+  panel: '', material: '', size: '', sizeVariant: '', accessories: [], icons: {}, color: '', technology: '', qty: 1, note: '', area: '', loads: {},
 }
 
 export const moduleCount = (size: string) => Number(size.match(/^(\d+)/)?.[1] ?? 0)
