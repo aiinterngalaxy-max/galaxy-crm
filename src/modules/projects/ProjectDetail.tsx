@@ -1885,6 +1885,7 @@ export function ProjectDetail() {
       {/* ── Room-wise Sheet ── */}
       {user && (
         <ProjectRoomWise
+          projectId={id!}
           soLink={(project as any).soLink || undefined}
           projectName={(project as any).projectCode || project.title}
         />

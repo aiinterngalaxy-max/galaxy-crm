@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Check, Download, Minus, Plus, Search, ShoppingCart, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -14,6 +14,7 @@ import {
 import { ICON_CATEGORIES, iconsCsv, iconSetsFor, type PanelIcon } from './icons/iconLibrary'
 import { buildIconChartPdf, keyIds, loadLabel } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
+import { clientKey, loadCart, storeCart, type CartItem } from './icons/iconCart'
 
 const LAST = STEP_LABELS.length - 1
 const ROOMS = ['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony']
@@ -161,18 +162,22 @@ function Stepper({ step, reached, w, onGo }: { step: number; reached: number; w:
 // ─── page ──────────────────────────────────────────────────────────────────────
 
 export function IconsPage() {
+  const projectId = useSearchParams()[0].get('project') ?? ''
+  // remount per project so nothing typed for one client carries over to the next
+  return <IconsBuilder key={projectId} projectId={projectId} />
+}
+
+function IconsBuilder({ projectId }: { projectId: string }) {
   const goBack = useGoBack('/projects')
   const [step, setStep] = useState(0)
   const [reached, setReached] = useState(0)
   useEffect(() => { setReached(r => Math.max(r, step)) }, [step])
   const [w, setW] = useState<Wizard>(EMPTY_WIZARD)
   const [autoNext, setAutoNext] = useState(false)
-  const [cart, setCart] = useState<Array<{ id: string; w: Wizard }>>(() => {
-    try { return JSON.parse(localStorage.getItem('icons-cart') || '[]') } catch { return [] }
-  })
-  const saveCart = (next: Array<{ id: string; w: Wizard }>) => {
+  const [cart, setCart] = useState<CartItem[]>(() => loadCart(projectId))
+  const saveCart = (next: CartItem[]) => {
     setCart(next)
-    try { localStorage.setItem('icons-cart', JSON.stringify(next)) } catch { /* storage unavailable */ }
+    storeCart(projectId, next)
   }
   const cartCount = cart.reduce((n, c) => n + c.w.qty, 0)
   const [accTab, setAccTab] = useState<number | null>(null)
@@ -183,8 +188,8 @@ export function IconsPage() {
   // opened from a project: its client name is filled in automatically
   const fromProject = (useLocation().state as { client?: string } | null)?.client?.trim()
   const [client, setClient] = useState(() => {
-    if (fromProject) { try { localStorage.setItem('icons-client', fromProject) } catch { /* ignore */ } return fromProject }
-    try { return localStorage.getItem('icons-client') || '' } catch { return '' }
+    if (fromProject) { try { localStorage.setItem(clientKey(projectId), fromProject) } catch { /* ignore */ } return fromProject }
+    try { return localStorage.getItem(clientKey(projectId)) || '' } catch { return '' }
   })
   const [busy, setBusy] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
@@ -542,7 +547,7 @@ export function IconsPage() {
                   Client / project name (printed on the PDF)
                   <input
                     className="form-input text-sm w-full" placeholder="e.g. Mr Praveen Pundkar" value={client}
-                    onChange={e => { setClient(e.target.value); try { localStorage.setItem('icons-client', e.target.value) } catch { /* ignore */ } }}
+                    onChange={e => { setClient(e.target.value); try { localStorage.setItem(clientKey(projectId), e.target.value) } catch { /* ignore */ } }}
                   />
                 </label>
               </div>
