@@ -212,6 +212,26 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const edge = light ? 'rgba(0,0,0,.16)' : 'rgba(255,255,255,.14)'
   const ink = light ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.8)'
 
+  // with two sockets, one sits on the far left and the other on the far right
+  const socketBox = (amp: string, i: number) => (
+          <div
+            key={`socket-${i}-${amp}`}
+            className="rounded-lg flex flex-col items-center justify-center gap-1.5 py-3"
+            style={{ gridColumn: `span ${Math.min(SOCKET_MODULES, cols)}`, background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
+            title={`${amp} Socket`}
+          >
+            <div
+              className="relative w-[64px] h-[64px] rounded-xl"
+              style={{ background: 'linear-gradient(145deg,#fafafa,#d4d4d8)', boxShadow: '0 2px 5px rgba(0,0,0,.45), inset 0 0 0 2px #a1a1aa' }}
+            >
+              <span className="absolute left-1/2 top-[11px] -translate-x-1/2 w-2 h-3 rounded-sm bg-gray-800" />
+              <span className="absolute left-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
+              <span className="absolute right-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
+            </div>
+            <span className="text-[10px] font-semibold tracking-wide" style={{ color: ink }}>{amp} SOCKET</span>
+          </div>
+  )
+
   const isTouchPlate = placed.length === 1 && placed[0].id === 'touch'
   const toggleOrPlace = (id: string, k: number) =>
     icons[`${id}:${k}`] ? setOn(o => ({ ...o, [`${id}:${k}`]: !o[`${id}:${k}`] })) : onKey?.(id, k)
@@ -240,24 +260,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
       }}
     >
       <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-        {sockets.map((amp, i) => (
-          <div
-            key={`socket-${i}`}
-            className="rounded-lg flex flex-col items-center justify-center gap-1.5 py-3"
-            style={{ gridColumn: `span ${Math.min(SOCKET_MODULES, cols)}`, background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
-            title={`${amp} Socket`}
-          >
-            <div
-              className="relative w-[64px] h-[64px] rounded-xl"
-              style={{ background: 'linear-gradient(145deg,#fafafa,#d4d4d8)', boxShadow: '0 2px 5px rgba(0,0,0,.45), inset 0 0 0 2px #a1a1aa' }}
-            >
-              <span className="absolute left-1/2 top-[11px] -translate-x-1/2 w-2 h-3 rounded-sm bg-gray-800" />
-              <span className="absolute left-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
-              <span className="absolute right-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
-            </div>
-            <span className="text-[10px] font-semibold tracking-wide" style={{ color: ink }}>{amp} SOCKET</span>
-          </div>
-        ))}
+        {sockets.slice(0, 1).map(socketBox)}
 
         {placed.map(p => {
           const kc = touch ? touch[0] : keyColumns(p.keys, p.span)
@@ -330,6 +333,8 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         {Array.from({ length: free }, (_, i) => (
           <div key={`free-${i}`} className="rounded-lg" style={{ minHeight: 112, border: `1px dashed ${edge}`, opacity: .7 }} />
         ))}
+
+        {sockets.slice(1).map((amp, i) => socketBox(amp, i + 1))}
       </div>
     </div>
   )
@@ -438,9 +443,8 @@ export async function previewToPng(
     g.strokeStyle = edge; g.lineWidth = 1; g.setLineDash([]); g.beginPath(); g.roundRect(x, y, w, slotH, 10); g.stroke()
   }
 
-  let slot = 0
-  for (const amp of socketsOf(variant ?? '')) {
-    const { x, y, w } = cell(slot, SOCKET_MODULES)
+  const drawSocket = (amp: string, at: number) => {
+    const { x, y, w } = cell(at, SOCKET_MODULES)
     block(x, y, w)
     const sx = x + w / 2 - 32, sy = y + 18
     g.fillStyle = '#e4e4e7'; g.beginPath(); g.roundRect(sx, sy, 64, 64, 12); g.fill()
@@ -448,8 +452,12 @@ export async function previewToPng(
     g.fillStyle = '#27272a'
     g.fillRect(sx + 28, sy + 11, 8, 12); g.fillRect(sx + 14, sy + 41, 8, 12); g.fillRect(sx + 42, sy + 41, 8, 12)
     g.fillStyle = ink; g.font = 'bold 11px sans-serif'; g.textAlign = 'center'; g.fillText(`${amp} SOCKET`, x + w / 2, y + slotH - 14)
-    slot += SOCKET_MODULES
   }
+  // with two sockets, one sits on the far left and the other on the far right
+  const sockets = socketsOf(variant ?? '')
+  const rightSockets = sockets.slice(1)
+  let slot = 0
+  if (sockets[0]) { drawSocket(sockets[0], slot); slot += SOCKET_MODULES }
 
   for (const p of placed) {
     const { x, y, w } = cell(slot, touch ? cols : p.span)
@@ -481,9 +489,10 @@ export async function previewToPng(
     slot += touch ? modules : p.span
   }
 
-  for (; slot < modules; slot++) {
+  for (; slot < modules - rightSockets.length * SOCKET_MODULES; slot++) {
     const { x, y } = cell(slot, 1)
     g.strokeStyle = edge; g.setLineDash([5, 4]); g.beginPath(); g.roundRect(x, y, slotW, slotH, 10); g.stroke()
   }
+  for (const amp of rightSockets) { drawSocket(amp, slot); slot += SOCKET_MODULES }
   return c.toDataURL('image/png')
 }
