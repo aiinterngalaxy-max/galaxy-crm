@@ -15,7 +15,7 @@ import {
 
 type Mode = 'pdf' | 'link'
 
-export function ProjectRoomWise({ soLink, projectName }: { soLink?: string; projectName: string }) {
+export function ProjectRoomWise({ projectId, soLink, projectName }: { projectId: string; soLink?: string; projectName: string }) {
   const navigate = useNavigate()
   const [mode, setMode] = useState<Mode>(soLink ? 'link' : 'pdf')
   const [view, setView] = useState<'sheet' | 'icons'>('sheet')
@@ -147,7 +147,7 @@ export function ProjectRoomWise({ soLink, projectName }: { soLink?: string; proj
         <Card>
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="text-sm font-semibold text-gray-200">Icons</div>
-            <Button variant="primary" onClick={() => navigate('/projects/icons', { state: { client: title.trim() || projectName } })}>Open icon builder</Button>
+            <Button variant="primary" onClick={() => navigate(`/projects/icons?project=${encodeURIComponent(projectId)}`, { state: { client: title.trim() || projectName } })}>Open icon builder</Button>
           </div>
         </Card>
       )}
