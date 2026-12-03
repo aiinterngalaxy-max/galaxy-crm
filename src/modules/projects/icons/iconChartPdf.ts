@@ -1,11 +1,17 @@
 import type { Wizard } from './iconsData'
 import { elysiaGrid } from './iconsData'
-import { iconById } from './iconLibrary'
+import { iconById, loadNameFor } from './iconLibrary'
 import { previewToPng } from './PanelPreview'
 
 /** Every key on a panel, in order: `${placedId}:${index}`. */
 export const keyIds = (w: Wizard): string[] =>
   w.accessories.flatMap(p => Array.from({ length: p.keys }, (_, k) => `${p.id}:${k}`))
+
+/** Wire-load name of a key: what was typed, else the name of a well-known icon (Music, Fan, Curtain…). */
+export const loadLabel = (w: Wizard, id: string): string => {
+  const typed = (w.loads ?? {})[id]
+  return typed !== undefined ? typed : loadNameFor(w.icons[id])
+}
 
 /** columns of the little icon / wire-load grids */
 export const chartCols = (n: number) => (n <= 2 ? Math.max(1, n) : n === 3 ? 2 : n === 4 ? 2 : n === 6 ? 3 : 4)
@@ -67,7 +73,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
         g.fillText(iconNumber(icon.name), x + CELL / 2, y + CELL - 12)
       }
     } else {
-      const label = ((w.loads ?? {})[ids[i]] ?? '').trim().toUpperCase()
+      const label = loadLabel(w, ids[i]).trim().toUpperCase()
       if (label) {
         let size = 16
         g.font = `700 ${size}px sans-serif`
