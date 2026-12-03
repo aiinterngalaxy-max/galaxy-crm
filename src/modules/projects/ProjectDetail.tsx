@@ -1887,7 +1887,7 @@ export function ProjectDetail() {
         <ProjectRoomWise
           projectId={id!}
           soLink={(project as any).soLink || undefined}
-          projectName={(project as any).projectCode || project.title}
+          projectName={project.customerName?.trim() || project.title}
         />
       )}
 
