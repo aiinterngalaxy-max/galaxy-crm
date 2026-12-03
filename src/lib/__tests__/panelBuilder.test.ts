@@ -136,3 +136,29 @@ describe('icon chart', () => {
     expect(panelLabel({ ...EMPTY_WIZARD, panel: 'Elysia', size: '4 Touch' })).toBe('4T')
   })
 })
+
+describe('icon chart from the SO', () => {
+  it('reads panels and wire loads from a room\'s products', async () => {
+    const { parsePanel, loadOf, derivePanels, panelToWizard } = await import('../../modules/projects/icons/iconChartFromSo')
+    expect(parsePanel('4T-GREY-ALUMINIUM')).toEqual({ touches: 4, material: 'Aluminum', color: 'Grey' })
+    expect(parsePanel('6T - WHITE - SKIN')).toEqual({ touches: 6, material: 'Skin', color: 'White' })
+    expect(parsePanel('32A - 1 KEY SWITCH FOR AC')).toBeNull()
+    expect(loadOf('COB 12W Spot')).toBe('COB')
+    expect(loadOf('Chandelier Gold')).toBe('CHANDELIER')
+    const rooms = [
+      { room: 'Gr. Pooja', lines: [
+        { name: '4T-WHITE-SKIN', qty: 1, imageUrl: '' }, { name: 'Wall Light', qty: 2, imageUrl: '' },
+        { name: 'Cove Strip', qty: 5, imageUrl: '' }, { name: 'Chandelier', qty: 1, imageUrl: '' }, { name: 'COB Light', qty: 4, imageUrl: '' },
+      ] },
+      { room: 'Kitchen', lines: [{ name: 'Wall Light', qty: 1, imageUrl: '' }] },
+    ]
+    const panels = derivePanels(rooms)
+    expect(panels).toHaveLength(1)
+    expect(panels[0].loads).toEqual(['WALL', 'COVE', 'CHANDELIER', 'COB'])
+    const w = panelToWizard(panels[0])
+    expect(w.area).toBe('Gr. Pooja')
+    expect(w.icons['touch:0']).toBe('skin-27')
+    expect(w.icons['touch:2']).toBeUndefined() // Skin set has no chandelier icon; the label still prints
+    expect(w.loads?.['touch:2']).toBe('CHANDELIER')
+  })
+})
