@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { FileUp, FileText, Truck } from 'lucide-react'
+import { FileUp, FileText, Truck, BookOpen } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { cn } from '../../lib/utils'
 
@@ -41,6 +41,12 @@ const SECTIONS: Section[] = [
     description: 'FedEx shipments, tracking numbers and shipping labels.',
     icon: <Truck className="w-5 h-5" />,
     soon: 'Needs FedEx credentials',
+  },
+  {
+    label: 'Tally',
+    description: 'View-only Tally accounts: day book, outstandings, ledgers, stock and reports.',
+    icon: <BookOpen className="w-5 h-5" />,
+    soon: 'Not connected yet',
   },
 ]
 
