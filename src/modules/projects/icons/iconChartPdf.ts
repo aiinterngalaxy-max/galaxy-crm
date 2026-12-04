@@ -1,7 +1,5 @@
 import type { Wizard } from './iconsData'
-import { elysiaGrid } from './iconsData'
 import { iconById, loadNameFor } from './iconLibrary'
-import { previewToPng } from './PanelPreview'
 
 /** Every key on a panel, in order: `${placedId}:${index}`. */
 export const keyIds = (w: Wizard): string[] =>
@@ -45,54 +43,71 @@ const loadImage = (src: string) =>
     im.src = src
   })
 
-const CELL = 84 // px per grid cell; drawn at 2x and scaled into the PDF
+const CELL = 84 // size of a standard chart cell
+const SHARP = 2 // canvas pixels per chart unit
 
-/** One grid image for a panel: the icons with their numbers, or the wire-load labels in the same shape. */
+export interface Box { x: number; y: number; w: number; h: number }
+
+/**
+ * Where each key sits in a chart. The icon chart and the wire load chart both use this, so they always
+ * match, and Elysia panels follow the shape of the real plate. Boxes are in key order.
+ */
+export function chartLayout(w: Wizard): Box[] {
+  const n = keyIds(w).length
+  const box = (x: number, y: number, bw = CELL, bh = CELL): Box => ({ x, y, w: bw, h: bh })
+  const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
+  if (w.panel !== 'Elysia') return grid(chartCols(n))
+  if (n === 1) return [box(0, 0, CELL * 2, CELL * 2)]
+  if (n === 2) return grid(2, CELL, CELL * 2)
+  if (n === 3) return [box(0, 0), box(0, CELL), box(CELL, 0, CELL, CELL * 2)]
+  if (n === 6) return grid(3, 96, 108)
+  // 8 Touch: two slabs stacked, each with a touch in its four corners
+  if (n === 8) return Array.from({ length: n }, (_, i) => box((i % 2) * 96, Math.floor(i / 2) * 68 + (i >= 4 ? 8 : 0), 96, 68))
+  return grid(2)
+}
+
+/** One chart image for a panel: the icons with their numbers, or the wire-load labels in the same shape. */
 export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ url: string; w: number; h: number } | null> {
   const ids = keyIds(w)
   if (!ids.length) return null
-  const cols = w.panel === 'Elysia' && w.size === '8 Touch' ? elysiaGrid(8)[0] : chartCols(ids.length)
-  const rows = Math.ceil(ids.length / cols)
+  const boxes = chartLayout(w)
+  const width = Math.max(...boxes.map(b => b.x + b.w)), height = Math.max(...boxes.map(b => b.y + b.h))
   const c = document.createElement('canvas')
-  c.width = cols * CELL; c.height = rows * CELL
+  c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
-  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
+  g.scale(SHARP, SHARP)
+  g.fillStyle = '#fff'; g.fillRect(0, 0, width, height)
   g.strokeStyle = '#222'; g.lineWidth = 2
   for (let i = 0; i < ids.length; i++) {
-    const x = (i % cols) * CELL, y = Math.floor(i / cols) * CELL
-    g.strokeRect(x + 1, y + 1, CELL - 2, CELL - 2)
+    const { x, y, w: bw, h: bh } = boxes[i]
+    const mx = x + bw / 2, my = y + bh / 2
+    g.strokeRect(x + 1, y + 1, bw - 2, bh - 2)
     if (mode === 'icons') {
       const icon = iconById(w.icons[ids[i]] ?? '')
       const img = icon ? await loadImage(icon.src) : null
       if (icon && img) {
+        const size = Math.min(44, bh - 28)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
-        tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#2b2b2b'; tg.fillRect(0, 0, 128, 128)
-        g.drawImage(tint, x + CELL / 2 - 24, y + 8, 48, 48)
-        g.fillStyle = '#222'; g.font = '600 15px sans-serif'; g.textAlign = 'center'
-        g.fillText(iconNumber(icon.name), x + CELL / 2, y + CELL - 12)
+        tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#111'; tg.fillRect(0, 0, 128, 128)
+        g.drawImage(tint, mx - size / 2, my - size / 2 - 8, size, size)
+        g.fillStyle = '#111'; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
+        g.fillText(iconNumber(icon.name), mx, my + size / 2 + 8)
       }
     } else {
       const label = loadLabel(w, ids[i]).trim().toUpperCase()
       if (label) {
         let size = 16
         g.font = `700 ${size}px sans-serif`
-        while (g.measureText(label).width > CELL - 10 && size > 8) { size -= 1; g.font = `700 ${size}px sans-serif` }
+        // a long name goes on two lines instead of shrinking until it cannot be read
+        const lines = g.measureText(label).width > bw - 10 ? label.split(/\s+/) : [label]
+        while (lines.some(t => g.measureText(t).width > bw - 10) && size > 8) { size -= 1; g.font = `700 ${size}px sans-serif` }
         g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle'
-        g.fillText(label, x + CELL / 2, y + CELL / 2)
-        g.textBaseline = 'alphabetic'
+        lines.forEach((t, n) => g.fillText(t, mx, my + (n - (lines.length - 1) / 2) * (size + 3)))
       }
     }
   }
-  return { url: c.toDataURL('image/png'), w: c.width, h: c.height }
-}
-
-/** The faceplate drawn like the builder preview: its shape, chosen colour and icons. */
-async function plateImage(w: Wizard): Promise<{ url: string; w: number; h: number } | null> {
-  if (!w.size) return null
-  const url = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons)
-  const im = await loadImage(url)
-  return im ? { url, w: im.naturalWidth, h: im.naturalHeight } : null
+  return { url: c.toDataURL('image/png'), w: width, h: height }
 }
 
 /** Landscape A4 icon chart, room by room: area, panel, icon chart, wire load chart, colour, qty. */
@@ -131,13 +146,10 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
     sr += 1
     let first = true
     for (const w of grp.items) {
-      // the real plate (shape, colour, icons) as it looks in the builder
-      const plate = await plateImage(w)
+      const icons = await chartImage(w, 'icons')
       const loads = await chartImage(w, 'loads')
-      const scale = 0.42 // px -> pt
-      const pScale = plate ? Math.min(cols[3].w - 20, 120) / Math.max(plate.w, plate.h) : 0
-      const numbers = keyIds(w).map(id => iconById(w.icons[id] ?? '')).filter(Boolean).map(i => iconNumber(i!.name)).join(', ')
-      const rowH = Math.max(34, (plate ? plate.h * pScale : 0) + (numbers ? 24 : 12))
+      const scale = 0.42 // chart units -> pt
+      const rowH = Math.max(34, (icons ? icons.h * scale : 0) + 12)
       if (y + rowH > PH - M) { doc.addPage(); y = header() }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
@@ -149,15 +161,10 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
       doc.text(panelLabel(w), x0(2) + cols[2].w / 2, y + rowH / 2 - 2, { align: 'center' })
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
       doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, y + rowH / 2 + 10, { align: 'center', maxWidth: cols[2].w - 6 })
-      if (plate) {
-        doc.addImage(plate.url, 'PNG', x0(3) + (cols[3].w - plate.w * pScale) / 2, y + 6, plate.w * pScale, plate.h * pScale)
-        if (numbers) {
-          doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
-          doc.text(`Icons: ${numbers}`, x0(3) + cols[3].w / 2, y + 6 + plate.h * pScale + 10, { align: 'center', maxWidth: cols[3].w - 8 })
-          doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
-        }
+      // same size and position in their columns, so the two charts read as one pair
+      for (const [chart, col] of [[icons, 3], [loads, 4]] as const) {
+        if (chart) doc.addImage(chart.url, 'PNG', x0(col) + (cols[col].w - chart.w * scale) / 2, y + 6, chart.w * scale, chart.h * scale)
       }
-      if (loads) doc.addImage(loads.url, 'PNG', x0(4) + (cols[4].w - loads.w * scale) / 2, y + 6, loads.w * scale, loads.h * scale)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
       doc.text((w.color || '—').toUpperCase(), x0(5) + cols[5].w / 2, y + rowH / 2 + 3, { align: 'center' })
       doc.text(String(w.qty), x0(6) + cols[6].w / 2, y + rowH / 2 + 3, { align: 'center' })
