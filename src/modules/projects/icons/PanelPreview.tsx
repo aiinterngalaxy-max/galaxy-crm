@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, elysiaGrid, elysiaSlabs, elysiaTri, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -80,7 +80,7 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                       <span
                         role="img"
                         aria-label={icon.name}
-                        className="absolute w-7 h-7 block transition-colors"
+                        className="absolute w-10 h-10 block transition-colors"
                         style={{
                           [c.v]: '28%', [c.h]: '26%', background: tone,
                           WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -93,7 +93,7 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                   </button>
                   {icon && onClearIcon && (
                     // sits on the icon's top corner nearest the slab centre, so it never floats in the middle
-                    <div className="absolute w-7 h-7 pointer-events-none" style={{ [c.v]: '28%', [c.h]: '26%' } as React.CSSProperties}>
+                    <div className="absolute w-10 h-10 pointer-events-none" style={{ [c.v]: '28%', [c.h]: '26%' } as React.CSSProperties}>
                       <button
                         type="button"
                         onClick={() => onClearIcon(id, k)}
@@ -112,6 +112,84 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+/** width / height of one tall slab of the 6 Touch plate, measured from a photo of the real one */
+const COL_RATIO = 0.36
+
+/** Elysia 6 Touch: three tall slabs side by side. Keys run along the top row (0-2), then the bottom row (3-5). */
+function ColumnPlate({ cols, hex, light, icons, on, onKey, onClearIcon }: {
+  cols: number; hex: string; light: boolean; icons: Record<string, string>; on: Record<string, boolean>
+  onKey: (id: string, k: number) => void; onClearIcon?: (id: string, k: number) => void
+}) {
+  const [hover, setHover] = useState<string | null>(null)
+  const slab = hex === '#000000' ? '#2b2b2f' : hex
+  return (
+    <div
+      className="w-full grid gap-1"
+      style={{
+        maxWidth: 300, gridTemplateColumns: `repeat(${cols}, 1fr)`, background: '#0b0b10', borderRadius: 3, padding: 2,
+        boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4)',
+      }}
+    >
+      {Array.from({ length: cols }, (_, c) => (
+        <div
+          key={c}
+          className="flex flex-col"
+          style={{
+            aspectRatio: `${COL_RATIO}`, borderRadius: 2,
+            border: `1px solid ${light ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.12)'}`,
+            background: `linear-gradient(165deg, rgba(255,255,255,.16), rgba(255,255,255,.03) 45%, rgba(0,0,0,.22)), ${slab}`,
+          }}
+        >
+          {[c, c + cols].map(k => {
+            const id = 'touch'
+            const icon = iconById(icons[`${id}:${k}`] ?? '')
+            const lit = !!on[`${id}:${k}`] || hover === `${id}:${k}`
+            const tone = lit ? onColor(light) : OFF
+            return (
+              <div key={k} className="relative flex-1" onMouseEnter={() => setHover(`${id}:${k}`)} onMouseLeave={() => setHover(null)}>
+                <button
+                  type="button"
+                  onClick={() => onKey(id, k)}
+                  className="absolute inset-0 flex items-center justify-center hover:bg-white/5 transition-colors"
+                  aria-label={`Touch ${k + 1}`}
+                >
+                  {icon ? (
+                    <span
+                      role="img"
+                      aria-label={icon.name}
+                      className="block w-12 h-12 transition-colors"
+                      style={{
+                        background: tone,
+                        WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
+                        WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
+                        WebkitMaskPosition: 'center', maskPosition: 'center',
+                        filter: `drop-shadow(0 0 4px ${lit && !light ? 'rgba(255,255,255,.6)' : 'rgba(255,138,31,.5)'})`,
+                      } as React.CSSProperties}
+                    />
+                  ) : (
+                    <span className="block w-1.5 h-1.5 rounded-full" style={{ background: light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.55)' }} />
+                  )}
+                </button>
+                {icon && onClearIcon && (
+                  <button
+                    type="button"
+                    onClick={() => onClearIcon(id, k)}
+                    className="absolute top-1 right-1 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow"
+                    aria-label={`Remove icon from touch ${k + 1}`}
+                    title="Remove this icon"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      ))}
     </div>
   )
 }
@@ -166,7 +244,7 @@ function TriPlate({ n, hex, light, icons, on, onKey, onClearIcon }: {
                   <span
                     role="img"
                     aria-label={icon.name}
-                    className="block w-8 h-8 transition-colors"
+                    className="block w-12 h-12 transition-colors"
                     style={{
                       background: tone,
                       WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -238,6 +316,10 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   if (isTouchPlate && elysiaTri(placed[0].keys)) return (
     <TriPlate n={placed[0].keys} hex={hex} light={light} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
   )
+  const columns = isTouchPlate ? elysiaColumns(placed[0].keys) : 0
+  if (columns) return (
+    <ColumnPlate cols={columns} hex={hex} light={light} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
+  )
   const slabs = isTouchPlate ? elysiaSlabs(placed[0].keys) : 0
   if (slabs) return (
     <SlabPlate
@@ -251,7 +333,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     <div
       className="w-full"
       style={{
-        maxWidth: touch ? touch[0] * 128 + 32 : 560,
+        maxWidth: touch ? touch[0] * 128 + 32 : 680,
         background: `${SHEEN}, ${hex}`,
         borderRadius: 16,
         padding: 14,
@@ -291,7 +373,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                       <span
                         role="img"
                         aria-label={icon.name}
-                        className="w-8 h-8 block transition-colors"
+                        className="w-11 h-11 block transition-colors"
                         style={{
                           background: lit ? onColor(light) : OFF,
                           WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -374,7 +456,33 @@ export async function previewToPng(
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
-        x.drawImage(tint, zx + zw / 2 - 16, zy + zh / 2 - 16, 32, 32)
+        x.drawImage(tint, zx + zw / 2 - 24, zy + zh / 2 - 24, 48, 48)
+      }
+    }
+    return cv.toDataURL('image/png')
+  }
+  const colCount = placed.length === 1 && placed[0].id === 'touch' ? elysiaColumns(placed[0].keys) : 0
+  if (colCount) {
+    const hx = colorHex(color)
+    const CW = 101, CH = Math.round(CW / COL_RATIO), gp = 5, pd = 3
+    const cv = document.createElement('canvas')
+    cv.width = colCount * CW + (colCount - 1) * gp + pd * 2; cv.height = CH + pd * 2
+    const x = cv.getContext('2d')!
+    x.fillStyle = '#0b0b10'; x.beginPath(); x.roundRect(0, 0, cv.width, cv.height, 4); x.fill()
+    for (let c = 0; c < colCount; c++) {
+      const sx = pd + c * (CW + gp)
+      x.fillStyle = hx === '#000000' ? '#2b2b2f' : hx; x.beginPath(); x.roundRect(sx, pd, CW, CH, 3); x.fill()
+      const gr = x.createLinearGradient(sx, pd, sx + CW, pd + CH)
+      gr.addColorStop(0, 'rgba(255,255,255,.16)'); gr.addColorStop(.45, 'rgba(255,255,255,.03)'); gr.addColorStop(1, 'rgba(0,0,0,.22)')
+      x.fillStyle = gr; x.beginPath(); x.roundRect(sx, pd, CW, CH, 3); x.fill()
+      for (const [half, k] of [c, c + colCount].entries()) {
+        const ic = iconById(icons[`touch:${k}`] ?? '')
+        const img = ic ? await loadImage(ic.src) : null
+        if (!img) continue
+        const tint = document.createElement('canvas'); tint.width = tint.height = 128
+        const tg = tint.getContext('2d')!
+        tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
+        x.drawImage(tint, sx + CW / 2 - 24, pd + CH * (half ? .75 : .25) - 24, 48, 48)
       }
     }
     return cv.toDataURL('image/png')
@@ -402,7 +510,7 @@ export async function previewToPng(
           const tint = document.createElement('canvas'); tint.width = tint.height = 128
           const tg = tint.getContext('2d')!
           tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
-          const is = 28
+          const is = 40
           x.drawImage(tint, right ? cx0 + SW / 2 - SW / 2 * .26 - is : cx0 + SW / 2 * .26, bottom ? cy0 + SH / 2 - SH / 2 * .28 - is : cy0 + SH / 2 * .28, is, is)
         }
       }
@@ -478,7 +586,7 @@ export async function previewToPng(
       const img = icon ? await loadImage(icon.src) : null
       if (img) {
         // keys are off in the downloaded image, so the icon is orange
-        const s = Math.min(36, kw - 16, kh - 24)
+        const s = Math.min(48, kw - 12, kh - 20)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128)
