@@ -183,9 +183,6 @@ export function IconsPage() {
   return <IconsBuilder key={projectId} projectId={projectId} />
 }
 
-/** name of each key that has one, for the plate preview */
-const keyLabels = (w: Wizard) => Object.fromEntries(keyIds(w).map(id => [id, loadLabel(w, id)]))
-
 function IconsBuilder({ projectId }: { projectId: string }) {
   const goBack = useGoBack('/projects')
   const [step, setStep] = useState(0)
@@ -329,14 +326,13 @@ function IconsBuilder({ projectId }: { projectId: string }) {
 
   const downloadPreview = async () => {
     const a = document.createElement('a')
-    a.href = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons, keyLabels(w))
+    a.href = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons)
     a.download = 'panel-preview.png'
     a.click()
   }
 
   const preview = (opts?: { interactive?: boolean }) => (
     <PanelPreview
-      labels={keyLabels(w)}
       size={w.size}
       variant={w.sizeVariant}
       placed={w.accessories}
@@ -640,7 +636,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                   <div className="flex gap-3">
                     <div className="shrink-0 overflow-hidden" style={{ width: 120, height: 120 }}>
                       <div style={{ width: 270, transform: 'scale(.44)', transformOrigin: 'top left' }}>
-                        <PanelPreview size={c.w.size} variant={c.w.sizeVariant} placed={c.w.accessories} icons={c.w.icons} color={c.w.color} labels={keyLabels(c.w)} />
+                        <PanelPreview size={c.w.size} variant={c.w.sizeVariant} placed={c.w.accessories} icons={c.w.icons} color={c.w.color} />
                       </div>
                     </div>
                     <div className="min-w-0 text-xs space-y-0.5">

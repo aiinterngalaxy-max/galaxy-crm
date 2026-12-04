@@ -17,8 +17,6 @@ interface Props {
   onRemove?: (placedId: string) => void
   /** clicking the small x on a key that has an icon (to take the icon off) */
   onClearIcon?: (placedId: string, keyIndex: number) => void
-  /** name printed under each key of an 8 Touch plate, by `${placedId}:${index}` */
-  labels?: Record<string, string>
 }
 
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
@@ -38,9 +36,9 @@ export const engraveInk = (hex: string) => (['#ffffff', '#c0c0c0'].includes(hex)
 /** width / height of one slab of the 8 Touch plate, measured from a picture of the real one */
 const WIDE_RATIO = 2.2
 
-/** Elysia 8 Touch: two wide slabs with a dark gap, an icon and its name in each corner. */
-function WidePlate({ hex, icons, labels, on, onKey, onClearIcon }: {
-  hex: string; icons: Record<string, string>; labels: Record<string, string>; on: Record<string, boolean>
+/** Elysia 8 Touch: two wide slabs with a dark gap, an icon in each corner. */
+function WidePlate({ hex, icons, on, onKey, onClearIcon }: {
+  hex: string; icons: Record<string, string>; on: Record<string, boolean>
   onKey: (id: string, k: number) => void; onClearIcon?: (id: string, k: number) => void
 }) {
   const [hover, setHover] = useState<string | null>(null)
@@ -61,7 +59,7 @@ function WidePlate({ hex, icons, labels, on, onKey, onClearIcon }: {
             const tone = on[`${id}:${k}`] || hover === `${id}:${k}` ? OFF : ink
             return (
               <div key={q} className="relative min-h-0" onMouseEnter={() => setHover(`${id}:${k}`)} onMouseLeave={() => setHover(null)}>
-                <button type="button" onClick={() => onKey(id, k)} className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 hover:bg-white/5" aria-label={`Touch ${k + 1}`}>
+                <button type="button" onClick={() => onKey(id, k)} className="absolute inset-0 flex items-center justify-center hover:bg-white/5" aria-label={`Touch ${k + 1}`}>
                   {icon ? (
                     <span
                       role="img"
@@ -77,7 +75,6 @@ function WidePlate({ hex, icons, labels, on, onKey, onClearIcon }: {
                   ) : (
                     <span className="block w-1.5 h-1.5 rounded-full" style={{ background: ink, opacity: .6 }} />
                   )}
-                  {icon && labels[`${id}:${k}`] && <span className="text-xs leading-tight max-w-full truncate px-1" style={{ color: ink }}>{labels[`${id}:${k}`]}</span>}
                 </button>
                 {icon && onClearIcon && (
                   <button
@@ -343,7 +340,7 @@ function TriPlate({ n, hex, light, icons, on, onKey, onClearIcon }: {
   )
 }
 
-export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon, labels = {} }: Props) {
+export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
   const [on, setOn] = useState<Record<string, boolean>>({})
   const [hover, setHover] = useState<string | null>(null)
   const modules = moduleCount(size) || 6
@@ -390,7 +387,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     <ColumnPlate cols={columns} hex={hex} light={light} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
   )
   const slabs = isTouchPlate ? elysiaSlabs(placed[0].keys) : 0
-  if (slabs === 2) return <WidePlate hex={hex} icons={icons} labels={labels} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
+  if (slabs === 2) return <WidePlate hex={hex} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
   if (slabs) return (
     <SlabPlate
       slabs={slabs} hex={hex} light={light} icons={icons} on={on}
@@ -502,7 +499,7 @@ const loadImage = (src: string) =>
 
 /** Draws the same look to a PNG for "Download Preview". */
 export async function previewToPng(
-  size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {}, labels: Record<string, string> = {},
+  size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {},
 ): Promise<string> {
   if (placed.length === 1 && placed[0].id === 'touch' && elysiaTri(placed[0].keys)) {
     const hx = colorHex(color)
@@ -576,13 +573,10 @@ export async function previewToPng(
       const img = ic ? await loadImage(ic.src) : null
       if (!img) continue
       const cx = pd + SW * (k % 2 ? .75 : .25), cy = sy + SH * (k % 4 < 2 ? .28 : .72)
-      const name = labels[`touch:${k}`] ?? ''
       const tint = document.createElement('canvas'); tint.width = tint.height = 128
       const tg = tint.getContext('2d')!
       tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = ink; tg.fillRect(0, 0, 128, 128)
-      x.drawImage(tint, cx - 15, cy - (name ? 24 : 15), 30, 30)
-      x.fillStyle = ink; x.font = '15px sans-serif'; x.textAlign = 'center'
-      x.fillText(name, cx, cy + 22, SW / 2 - 12)
+      x.drawImage(tint, cx - 18, cy - 18, 36, 36)
     }
     return cv.toDataURL('image/png')
   }
