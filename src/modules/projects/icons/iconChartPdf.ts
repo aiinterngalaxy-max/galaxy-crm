@@ -1,5 +1,5 @@
 import type { Wizard } from './iconsData'
-import { colorHex } from './PanelPreview'
+import { colorHex, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
 /** Every key on a panel, in order: `${placedId}:${index}`. */
@@ -59,8 +59,8 @@ export function chartLayout(w: Wizard): Box[] {
   if (n === 2) return grid(2, CELL, CELL * 2)
   if (n === 3) return [box(0, 0), box(0, CELL), box(CELL, 0, CELL, CELL * 2)]
   if (n === 6) return grid(3, 96, 108)
-  // 8 Touch: two slabs stacked, each with a touch in its four corners
-  if (n === 8) return Array.from({ length: n }, (_, i) => box((i % 2) * 96, Math.floor(i / 2) * 68 + (i >= 4 ? 8 : 0), 96, 68))
+  // 8 Touch: two wide slabs with a clear gap, each with a touch in its four corners
+  if (n === 8) return Array.from({ length: n }, (_, i) => box((i % 2) * 120, Math.floor(i / 2) * 56 + (i >= 4 ? 14 : 0), 120, 56))
   return grid(2)
 }
 
@@ -79,10 +79,12 @@ export function slabsOf(w: Wizard): Box[] {
 }
 
 /** The plate in the chosen colour, drawn behind the icons. */
-function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, height: number, hex: string) {
-  g.fillStyle = hex; g.fillRect(0, 0, width, height)
+function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, height: number, hex: string, darkGaps: boolean) {
+  // 6 and 8 Touch are separate slabs with the dark wall box showing between them
+  g.fillStyle = darkGaps ? '#0b0b10' : hex; g.fillRect(0, 0, width, height)
   for (const s of slabs) {
-    const r = [s.x + 4, s.y + 4, s.w - 8, s.h - 8] as const
+    const e = darkGaps ? 2 : 4
+    const r = [s.x + e, s.y + e, s.w - e * 2, s.h - e * 2] as const
     g.fillStyle = hex === '#000000' ? '#2b2b2f' : hex; g.fillRect(...r)
     const shine = g.createLinearGradient(s.x, s.y, s.x + s.w * .5, s.y + s.h)
     shine.addColorStop(0, 'rgba(255,255,255,.28)'); shine.addColorStop(.45, 'rgba(255,255,255,.04)'); shine.addColorStop(1, 'rgba(0,0,0,.24)')
@@ -104,10 +106,12 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   g.scale(SHARP, SHARP)
   // the icon chart is shown in the chosen plate colour; without a colour, and for wire loads, it is a white grid
   const plate = mode === 'icons' && w.color ? colorHex(w.color) : ''
-  if (plate) paintPlate(g, slabsOf(w), width, height, plate)
+  const wide = w.panel === 'Elysia' && ids.length === 8
+  if (plate) paintPlate(g, slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6))
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
-  const glyph = !plate ? '#111' : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
+  // the 8 Touch plate is engraved in white with the name under each icon, like the real one
+  const glyph = !plate ? '#111' : wide ? engraveInk(plate) : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
   for (let i = 0; i < ids.length; i++) {
     const { x, y, w: bw, h: bh } = boxes[i]
     const mx = x + bw / 2, my = y + bh / 2
@@ -116,14 +120,19 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       const icon = iconById(w.icons[ids[i]] ?? '')
       const img = icon ? await loadImage(icon.src) : null
       if (icon && img) {
-        const size = Math.min(48, bh - 24)
+        const name = wide ? loadLabel(w, ids[i]).trim() : ''
+        const size = wide ? 30 : Math.min(48, bh - 24)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = glyph; tg.fillRect(0, 0, 128, 128)
         // a dark edge keeps the icon readable on pale plates such as silver and gold
-        if (plate) { g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 4 }
-        g.drawImage(tint, mx - size / 2, my - size / 2, size, size)
+        if (plate && !wide) { g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 4 }
+        g.drawImage(tint, mx - size / 2, my - size / 2 - (name ? 8 : 0), size, size)
         g.shadowColor = 'transparent'; g.shadowBlur = 0
+        if (name) {
+          g.fillStyle = glyph; g.font = '600 13px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
+          g.fillText(name, mx, my + 21, bw - 14)
+        }
       }
     } else {
       const label = loadLabel(w, ids[i]).trim().toUpperCase()
