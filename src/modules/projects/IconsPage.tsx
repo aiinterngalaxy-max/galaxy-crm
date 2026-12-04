@@ -15,6 +15,8 @@ import { ICON_CATEGORIES, iconsCsv, iconSetsFor, type PanelIcon } from './icons/
 import { buildIconChartPdf, keyIds, loadLabel } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 import { clientKey, loadCart, storeCart, type CartItem } from './icons/iconCart'
+import { pickClientName } from './icons/clientName'
+import { fetchClientName } from './icons/fetchClientName'
 
 const LAST = STEP_LABELS.length - 1
 const ROOMS = ['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony']
@@ -202,9 +204,17 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   // opened from a project: its client name is filled in automatically
   const fromProject = (useLocation().state as { client?: string } | null)?.client?.trim()
   const [client, setClient] = useState(() => {
-    if (fromProject) { try { localStorage.setItem(clientKey(projectId), fromProject) } catch { /* ignore */ } return fromProject }
-    try { return localStorage.getItem(clientKey(projectId)) || '' } catch { return '' }
+    const passed = pickClientName(fromProject)
+    if (passed) { try { localStorage.setItem(clientKey(projectId), passed) } catch { /* ignore */ } return passed }
+    try { return pickClientName(localStorage.getItem(clientKey(projectId))) } catch { return '' }
   })
+  // nothing usable was handed over: read the name from the project itself
+  useEffect(() => {
+    if (!projectId || client) return
+    fetchClientName(projectId)
+      .then(name => { if (name) setClient(c => c || name) })
+      .catch(() => toast.error('Could not read the client name — type it in the box', { id: 'client' }))
+  }, [projectId]) // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null)

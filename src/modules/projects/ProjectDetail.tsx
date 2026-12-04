@@ -29,6 +29,7 @@ import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { ProjectMaterials } from './ProjectMaterials'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
 import { ProjectRoomWise } from './ProjectRoomWise'
+import { pickClientName } from './icons/clientName'
 import { fetchSoTotals } from '../../lib/soSheetParse'
 import toast from 'react-hot-toast'
 
@@ -1887,7 +1888,7 @@ export function ProjectDetail() {
         <ProjectRoomWise
           projectId={id!}
           soLink={(project as any).soLink || undefined}
-          projectName={project.customerName?.trim() || project.title}
+          projectName={pickClientName(project.customerName, project.title)}
         />
       )}
 
