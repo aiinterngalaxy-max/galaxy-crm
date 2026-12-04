@@ -17,11 +17,12 @@ export const materialsFor = (panel: string): readonly string[] =>
 export const TECHNOLOGIES = ['Remote Based', 'Tuya', 'Zigbee'] as const
 /**
  * Technologies offered for a panel. Elysia Aluminum is Zigbee only; Vitrum (Touch Panel in Glass)
- * is WiFi and Zigbee only.
+ * is WiFi and Zigbee only. Skin offers WiFi in place of Tuya.
  */
 export const technologiesFor = (panel: string, material: string): readonly string[] =>
   panel === 'Elysia' && material === 'Aluminum' ? ['Zigbee']
   : panel === 'Touch Panel' && material === 'Glass' ? ['WiFi', 'Zigbee']
+  : material === 'Skin' ? ['Remote Based', 'WiFi', 'Zigbee']
   : TECHNOLOGIES
 
 export interface SizeOption {
