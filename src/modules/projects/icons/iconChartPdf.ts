@@ -1,4 +1,5 @@
-import type { Wizard } from './iconsData'
+import { isLight, type Wizard } from './iconsData'
+import { colorHex } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
 /** Every key on a panel, in order: `${placedId}:${index}`. */
@@ -66,6 +67,34 @@ export function chartLayout(w: Wizard): Box[] {
   return grid(2)
 }
 
+/** Keys that share one piece of the real plate: a 4 Touch slab (4 and 8 Touch) or a tall slab (6 Touch). */
+export function slabsOf(w: Wizard): Box[] {
+  const boxes = chartLayout(w)
+  const n = boxes.length
+  const groups = w.panel === 'Elysia' && (n === 4 || n === 8) ? Array.from({ length: n / 4 }, (_, s) => [0, 1, 2, 3].map(q => s * 4 + q))
+    : w.panel === 'Elysia' && n === 6 ? [[0, 3], [1, 4], [2, 5]]
+    : boxes.map((_, i) => [i])
+  return groups.map(g => {
+    const part = g.map(i => boxes[i])
+    const x = Math.min(...part.map(b => b.x)), y = Math.min(...part.map(b => b.y))
+    return { x, y, w: Math.max(...part.map(b => b.x + b.w)) - x, h: Math.max(...part.map(b => b.y + b.h)) - y }
+  })
+}
+
+/** The plate in the chosen colour, drawn behind the icons. */
+function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, height: number, hex: string) {
+  g.fillStyle = hex; g.fillRect(0, 0, width, height)
+  for (const s of slabs) {
+    const r = [s.x + 4, s.y + 4, s.w - 8, s.h - 8] as const
+    g.fillStyle = hex === '#000000' ? '#2b2b2f' : hex; g.fillRect(...r)
+    const shine = g.createLinearGradient(s.x, s.y, s.x + s.w * .5, s.y + s.h)
+    shine.addColorStop(0, 'rgba(255,255,255,.28)'); shine.addColorStop(.45, 'rgba(255,255,255,.04)'); shine.addColorStop(1, 'rgba(0,0,0,.24)')
+    g.fillStyle = shine; g.fillRect(...r)
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1; g.strokeRect(...r)
+  }
+  g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(1, 1, width - 2, height - 2)
+}
+
 /** One chart image for a panel: the icons with their numbers, or the wire-load labels in the same shape. */
 export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ url: string; w: number; h: number } | null> {
   const ids = keyIds(w)
@@ -76,12 +105,18 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
   g.scale(SHARP, SHARP)
-  g.fillStyle = '#fff'; g.fillRect(0, 0, width, height)
-  g.strokeStyle = '#222'; g.lineWidth = 2
+  // the icon chart is shown in the chosen plate colour; without a colour, and for wire loads, it is a white grid
+  const plate = mode === 'icons' && w.color ? colorHex(w.color) : ''
+  const light = !!plate && isLight(plate)
+  if (plate) paintPlate(g, slabsOf(w), width, height, plate)
+  else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
+  // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
+  const glyph = !plate ? '#111' : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
+  const numberInk = !plate || light ? '#111' : '#fff'
   for (let i = 0; i < ids.length; i++) {
     const { x, y, w: bw, h: bh } = boxes[i]
     const mx = x + bw / 2, my = y + bh / 2
-    g.strokeRect(x + 1, y + 1, bw - 2, bh - 2)
+    if (!plate) { g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, bw - 2, bh - 2) }
     if (mode === 'icons') {
       const icon = iconById(w.icons[ids[i]] ?? '')
       const img = icon ? await loadImage(icon.src) : null
@@ -89,9 +124,12 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
         const size = Math.min(44, bh - 28)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
-        tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#111'; tg.fillRect(0, 0, 128, 128)
+        tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = glyph; tg.fillRect(0, 0, 128, 128)
+        // a dark edge keeps the icon readable on pale plates such as silver and gold
+        if (plate) { g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 4 }
         g.drawImage(tint, mx - size / 2, my - size / 2 - 8, size, size)
-        g.fillStyle = '#111'; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
+        g.shadowColor = 'transparent'; g.shadowBlur = 0
+        g.fillStyle = numberInk; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
         g.fillText(iconNumber(icon.name), mx, my + size / 2 + 8)
       }
     } else {
