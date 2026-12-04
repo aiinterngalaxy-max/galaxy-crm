@@ -425,9 +425,9 @@ function IconsBuilder({ projectId }: { projectId: string }) {
               {visibleIcons.map(ic => {
                 return (
                   <button key={ic.id} type="button" title={ic.name} onClick={() => { setPickedIcon(ic); say(`Icon picked: ${ic.name} — now click a key`) }}
-                    className={cn('w-16 h-16 rounded-lg bg-gray-900 border flex items-center justify-center text-sky-400 font-semibold',
+                    className={cn('w-11 h-11 rounded-lg bg-gray-900 border flex items-center justify-center text-sky-400 font-semibold',
                       pickedIcon?.id === ic.id ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600')}>
-                    <img src={ic.src} alt={ic.name} className="w-12 h-12 object-contain" />
+                    <img src={ic.src} alt={ic.name} className="w-7 h-7 object-contain" />
                   </button>
                 )
               })}

@@ -80,7 +80,7 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                       <span
                         role="img"
                         aria-label={icon.name}
-                        className="absolute w-10 h-10 block transition-colors"
+                        className="absolute w-7 h-7 block transition-colors"
                         style={{
                           [c.v]: '28%', [c.h]: '26%', background: tone,
                           WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -93,7 +93,7 @@ function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
                   </button>
                   {icon && onClearIcon && (
                     // sits on the icon's top corner nearest the slab centre, so it never floats in the middle
-                    <div className="absolute w-10 h-10 pointer-events-none" style={{ [c.v]: '28%', [c.h]: '26%' } as React.CSSProperties}>
+                    <div className="absolute w-7 h-7 pointer-events-none" style={{ [c.v]: '28%', [c.h]: '26%' } as React.CSSProperties}>
                       <button
                         type="button"
                         onClick={() => onClearIcon(id, k)}
@@ -161,7 +161,7 @@ function ColumnPlate({ cols, hex, light, icons, on, onKey, onClearIcon }: {
                     <span
                       role="img"
                       aria-label={icon.name}
-                      className="block w-12 h-12 transition-colors"
+                      className="block w-8 h-8 transition-colors"
                       style={{
                         background: tone,
                         WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -244,7 +244,7 @@ function TriPlate({ n, hex, light, icons, on, onKey, onClearIcon }: {
                   <span
                     role="img"
                     aria-label={icon.name}
-                    className="block w-12 h-12 transition-colors"
+                    className="block w-8 h-8 transition-colors"
                     style={{
                       background: tone,
                       WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -333,7 +333,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     <div
       className="w-full"
       style={{
-        maxWidth: touch ? touch[0] * 128 + 32 : 680,
+        maxWidth: touch ? touch[0] * 128 + 32 : 560,
         background: `${SHEEN}, ${hex}`,
         borderRadius: 16,
         padding: 14,
@@ -373,7 +373,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                       <span
                         role="img"
                         aria-label={icon.name}
-                        className="w-11 h-11 block transition-colors"
+                        className="w-8 h-8 block transition-colors"
                         style={{
                           background: lit ? onColor(light) : OFF,
                           WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -456,7 +456,7 @@ export async function previewToPng(
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
-        x.drawImage(tint, zx + zw / 2 - 24, zy + zh / 2 - 24, 48, 48)
+        x.drawImage(tint, zx + zw / 2 - 16, zy + zh / 2 - 16, 32, 32)
       }
     }
     return cv.toDataURL('image/png')
@@ -482,7 +482,7 @@ export async function previewToPng(
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
-        x.drawImage(tint, sx + CW / 2 - 24, pd + CH * (half ? .75 : .25) - 24, 48, 48)
+        x.drawImage(tint, sx + CW / 2 - 18, pd + CH * (half ? .75 : .25) - 18, 36, 36)
       }
     }
     return cv.toDataURL('image/png')
@@ -510,7 +510,7 @@ export async function previewToPng(
           const tint = document.createElement('canvas'); tint.width = tint.height = 128
           const tg = tint.getContext('2d')!
           tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = OFF; tg.fillRect(0, 0, 128, 128)
-          const is = 40
+          const is = 28
           x.drawImage(tint, right ? cx0 + SW / 2 - SW / 2 * .26 - is : cx0 + SW / 2 * .26, bottom ? cy0 + SH / 2 - SH / 2 * .28 - is : cy0 + SH / 2 * .28, is, is)
         }
       }
@@ -586,7 +586,7 @@ export async function previewToPng(
       const img = icon ? await loadImage(icon.src) : null
       if (img) {
         // keys are off in the downloaded image, so the icon is orange
-        const s = Math.min(48, kw - 12, kh - 20)
+        const s = Math.min(36, kw - 16, kh - 24)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128)
