@@ -110,7 +110,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   if (plate) paintPlate(g, slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6))
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
-  // the 8 Touch plate is engraved in white with the name under each icon, like the real one
+  // the 8 Touch plate is engraved in white, like the real one
   const glyph = !plate ? '#111' : wide ? engraveInk(plate) : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
   for (let i = 0; i < ids.length; i++) {
     const { x, y, w: bw, h: bh } = boxes[i]
@@ -120,19 +120,14 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       const icon = iconById(w.icons[ids[i]] ?? '')
       const img = icon ? await loadImage(icon.src) : null
       if (icon && img) {
-        const name = wide ? loadLabel(w, ids[i]).trim() : ''
-        const size = wide ? 30 : Math.min(48, bh - 24)
+        const size = wide ? 36 : Math.min(48, bh - 24)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = glyph; tg.fillRect(0, 0, 128, 128)
         // a dark edge keeps the icon readable on pale plates such as silver and gold
         if (plate && !wide) { g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 4 }
-        g.drawImage(tint, mx - size / 2, my - size / 2 - (name ? 8 : 0), size, size)
+        g.drawImage(tint, mx - size / 2, my - size / 2, size, size)
         g.shadowColor = 'transparent'; g.shadowBlur = 0
-        if (name) {
-          g.fillStyle = glyph; g.font = '600 13px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
-          g.fillText(name, mx, my + 21, bw - 14)
-        }
       }
     } else {
       const label = loadLabel(w, ids[i]).trim().toUpperCase()
