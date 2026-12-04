@@ -50,6 +50,8 @@ export const elysiaGrid = (n: number): [number, number] =>
  */
 /** 1, 2 and 3 Touch are square plates: 1 = one touch, 2 = two tall halves side by side, 3 = two stacked on the left + one tall on the right */
 export const elysiaTri = (n: number) => n >= 1 && n <= 3
+/** 6 Touch: three tall slabs side by side, one touch at the top and one at the bottom of each */
+export const elysiaColumns = (n: number) => (n === 6 ? 3 : 0)
 export const elysiaSlabs = (n: number) => (n === 4 ? 1 : n === 8 ? 2 : 0)
 export const ELYSIA_SIZES: SizeOption[] = [1, 2, 3, 4, 6, 8].map(n => ({
   value: `${n} Touch`, layout: elysiaSlabs(n) ? [1, elysiaSlabs(n)] as [number, number] : elysiaGrid(n), variants: [],
