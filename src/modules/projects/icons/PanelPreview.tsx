@@ -17,6 +17,8 @@ interface Props {
   onRemove?: (placedId: string) => void
   /** clicking the small x on a key that has an icon (to take the icon off) */
   onClearIcon?: (placedId: string, keyIndex: number) => void
+  /** name printed under each key of an 8 Touch plate, by `${placedId}:${index}` */
+  labels?: Record<string, string>
 }
 
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
@@ -29,6 +31,73 @@ const OFF = '#ff8a1f'
 const onColor = (light: boolean) => (light ? '#1f2937' : '#ffffff')
 
 const SHEEN = 'linear-gradient(135deg, rgba(255,255,255,.28) 0%, rgba(255,255,255,0) 38%, rgba(0,0,0,.20) 100%)'
+
+/** engraving colour on an 8 Touch plate: white, except on pale plates where white would vanish */
+export const engraveInk = (hex: string) => (['#ffffff', '#c0c0c0'].includes(hex) ? '#26262b' : '#ffffff')
+
+/** width / height of one slab of the 8 Touch plate, measured from a picture of the real one */
+const WIDE_RATIO = 2.2
+
+/** Elysia 8 Touch: two wide slabs with a dark gap, an icon and its name in each corner. */
+function WidePlate({ hex, icons, labels, on, onKey, onClearIcon }: {
+  hex: string; icons: Record<string, string>; labels: Record<string, string>; on: Record<string, boolean>
+  onKey: (id: string, k: number) => void; onClearIcon?: (id: string, k: number) => void
+}) {
+  const [hover, setHover] = useState<string | null>(null)
+  const slab = hex === '#000000' ? '#2b2b2f' : hex
+  const ink = engraveInk(hex)
+  return (
+    <div className="w-full flex flex-col gap-3" style={{ maxWidth: 340, background: '#0b0b10', borderRadius: 4, padding: 4, boxShadow: '0 14px 28px rgba(0,0,0,.55)' }}>
+      {[0, 1].map(si => (
+        <div
+          key={si}
+          className="grid grid-cols-2 grid-rows-2"
+          style={{ aspectRatio: `${WIDE_RATIO}`, borderRadius: 3, background: `linear-gradient(165deg, rgba(255,255,255,.26), rgba(255,255,255,.03) 45%, rgba(0,0,0,.22)), ${slab}` }}
+        >
+          {[0, 1, 2, 3].map(q => {
+            const k = si * 4 + q
+            const id = 'touch'
+            const icon = iconById(icons[`${id}:${k}`] ?? '')
+            const tone = on[`${id}:${k}`] || hover === `${id}:${k}` ? OFF : ink
+            return (
+              <div key={q} className="relative min-h-0" onMouseEnter={() => setHover(`${id}:${k}`)} onMouseLeave={() => setHover(null)}>
+                <button type="button" onClick={() => onKey(id, k)} className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 hover:bg-white/5" aria-label={`Touch ${k + 1}`}>
+                  {icon ? (
+                    <span
+                      role="img"
+                      aria-label={icon.name}
+                      className="block w-7 h-7"
+                      style={{
+                        background: tone,
+                        WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
+                        WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
+                        WebkitMaskPosition: 'center', maskPosition: 'center',
+                      } as React.CSSProperties}
+                    />
+                  ) : (
+                    <span className="block w-1.5 h-1.5 rounded-full" style={{ background: ink, opacity: .6 }} />
+                  )}
+                  {icon && labels[`${id}:${k}`] && <span className="text-xs leading-tight max-w-full truncate px-1" style={{ color: ink }}>{labels[`${id}:${k}`]}</span>}
+                </button>
+                {icon && onClearIcon && (
+                  <button
+                    type="button"
+                    onClick={() => onClearIcon(id, k)}
+                    className="absolute top-1 right-1 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow"
+                    aria-label={`Remove icon from touch ${k + 1}`}
+                    title="Remove this icon"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 /** Elysia 4 / 8 Touch: stacked glass slabs, a touch zone (LED dot + icon) in each corner. */
 function SlabPlate({ slabs, hex, light, icons, on, onKey, onClearIcon }: {
@@ -274,7 +343,7 @@ function TriPlate({ n, hex, light, icons, on, onKey, onClearIcon }: {
   )
 }
 
-export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
+export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon, labels = {} }: Props) {
   const [on, setOn] = useState<Record<string, boolean>>({})
   const [hover, setHover] = useState<string | null>(null)
   const modules = moduleCount(size) || 6
@@ -321,6 +390,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     <ColumnPlate cols={columns} hex={hex} light={light} icons={icons} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
   )
   const slabs = isTouchPlate ? elysiaSlabs(placed[0].keys) : 0
+  if (slabs === 2) return <WidePlate hex={hex} icons={icons} labels={labels} on={on} onKey={toggleOrPlace} onClearIcon={onClearIcon} />
   if (slabs) return (
     <SlabPlate
       slabs={slabs} hex={hex} light={light} icons={icons} on={on}
@@ -432,7 +502,7 @@ const loadImage = (src: string) =>
 
 /** Draws the same look to a PNG for "Download Preview". */
 export async function previewToPng(
-  size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {},
+  size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {}, labels: Record<string, string> = {},
 ): Promise<string> {
   if (placed.length === 1 && placed[0].id === 'touch' && elysiaTri(placed[0].keys)) {
     const hx = colorHex(color)
@@ -488,6 +558,34 @@ export async function previewToPng(
     return cv.toDataURL('image/png')
   }
   const slabCount = placed.length === 1 && placed[0].id === 'touch' ? elysiaSlabs(placed[0].keys) : 0
+  if (slabCount === 2) {
+    const hx = colorHex(color), ink = engraveInk(hx)
+    const SW = 330, SH = Math.round(SW / WIDE_RATIO), gp = 14, pd = 4
+    const cv = document.createElement('canvas'); cv.width = SW + pd * 2; cv.height = SH * 2 + gp + pd * 2
+    const x = cv.getContext('2d')!
+    x.fillStyle = '#0b0b10'; x.fillRect(0, 0, cv.width, cv.height)
+    for (let k = 0; k < 8; k++) {
+      const sy = pd + Math.floor(k / 4) * (SH + gp)
+      if (k % 4 === 0) {
+        x.fillStyle = hx === '#000000' ? '#2b2b2f' : hx; x.fillRect(pd, sy, SW, SH)
+        const gr = x.createLinearGradient(pd, sy, pd + SW * .4, sy + SH)
+        gr.addColorStop(0, 'rgba(255,255,255,.26)'); gr.addColorStop(.45, 'rgba(255,255,255,.03)'); gr.addColorStop(1, 'rgba(0,0,0,.22)')
+        x.fillStyle = gr; x.fillRect(pd, sy, SW, SH)
+      }
+      const ic = iconById(icons[`touch:${k}`] ?? '')
+      const img = ic ? await loadImage(ic.src) : null
+      if (!img) continue
+      const cx = pd + SW * (k % 2 ? .75 : .25), cy = sy + SH * (k % 4 < 2 ? .28 : .72)
+      const name = labels[`touch:${k}`] ?? ''
+      const tint = document.createElement('canvas'); tint.width = tint.height = 128
+      const tg = tint.getContext('2d')!
+      tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = ink; tg.fillRect(0, 0, 128, 128)
+      x.drawImage(tint, cx - 15, cy - (name ? 24 : 15), 30, 30)
+      x.fillStyle = ink; x.font = '15px sans-serif'; x.textAlign = 'center'
+      x.fillText(name, cx, cy + 22, SW / 2 - 12)
+    }
+    return cv.toDataURL('image/png')
+  }
   if (slabCount) {
     const hx = colorHex(color)
     const SW = 280, SH = slabCount === 1 ? 280 : 140, pad2 = 10, gap2 = 4
