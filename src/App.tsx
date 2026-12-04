@@ -60,6 +60,7 @@ const HRPage = lazy(() => import('./modules/hr/HRPage').then(m => ({ default: m.
 const AccountsPage = lazy(() => import('./modules/accounts/AccountsPage').then(m => ({ default: m.AccountsPage })))
 const DocumentsUploadPage = lazy(() => import('./modules/accounts/DocumentsUploadPage').then(m => ({ default: m.DocumentsUploadPage })))
 const DocumentReviewPage = lazy(() => import('./modules/accounts/DocumentReviewPage').then(m => ({ default: m.DocumentReviewPage })))
+const GeneratedDocumentsPage = lazy(() => import('./modules/accounts/GeneratedDocumentsPage').then(m => ({ default: m.GeneratedDocumentsPage })))
 const ResumeMatchPage = lazy(() => import('./modules/hr/ResumeMatchPage').then(m => ({ default: m.ResumeMatchPage })))
 const JDWizard = lazy(() => import('./modules/hr/JDWizard').then(m => ({ default: m.JDWizard })))
 const RecycleBin = lazy(() => import('./modules/recycle-bin/RecycleBin').then(m => ({ default: m.RecycleBin })))
@@ -263,6 +264,7 @@ function AppRoutes() {
           <Route path="accounts" element={<RequireRole module="accounts"><AccountsPage /></RequireRole>} />
           <Route path="accounts/documents" element={<RequireRole module="accounts"><DocumentsUploadPage /></RequireRole>} />
           <Route path="accounts/documents/:id" element={<RequireRole module="accounts"><DocumentReviewPage /></RequireRole>} />
+          <Route path="accounts/generated" element={<RequireRole module="accounts"><GeneratedDocumentsPage /></RequireRole>} />
           <Route path="hr" element={<RequireRole module="hr"><HRPage /></RequireRole>} />
           <Route path="recycle-bin" element={<RequireRole module="recycle-bin"><RecycleBin /></RequireRole>} />
           <Route path="hr/match" element={<RequireRole module="hr"><ResumeMatchPage /></RequireRole>} />

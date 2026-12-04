@@ -185,6 +185,8 @@ export function DocumentReviewPage() {
         invoicePdf: invoiceUpload,
         packingListPdf: packingUpload,
         savedAt: serverTimestamp(),
+        savedBy: user?.id ?? '',
+        savedByName: user?.name ?? '',
         updatedAt: serverTimestamp(),
       })
       setDoc_(prev => prev ? {
@@ -197,7 +199,7 @@ export function DocumentReviewPage() {
     } finally {
       setSavingFinal(false)
     }
-  }, [doc_, id])
+  }, [doc_, id, user])
 
   if (loading) {
     return <div className="flex items-center justify-center py-16 text-gray-600 text-sm gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
