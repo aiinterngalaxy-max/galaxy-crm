@@ -9,7 +9,7 @@ import { cn } from '../../lib/utils'
  * "Accounts" here is the accounting team, not customer accounts — the two mean
  * opposite things in a CRM and the wrong one is an easy assumption to make.
  *
- * Each card is one job the accountant does. Only the first is built; the rest
+ * Each card is one job the accountant does. Unbuilt ones
  * are shown greyed rather than hidden so the team can see where the workflow is
  * going, and so nobody hunts for a menu that does not exist yet.
  */
@@ -34,7 +34,7 @@ const SECTIONS: Section[] = [
     label: 'Generated Documents',
     description: 'Invoices and packing lists already produced, with their source files and version history.',
     icon: <FileText className="w-5 h-5" />,
-    soon: 'Next',
+    path: '/accounts/generated',
   },
   {
     label: 'Shipments',

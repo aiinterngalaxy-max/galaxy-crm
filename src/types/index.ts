@@ -789,6 +789,8 @@ export interface AccountDocument {
   invoiceNumber?: string
   generatedAt?: Timestamp
   savedAt?: Timestamp
+  savedBy?: string
+  savedByName?: string
   /** The generated invoice PDF, uploaded to the same Drive folder as the source. */
   invoicePdf?: { driveFileId: string; driveViewUrl: string }
   /** The generated packing list PDF. */
