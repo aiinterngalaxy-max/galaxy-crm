@@ -128,11 +128,10 @@ describe('icon set by material', () => {
 
 describe('icon chart', () => {
   it('groups panels by room, blank rooms under Unassigned', async () => {
-    const { groupByArea, chartCols, iconNumber, panelLabel } = await import('../../modules/projects/icons/iconChartPdf')
+    const { groupByArea, chartCols, panelLabel } = await import('../../modules/projects/icons/iconChartPdf')
     const a = { ...EMPTY_WIZARD, area: 'Ground Pooja' }, b = { ...EMPTY_WIZARD, area: ' ground pooja ' }, c = { ...EMPTY_WIZARD }
     expect(groupByArea([a, b, c]).map(g => [g.area, g.items.length])).toEqual([['Ground Pooja', 2], ['Unassigned', 1]])
     expect([1, 2, 3, 4, 6, 8].map(chartCols)).toEqual([1, 2, 2, 2, 3, 4])
-    expect(iconNumber('Elysia 27')).toBe('27')
     expect(panelLabel({ ...EMPTY_WIZARD, panel: 'Elysia', size: '4 Touch' })).toBe('4T')
   })
 })

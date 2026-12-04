@@ -1,4 +1,4 @@
-import { isLight, type Wizard } from './iconsData'
+import type { Wizard } from './iconsData'
 import { colorHex } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -14,9 +14,6 @@ export const loadLabel = (w: Wizard, id: string): string => {
 
 /** columns of the little icon / wire-load grids */
 export const chartCols = (n: number) => (n <= 2 ? Math.max(1, n) : n === 3 ? 2 : n === 4 ? 2 : n === 6 ? 3 : 4)
-
-/** number printed under an icon, e.g. "Elysia 27" -> "27" */
-export const iconNumber = (name: string) => name.replace(/^\w+\s+/, '')
 
 /** short panel label, e.g. "4T" for Elysia 4 Touch, otherwise the module size */
 export const panelLabel = (w: Wizard) =>
@@ -95,7 +92,7 @@ function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, he
   g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(1, 1, width - 2, height - 2)
 }
 
-/** One chart image for a panel: the icons with their numbers, or the wire-load labels in the same shape. */
+/** One chart image for a panel: the icons, or the wire-load labels in the same shape. */
 export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ url: string; w: number; h: number } | null> {
   const ids = keyIds(w)
   if (!ids.length) return null
@@ -107,12 +104,10 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   g.scale(SHARP, SHARP)
   // the icon chart is shown in the chosen plate colour; without a colour, and for wire loads, it is a white grid
   const plate = mode === 'icons' && w.color ? colorHex(w.color) : ''
-  const light = !!plate && isLight(plate)
   if (plate) paintPlate(g, slabsOf(w), width, height, plate)
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
   const glyph = !plate ? '#111' : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
-  const numberInk = !plate || light ? '#111' : '#fff'
   for (let i = 0; i < ids.length; i++) {
     const { x, y, w: bw, h: bh } = boxes[i]
     const mx = x + bw / 2, my = y + bh / 2
@@ -121,16 +116,14 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       const icon = iconById(w.icons[ids[i]] ?? '')
       const img = icon ? await loadImage(icon.src) : null
       if (icon && img) {
-        const size = Math.min(44, bh - 28)
+        const size = Math.min(48, bh - 24)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = glyph; tg.fillRect(0, 0, 128, 128)
         // a dark edge keeps the icon readable on pale plates such as silver and gold
         if (plate) { g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 4 }
-        g.drawImage(tint, mx - size / 2, my - size / 2 - 8, size, size)
+        g.drawImage(tint, mx - size / 2, my - size / 2, size, size)
         g.shadowColor = 'transparent'; g.shadowBlur = 0
-        g.fillStyle = numberInk; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
-        g.fillText(iconNumber(icon.name), mx, my + size / 2 + 8)
       }
     } else {
       const label = loadLabel(w, ids[i]).trim().toUpperCase()
