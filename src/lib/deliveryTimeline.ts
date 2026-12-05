@@ -11,6 +11,88 @@ export interface DeliveryItem {
   label: string
   qty: number
   checked: boolean
+  /** 'extra' = asked for outside the quotation; shown as "Update in quotation". */
+  source?: 'quotation' | 'extra'
+  /** For an extra: units the quotation must already cover before this one counts as added. */
+  quoteBase?: number
+}
+
+export interface QuoteLine {
+  label: string
+  qty: number
+  keys: string[]
+}
+
+/** Name comparison that ignores case, spacing, punctuation and a plural "s". */
+export function quoteKey(label: string): string {
+  return label.toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/s$/, '')
+}
+
+/** One line per product, with quantities added up across rooms and tabs. */
+export function quoteLines(rows: { label: string; altLabel?: string; quantity: number | null }[]): QuoteLine[] {
+  const byKey = new Map<string, QuoteLine>()
+  for (const r of rows) {
+    const key = quoteKey(r.label)
+    if (!key) continue
+    const line = byKey.get(key) ?? { label: r.label, qty: 0, keys: [key] }
+    line.qty += r.quantity ?? 0
+    const alt = quoteKey(r.altLabel ?? '')
+    if (alt && !line.keys.includes(alt)) line.keys.push(alt)
+    byKey.set(key, line)
+  }
+  return [...byKey.values()]
+}
+
+export function findQuoteLine(lines: QuoteLine[], label: string): QuoteLine | undefined {
+  const key = quoteKey(label)
+  return lines.find(l => l.keys[0] === key) ?? lines.find(l => l.keys.includes(key))
+}
+
+/**
+ * Where a new extra starts counting from: what the quotation already has of it,
+ * plus other extras of the same product still waiting to be added.
+ */
+export function extraBase(list: ProjectDelivery[], lines: QuoteLine[], label: string, skipId?: string): number {
+  const key = quoteKey(label)
+  const waiting = list.flatMap(d => d.items)
+    .filter(i => i.id !== skipId && i.source === 'extra' && quoteKey(i.label) === key)
+    .reduce((sum, i) => sum + i.qty, 0)
+  return (findQuoteLine(lines, label)?.qty ?? 0) + waiting
+}
+
+/**
+ * Compares the timeline with a fresh read of the quotation. An extra the
+ * quotation now covers becomes an ordinary quotation product (ticks are kept).
+ * Returns the same list object when nothing changed.
+ */
+export function reconcileWithQuote(list: ProjectDelivery[], lines: QuoteLine[]): { list: ProjectDelivery[]; added: string[] } {
+  const added: string[] = []
+  let changed = false
+  const next = list.map(d => ({
+    ...d,
+    items: d.items.map((i): DeliveryItem => {
+      const line = findQuoteLine(lines, i.label)
+      if (i.source === 'quotation') return i
+      // Saved before sources existed.
+      if (!i.source) {
+        changed = true
+        return line ? { ...i, source: 'quotation' } : { ...i, source: 'extra', quoteBase: 0 }
+      }
+      // Added while the quotation could not be read: start counting from now.
+      if (i.quoteBase === undefined) {
+        changed = true
+        return { ...i, quoteBase: line?.qty ?? 0 }
+      }
+      if (line && line.qty >= i.quoteBase + i.qty) {
+        changed = true
+        added.push(i.label)
+        const { quoteBase: _, ...rest } = i
+        return { ...rest, source: 'quotation' }
+      }
+      return i
+    }),
+  }))
+  return { list: changed ? next : list, added }
 }
 
 export interface ProjectDelivery {

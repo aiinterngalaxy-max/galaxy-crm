@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { BellRing, CalendarClock, CheckCircle2, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { BellRing, CalendarClock, CheckCircle2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
@@ -8,15 +8,19 @@ import { Textarea } from '../../components/ui/Textarea'
 import {
   db, collection, doc, getDocs, onSnapshot, runTransaction, serverTimestamp,
 } from '../../lib/firebase'
+import { fetchSoSheet } from '../../lib/soSheetParse'
 import { uploadToCloudinary } from '../../lib/cloudinaryUpload'
 import { compressForUpload } from '../../lib/uploadCompression'
 import { usePushSubscription } from '../../hooks/usePushSubscription'
 import {
-  approvalBlockers, daysUntil, deliveryPhase, hasOpenDelivery, istDateKey,
-  type DeliveryItem, type DeliveryPhase, type ProjectDelivery,
+  approvalBlockers, daysUntil, deliveryPhase, extraBase, hasOpenDelivery, istDateKey,
+  quoteLines, reconcileWithQuote,
+  type DeliveryItem, type DeliveryPhase, type ProjectDelivery, type QuoteLine,
 } from '../../lib/deliveryTimeline'
 import { cn } from '../../lib/utils'
 import toast from 'react-hot-toast'
+
+const QUOTE_REFRESH_MS = 2 * 60_000
 
 const QUICK_PRODUCTS = ['Door Lock', 'LCD', 'Lights', 'Curtains']
 
@@ -40,6 +44,7 @@ interface Props {
   projectId: string
   canManage: boolean
   userName: string
+  soLink?: string
 }
 
 interface Draft {
@@ -49,12 +54,17 @@ interface Draft {
   items: DeliveryItem[]
 }
 
-export function ProjectTimeline({ projectId, canManage, userName }: Props) {
+export function ProjectTimeline({ projectId, canManage, userName, soLink }: Props) {
   const [deliveries, setDeliveries] = useState<ProjectDelivery[]>([])
   const [loadError, setLoadError] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [newItem, setNewItem] = useState('')
   const [materials, setMaterials] = useState<{ label: string; qty: number }[]>([])
+  // null until the quotation has been read successfully.
+  const [quote, setQuote] = useState<QuoteLine[] | null>(null)
+  const [quoteError, setQuoteError] = useState('')
+  const [reading, setReading] = useState(false)
+  const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState<string | null>(null)
   const { status: pushStatus, subscribe } = usePushSubscription()
@@ -86,15 +96,69 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
     }
   }
 
+  // Reads the quotation behind the SO link and clears "Update in quotation" on
+  // any extra it now covers.
+  async function readQuote(): Promise<QuoteLine[] | null> {
+    if (!soLink) return null
+    setReading(true)
+    try {
+      const lines = quoteLines((await fetchSoSheet(soLink)).items)
+      setQuote(lines)
+      setQuoteError('')
+      if (canManage) await syncExtras(lines)
+      return lines
+    } catch (err) {
+      setQuoteError(err instanceof Error ? err.message : 'Could not read the SO link')
+      return null
+    } finally {
+      setReading(false)
+    }
+  }
+
+  async function syncExtras(lines: QuoteLine[]) {
+    let added: string[] = []
+    try {
+      await runTransaction(db, async tx => {
+        const ref = doc(db, 'projects', projectId)
+        const snap = await tx.get(ref)
+        const current = (snap.data()?.deliveries as ProjectDelivery[] | undefined) ?? []
+        const result = reconcileWithQuote(current, lines)
+        added = result.added
+        if (result.list !== current) tx.update(ref, { deliveries: result.list, updatedAt: serverTimestamp() })
+      })
+      if (added.length) toast.success(`Now in the quotation: ${added.join(', ')}`)
+    } catch (err) {
+      console.error('[ProjectTimeline] quotation sync failed:', err)
+      setQuoteError('Could not save the quotation changes to the timeline')
+    }
+  }
+
+  // Latest-closure ref so the timer never runs a stale copy.
+  const readRef = useRef(readQuote)
+  readRef.current = readQuote
+  useEffect(() => {
+    setQuote(null)
+    setQuoteError('')
+    if (!soLink) return
+    const refresh = () => { if (document.visibilityState === 'visible') readRef.current() }
+    readRef.current()
+    const timer = setInterval(refresh, QUOTE_REFRESH_MS)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
+  }, [soLink, projectId])
+
   // Edits one delivery that is still open.
   const patch = (id: string, apply: (d: ProjectDelivery) => ProjectDelivery) =>
     change(list => list.map(d => d.id === id && d.status !== 'approved' ? apply(d) : d))
 
   async function openForm(existing?: ProjectDelivery) {
     setNewItem('')
+    setSearch('')
     setDraft(existing
       ? { id: existing.id, date: existing.date, note: existing.note, items: existing.items }
       : { id: null, date: '', note: '', items: [] })
+    // A fresh read every time, so the list matches the quotation as it is now.
+    if (soLink) readQuote()
     try {
       const snap = await getDocs(collection(db, 'projects', projectId, 'orderItems'))
       setMaterials(snap.docs
@@ -107,19 +171,45 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
     }
   }
 
-  function addItem(label: string, qty = 1) {
+  function makeExtra(label: string, others: DeliveryItem[]): DeliveryItem {
+    const item: DeliveryItem = { id: newId(), label, qty: 1, checked: false, source: 'extra' }
+    // With a link that has not been read yet, the starting count is set on the next read.
+    if (!soLink || quote) {
+      const unsaved = [{ id: '', date: '', note: '', status: 'scheduled' as const, items: others.filter(i => !deliveries.some(d => d.items.some(x => x.id === i.id))) }]
+      item.quoteBase = extraBase([...deliveries, ...unsaved], quote ?? [], label)
+    }
+    return item
+  }
+
+  function addItem(label: string, qty: number, source: 'quotation' | 'extra') {
     const clean = label.trim()
     if (!clean) return
-    setDraft(d => !d || d.items.some(i => i.label.toLowerCase() === clean.toLowerCase())
-      ? d
-      : { ...d, items: [...d.items, { id: newId(), label: clean, qty, checked: false }] })
+    setDraft(d => {
+      if (!d || d.items.some(i => i.label.toLowerCase() === clean.toLowerCase() && i.source === source)) return d
+      const item: DeliveryItem = source === 'extra'
+        ? makeExtra(clean, d.items)
+        : { id: newId(), label: clean, qty, checked: false, source }
+      return { ...d, items: [...d.items, item] }
+    })
+  }
+
+  // The quotation calls an extra by another name: point it at that line.
+  function linkToQuote(deliveryId: string, itemId: string, label: string) {
+    change(list => list.map(d => d.id !== deliveryId ? d : {
+      ...d,
+      items: d.items.map(i => {
+        if (i.id !== itemId) return i
+        const { quoteBase: _, ...rest } = i
+        return { ...rest, label, source: 'quotation' as const }
+      }),
+    }))
   }
 
   async function saveDraft() {
     if (!draft) return
     // A product typed but not yet added still counts.
     const typed = newItem.trim()
-    const items = typed ? [...draft.items, { id: newId(), label: typed, qty: 1, checked: false }] : draft.items
+    const items = typed ? [...draft.items, makeExtra(typed, draft.items)] : draft.items
     if (!draft.date) return void toast.error('Pick the delivery date')
     if (items.length === 0) return void toast.error('Add at least one product')
     setSaving(true)
@@ -129,7 +219,8 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
           const moved = d.date !== draft.date
           const next: ProjectDelivery = {
             ...d, date: draft.date, note: draft.note.trim(),
-            items: moved ? items.map(i => ({ ...i, checked: false })) : items,
+            // Ticks made while this form was open are kept.
+            items: items.map(i => ({ ...i, checked: moved ? false : d.items.find(x => x.id === i.id)?.checked ?? i.checked })),
           }
           if (moved) {
             delete next.challanUrl
@@ -143,7 +234,10 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
           status: 'scheduled' as const, createdByName: userName,
         }])
     setSaving(false)
-    if (ok) setDraft(null)
+    if (ok) {
+      setDraft(null)
+      if (quote) syncExtras(quote)
+    }
   }
 
   async function uploadChallan(delivery: ProjectDelivery, file: File) {
@@ -182,11 +276,18 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
     a.status !== b.status ? (a.status === 'approved' ? 1 : -1)
       : a.status === 'approved' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date))
 
+  const matches = (quote ?? []).filter(l => l.label.toLowerCase().includes(search.trim().toLowerCase()))
+
   return (
     <div data-tour="project-timeline">
       <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
         <h2 className="section-header">Timeline</h2>
         <div className="flex items-center gap-2">
+          {soLink && (
+            <Button size="sm" variant="secondary" loading={reading} icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={() => readQuote()}>
+              Refresh quotation
+            </Button>
+          )}
           {(pushStatus === 'default' || pushStatus === 'subscribing') && (
             <Button size="sm" variant="secondary" loading={pushStatus === 'subscribing'}
               icon={<BellRing className="w-3.5 h-3.5" />} onClick={subscribe}>
@@ -200,6 +301,8 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
           )}
         </div>
       </div>
+
+      {quoteError && <p className="text-sm text-red-400 mb-2">Quotation not read: {quoteError}</p>}
 
       {loadError && <p className="text-sm text-red-400 mb-2">Could not load the timeline: {loadError}</p>}
 
@@ -245,7 +348,7 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
 
               <ul className="mt-3 space-y-1">
                 {d.items.map(item => (
-                  <li key={item.id}>
+                  <li key={item.id} className="flex items-center gap-2 flex-wrap">
                     <label className={cn('flex items-center gap-2 text-sm py-1', canManage && checkDay ? 'cursor-pointer' : 'opacity-70')}>
                       <input type="checkbox" className="w-4 h-4 accent-amber-500" checked={item.checked}
                         disabled={!canManage || !checkDay}
@@ -256,6 +359,17 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
                       <span className={cn('text-gray-200', item.checked && 'line-through text-gray-500')}>{item.label}</span>
                       <span className="text-xs text-gray-500">× {item.qty}</span>
                     </label>
+                    {item.source === 'extra' && (
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-red-900/40 text-red-300">Update in quotation</span>
+                    )}
+                    {item.source === 'extra' && canManage && quote && quote.length > 0 && (
+                      <select aria-label={`Quotation line for ${item.label}`} value=""
+                        className="max-w-[11rem] bg-gray-900 border border-gray-700 rounded-lg px-1.5 py-0.5 text-xs text-gray-400"
+                        onChange={e => { if (e.target.value) linkToQuote(d.id, item.id, e.target.value) }}>
+                        <option value="">Already there as…</option>
+                        {quote.map(l => <option key={l.keys[0]} value={l.label}>{l.label}</option>)}
+                      </select>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -273,6 +387,11 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
                     <input type="file" accept="image/*,application/pdf" className="hidden" disabled={uploading !== null}
                       onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadChallan(d, f) }} />
                   </label>
+                )}
+                {canManage && open && (
+                  <Button size="sm" variant="secondary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => openForm(d)}>
+                    Extra product
+                  </Button>
                 )}
                 {canManage && open && (
                   <Button size="sm" disabled={blockers.length > 0} icon={<CheckCircle2 className="w-3.5 h-3.5" />} onClick={() => approve(d)}>
@@ -306,10 +425,14 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
               value={draft.note} onChange={e => setDraft({ ...draft, note: e.target.value })} />
             <div>
               <p className="text-sm text-gray-300 mb-2">Products to send</p>
-              <div className="space-y-1.5 mb-2">
+              {draft.items.length === 0 && <p className="text-xs text-gray-500 mb-2">Nothing added yet.</p>}
+              <div className="space-y-1.5">
                 {draft.items.map(item => (
                   <div key={item.id} className="flex items-center gap-2">
-                    <span className="flex-1 text-sm text-gray-200">{item.label}</span>
+                    <span className="flex-1 min-w-0 text-sm text-gray-200">
+                      {item.label}
+                      {item.source === 'extra' && <span className="ml-2 text-xs text-red-300">Update in quotation</span>}
+                    </span>
                     <input type="number" min={1} aria-label={`Quantity of ${item.label}`} value={item.qty}
                       className="w-20 bg-gray-900 border border-gray-700 rounded-lg px-2 py-1 text-sm text-gray-100"
                       onChange={e => {
@@ -323,26 +446,33 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2">
-                <div className="flex-1">
-                  <Input placeholder="Type a product and press Enter" value={newItem}
-                    onChange={e => setNewItem(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addItem(newItem); setNewItem('') } }} />
-                </div>
-                <Button variant="secondary" onClick={() => { addItem(newItem); setNewItem('') }}>Add</Button>
-              </div>
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {QUICK_PRODUCTS.map(p => (
-                  <button key={p} type="button" onClick={() => addItem(p)}
-                    className="text-xs px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">+ {p}</button>
-                ))}
-              </div>
-              {materials.length > 0 && (
-                <div className="mt-3">
+            </div>
+
+            <div>
+              <p className="text-sm text-gray-300 mb-2">From the quotation (SO link)</p>
+              {!soLink && <p className="text-xs text-amber-300">No SO link on this project yet. Add it with "Upload SO Link" at the top of the page.</p>}
+              {soLink && reading && <p className="text-xs text-gray-500">Reading the quotation…</p>}
+              {soLink && !reading && quoteError && <p className="text-xs text-red-400">{quoteError}</p>}
+              {quote && (
+                <>
+                  {quote.length > 8 && <Input placeholder="Search the quotation" value={search} onChange={e => setSearch(e.target.value)} />}
+                  <div className="flex flex-wrap gap-1.5 mt-2 max-h-40 overflow-y-auto">
+                    {matches.map(l => (
+                      <button key={l.keys[0]} type="button" onClick={() => addItem(l.label, l.qty, 'quotation')}
+                        className="text-xs text-left px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">
+                        + {l.label} × {l.qty}
+                      </button>
+                    ))}
+                    {matches.length === 0 && <p className="text-xs text-gray-500">No matching product in the quotation.</p>}
+                  </div>
+                </>
+              )}
+              {!quote && !reading && materials.length > 0 && (
+                <div className="mt-2">
                   <p className="text-xs text-gray-500 mb-1">Pending in this project's materials</p>
                   <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
                     {materials.map((m, i) => (
-                      <button key={`${m.label}-${i}`} type="button" onClick={() => addItem(m.label, m.qty)}
+                      <button key={`${m.label}-${i}`} type="button" onClick={() => addItem(m.label, m.qty, 'quotation')}
                         className="text-xs px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">
                         + {m.label} × {m.qty}
                       </button>
@@ -350,6 +480,25 @@ export function ProjectTimeline({ projectId, canManage, userName }: Props) {
                   </div>
                 </div>
               )}
+            </div>
+
+            <div>
+              <p className="text-sm text-gray-300 mb-1">Extra product asked by the client</p>
+              <p className="text-xs text-gray-500 mb-2">Not in the quotation. It stays marked "Update in quotation" until the quotation includes it.</p>
+              <div className="flex gap-2">
+                <div className="flex-1">
+                  <Input placeholder="Type the extra product and press Enter" value={newItem}
+                    onChange={e => setNewItem(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addItem(newItem, 1, 'extra'); setNewItem('') } }} />
+                </div>
+                <Button variant="secondary" onClick={() => { addItem(newItem, 1, 'extra'); setNewItem('') }}>Add extra</Button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {QUICK_PRODUCTS.map(p => (
+                  <button key={p} type="button" onClick={() => addItem(p, 1, 'extra')}
+                    className="text-xs px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">+ {p}</button>
+                ))}
+              </div>
             </div>
           </div>
         )}

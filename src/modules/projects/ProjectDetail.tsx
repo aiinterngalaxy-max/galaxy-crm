@@ -1580,7 +1580,7 @@ export function ProjectDetail() {
       </Card>
 
       {/* ── Timeline (scheduled deliveries) ── */}
-      {id && <ProjectTimeline projectId={id} canManage={canManage} userName={user?.name || user?.email || 'Unknown'} />}
+      {id && <ProjectTimeline projectId={id} soLink={(project as any)?.soLink || undefined} canManage={canManage} userName={user?.name || user?.email || 'Unknown'} />}
 
       {/* ── Workflow ── */}
       <div data-tour="workflow-stages">

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { approvalBlockers, deliveryPhase, istDateKey, type ProjectDelivery } from '../deliveryTimeline'
+import { approvalBlockers, deliveryPhase, extraBase, istDateKey, quoteLines, reconcileWithQuote, type ProjectDelivery } from '../deliveryTimeline'
 
 // 2026-12-07 is a Monday.
 const monday: ProjectDelivery = {
@@ -26,6 +26,43 @@ describe('delivery timeline rules', () => {
     expect(approvalBlockers(monday, '2026-12-06')).toHaveLength(1)
     expect(approvalBlockers({ ...monday, challanUrl: undefined }, '2026-12-07')).toEqual(['Challan photo not uploaded'])
     expect(approvalBlockers({ ...monday, items: [{ ...monday.items[0], checked: false }] }, '2026-12-07')).toEqual(['1 product not ticked'])
+  })
+})
+
+describe('timeline against the quotation', () => {
+  const lines = (...rows: [string, number][]) => quoteLines(rows.map(([label, quantity]) => ({ label, quantity })))
+  const withExtra = (label: string, qty: number, quoteBase: number): ProjectDelivery[] =>
+    [{ ...monday, items: [{ id: 'x', label, qty, checked: true, source: 'extra', quoteBase }] }]
+
+  it('adds up one product listed in several rooms', () => {
+    expect(lines(['Door Lock', 1], ['door locks', 2])).toMatchObject([{ label: 'Door Lock', qty: 3 }])
+  })
+
+  it('keeps an extra flagged until the quotation has it, then keeps the tick', () => {
+    const list = withExtra('Video Door Phone', 1, 0)
+    expect(reconcileWithQuote(list, lines(['Door Lock', 1])).list).toBe(list)
+    const after = reconcileWithQuote(list, lines(['video door-phone', 1]))
+    expect(after.added).toEqual(['Video Door Phone'])
+    expect(after.list[0].items).toEqual([{ id: 'x', label: 'Video Door Phone', qty: 1, checked: true, source: 'quotation' }])
+  })
+
+  it('needs the quantity to go up when more of a quoted product is asked for', () => {
+    const base = extraBase([], lines(['Door Lock', 2]), 'Door Lock')
+    expect(base).toBe(2)
+    expect(reconcileWithQuote(withExtra('Door Lock', 1, base), lines(['Door Lock', 2])).added).toEqual([])
+    expect(reconcileWithQuote(withExtra('Door Lock', 1, base), lines(['Door Lock', 3])).added).toEqual(['Door Lock'])
+  })
+
+  it('counts extras already waiting, so one new unit does not clear two requests', () => {
+    expect(extraBase(withExtra('Door Lock', 1, 0), [], 'Door Lock')).toBe(1)
+  })
+
+  it('classifies products saved before this change', () => {
+    const old: ProjectDelivery[] = [{ ...monday, items: [
+      { id: '1', label: 'Door Lock', qty: 1, checked: false },
+      { id: '2', label: 'Curtains', qty: 1, checked: false },
+    ] }]
+    expect(reconcileWithQuote(old, lines(['Door Lock', 1])).list[0].items.map(i => i.source)).toEqual(['quotation', 'extra'])
   })
 })
 

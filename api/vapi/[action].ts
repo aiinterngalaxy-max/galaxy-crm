@@ -1506,7 +1506,7 @@ async function handleDeliveryReminders(req: VercelRequest, res: VercelResponse) 
   const errors: string[] = []
 
   for (const { projectId, title, pm, delivery, days } of due) {
-    const products = (delivery.items || []).map((i: any) => `${i.label} × ${i.qty}`).join(', ')
+    const products = (delivery.items || []).map((i: any) => `${i.label} × ${i.qty}${i.source === 'extra' ? ' (update in quotation)' : ''}`).join(', ')
     const day = new Date(`${delivery.date}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' })
     const heading = days > 0 ? `Send products on ${day}: ${title}`
       : days === 0 ? `Delivery today: ${title}`
