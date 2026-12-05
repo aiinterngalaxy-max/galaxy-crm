@@ -32,6 +32,8 @@ export interface Shipment extends ShipmentDetails {
   documents: ShipmentDoc[]
   createdByName: string
   createdAtMs: number
+  /** Deleted from the list. The record stays so the mailbox import doesn't bring it back. */
+  removed?: boolean
 }
 
 export const EMPTY_DETAILS: ShipmentDetails = {
@@ -79,6 +81,7 @@ export function needsRefresh(s: Shipment, now: number): boolean {
 export function filterShipments(list: Shipment[], search: string, show: 'all' | 'active' | 'delivered'): Shipment[] {
   const needle = search.trim().toLowerCase()
   return list
+    .filter(s => !s.removed)
     .filter(s => show === 'all' || (show === 'delivered') === !!s.tracking?.delivered)
     .filter(s => !needle ||
       `${s.trackingNumber} ${s.supplier} ${s.product} ${s.invoiceNumber} ${s.tracking?.origin ?? ''}`

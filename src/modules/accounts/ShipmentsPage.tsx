@@ -13,7 +13,6 @@ import { uploadToDrive } from '../../lib/googleDrive'
 import { getDriveAccessToken } from '../../lib/googleDriveAuth'
 import { extractRawText } from '../../lib/documentExtraction'
 import { callClaude } from '../../lib/ai'
-import { trashItem } from '../../lib/trash'
 import {
   EMPTY_DETAILS, dutyAmount, dutyMismatch, extractionPrompt, filterShipments, needsRefresh,
   parseTrackingNumbers, readExtraction, shipmentFacts, trackDate,
@@ -86,7 +85,7 @@ export function ShipmentsPage() {
     setLoading(false)
     if (!autoRefreshed.current && !snap.metadata.fromCache) {
       autoRefreshed.current = true
-      refresh(rows.filter(s => needsRefresh(s, Date.now())).map(s => s.trackingNumber), true)
+      refresh(rows.filter(s => !s.removed && needsRefresh(s, Date.now())).map(s => s.trackingNumber), true)
     }
   }, err => {
     console.error('[shipments] listener failed', err)
@@ -103,7 +102,12 @@ export function ShipmentsPage() {
       const added: string[] = []
       for (const n of valid) {
         const ref = doc(db, COLLECTION, n)
-        if ((await getDoc(ref)).exists()) { toast(`${n} is already in the list`); continue }
+        const found = await getDoc(ref)
+        if (found.exists()) {
+          if (found.data()?.removed) { await updateDoc(ref, { removed: false }); added.push(n) }
+          else toast(`${n} is already in the list`)
+          continue
+        }
         await setDoc(ref, {
           ...EMPTY_DETAILS,
           trackingNumber: n,
@@ -136,7 +140,7 @@ export function ShipmentsPage() {
           <p className="text-sm text-gray-500 mt-0.5">FedEx tracking, ETA, origin, product and duty</p>
         </div>
         <Button variant="secondary" size="sm" disabled={busy} icon={<RefreshCw className={cn('w-4 h-4', busy && 'animate-spin')} />}
-          onClick={() => refresh(list.filter(s => !s.tracking?.delivered || needsRefresh(s, Date.now())).map(s => s.trackingNumber))}>
+          onClick={() => refresh(list.filter(s => !s.removed && (!s.tracking?.delivered || needsRefresh(s, Date.now()))).map(s => s.trackingNumber))}>
           Refresh
         </Button>
       </div>
@@ -173,7 +177,7 @@ export function ShipmentsPage() {
       )}
       {!loading && error && <Card><p className="text-sm text-red-400 text-center py-6">Could not load shipments: {error}</p></Card>}
       {!loading && !error && shown.length === 0 && (
-        <Card><p className="text-sm text-gray-500 text-center py-6">{list.length ? 'Nothing matches.' : 'No shipments yet. Add a tracking number above.'}</p></Card>
+        <Card><p className="text-sm text-gray-500 text-center py-6">{list.some(s => !s.removed) ? 'Nothing matches.' : 'No shipments yet. Add a tracking number above.'}</p></Card>
       )}
 
       <div className="space-y-2">
@@ -226,7 +230,6 @@ function pickDetails(s: Shipment): ShipmentDetails {
 }
 
 function ShipmentEditor({ shipment: s }: { shipment: Shipment }) {
-  const { user } = useAuth()
   const [draft, setDraft] = useState<ShipmentDetails>(() => pickDetails(s))
   const [working, setWorking] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -275,8 +278,8 @@ function ShipmentEditor({ shipment: s }: { shipment: Shipment }) {
 
   const remove = async () => {
     try {
-      await trashItem(COLLECTION, s.id, user?.id ?? '', user?.name ?? '')
-      toast.success('Moved to Recycle Bin')
+      await updateDoc(doc(db, COLLECTION, s.id), { removed: true })
+      toast.success('Removed. Add the number again to bring it back.')
     } catch {
       toast.error('Could not delete')
     }
