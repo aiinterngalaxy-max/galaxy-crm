@@ -28,6 +28,7 @@ import type { Project, Milestone, MilestoneStatus, SiteReport, User as AppUser }
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { ProjectMaterials } from './ProjectMaterials'
 import { ProjectTimeline } from './ProjectTimeline'
+import { ProjectTracker } from './ProjectTracker'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
 import { ProjectRoomWise } from './ProjectRoomWise'
 import { pickClientName } from './icons/clientName'
@@ -90,6 +91,8 @@ interface WorkflowStage {
   notes: string
   deadline: string
   status: 'locked' | 'in_progress' | 'completed'
+  // When the last task was ticked; absent on stages finished before this existed.
+  completedAt?: string | null
   // Optional: absent on stages created before this existed.
   stockLog?: StockLogRow[]
 }
@@ -530,8 +533,10 @@ export function ProjectDetail() {
     const allDone = newTasks.every(t => t.completed)
     const newStatus: WorkflowStage['status'] = allDone ? 'completed' : 'in_progress'
 
+    const completedAt = allDone ? new Date().toISOString() : null
+
     const updated = workflowStages.map(s =>
-      s.id === stage.id ? { ...s, tasks: newTasks, status: newStatus } : s
+      s.id === stage.id ? { ...s, tasks: newTasks, status: newStatus, completedAt } : s
     )
     setWorkflowStages(updated)
 
@@ -539,6 +544,7 @@ export function ProjectDetail() {
       await updateDoc(doc(db, 'projects', id, 'workflow', stage.id), {
         tasks: newTasks,
         status: newStatus,
+        completedAt,
         updatedAt: serverTimestamp(),
       })
       // Update project completion
@@ -1578,6 +1584,15 @@ export function ProjectDetail() {
           </div>
         )}
       </Card>
+
+      {/* ── Tracking + report for this project's client ── */}
+      {project && (
+        <ProjectTracker project={project} stages={workflowStages} reports={reports}
+          onSelectStage={stageId => {
+            setExpandedStage(stageId)
+            document.querySelector('[data-tour="workflow-stages"]')?.scrollIntoView({ behavior: 'smooth' })
+          }} />
+      )}
 
       {/* ── Timeline (scheduled deliveries) ── */}
       {id && <ProjectTimeline projectId={id} soLink={(project as any)?.soLink || undefined} canManage={canManage} userName={user?.name || user?.email || 'Unknown'} />}
