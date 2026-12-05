@@ -6,7 +6,7 @@ import { Modal } from '../../components/ui/Modal'
 import { Input } from '../../components/ui/Input'
 import { Textarea } from '../../components/ui/Textarea'
 import {
-  db, collection, doc, getDocs, onSnapshot, runTransaction, serverTimestamp,
+  db, doc, onSnapshot, runTransaction, serverTimestamp,
 } from '../../lib/firebase'
 import { fetchSoSheet } from '../../lib/soSheetParse'
 import { uploadToCloudinary } from '../../lib/cloudinaryUpload'
@@ -59,12 +59,10 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
   const [loadError, setLoadError] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [newItem, setNewItem] = useState('')
-  const [materials, setMaterials] = useState<{ label: string; qty: number }[]>([])
   // null until the quotation has been read successfully.
   const [quote, setQuote] = useState<QuoteLine[] | null>(null)
   const [quoteError, setQuoteError] = useState('')
   const [reading, setReading] = useState(false)
-  const [search, setSearch] = useState('')
   // The last successful read, saved on the project so the list shows at once
   // while a fresh copy (slow for sheets with pictures) is downloading.
   const [saved, setSaved] = useState<{ link: string; lines: QuoteLine[] } | null>(null)
@@ -167,24 +165,13 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
   const patch = (id: string, apply: (d: ProjectDelivery) => ProjectDelivery) =>
     change(list => list.map(d => d.id === id && d.status !== 'approved' ? apply(d) : d))
 
-  async function openForm(existing?: ProjectDelivery, preset: DeliveryItem[] = []) {
+  function openForm(existing?: ProjectDelivery, preset: DeliveryItem[] = []) {
     setNewItem('')
-    setSearch('')
     setDraft(existing
       ? { id: existing.id, date: existing.date, note: existing.note, items: existing.items }
       : { id: null, date: '', note: '', items: preset })
     // A fresh read every time, so the list matches the quotation as it is now.
     if (soLink) readQuote()
-    try {
-      const snap = await getDocs(collection(db, 'projects', projectId, 'orderItems'))
-      setMaterials(snap.docs
-        .map(d => d.data() as { itemName?: string; orderedQty?: number; deliveredQty?: number })
-        .map(o => ({ label: o.itemName || '', qty: (o.orderedQty || 0) - (o.deliveredQty || 0) }))
-        .filter(m => m.label && m.qty > 0))
-    } catch {
-      setMaterials([])
-      toast.error('Could not load this project\'s materials - type the products instead')
-    }
   }
 
   function makeExtra(label: string, others: DeliveryItem[]): DeliveryItem {
@@ -197,16 +184,12 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
     return item
   }
 
-  function addItem(label: string, qty: number, source: 'quotation' | 'extra') {
+  function addExtra(label: string) {
     const clean = label.trim()
     if (!clean) return
-    setDraft(d => {
-      if (!d || d.items.some(i => i.label.toLowerCase() === clean.toLowerCase() && i.source === source)) return d
-      const item: DeliveryItem = source === 'extra'
-        ? makeExtra(clean, d.items)
-        : { id: newId(), label: clean, qty, checked: false, source }
-      return { ...d, items: [...d.items, item] }
-    })
+    setDraft(d => !d || d.items.some(i => i.source === 'extra' && i.label.toLowerCase() === clean.toLowerCase())
+      ? d
+      : { ...d, items: [...d.items, makeExtra(clean, d.items)] })
   }
 
   // The quotation calls an extra by another name: point it at that line.
@@ -293,7 +276,6 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
       : a.status === 'approved' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date))
 
   const shown = quote ?? (saved && saved.link === soLink ? saved.lines : null)
-  const matches = (shown ?? []).filter(l => l.label.toLowerCase().includes(search.trim().toLowerCase()))
   const visible = (shown ?? []).filter(l => l.label.toLowerCase().includes(filter.trim().toLowerCase()))
   const chosen = (shown ?? []).filter(l => picked.includes(l.keys[0]))
   const scheduledQty = (line: QuoteLine) => deliveries.flatMap(d => d.items)
@@ -322,7 +304,7 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
             </Button>
           )}
           {canManage && (
-            <Button size="sm" variant="secondary" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => openForm()}>
+            <Button size="sm" variant="secondary" icon={<Plus className="w-3.5 h-3.5" />} onClick={scheduleChosen}>
               Add Delivery
             </Button>
           )}
@@ -493,7 +475,11 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
               value={draft.note} onChange={e => setDraft({ ...draft, note: e.target.value })} />
             <div>
               <p className="text-sm text-gray-300 mb-2">Products to send</p>
-              {draft.items.length === 0 && <p className="text-xs text-gray-500 mb-2">Nothing added yet.</p>}
+              {draft.items.length === 0 && (
+                <p className="text-xs text-gray-500 mb-2">
+                  Nothing added yet. For quotation products, close this, tick them under "Products in quotation" and press Schedule delivery.
+                </p>
+              )}
               <div className="space-y-1.5">
                 {draft.items.map(item => (
                   <div key={item.id} className="flex items-center gap-2">
@@ -517,53 +503,19 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
             </div>
 
             <div>
-              <p className="text-sm text-gray-300 mb-2">From the quotation (SO link)</p>
-              {!soLink && <p className="text-xs text-amber-300">No SO link on this project yet. Add it with "Upload SO Link" at the top of the page.</p>}
-              {soLink && reading && <p className="text-xs text-gray-500">Reading the quotation…</p>}
-              {soLink && !reading && quoteError && <p className="text-xs text-red-400">{quoteError}</p>}
-              {shown && (
-                <>
-                  {shown.length > 8 && <Input placeholder="Search the quotation" value={search} onChange={e => setSearch(e.target.value)} />}
-                  <div className="flex flex-wrap gap-1.5 mt-2 max-h-40 overflow-y-auto">
-                    {matches.map(l => (
-                      <button key={l.keys[0]} type="button" onClick={() => addItem(l.label, l.qty, 'quotation')}
-                        className="text-xs text-left px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">
-                        + {l.label} × {l.qty}
-                      </button>
-                    ))}
-                    {matches.length === 0 && <p className="text-xs text-gray-500">No matching product in the quotation.</p>}
-                  </div>
-                </>
-              )}
-              {!shown && !reading && materials.length > 0 && (
-                <div className="mt-2">
-                  <p className="text-xs text-gray-500 mb-1">Pending in this project's materials</p>
-                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-                    {materials.map((m, i) => (
-                      <button key={`${m.label}-${i}`} type="button" onClick={() => addItem(m.label, m.qty, 'quotation')}
-                        className="text-xs px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">
-                        + {m.label} × {m.qty}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div>
               <p className="text-sm text-gray-300 mb-1">Extra product asked by the client</p>
               <p className="text-xs text-gray-500 mb-2">Not in the quotation. It stays marked "Update in quotation" until the quotation includes it.</p>
               <div className="flex gap-2">
                 <div className="flex-1">
                   <Input placeholder="Type the extra product and press Enter" value={newItem}
                     onChange={e => setNewItem(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addItem(newItem, 1, 'extra'); setNewItem('') } }} />
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addExtra(newItem); setNewItem('') } }} />
                 </div>
-                <Button variant="secondary" onClick={() => { addItem(newItem, 1, 'extra'); setNewItem('') }}>Add extra</Button>
+                <Button variant="secondary" onClick={() => { addExtra(newItem); setNewItem('') }}>Add extra</Button>
               </div>
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {QUICK_PRODUCTS.map(p => (
-                  <button key={p} type="button" onClick={() => addItem(p, 1, 'extra')}
+                  <button key={p} type="button" onClick={() => addExtra(p)}
                     className="text-xs px-2 py-1 rounded-full border border-gray-700 text-gray-300 hover:border-gray-500">+ {p}</button>
                 ))}
               </div>
