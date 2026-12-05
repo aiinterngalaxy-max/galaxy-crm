@@ -25,6 +25,40 @@ export const technologiesFor = (panel: string, material: string): readonly strin
   : material === 'Skin' ? ['Remote Based', 'WiFi', 'Zigbee']
   : TECHNOLOGIES
 
+/** Step ids index STEP_TITLES. Step 3 is Accessories on a Touch Panel and Socket on Elysia. */
+const TOUCH_ORDER = [0, 1, 2, 3, 4, 5, 6, 7]
+/** Elysia asks Color and Technology straight after Material, then Size, Socket and Icons. */
+const ELYSIA_ORDER = [0, 1, 5, 6, 2, 3, 4, 7]
+export const stepOrder = (panel: string): number[] => (panel === 'Elysia' ? ELYSIA_ORDER : TOUCH_ORDER)
+export const stepAfter = (step: number, panel: string): number => {
+  const order = stepOrder(panel)
+  return order[Math.min(order.length - 1, order.indexOf(step) + 1)]
+}
+export const stepBefore = (step: number, panel: string): number => {
+  const order = stepOrder(panel)
+  return order[Math.max(0, order.indexOf(step) - 1)]
+}
+export const stepLabel = (step: number, panel: string): string => (panel === 'Elysia' && step === 3 ? 'Socket' : STEP_LABELS[step])
+export const stepTitle = (step: number, panel: string): string => (panel === 'Elysia' && step === 3 ? 'Socket' : STEP_TITLES[step])
+
+/** Socket plates that can go with an Elysia panel (the names used in Inventory). */
+export const ELYSIA_SOCKETS = ['Single Socket USB C', 'Single Socket 5Pin', 'Single Socket 3Pin', 'Double Socket USB C', 'Double Socket 5Pin', 'Apple Wire Socket'] as const
+
+export const socketCount = (w: Wizard): number => Object.values(w.sockets ?? {}).reduce((n, q) => n + q, 0)
+
+export function setSocketQty(w: Wizard, name: string, qty: number): Wizard {
+  const { [name]: _old, ...rest } = w.sockets ?? {}
+  return { ...w, sockets: qty > 0 ? { ...rest, [name]: qty } : rest }
+}
+
+/** "Without socket", or the chosen sockets. Blank for a Touch Panel or when not answered. */
+export function socketSummary(w: Wizard): string {
+  if (w.panel !== 'Elysia' || !w.socket) return ''
+  if (w.socket === 'without') return 'Without socket'
+  const list = Object.entries(w.sockets ?? {}).map(([name, qty]) => `${name} × ${qty}`)
+  return list.length ? `With socket: ${list.join(', ')}` : 'With socket'
+}
+
 export interface SizeOption {
   value: string
   /** boxes drawn in the little red outline icon: [columns, rows] */
@@ -126,10 +160,14 @@ export interface Wizard {
   area?: string
   /** `${placedId}:${keyIndex}` → what that key switches, e.g. COB, FAN */
   loads?: Record<string, string>
+  /** Elysia only: whether sockets go with this panel */
+  socket?: '' | 'with' | 'without'
+  /** socket name → how many, per panel */
+  sockets?: Record<string, number>
 }
 
 export const EMPTY_WIZARD: Wizard = {
-  panel: '', material: '', size: '', sizeVariant: '', accessories: [], icons: {}, color: '', technology: '', qty: 1, note: '', area: '', loads: {},
+  panel: '', material: '', size: '', sizeVariant: '', accessories: [], icons: {}, color: '', technology: '', qty: 1, note: '', area: '', loads: {}, socket: '', sockets: {},
 }
 
 export const moduleCount = (size: string) => Number(size.match(/^(\d+)/)?.[1] ?? 0)
@@ -165,7 +203,7 @@ export function isStepValid(step: number, w: Wizard): boolean {
     case 0: return !!w.panel
     case 1: return !!w.material
     case 2: return !!w.size
-    case 3: return w.panel === 'Elysia' || w.accessories.length > 0 // Elysia accessories are optional
+    case 3: return w.panel === 'Elysia' ? w.socket === 'without' || (w.socket === 'with' && socketCount(w) > 0) : w.accessories.length > 0
     case 4: return true
     case 5: return !!w.color
     case 6: return !!w.technology
@@ -179,6 +217,7 @@ export function caption(step: number, w: Wizard): string {
     case 0: return w.panel
     case 1: return w.material
     case 2: return w.size
+    case 3: return w.panel !== 'Elysia' || !w.socket ? '' : w.socket === 'with' ? 'With socket' : 'No socket'
     case 5: return w.color
     case 6: return w.technology
     default: return ''
@@ -191,7 +230,7 @@ export function clearStep(step: number, w: Wizard): Wizard {
     case 0: return { ...w, panel: '' }
     case 1: return { ...w, material: '' }
     case 2: return { ...w, size: '', sizeVariant: '', accessories: [], icons: {} }
-    case 3: return { ...w, accessories: [], icons: {} }
+    case 3: return w.panel === 'Elysia' ? { ...w, socket: '', sockets: {} } : { ...w, accessories: [], icons: {} }
     case 4: return { ...w, icons: {} }
     case 5: return { ...w, color: '' }
     case 6: return { ...w, technology: '' }
