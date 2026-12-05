@@ -34,6 +34,8 @@ export interface Shipment extends ShipmentDetails {
   createdAtMs: number
   /** Deleted from the list. The record stays so the mailbox import doesn't bring it back. */
   removed?: boolean
+  /** What the FedEx Import Tool download says about this shipment. */
+  fit?: FitInfo
 }
 
 export const EMPTY_DETAILS: ShipmentDetails = {
@@ -78,15 +80,104 @@ export function needsRefresh(s: Shipment, now: number): boolean {
   return !s.tracking || now - s.tracking.fetchedAt > REFRESH_AFTER_MS
 }
 
-export function filterShipments(list: Shipment[], search: string, show: 'all' | 'active' | 'delivered'): Shipment[] {
+export type ShipmentBox = 'all' | 'transit' | 'documents' | 'payment' | 'cleared'
+
+export const BOXES: [ShipmentBox, string][] = [
+  ['transit', 'In transit'], ['documents', 'Document missing'], ['payment', 'Payment pending'],
+  ['cleared', 'Customs cleared'], ['all', 'All shipments'],
+]
+
+const isDelivered = (s: Shipment) => !!s.tracking?.delivered || /^delivered$/i.test(s.fit?.status ?? '')
+
+/** Which of the dashboard boxes a shipment counts in, besides "all". Delivered ones count in none. */
+export function inBox(s: Shipment, box: ShipmentBox): boolean {
+  if (box === 'all') return true
+  if (isDelivered(s)) return false
+  const documents = /document/i.test(s.fit?.status ?? '')
+  if (box === 'documents') return documents
+  if (box === 'payment') return /pending/i.test(`${s.fit?.dutiesStatus ?? ''} ${s.fit?.status ?? ''}`)
+  if (box === 'cleared') {
+    return /clear/i.test(s.fit?.status ?? '') ||
+      !!s.tracking?.events?.some(e => /release\s*-\s*import|clearance completed/i.test(e.description))
+  }
+  return !documents
+}
+
+export const shipDay = (s: Shipment) => (s.fit?.shipDate || s.tracking?.shipDate || '').slice(0, 10)
+export const statusOf = (s: Shipment) => s.tracking?.status || s.fit?.status || (s.trackingError ? 'FedEx error' : 'Not fetched')
+
+export function filterShipments(list: Shipment[], search: string, box: ShipmentBox): Shipment[] {
   const needle = search.trim().toLowerCase()
   return list
-    .filter(s => !s.removed)
-    .filter(s => show === 'all' || (show === 'delivered') === !!s.tracking?.delivered)
+    .filter(s => !s.removed && inBox(s, box))
     .filter(s => !needle ||
-      `${s.trackingNumber} ${s.supplier} ${s.product} ${s.invoiceNumber} ${s.tracking?.origin ?? ''}`
+      `${s.trackingNumber} ${s.supplier} ${s.product} ${s.invoiceNumber} ${s.tracking?.origin ?? ''} ${s.fit?.supplierCompany ?? ''} ${s.fit?.recipientName ?? ''}`
         .toLowerCase().includes(needle))
-    .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    .sort((a, b) => shipDay(b).localeCompare(shipDay(a)) || b.createdAtMs - a.createdAtMs)
+}
+
+// ─── FedEx Import Tool download (shipments.csv) ──────────────────────────────
+
+export interface FitInfo {
+  status: string
+  actions: string
+  invoiceValue: string
+  supplierCompany: string
+  supplierContact: string
+  shipperCountry: string
+  shipperCity: string
+  recipientName: string
+  recipientCompany: string
+  serviceType: string
+  packages: string
+  brokerOption: string
+  accountNumber: string
+  dutiesCharges: number | null
+  dutiesStatus: string
+  shipDate: string
+}
+
+/** Rows keyed by the file's own column names. "-" in the file means blank. */
+export function readFitRows(rows: Record<string, string>[]): { trackingNumber: string; fit: FitInfo }[] {
+  const out: { trackingNumber: string; fit: FitInfo }[] = []
+  for (const row of rows) {
+    const get = (k: string) => { const v = (row[k] ?? '').trim(); return v === '-' ? '' : v }
+    const trackingNumber = get('Tracking Number').replace(/\D/g, '')
+    if (!/^\d{10,34}$/.test(trackingNumber)) continue
+    const day = get('Ship Date').match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+    const charges = get('Duties & Taxes Charges').replace(/,/g, '')
+    out.push({
+      trackingNumber,
+      fit: {
+        status: get('Status'),
+        actions: get('Actions'),
+        invoiceValue: get('Invoice Value'),
+        supplierCompany: get('Shipper Company'),
+        supplierContact: get('Shipper Name'),
+        shipperCountry: get('Shipper Country'),
+        shipperCity: get('Shipper City'),
+        recipientName: get('Recipient Contact Name'),
+        recipientCompany: get('Recipient Company'),
+        serviceType: get('Service Type'),
+        packages: get('No of Packages'),
+        brokerOption: get('Broker Option'),
+        accountNumber: get('Account Number'),
+        dutiesCharges: charges && Number.isFinite(Number(charges)) ? Number(charges) : null,
+        // The file's own header is misspelt "Taxex".
+        dutiesStatus: (get('Duties & Taxex Status') || get('Duties & Taxes Status')).replace(/_/g, ' '),
+        shipDate: day ? `${day[3]}-${day[2]}-${day[1]}` : '',
+      },
+    })
+  }
+  return out
+}
+
+/** What an import writes on a shipment: the file's facts, plus supplier and duty only where nothing is recorded yet. */
+export function fitUpdate(existing: ShipmentDetails | undefined, fit: FitInfo) {
+  const update: { fit: FitInfo; supplier?: string; dutyTotal?: number } = { fit }
+  if (!existing?.supplier && fit.supplierCompany) update.supplier = fit.supplierCompany
+  if ((existing?.dutyTotal ?? null) === null && fit.dutiesCharges !== null) update.dutyTotal = fit.dutiesCharges
+  return update
 }
 
 /** Date part of a FedEx timestamp as "5 Dec 2026", without shifting it into another time zone. */
@@ -115,6 +206,13 @@ export function shipmentFacts(s: Shipment): [string, string][] {
     ['Box size', t?.dimensions],
     ['Handling', t?.handling],
     ['Supplier', s.supplier],
+    ['Supplier contact', s.fit?.supplierContact],
+    ['Invoice value', s.fit?.invoiceValue],
+    ['Recipient', [s.fit?.recipientName, s.fit?.recipientCompany].filter(Boolean).join(', ')],
+    ['Duties status', s.fit?.dutiesStatus],
+    ['FedEx action needed', s.fit?.actions],
+    ['Broker option', s.fit?.brokerOption],
+    ['Account number', s.fit?.accountNumber],
     ['Product', s.product],
     ['Supplier invoice no.', s.invoiceNumber],
     ['Bill of entry no.', s.boeNumber],

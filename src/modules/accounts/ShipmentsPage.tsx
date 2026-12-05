@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, ChevronDown, ExternalLink, Loader2, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, Download, ExternalLink, FileSpreadsheet, Loader2, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
 import { Input } from '../../components/ui/Input'
@@ -16,13 +17,14 @@ import { callClaude } from '../../lib/ai'
 import {
   EMPTY_DETAILS, dutyAmount, dutyMismatch, extractionPrompt, filterShipments, needsRefresh,
   parseTrackingNumbers, readExtraction, shipmentFacts, trackDate,
+  BOXES, fitUpdate, inBox, readFitRows, shipDay, statusOf, type ShipmentBox,
   type Shipment, type ShipmentDetails, type ShipmentDocKind, type TrackResult,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
 const NOT_CONFIGURED = 'fedex-not-configured'
 
-const rupees = (n: number | null) => (n === null ? '—' : `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`)
+const rupees = (n: number | null) => (n === null ? '—' : `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 
 async function fetchTracking(numbers: string[]): Promise<TrackResult[]> {
   const idToken = await auth.currentUser?.getIdToken()
@@ -56,7 +58,10 @@ export function ShipmentsPage() {
   const [error, setError] = useState('')
   const [entry, setEntry] = useState('')
   const [search, setSearch] = useState('')
-  const [show, setShow] = useState<'all' | 'active' | 'delivered'>('all')
+  const [box, setBox] = useState<ShipmentBox>('all')
+  const [perPage, setPerPage] = useState(25)
+  const [page, setPage] = useState(0)
+  const [importing, setImporting] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [notConfigured, setNotConfigured] = useState(false)
@@ -119,17 +124,62 @@ export function ShipmentsPage() {
         added.push(n)
       }
       setEntry('')
-      if (added.length === 1) setOpenId(added[0])
+      if (added.length === 1) { setBox('all'); setOpenId(added[0]) }
       await refresh(added)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not add the shipment')
     }
   }
 
-  const shown = filterShipments(list, search, show)
+  const importFile = async (file: File) => {
+    setImporting(true)
+    try {
+      const parsed = Papa.parse<Record<string, string>>(await file.text(), { header: true, skipEmptyLines: true })
+      const rows = readFitRows(parsed.data)
+      if (!rows.length) throw new Error('No shipments found. Use the CSV from the Download button of the FedEx Import Tool.')
+      const fresh: string[] = []
+      let updated = 0
+      for (const { trackingNumber, fit } of rows) {
+        const ref = doc(db, COLLECTION, trackingNumber)
+        const found = await getDoc(ref)
+        if (found.exists()) {
+          await updateDoc(ref, fitUpdate(found.data() as ShipmentDetails, fit))
+          updated++
+        } else {
+          await setDoc(ref, {
+            ...EMPTY_DETAILS, ...fitUpdate(undefined, fit), trackingNumber, documents: [],
+            createdBy: user?.id ?? '', createdByName: user?.name ?? '', createdAtMs: Date.now(),
+          })
+          fresh.push(trackingNumber)
+        }
+      }
+      toast.success(`File read: ${fresh.length} added, ${updated} updated`)
+      await refresh(fresh, true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not read the file')
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const shown = filterShipments(list, search, box)
+  const pages = Math.max(1, Math.ceil(shown.length / perPage))
+  const current = Math.min(page, pages - 1)
+  const rows = shown.slice(current * perPage, (current + 1) * perPage)
+  const selected = list.find(s => s.id === openId && !s.removed)
+
+  const download = () => {
+    const csv = Papa.unparse(shown.map(s => Object.fromEntries(COLUMNS.map(([label, value]) => [label, value(s)]))), { escapeFormulae: true })
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'galaxy-shipments.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6">
       <div className="flex items-center gap-4">
         <button onClick={() => navigate('/accounts')} aria-label="Back to Accounts"
           className="text-gray-400 hover:text-gray-200 transition-colors">
@@ -159,16 +209,39 @@ export function ShipmentsPage() {
         <Button type="submit" variant="primary" disabled={busy || !entry.trim()}>Add</Button>
       </form>
 
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {BOXES.map(([key, label]) => (
+          <button key={key} aria-pressed={box === key} onClick={() => { setBox(key); setPage(0) }}
+            className={cn('text-left rounded-xl border bg-gray-900 px-4 py-3 transition-colors',
+              box === key ? 'border-gold-500' : 'border-gray-800 hover:border-gray-700')}>
+            <p className="text-2xl font-semibold text-gray-100 tabular-nums">{list.filter(s => !s.removed && inBox(s, key)).length}</p>
+            <p className="text-[11px] uppercase tracking-wider text-gray-500">{label}</p>
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
         <Input label="Search" placeholder="Tracking number, supplier, product or origin" value={search}
-          leftIcon={<Search className="w-4 h-4" />} onChange={e => setSearch(e.target.value)} />
-        <select aria-label="Show" className="form-input sm:w-44" value={show}
-          onChange={e => setShow(e.target.value as typeof show)}>
-          <option value="all">All</option>
-          <option value="active">On the way</option>
-          <option value="delivered">Delivered</option>
-        </select>
+          leftIcon={<Search className="w-4 h-4" />} onChange={e => { setSearch(e.target.value); setPage(0) }} />
+        <label className={cn('flex items-center justify-center gap-1.5 whitespace-nowrap text-sm text-gray-200 border border-gray-700 rounded-lg px-3 py-2 cursor-pointer hover:border-gold-500/50', importing && 'opacity-50 pointer-events-none')}>
+          {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />} Upload FedEx file
+          <input type="file" accept=".csv" className="hidden" aria-label="Upload FedEx file"
+            onChange={e => { const f = e.target.files?.[0]; if (f) importFile(f); e.target.value = '' }} />
+        </label>
+        <Button variant="secondary" disabled={!shown.length} icon={<Download className="w-4 h-4" />} onClick={download}>Download</Button>
       </div>
+
+      {selected && (
+        <Card padding="sm">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold text-gray-100">{selected.trackingNumber}</p>
+            <button onClick={() => setOpenId(null)} aria-label="Close details" className="p-1.5 text-gray-500 hover:text-gray-200">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <ShipmentEditor key={selected.id} shipment={selected} />
+        </Card>
+      )}
 
       {loading && (
         <div className="flex items-center justify-center py-12 text-gray-600 text-sm gap-2">
@@ -180,40 +253,65 @@ export function ShipmentsPage() {
         <Card><p className="text-sm text-gray-500 text-center py-6">{list.some(s => !s.removed) ? 'Nothing matches.' : 'No shipments yet. Add a tracking number above.'}</p></Card>
       )}
 
-      <div className="space-y-2">
-        {shown.map(s => {
-          const t = s.tracking
-          const open = openId === s.id
-          return (
-            <Card key={s.id} padding="sm">
-              <button onClick={() => setOpenId(open ? null : s.id)} aria-expanded={open}
-                className="w-full text-left grid grid-cols-2 md:grid-cols-[1.3fr_1fr_1fr_1.3fr_0.8fr_auto] gap-3 items-center">
-                <Cell label="Tracking" value={s.trackingNumber} sub={t?.status || (s.trackingError ? 'FedEx error' : 'Not fetched')}
-                  subClass={t?.delivered ? 'text-green-400' : s.trackingError ? 'text-red-400' : 'text-blue-400'} />
-                <Cell label={t?.delivered ? 'Delivered' : 'ETA'} value={trackDate((t?.delivered ? t.actualDelivery : t?.estimatedDelivery) ?? '') || '—'} />
-                <Cell label="From" value={t?.origin || '—'} />
-                <Cell label="Product" value={s.product || '—'} sub={s.supplier} />
-                <Cell label="Duty" value={rupees(dutyAmount(s))} />
-                <ChevronDown className={cn('w-4 h-4 text-gray-500 transition-transform', open && 'rotate-180')} />
-              </button>
-              {open && <ShipmentEditor shipment={s} />}
-            </Card>
-          )
-        })}
-      </div>
+      {shown.length > 0 && (
+        <Card padding="none">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs whitespace-nowrap">
+              <thead>
+                <tr className="border-b border-gray-800 text-left text-[10px] uppercase tracking-wider text-gray-500">
+                  {COLUMNS.map(([label], i) => <th key={label} className="px-3 py-2">{label}{i === 0 && <span className="sr-only"> (open for details)</span>}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(s => (
+                  <tr key={s.id} className={cn('border-b border-gray-800/60 last:border-0', openId === s.id && 'bg-gray-800/40')}>
+                    {COLUMNS.map(([label, value], i) => (
+                      <td key={label} className="px-3 py-2.5 text-gray-300 max-w-[16rem] truncate" title={value(s)}>
+                        {i === 0
+                          ? <button onClick={() => { setOpenId(s.id); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="text-gold-400 hover:underline">{value(s)}</button>
+                          : value(s) || '—'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between gap-3 border-t border-gray-800 px-3 py-2 text-xs text-gray-500">
+            <span>Showing {current * perPage + 1} to {current * perPage + rows.length} of {shown.length}</span>
+            <span className="flex items-center gap-2">
+              <select aria-label="Items per page" className="form-input w-20 py-1" value={perPage} onChange={e => { setPerPage(Number(e.target.value)); setPage(0) }}>
+                {[10, 25, 50].map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <Button variant="secondary" size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</Button>
+              <Button variant="secondary" size="sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next</Button>
+            </span>
+          </div>
+        </Card>
+      )}
     </div>
   )
 }
 
-function Cell({ label, value, sub, subClass }: { label: string; value: string; sub?: string; subClass?: string }) {
-  return (
-    <div className="min-w-0">
-      <p className="text-[10px] uppercase tracking-wider text-gray-600">{label}</p>
-      <p className="text-sm text-gray-200 truncate">{value}</p>
-      {sub && <p className={cn('text-xs truncate', subClass ?? 'text-gray-500')}>{sub}</p>}
-    </div>
-  )
-}
+/** Table columns, also used for the downloaded file. */
+const COLUMNS: [string, (s: Shipment) => string][] = [
+  ['Tracking number', s => s.trackingNumber],
+  ['Status', statusOf],
+  ['Ship date', s => trackDate(shipDay(s))],
+  ['ETA / delivered', s => trackDate((s.tracking?.delivered ? s.tracking.actualDelivery : s.tracking?.estimatedDelivery) ?? '')],
+  ['Supplier', s => s.supplier || s.fit?.supplierCompany || ''],
+  ['From', s => s.tracking?.origin || [s.fit?.shipperCity, s.fit?.shipperCountry].filter(Boolean).join(', ')],
+  ['Invoice value', s => s.fit?.invoiceValue ?? ''],
+  ['Duties and taxes', s => (dutyAmount(s) === null ? '' : rupees(dutyAmount(s)))],
+  ['Duties status', s => s.fit?.dutiesStatus ?? ''],
+  ['Product', s => s.product],
+  ['Recipient', s => s.fit?.recipientName ?? ''],
+  ['Service type', s => s.tracking?.service || s.fit?.serviceType || ''],
+  ['Packages', s => s.tracking?.packages || s.fit?.packages || ''],
+  ['Documents', s => (s.documents.length ? `${s.documents.length} uploaded` : s.fit?.actions || 'None uploaded')],
+  ['Broker', s => s.fit?.brokerOption ?? ''],
+  ['Account number', s => s.fit?.accountNumber ?? ''],
+]
 
 const TEXT_FIELDS = [
   ['supplier', 'Supplier'], ['product', 'Product'], ['invoiceNumber', 'Supplier invoice no.'], ['boeNumber', 'Bill of entry no.'],
@@ -314,8 +412,8 @@ function ShipmentEditor({ shipment: s }: { shipment: Shipment }) {
           ))}
         </dl>
       )}
-      {!editing && (!s.product || dutyAmount(s) === null) && (
-        <p className="text-xs text-gray-500">Product and duty are not in FedEx tracking. They appear here after you upload the supplier invoice and duty bill.</p>
+      {!editing && !s.product && (
+        <p className="text-xs text-gray-500">The product is not in FedEx tracking or the FedEx file. Upload the supplier invoice to fill it.</p>
       )}
 
       <div className="flex flex-wrap items-center gap-3">

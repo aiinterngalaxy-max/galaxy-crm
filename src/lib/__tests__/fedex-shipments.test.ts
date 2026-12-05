@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  EMPTY_DETAILS, dutyAmount, dutyMismatch, parseTrackingNumbers, readExtraction, trackDate,
+  EMPTY_DETAILS, dutyAmount, dutyMismatch, filterShipments, fitUpdate, inBox, readFitRows, parseTrackingNumbers, readExtraction, trackDate,
 } from '../../modules/accounts/shipments'
 
 // Hand-made sample in the shape of FedEx's Track reply; not a real shipment.
@@ -128,6 +128,32 @@ describe('mailbox import', () => {
     const res = await send('right')
     expect(await res.json()).toEqual({ added: ['123456789012'], existing: ['860000766526'], skipped: [] })
     expect(created).toEqual(['123456789012'])
+  })
+})
+
+describe('FedEx Import Tool file', () => {
+  // Made-up rows with the file's real column names.
+  const [row, ...rest] = readFitRows([
+    { 'Tracking Number': '123456789012', Status: 'Documents Missing', Actions: 'Upload Clearance Documents', 'Invoice Value': '10.00 USD', 'Shipper Company': 'ACME, LTD', 'Ship Date': '08/04/2026', 'Service Type': '-', 'Duties & Taxes Charges': '1,234.80', 'Duties & Taxex Status': 'PAYMENT_PENDING' },
+    { 'Tracking Number': '', Status: 'Delivered' },
+  ])
+
+  it('reads columns, day-first dates and blanks', () => {
+    expect(rest).toEqual([])
+    expect(row.fit).toMatchObject({ shipDate: '2026-04-08', serviceType: '', dutiesCharges: 1234.8, dutiesStatus: 'PAYMENT PENDING', supplierCompany: 'ACME, LTD' })
+  })
+
+  it('fills supplier and duty only where empty', () => {
+    expect(fitUpdate(undefined, row.fit)).toMatchObject({ supplier: 'ACME, LTD', dutyTotal: 1234.8 })
+    expect(Object.keys(fitUpdate({ ...EMPTY_DETAILS, supplier: 'Mine', dutyTotal: 0 }, row.fit))).toEqual(['fit'])
+  })
+
+  it('counts boxes; delivered shipments only count in all', () => {
+    const s = { ...EMPTY_DETAILS, id: '1', trackingNumber: '1', documents: [], createdByName: '', createdAtMs: 0, fit: row.fit }
+    expect(['transit', 'documents', 'payment', 'cleared', 'all'].map(b => inBox(s, b as 'all'))).toEqual([false, true, true, false, true])
+    const done = { ...s, fit: { ...row.fit, status: 'Delivered' } }
+    expect(inBox(done, 'documents')).toBe(false)
+    expect(filterShipments([done, { ...s, removed: true }], 'acme', 'all')).toHaveLength(1)
   })
 })
 
