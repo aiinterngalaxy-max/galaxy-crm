@@ -582,6 +582,7 @@ export type NotificationType =
   | 'project_created'
   | 'payment_received'
   | 'payment_behind'
+  | 'delivery_due'
   | 'invoice_overdue'
   | 'site_issue'
   | 'lead_assigned'

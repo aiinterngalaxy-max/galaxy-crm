@@ -16,6 +16,7 @@ const TYPE_CONFIG: Record<NotificationType, { label: string; color: string; bg: 
   quotation_approval: { label: 'Approval Needed',    color: 'text-violet-400',  bg: 'bg-violet-900/30' },
   project_created:    { label: 'New Project',        color: 'text-indigo-400',  bg: 'bg-indigo-900/30' },
   payment_received:   { label: 'Payment',            color: 'text-green-400',   bg: 'bg-green-900/30' },
+  delivery_due:       { label: 'Delivery Due',       color: 'text-amber-400',   bg: 'bg-amber-900/30' },
   payment_behind:     { label: 'Payment Behind',     color: 'text-red-400',     bg: 'bg-red-900/30' },
   invoice_overdue:    { label: 'Invoice Overdue',   color: 'text-red-400',     bg: 'bg-red-900/30' },
   site_issue:         { label: 'Site Issue',         color: 'text-orange-400',  bg: 'bg-orange-900/30' },

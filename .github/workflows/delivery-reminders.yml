@@ -1,0 +1,23 @@
+name: Delivery reminders
+
+# Project Timeline: reminds managers and the project's PM on the two days before
+# a scheduled delivery, on the day, and while it is overdue. GitHub often delays
+# or drops scheduled runs, so it is pinged several times each morning; the API
+# sends each person only one reminder per delivery per day.
+on:
+  schedule:
+    - cron: '23 3 * * *'   # 8:53 AM IST
+    - cron: '23 5 * * *'   # 10:53 AM IST
+    - cron: '23 7 * * *'   # 12:53 PM IST
+    - cron: '23 10 * * *'  # 3:53 PM IST
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger delivery reminders
+        run: |
+          curl -sf -X POST "https://galaxy-home-automation-crm.vercel.app/api/vapi/delivery-reminders" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "x-vercel-protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}"
