@@ -44,6 +44,7 @@ export interface TrackResult {
   dimensions: string
   receivedAt: string
   handling: string
+  contents: string
   events: TrackEvent[]
 }
 
@@ -80,7 +81,11 @@ export function parseTrackReply(reply: unknown): TrackResult[] {
     const sizes: Obj[] = t.packageDetails?.weightAndDimensions?.dimensions ?? []
     const size = sizes.find(d => d.units === 'CM') ?? sizes[0]
 
+    const contents = ((t.packageDetails?.packageContent ?? []) as any[])
+      .map(x => (typeof x === 'string' ? x : x?.description)).filter(Boolean).join(', ')
+
     return {
+      contents,
       service: String(t.serviceDetail?.description ?? ''),
       weight: kg?.value ? `${kg.value} ${kg.unit ?? ''}`.trim() : '',
       packages: String(t.packageDetails?.count ?? ''),
