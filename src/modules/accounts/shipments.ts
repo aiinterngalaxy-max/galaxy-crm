@@ -70,6 +70,8 @@ export function dutyMismatch(d: ShipmentDetails): boolean {
 }
 
 export function needsRefresh(s: Shipment, now: number): boolean {
+  // Saved before weight, service etc. were kept: fetch once more, delivered or not.
+  if (s.tracking && s.tracking.service === undefined) return true
   if (s.tracking?.delivered) return false
   return !s.tracking || now - s.tracking.fetchedAt > REFRESH_AFTER_MS
 }
@@ -90,6 +92,37 @@ export function trackDate(value: string): string {
   if (!m) return ''
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
   return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}`
+}
+
+/** [label, value] pairs worth showing: whatever FedEx sent and whatever came from documents. Blanks are left out. */
+export function shipmentFacts(s: Shipment): [string, string][] {
+  const t = s.tracking
+  const money = (n: number | null) => (n === null ? '' : `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`)
+  const rows: [string, string | undefined][] = [
+    ['Status', t?.status],
+    ['Service', t?.service],
+    ['Shipped', trackDate(t?.shipDate ?? '')],
+    [t?.delivered ? 'Delivered' : 'ETA', trackDate((t?.delivered ? t.actualDelivery : t?.estimatedDelivery) ?? '')],
+    ['From', t?.origin],
+    ['To', t?.destination],
+    ['Last seen', t?.lastLocation],
+    ['Received at', t?.receivedAt],
+    ['Weight', t?.weight],
+    ['Packages', t?.packages],
+    ['Box size', t?.dimensions],
+    ['Handling', t?.handling],
+    ['Supplier', s.supplier],
+    ['Product', s.product],
+    ['Supplier invoice no.', s.invoiceNumber],
+    ['Bill of entry no.', s.boeNumber],
+    ['Basic customs duty', money(s.bcd)],
+    ['Social welfare surcharge', money(s.sws)],
+    ['IGST', money(s.igst)],
+    ['Other charges', money(s.otherCharges)],
+    ['Total duty paid', money(s.dutyTotal)],
+    ['Notes', s.notes],
+  ]
+  return rows.filter((r): r is [string, string] => !!r[1])
 }
 
 // ─── Reading an uploaded invoice / duty bill ──────────────────────────────────

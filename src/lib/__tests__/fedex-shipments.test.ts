@@ -41,6 +41,19 @@ describe('FedEx reply parsing', () => {
   })
 })
 
+describe('FedEx package details', () => {
+  it('reads service, weight, size and delivery spot, preferring kg and cm', () => {
+    const [r] = parseTrackReply({ output: { completeTrackResults: [{ trackingNumber: '1', trackResults: [{
+      serviceDetail: { description: 'FedEx International Priority' },
+      shipmentDetails: { weight: [{ value: '7.05', unit: 'LB' }, { value: '3.2', unit: 'KG' }] },
+      packageDetails: { count: '1', weightAndDimensions: { dimensions: [{ length: 22, width: 42, height: 18, units: 'CM' }] } },
+      deliveryDetails: { locationDescription: 'Receptionist/Front Desk' },
+    }] }] } })
+    expect([r.service, r.weight, r.packages, r.dimensions, r.receivedAt, r.handling])
+      .toEqual(['FedEx International Priority', '3.2 KG', '1', '22 × 42 × 18 CM', 'Receptionist/Front Desk', ''])
+  })
+})
+
 describe('FedEx endpoint', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
   const call = (body: unknown) => handler(new Request('http://x/api/fedex-track', { method: 'POST', body: JSON.stringify(body) }))

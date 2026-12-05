@@ -33,6 +33,12 @@ export interface TrackResult {
   origin: string
   destination: string
   lastLocation: string
+  service: string
+  weight: string
+  packages: string
+  dimensions: string
+  receivedAt: string
+  handling: string
   events: TrackEvent[]
 }
 
@@ -64,7 +70,18 @@ export function parseTrackReply(reply: unknown): TrackResult[] {
     const statusCode = String(t.latestStatusDetail?.code ?? '')
     const actualDelivery = dateOf('ACTUAL_DELIVERY')
 
+    const weights: Obj[] = t.shipmentDetails?.weight ?? t.packageDetails?.weightAndDimensions?.weight ?? []
+    const kg = weights.find(w => w.unit === 'KG') ?? weights[0]
+    const sizes: Obj[] = t.packageDetails?.weightAndDimensions?.dimensions ?? []
+    const size = sizes.find(d => d.units === 'CM') ?? sizes[0]
+
     return {
+      service: String(t.serviceDetail?.description ?? ''),
+      weight: kg?.value ? `${kg.value} ${kg.unit ?? ''}`.trim() : '',
+      packages: String(t.packageDetails?.count ?? ''),
+      dimensions: size?.length ? `${size.length} × ${size.width} × ${size.height} ${size.units ?? ''}`.trim() : '',
+      receivedAt: String(t.deliveryDetails?.locationDescription ?? ''),
+      handling: ((t.specialHandlings ?? []) as Obj[]).map(h => h.description).filter(Boolean).join(', '),
       trackingNumber: String(c.trackingNumber ?? t.trackingNumberInfo?.trackingNumber ?? ''),
       error: String(t.error?.message ?? ''),
       status: String(t.latestStatusDetail?.statusByLocale || t.latestStatusDetail?.description || ''),

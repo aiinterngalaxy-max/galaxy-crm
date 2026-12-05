@@ -16,7 +16,7 @@ import { callClaude } from '../../lib/ai'
 import { trashItem } from '../../lib/trash'
 import {
   EMPTY_DETAILS, dutyAmount, dutyMismatch, extractionPrompt, filterShipments, needsRefresh,
-  parseTrackingNumbers, readExtraction, trackDate,
+  parseTrackingNumbers, readExtraction, shipmentFacts, trackDate,
   type Shipment, type ShipmentDetails, type ShipmentDocKind, type TrackResult,
 } from './shipments'
 
@@ -136,7 +136,7 @@ export function ShipmentsPage() {
           <p className="text-sm text-gray-500 mt-0.5">FedEx tracking, ETA, origin, product and duty</p>
         </div>
         <Button variant="secondary" size="sm" disabled={busy} icon={<RefreshCw className={cn('w-4 h-4', busy && 'animate-spin')} />}
-          onClick={() => refresh(list.filter(s => !s.tracking?.delivered).map(s => s.trackingNumber))}>
+          onClick={() => refresh(list.filter(s => !s.tracking?.delivered || needsRefresh(s, Date.now())).map(s => s.trackingNumber))}>
           Refresh
         </Button>
       </div>
@@ -230,11 +230,13 @@ function ShipmentEditor({ shipment: s }: { shipment: Shipment }) {
   const [draft, setDraft] = useState<ShipmentDetails>(() => pickDetails(s))
   const [working, setWorking] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [editing, setEditing] = useState(false)
   const t = s.tracking
 
   const save = async () => {
     try {
       await updateDoc(doc(db, COLLECTION, s.id), { ...draft })
+      setEditing(false)
       toast.success('Saved')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save')
@@ -260,10 +262,10 @@ function ShipmentEditor({ shipment: s }: { shipment: Shipment }) {
       const reply = await callClaude(extractionPrompt(kind, text),
         'You read business documents. Never invent values. Return only JSON.', 800, 0)
       const { fields, rejected } = readExtraction(kind, reply, text)
-      setDraft(d => ({ ...d, ...fields }))
+      if (Object.keys(fields).length) await updateDoc(doc(db, COLLECTION, s.id), { ...fields })
       if (rejected.length) toast.error(`Check by hand, not found in the document: ${rejected.join(', ')}`)
-      if (Object.keys(fields).length) toast.success('Details filled in. Check them, then press Save.')
-      else toast('Nothing could be read. Type the details in.')
+      if (Object.keys(fields).length) toast.success('Details added from the document. Check them against it.')
+      else toast('Nothing could be read. Use Edit to type the details.')
     } catch (err) {
       toast.error(`File saved, but it could not be read: ${err instanceof Error ? err.message : 'unknown error'}`)
     } finally {
@@ -284,21 +286,44 @@ function ShipmentEditor({ shipment: s }: { shipment: Shipment }) {
     <div className="border-t border-gray-800 mt-3 pt-4 space-y-5">
       {s.trackingError && <p className="text-xs text-red-400">FedEx: {s.trackingError}</p>}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {TEXT_FIELDS.map(([key, label]) => (
-          <Input key={key} id={`${s.id}-${key}`} label={label} value={draft[key]}
-            onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))} />
-        ))}
-        {AMOUNT_FIELDS.map(([key, label]) => (
-          <Input key={key} id={`${s.id}-${key}`} label={`${label} (₹)`} type="number" min="0" step="0.01" value={draft[key] ?? ''}
-            onChange={e => setDraft(d => ({ ...d, [key]: e.target.value === '' ? null : Number(e.target.value) }))} />
-        ))}
-        <Input id={`${s.id}-notes`} label="Notes" value={draft.notes} onChange={e => setDraft(d => ({ ...d, notes: e.target.value }))} />
-      </div>
-      {dutyMismatch(draft) && <p className="text-xs text-amber-400">The duty parts do not add up to the total. Check the bill.</p>}
+      {editing ? (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {TEXT_FIELDS.map(([key, label]) => (
+              <Input key={key} id={`${s.id}-${key}`} label={label} value={draft[key]}
+                onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))} />
+            ))}
+            {AMOUNT_FIELDS.map(([key, label]) => (
+              <Input key={key} id={`${s.id}-${key}`} label={`${label} (₹)`} type="number" min="0" step="0.01" value={draft[key] ?? ''}
+                onChange={e => setDraft(d => ({ ...d, [key]: e.target.value === '' ? null : Number(e.target.value) }))} />
+            ))}
+            <Input id={`${s.id}-notes`} label="Notes" value={draft.notes} onChange={e => setDraft(d => ({ ...d, notes: e.target.value }))} />
+          </div>
+          {dutyMismatch(draft) && <p className="text-xs text-amber-400">The duty parts do not add up to the total. Check the bill.</p>}
+        </>
+      ) : (
+        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+          {shipmentFacts(s).map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-[10px] uppercase tracking-wider text-gray-600">{label}</dt>
+              <dd className="text-sm text-gray-200 break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {!editing && (!s.product || dutyAmount(s) === null) && (
+        <p className="text-xs text-gray-500">Product and duty are not in FedEx tracking. They appear here after you upload the supplier invoice and duty bill.</p>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" size="sm" onClick={save} disabled={!!working}>Save</Button>
+        {editing ? (
+          <>
+            <Button variant="primary" size="sm" onClick={save} disabled={!!working}>Save</Button>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+          </>
+        ) : (
+          <Button variant="secondary" size="sm" disabled={!!working} onClick={() => { setDraft(pickDetails(s)); setEditing(true) }}>Edit</Button>
+        )}
         {(['invoice', 'duty'] as const).map(kind => (
           <label key={kind} className={cn('flex items-center gap-1.5 text-xs text-gray-300 border border-gray-700 rounded-lg px-3 py-1.5 cursor-pointer hover:border-gold-500/50', working && 'opacity-50 pointer-events-none')}>
             <Upload className="w-3.5 h-3.5" /> Upload {kind === 'invoice' ? 'supplier invoice' : 'duty bill'}
