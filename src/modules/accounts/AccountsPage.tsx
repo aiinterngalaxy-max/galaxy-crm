@@ -38,9 +38,9 @@ const SECTIONS: Section[] = [
   },
   {
     label: 'Shipments',
-    description: 'FedEx shipments, tracking numbers and shipping labels.',
+    description: 'FedEx tracking, ETA, origin, product and duty for incoming goods.',
     icon: <Truck className="w-5 h-5" />,
-    soon: 'Needs FedEx credentials',
+    path: '/accounts/shipments',
   },
   {
     label: 'Tally',
