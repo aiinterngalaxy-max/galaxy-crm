@@ -12,7 +12,7 @@ import {
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
 import { iconsCsv, iconGroups, iconSetsFor, iconTabsFor, type PanelIcon } from './icons/iconLibrary'
-import { buildIconChartPdf, keyIds, loadLabel } from './icons/iconChartPdf'
+import { buildIconChartPdf, groupBy, keyIds, loadLabel } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 import { clientKey, loadCart, storeCart, type CartItem } from './icons/iconCart'
 import { pickClientName } from './icons/clientName'
@@ -22,21 +22,40 @@ const LAST = STEP_LABELS.length - 1
 const ROOMS = ['Living', 'Bedroom', 'Master Bedroom', 'Kitchen', 'Pooja', 'Dining', 'Balcony']
 
 /** Room dropdown with an "Other" choice that opens a box to type any room name. */
-function RoomPicker({ value, onChange, extra = [] }: { value: string; onChange: (v: string) => void; extra?: string[] }) {
+function RoomPicker({ value, onChange, extra = [], onDone }: {
+  value: string; onChange: (v: string) => void; extra?: string[]
+  /** when set, a typed room name is applied once typing is finished (the cart regroups on every change) */
+  onDone?: boolean
+}) {
   const options = [...new Set([...ROOMS, ...extra])]
   const [other, setOther] = useState(false)
+  const [typed, setTyped] = useState<string | null>(null)
+  const finish = () => {
+    if (typed === null) return
+    if (typed.trim()) onChange(typed.trim())
+    setTyped(null)
+    setOther(false)
+  }
   const custom = other || (!!value && !options.includes(value))
   return (
     <div className="space-y-1.5">
       <select
         className="form-input text-sm w-full" value={custom ? '__other' : value}
-        onChange={e => { if (e.target.value === '__other') { setOther(true); onChange('') } else { setOther(false); onChange(e.target.value) } }}
+        onChange={e => { setTyped(null); if (e.target.value === '__other') { setOther(true); if (!onDone) onChange('') } else { setOther(false); onChange(e.target.value) } }}
       >
         <option value="">Select room…</option>
         {options.map(r => <option key={r} value={r}>{r}</option>)}
         <option value="__other">Other…</option>
       </select>
-      {custom && <input className="form-input text-sm w-full" placeholder="Type the room / area name" value={value} onChange={e => onChange(e.target.value)} autoFocus />}
+      {custom && (
+        <input
+          className="form-input text-sm w-full" placeholder="Type the room / area name" autoFocus={other}
+          value={onDone ? typed ?? (other ? '' : value) : value}
+          onChange={e => (onDone ? setTyped(e.target.value) : onChange(e.target.value))}
+          onBlur={onDone ? finish : undefined}
+          onKeyDown={onDone ? e => { if (e.key === 'Enter') finish() } : undefined}
+        />
+      )}
     </div>
   )
 }
@@ -196,6 +215,9 @@ function IconsBuilder({ projectId }: { projectId: string }) {
     storeCart(projectId, next)
   }
   const cartCount = cart.reduce((n, c) => n + c.w.qty, 0)
+  // shown room by room, in the same order as the downloaded chart
+  const cartRooms = groupBy(cart, c => c.w.area)
+  const cartNumber = new Map(cartRooms.flatMap(r => r.items).map((c, i) => [c.id, i + 1]))
   const [accTab, setAccTab] = useState<number | null>(null)
   const [iconTab, setIconTab] = useState('')
   const [iconSearch, setIconSearch] = useState('')
@@ -566,17 +588,22 @@ function IconsBuilder({ projectId }: { projectId: string }) {
         <Card>
           <div className="space-y-2">
             <h3 className="text-sm font-bold text-gray-200">In your cart ({cart.length})</h3>
-            {cart.map((c, i) => (
+            {cartRooms.map(room => (
+              <div key={room.area} className="space-y-2">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-yellow-400 pt-1">{room.area} <span className="text-gray-500">({room.items.length})</span></h4>
+                {room.items.map(c => (
               <div key={c.id} className="flex items-center justify-between gap-3 text-sm rounded-lg bg-gray-950/60 px-3 py-2">
                 <div className="min-w-0">
-                  <span className="text-gray-500 mr-2">{i + 1}.</span>
-                  <b className="text-gray-100">{c.w.area ? `${c.w.area} — ` : ''}{c.w.sizeVariant || c.w.size}</b>
+                  <span className="text-gray-500 mr-2">{cartNumber.get(c.id)}.</span>
+                  <b className="text-gray-100">{c.w.sizeVariant || c.w.size}</b>
                   <span className="text-gray-400"> · {c.w.panel} · {c.w.material} · {c.w.color || '—'} · {c.w.technology} · Qty {c.w.qty}</span>
                   <div className="text-xs text-gray-500 truncate">
                     {c.w.panel === 'Elysia' ? [c.w.size, `${Object.keys(c.w.icons).length} icon(s)`, socketSummary(c.w)].filter(Boolean).join(' · ') : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
                   </div>
                 </div>
                 <button className="text-xs text-red-400 hover:text-red-300 shrink-0" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
+              </div>
+                ))}
               </div>
             ))}
           </div>
@@ -676,7 +703,9 @@ function IconsBuilder({ projectId }: { projectId: string }) {
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {cart.length === 0 && <p className="text-sm text-gray-500">Nothing here yet. Build a panel and click Add to Cart.</p>}
-              {cart.map((c, i) => (
+              {cartRooms.flatMap(room => [
+                <h3 key={`room:${room.area}`} className="text-xs font-bold uppercase tracking-wide text-yellow-400 pt-1">{room.area} <span className="text-gray-500">({room.items.length})</span></h3>,
+                ...room.items.map(c => (
                 <div key={c.id} className="rounded-xl border border-gray-800 bg-gray-900 p-3 space-y-2">
                   <div className="flex gap-3">
                     <div className="shrink-0 overflow-hidden" style={{ width: 120, height: 120 }}>
@@ -685,7 +714,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                       </div>
                     </div>
                     <div className="min-w-0 text-xs space-y-0.5">
-                      <div className="text-sm font-bold text-gray-100">{i + 1}. {c.w.sizeVariant || c.w.size}</div>
+                      <div className="text-sm font-bold text-gray-100">{cartNumber.get(c.id)}. {c.w.sizeVariant || c.w.size}</div>
                       <div className="text-gray-400">{c.w.panel} · {c.w.material}</div>
                       <div className="text-gray-400">{c.w.color || '—'} · {c.w.technology || '—'}</div>
                       <div className="text-gray-500">{c.w.panel === 'Elysia' ? [`${Object.keys(c.w.icons).length} icon(s)`, socketSummary(c.w)].filter(Boolean).join(' · ') : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}</div>
@@ -696,7 +725,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                     Where it goes (room)
                     <div className="mt-1">
                       <RoomPicker
-                        value={c.w.area ?? ''} extra={cart.map(x => x.w.area || '').filter(Boolean)}
+                        onDone value={c.w.area ?? ''} extra={cart.map(x => x.w.area || '').filter(Boolean)}
                         onChange={v => saveCart(cart.map(x => (x.id === c.id ? { ...x, w: { ...x.w, area: v } } : x)))}
                       />
                     </div>
@@ -705,7 +734,8 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                     <button className="text-xs text-red-400 hover:text-red-300" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
                   </div>
                 </div>
-              ))}
+                )),
+              ])}
             </div>
             <div className="p-4 border-t border-gray-800">
               <Button variant="warning" className="w-full" disabled={busy || cart.length === 0} onClick={downloadPdf}>{busy ? 'Making PDF…' : 'Download PDF'}</Button>
