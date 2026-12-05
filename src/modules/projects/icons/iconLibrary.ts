@@ -1,6 +1,7 @@
 /**
- * Icon artwork from the Galaxy sheets: "Elysia" (aluminium panel) and "Skin" (skin finish) are kept
- * as two separate sets. Files live in public/icons/{elysia,skin}; names follow the number on the sheet.
+ * Icon artwork from the Galaxy sheets: "Aluminum" (Elysia aluminium panel) and "Skin" (skin finish) are
+ * kept as two separate sets. Files live in public/icons/{elysia,skin}, cut from the sheets by
+ * scripts/extract-elysia-icons.py; names follow the number on the sheet.
  * "My Icons" is for the user's own uploads and starts empty.
  */
 import { ICON_DATA } from './iconData'
@@ -13,14 +14,17 @@ export interface PanelIcon {
 }
 
 const ELYSIA = ["1", "2", "3", "4", "5", "6", "7", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "25", "26", "27", "28", "29", "30", "32", "32b", "33", "34", "35", "36", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "50", "52", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111"]
-const SKIN = ["1", "2", "02(2)", "2b", "3", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "18b", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "34.2", "35", "36", "37", "38", "39", "40", "41", "41b", "42", "43", "44", "45", "46", "47", "48", "49", "50"]
+const SKIN = ["1", "2", "02(2)", "2b", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "18b", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "34.2", "35", "36", "37", "38", "39", "40", "41", "41b", "42", "43", "44", "45", "46", "47", "48", "49", "50",
+  // sheet part 2 (special CDRs) and part 3 (new designs, Aug 25)
+  "101", "118", "104", "127", "135", "136", "137", "159", "171", "180", "183",
+  "202", "203", "204", "205", "206", "208", "209", "210", "211", "212", "214", "215", "216", "218", "219", "220"]
 
-const elysiaIcon = (n: string): PanelIcon => ({ id: 'elysia-' + n, name: 'Elysia ' + n, src: ICON_DATA['/icons/elysia/e' + n.padStart(3, '0') + '.png'] })
+const elysiaIcon = (n: string): PanelIcon => ({ id: 'elysia-' + n, name: 'Aluminum ' + n, src: ICON_DATA['/icons/elysia/e' + n.padStart(3, '0') + '.png'] })
 // file names replace "(" and ")" so "02(2)" is stored as s02_2.png
 const skinIcon = (n: string): PanelIcon => ({ id: 'skin-' + n, name: 'Skin ' + n, src: ICON_DATA['/icons/skin/s' + n.replace('(', '_').replace(')', '') + '.png'] })
 
 export const ICON_CATEGORIES: Array<{ name: string; icons: PanelIcon[] }> = [
-  { name: 'Elysia', icons: ELYSIA.map(elysiaIcon) },
+  { name: 'Aluminum', icons: ELYSIA.map(elysiaIcon) },
   { name: 'Skin', icons: SKIN.map(skinIcon) },
   { name: 'My Icons', icons: [] },
 ]
@@ -34,11 +38,25 @@ export function iconsCsv(): string {
   return ['Set,Number,Name', ...rows].join('\n')
 }
 
-/** Icon sets that may be used for a panel: Elysia Aluminum -> Elysia icons, Elysia Skin -> Skin icons, otherwise all sets. */
+/** Icon sets that may be used for a panel: Elysia Aluminum -> Aluminum only, Elysia Skin -> Aluminum and Skin, otherwise all sets. */
 export function iconSetsFor(panel: string, material: string): string[] {
-  if (panel === 'Elysia' && material === 'Aluminum') return ['Elysia']
-  if (panel === 'Elysia' && material === 'Skin') return ['Skin']
+  if (panel === 'Elysia' && material === 'Aluminum') return ['Aluminum']
+  if (panel === 'Elysia' && material === 'Skin') return ['Aluminum', 'Skin']
   return ICON_CATEGORIES.map(c => c.name)
+}
+
+export const BOTH_SETS = 'Aluminum + Skin'
+
+/** Tabs on the Icons step. Skin opens on both sets together, with each also on its own tab. */
+export function iconTabsFor(panel: string, material: string): string[] {
+  const sets = iconSetsFor(panel, material)
+  return panel === 'Elysia' && material === 'Skin' ? [BOTH_SETS, ...sets] : sets
+}
+
+/** The groups of icons a tab shows. */
+export function iconGroups(panel: string, material: string, tab: string): Array<{ name: string; icons: PanelIcon[] }> {
+  const allowed = iconSetsFor(panel, material)
+  return ICON_CATEGORIES.filter(c => allowed.includes(c.name) && (tab === BOTH_SETS || c.name === tab))
 }
 
 /** What the well-known icons switch. Other icons have no entry, so their wire-load name is typed by hand. */
@@ -60,5 +78,8 @@ const LOAD_NAMES: Record<string, string> = {
   'skin-28': 'Alarm', 'skin-29': 'Dining', 'skin-2b': 'Cove Light', 'skin-3': 'Ceiling Light', 'skin-30': 'Sleep', 'skin-33': 'Study',
   'skin-34': 'Fan', 'skin-34.2': 'Fan', 'skin-35': 'TV', 'skin-36': 'Stairs', 'skin-45': 'Spot Light', 'skin-46': 'Socket', 'skin-47': 'Bell',
   'skin-48': 'Socket', 'skin-5': 'Movie', 'skin-7': 'Table Lamp', 'skin-9': 'Sunrise',
+  'skin-4': 'Chandelier', 'skin-101': 'Light', 'skin-104': 'Chandelier', 'skin-118': 'Fan', 'skin-127': 'Tube Light', 'skin-180': 'Dining',
+  'skin-203': 'Spot Light', 'skin-206': 'LED Strip', 'skin-209': 'Chandelier', 'skin-210': 'Dimmer', 'skin-211': 'Temple',
+  'skin-215': 'Fireplace', 'skin-216': 'Night', 'skin-218': 'Coffee', 'skin-219': 'Balcony',
 }
 export const loadNameFor = (iconId?: string) => (iconId ? LOAD_NAMES[iconId] ?? '' : '')

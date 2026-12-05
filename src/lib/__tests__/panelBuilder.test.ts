@@ -118,11 +118,16 @@ describe('Elysia 1-3 Touch', () => {
 })
 
 describe('icon set by material', () => {
-  it('Aluminum opens Elysia icons, Skin opens Skin icons', async () => {
-    const { iconSetsFor } = await import('../../modules/projects/icons/iconLibrary')
-    expect(iconSetsFor('Elysia', 'Aluminum')).toEqual(['Elysia'])
-    expect(iconSetsFor('Elysia', 'Skin')).toEqual(['Skin'])
-    expect(iconSetsFor('Touch Panel', 'Glass')).toContain('Skin')
+  it('Aluminum shows only aluminum icons; Skin shows aluminum and skin', async () => {
+    const { iconTabsFor, iconGroups, BOTH_SETS } = await import('../../modules/projects/icons/iconLibrary')
+    const shown = (material: string, tab: string) => iconGroups('Elysia', material, tab).flatMap(g => g.icons.map(i => i.id.split('-')[0]))
+    expect(iconTabsFor('Elysia', 'Aluminum')).toEqual(['Aluminum'])
+    expect(shown('Aluminum', 'Aluminum')).toHaveLength(105)
+    expect(shown('Aluminum', 'Skin')).toEqual([])
+    expect(shown('Aluminum', BOTH_SETS)).not.toContain('skin')
+    expect(iconTabsFor('Elysia', 'Skin')).toEqual([BOTH_SETS, 'Aluminum', 'Skin'])
+    expect(shown('Skin', BOTH_SETS)).toHaveLength(105 + 82)
+    expect(iconTabsFor('Touch Panel', 'Glass')).toContain('Skin')
   })
 })
 
