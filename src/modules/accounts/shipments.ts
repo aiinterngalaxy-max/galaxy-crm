@@ -2,45 +2,21 @@ import type { TrackResult } from '../../../api/fedex-track'
 
 export type { TrackResult }
 
-export interface ShipmentDetails {
-  supplier: string
-  product: string
-  invoiceNumber: string
-  boeNumber: string
-  bcd: number | null
-  sws: number | null
-  igst: number | null
-  otherCharges: number | null
-  dutyTotal: number | null
-  notes: string
-}
-
-export type ShipmentDocKind = 'invoice' | 'duty'
-
-export interface ShipmentDoc {
-  kind: ShipmentDocKind
-  fileName: string
-  driveFileId: string
-  driveViewUrl: string
-}
-
-export interface Shipment extends ShipmentDetails {
+/**
+ * One row in Accounts > Shipments. Everything shown comes from FedEx, from one of
+ * two places: `tracking` (FedEx Track API) or `fit` (FedEx Import Tool download).
+ * See docs/SHIPMENTS_WORKFLOW.md.
+ */
+export interface Shipment {
   id: string
   trackingNumber: string
   tracking?: TrackResult & { fetchedAt: number }
   trackingError?: string
-  documents: ShipmentDoc[]
-  createdByName: string
   createdAtMs: number
   /** Deleted from the list. The record stays so the mailbox import doesn't bring it back. */
   removed?: boolean
   /** What the FedEx Import Tool download says about this shipment. */
   fit?: FitInfo
-}
-
-export const EMPTY_DETAILS: ShipmentDetails = {
-  supplier: '', product: '', invoiceNumber: '', boeNumber: '',
-  bcd: null, sws: null, igst: null, otherCharges: null, dutyTotal: null, notes: '',
 }
 
 export const REFRESH_AFTER_MS = 3 * 60 * 60 * 1000
@@ -58,19 +34,6 @@ export function parseTrackingNumbers(input: string): { valid: string[]; invalid:
     } else invalid.push(raw)
   }
   return { valid, invalid }
-}
-
-/** The stated total if there is one, else the sum of the parts, else null (never a fake zero). */
-export function dutyAmount(d: ShipmentDetails): number | null {
-  if (d.dutyTotal !== null) return d.dutyTotal
-  const parts = [d.bcd, d.sws, d.igst, d.otherCharges].filter((n): n is number => n !== null)
-  return parts.length ? Math.round(parts.reduce((a, b) => a + b, 0) * 100) / 100 : null
-}
-
-export function dutyMismatch(d: ShipmentDetails): boolean {
-  if (d.dutyTotal === null || [d.bcd, d.sws, d.igst].some(n => n === null)) return false
-  const sum = d.bcd! + d.sws! + d.igst! + (d.otherCharges ?? 0)
-  return Math.abs(sum - d.dutyTotal) > 2
 }
 
 export function needsRefresh(s: Shipment, now: number): boolean {
@@ -104,15 +67,12 @@ export function inBox(s: Shipment, box: ShipmentBox): boolean {
 }
 
 export const shipDay = (s: Shipment) => (s.fit?.shipDate || s.tracking?.shipDate || '').slice(0, 10)
-export const statusOf = (s: Shipment) => s.tracking?.status || s.fit?.status || (s.trackingError ? 'FedEx error' : 'Not fetched')
 
 export function filterShipments(list: Shipment[], search: string, box: ShipmentBox): Shipment[] {
   const needle = search.trim().toLowerCase()
   return list
     .filter(s => !s.removed && inBox(s, box))
-    .filter(s => !needle ||
-      `${s.trackingNumber} ${s.supplier} ${s.product} ${s.invoiceNumber} ${s.tracking?.origin ?? ''} ${s.fit?.supplierCompany ?? ''} ${s.fit?.recipientName ?? ''}`
-        .toLowerCase().includes(needle))
+    .filter(s => !needle || COLUMNS.some(([, value]) => value(s).toLowerCase().includes(needle)))
     .sort((a, b) => shipDay(b).localeCompare(shipDay(a)) || b.createdAtMs - a.createdAtMs)
 }
 
@@ -121,6 +81,8 @@ export function filterShipments(list: Shipment[], search: string, box: ShipmentB
 export interface FitInfo {
   status: string
   actions: string
+  assignedTo: string
+  specialHandling: string
   invoiceValue: string
   supplierCompany: string
   supplierContact: string
@@ -151,6 +113,8 @@ export function readFitRows(rows: Record<string, string>[]): { trackingNumber: s
       fit: {
         status: get('Status'),
         actions: get('Actions'),
+        assignedTo: get('Assigned To'),
+        specialHandling: get('Special Handling'),
         invoiceValue: get('Invoice Value'),
         supplierCompany: get('Shipper Company'),
         supplierContact: get('Shipper Name'),
@@ -172,14 +136,6 @@ export function readFitRows(rows: Record<string, string>[]): { trackingNumber: s
   return out
 }
 
-/** What an import writes on a shipment: the file's facts, plus supplier and duty only where nothing is recorded yet. */
-export function fitUpdate(existing: ShipmentDetails | undefined, fit: FitInfo) {
-  const update: { fit: FitInfo; supplier?: string; dutyTotal?: number } = { fit }
-  if (!existing?.supplier && fit.supplierCompany) update.supplier = fit.supplierCompany
-  if ((existing?.dutyTotal ?? null) === null && fit.dutiesCharges !== null) update.dutyTotal = fit.dutiesCharges
-  return update
-}
-
 /** Date part of a FedEx timestamp as "5 Dec 2026", without shifting it into another time zone. */
 export function trackDate(value: string): string {
   const m = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
@@ -188,91 +144,39 @@ export function trackDate(value: string): string {
   return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}`
 }
 
-/** [label, value] pairs worth showing: whatever FedEx sent and whatever came from documents. Blanks are left out. */
-export function shipmentFacts(s: Shipment): [string, string][] {
-  const t = s.tracking
-  const money = (n: number | null) => (n === null ? '' : `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`)
-  const rows: [string, string | undefined][] = [
-    ['Status', t?.status],
-    ['Service', t?.service],
-    ['Shipped', trackDate(t?.shipDate ?? '')],
-    [t?.delivered ? 'Delivered' : 'ETA', trackDate((t?.delivered ? t.actualDelivery : t?.estimatedDelivery) ?? '')],
-    ['From', t?.origin],
-    ['To', t?.destination],
-    ['Last seen', t?.lastLocation],
-    ['Received at', t?.receivedAt],
-    ['Weight', t?.weight],
-    ['Packages', t?.packages],
-    ['Box size', t?.dimensions],
-    ['Handling', t?.handling],
-    ['Supplier', s.supplier],
-    ['Supplier contact', s.fit?.supplierContact],
-    ['Invoice value', s.fit?.invoiceValue],
-    ['Recipient', [s.fit?.recipientName, s.fit?.recipientCompany].filter(Boolean).join(', ')],
-    ['Duties status', s.fit?.dutiesStatus],
-    ['FedEx action needed', s.fit?.actions],
-    ['Broker option', s.fit?.brokerOption],
-    ['Account number', s.fit?.accountNumber],
-    ['Product', s.product],
-    ['Supplier invoice no.', s.invoiceNumber],
-    ['Bill of entry no.', s.boeNumber],
-    ['Basic customs duty', money(s.bcd)],
-    ['Social welfare surcharge', money(s.sws)],
-    ['IGST', money(s.igst)],
-    ['Other charges', money(s.otherCharges)],
-    ['Total duty paid', money(s.dutyTotal)],
-    ['Notes', s.notes],
-  ]
-  return rows.filter((r): r is [string, string] => !!r[1])
-}
+/** Shown when FedEx did not give a value. Nothing is typed, estimated or defaulted. */
+export const NONE = '-'
 
-// ─── Reading an uploaded invoice / duty bill ──────────────────────────────────
+type Column = [string, (s: Shipment) => string]
+const col = (label: string, value: (s: Shipment) => string | undefined): Column => [label, s => value(s) || NONE]
+const place = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(', ')
 
-export function extractionPrompt(kind: ShipmentDocKind, text: string): string {
-  const shape = kind === 'invoice'
-    ? '{"supplier":"","product":"","invoiceNumber":""}\nsupplier: the seller/exporter. product: the goods listed, with quantities, in one short line.'
-    : '{"boeNumber":"","bcd":null,"sws":null,"igst":null,"otherCharges":null,"dutyTotal":null}\nAll amounts in INR as plain numbers. bcd = basic customs duty, sws = social welfare surcharge, igst = integrated GST, otherCharges = other duty or handling fees, dutyTotal = the total payable as printed. boeNumber = bill of entry number.'
-  return `Read this ${kind === 'invoice' ? 'supplier invoice' : 'courier import duty bill / bill of entry'}.
-
-SOURCE TEXT:
-${text.slice(0, 20000)}
-
-Return only this JSON:
-${shape}
-Leave a value "" or null if the text does not state it. Never calculate or guess.`
-}
-
-/**
- * Parses the AI reply. An amount is kept only if those digits really occur in
- * the document, so an invented duty figure can't slip into the books.
- */
-export function readExtraction(
-  kind: ShipmentDocKind,
-  reply: string,
-  source: string,
-): { fields: Partial<ShipmentDetails>; rejected: string[] } {
-  const start = reply.indexOf('{')
-  const end = reply.lastIndexOf('}')
-  if (start < 0 || end <= start) throw new Error('The AI reply was not readable. Type the details in.')
-  const parsed = JSON.parse(reply.slice(start, end + 1)) as Record<string, unknown>
-
-  const fields: Partial<ShipmentDetails> = {}
-  const rejected: string[] = []
-  const textKeys = kind === 'invoice' ? (['supplier', 'product', 'invoiceNumber'] as const) : (['boeNumber'] as const)
-  for (const k of textKeys) {
-    const v = parsed[k]
-    if (typeof v === 'string' && v.trim()) fields[k] = v.trim()
-  }
-  if (kind === 'duty') {
-    const numbers = new Set(
-      (source.replace(/(\d),(?=\d)/g, '$1').match(/\d+(\.\d+)?/g) ?? []).map(Number),
-    )
-    for (const k of ['bcd', 'sws', 'igst', 'otherCharges', 'dutyTotal'] as const) {
-      const v = parsed[k]
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) continue
-      if (v === 0 || numbers.has(v)) fields[k] = v
-      else rejected.push(k)
-    }
-  }
-  return { fields, rejected }
-}
+/** Table, details panel and downloaded file. Live tracking wins over the Import Tool file. */
+export const COLUMNS: Column[] = [
+  col('Tracking number', s => s.trackingNumber),
+  col('Status', s => s.tracking?.status || s.fit?.status),
+  col('Actions', s => s.fit?.actions),
+  col('Assigned to', s => s.fit?.assignedTo),
+  col('Invoice value', s => s.fit?.invoiceValue),
+  col('Duties and taxes charges', s => s.fit?.dutiesCharges?.toFixed(2)),
+  col('Duties and taxes status', s => s.fit?.dutiesStatus),
+  col('Product', s => s.tracking?.contents),
+  col('Shipper company', s => s.fit?.supplierCompany),
+  col('Shipper name', s => s.fit?.supplierContact),
+  col('From', s => s.tracking?.origin || place(s.fit?.shipperCity, s.fit?.shipperCountry)),
+  col('To', s => s.tracking?.destination),
+  col('Ship date', s => trackDate(shipDay(s))),
+  col('ETA', s => (s.tracking?.delivered ? '' : trackDate(s.tracking?.estimatedDelivery ?? ''))),
+  col('Delivered', s => trackDate(s.tracking?.actualDelivery ?? '')),
+  col('Recipient contact name', s => s.fit?.recipientName),
+  col('Recipient company', s => s.fit?.recipientCompany),
+  col('Service type', s => s.tracking?.service || s.fit?.serviceType),
+  col('No of packages', s => s.tracking?.packages || s.fit?.packages),
+  col('Weight', s => s.tracking?.weight),
+  col('Box size', s => s.tracking?.dimensions),
+  col('Special handling', s => s.tracking?.handling || s.fit?.specialHandling),
+  col('Last seen', s => s.tracking?.lastLocation),
+  col('Received at', s => s.tracking?.receivedAt),
+  col('Broker option', s => s.fit?.brokerOption),
+  col('Account number', s => s.fit?.accountNumber),
+]

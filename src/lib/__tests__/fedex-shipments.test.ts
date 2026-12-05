@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  EMPTY_DETAILS, dutyAmount, dutyMismatch, filterShipments, fitUpdate, inBox, readFitRows, parseTrackingNumbers, readExtraction, trackDate,
+  COLUMNS, NONE, filterShipments, inBox, parseTrackingNumbers, readFitRows, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
 // Hand-made sample in the shape of FedEx's Track reply; not a real shipment.
@@ -143,13 +143,17 @@ describe('FedEx Import Tool file', () => {
     expect(row.fit).toMatchObject({ shipDate: '2026-04-08', serviceType: '', dutiesCharges: 1234.8, dutiesStatus: 'PAYMENT PENDING', supplierCompany: 'ACME, LTD' })
   })
 
-  it('fills supplier and duty only where empty', () => {
-    expect(fitUpdate(undefined, row.fit)).toMatchObject({ supplier: 'ACME, LTD', dutyTotal: 1234.8 })
-    expect(Object.keys(fitUpdate({ ...EMPTY_DETAILS, supplier: 'Mine', dutyTotal: 0 }, row.fit))).toEqual(['fit'])
+  it('shows only what FedEx gave: everything else is a dash, even if something else is stored', () => {
+    const bare = { id: '1', trackingNumber: '123456789012', createdAtMs: 0, supplier: 'typed by hand', product: 'typed', dutyTotal: 5 } as unknown as Shipment
+    const values = COLUMNS.map(([, value]) => value(bare))
+    expect(values[0]).toBe('123456789012')
+    expect(values.slice(1).every(v => v === NONE)).toBe(true)
+    const shown = Object.fromEntries(COLUMNS.map(([label, value]) => [label, value({ ...bare, fit: row.fit })]))
+    expect(shown).toMatchObject({ 'Shipper company': 'ACME, LTD', 'Duties and taxes charges': '1234.80', Product: NONE, 'Service type': NONE })
   })
 
   it('counts boxes; delivered shipments only count in all', () => {
-    const s = { ...EMPTY_DETAILS, id: '1', trackingNumber: '1', documents: [], createdByName: '', createdAtMs: 0, fit: row.fit }
+    const s: Shipment = { id: '1', trackingNumber: '1', createdAtMs: 0, fit: row.fit }
     expect(['transit', 'documents', 'payment', 'cleared', 'all'].map(b => inBox(s, b as 'all'))).toEqual([false, true, true, false, true])
     const done = { ...s, fit: { ...row.fit, status: 'Delivered' } }
     expect(inBox(done, 'documents')).toBe(false)
@@ -160,18 +164,5 @@ describe('FedEx Import Tool file', () => {
 describe('shipment helpers', () => {
   it('reads pasted tracking numbers', () => {
     expect(parseTrackingNumbers('7712 3456 7890, 771234567890\nhello')).toEqual({ valid: ['771234567890'], invalid: ['hello'] })
-  })
-
-  it('never turns unknown duty into zero, and flags totals that do not add up', () => {
-    expect(dutyAmount(EMPTY_DETAILS)).toBeNull()
-    expect(dutyAmount({ ...EMPTY_DETAILS, bcd: 100, sws: 10 })).toBe(110)
-    expect(dutyMismatch({ ...EMPTY_DETAILS, bcd: 100, sws: 10, igst: 200, dutyTotal: 500 })).toBe(true)
-  })
-
-  it('drops an amount that is not in the document', () => {
-    const { fields, rejected } = readExtraction('duty',
-      '{"boeNumber":"B1","bcd":1250.5,"igst":999,"dutyTotal":null}', 'BOE B1 BCD 1,250.50 total')
-    expect(fields).toEqual({ boeNumber: 'B1', bcd: 1250.5 })
-    expect(rejected).toEqual(['igst'])
   })
 })
