@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import handler, { parseTrackReply } from '../../../api/fedex-track'
+import { readFileSync } from 'fs'
+import { generateKeyPairSync } from 'crypto'
+import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
   EMPTY_DETAILS, dutyAmount, dutyMismatch, parseTrackingNumbers, readExtraction, trackDate,
 } from '../../modules/accounts/shipments'
@@ -81,6 +83,51 @@ describe('FedEx endpoint', () => {
     const res = await call(good)
     expect(res.status).toBe(200)
     expect((await res.json()).results[0].origin).toBe('SHENZHEN, CN')
+  })
+})
+
+describe('mailbox import', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  const extract = new Function(`${readFileSync('scripts/fedex-gmail/Code.gs', 'utf8')}; return extractNumbers`)() as (t: string) => string[]
+
+  it('finds labelled and linked numbers, ignores phone and other numbers', () => {
+    expect(extract('FedEx Shipment 860000766526: delivered').sort()).toEqual(['860000766526'])
+    expect(extract('AWB No: 7712 3456 7890\nTracking number is 123456789012345').sort()).toEqual(['123456789012345', '771234567890'])
+    expect(extract('https://www.fedex.com/fedextrack/?trknbr=860000766526%2C771234567890').length).toBe(2)
+    expect(extract('Call 919819268979. GSTIN 270000000000. Invoice 4567')).toEqual([])
+  })
+
+  it('skips numbers FedEx does not know or that never touch India', () => {
+    const [r] = parseTrackReply(reply)
+    expect(isOurShipment({ ...r, destination: 'MUMBAI, MH, India' })).toBe(true)
+    expect(isOurShipment({ ...r, origin: 'SPOKANE, WA, United States', destination: 'NORTON, VA, United States' })).toBe(false)
+    expect(isOurShipment({ ...r, error: 'not found' })).toBe(false)
+  })
+
+  const send = (secret: string) => handler(new Request('http://x', { method: 'POST', headers: { 'x-inbox-secret': secret }, body: JSON.stringify({ trackingNumbers: ['123456789012', '860000766526'] }) }))
+
+  it('refuses a wrong secret', async () => {
+    vi.stubEnv('FEDEX_INBOX_SECRET', 'right')
+    expect((await send('wrong')).status).toBe(403)
+  })
+
+  it('adds only new numbers that FedEx recognises', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
+    vi.stubEnv('FEDEX_INBOX_SECRET', 'right')
+    vi.stubEnv('FEDEX_API_KEY', 'k')
+    vi.stubEnv('FEDEX_SECRET_KEY', 's')
+    vi.stubEnv('FIREBASE_SERVICE_ACCOUNT_JSON', JSON.stringify({ project_id: 'p', client_email: 'a@b', private_key: privateKey }))
+    const created: string[] = []
+    const answer = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('oauth')) return answer({ access_token: 'a' })
+      if (url.includes('/track/')) return answer(reply)
+      if (url.includes('?documentId=')) { created.push(url.split('=')[1]); return answer({}) }
+      return url.endsWith('860000766526') ? answer({}) : answer({}, 404)
+    }))
+    const res = await send('right')
+    expect(await res.json()).toEqual({ added: ['123456789012'], existing: ['860000766526'], skipped: [] })
+    expect(created).toEqual(['123456789012'])
   })
 })
 
