@@ -11,7 +11,7 @@ import {
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
-import { ICON_CATEGORIES, iconsCsv, iconSetsFor, type PanelIcon } from './icons/iconLibrary'
+import { iconsCsv, iconGroups, iconSetsFor, iconTabsFor, type PanelIcon } from './icons/iconLibrary'
 import { buildIconChartPdf, keyIds, loadLabel } from './icons/iconChartPdf'
 import { PanelPreview, previewToPng } from './icons/PanelPreview'
 import { clientKey, loadCart, storeCart, type CartItem } from './icons/iconCart'
@@ -197,7 +197,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   }
   const cartCount = cart.reduce((n, c) => n + c.w.qty, 0)
   const [accTab, setAccTab] = useState<number | null>(null)
-  const [iconTab, setIconTab] = useState(ICON_CATEGORIES[0].name)
+  const [iconTab, setIconTab] = useState('')
   const [iconSearch, setIconSearch] = useState('')
   const [pickedIcon, setPickedIcon] = useState<PanelIcon | null>(null)
   const [showNote, setShowNote] = useState(false)
@@ -234,7 +234,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   /** click again to deselect */
   const toggle = (key: 'panel' | 'material' | 'color' | 'technology', value: string, label: string) =>
     key === 'panel' ? pickPanel(value)
-    : key === 'material' && w.material !== value ? (setPickedIcon(null), set({ material: value, icons: {}, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '', technology: technologiesFor(w.panel, value).includes(w.technology) ? w.technology : '' }, `${label} selected: ${value}`))
+    : key === 'material' && w.material !== value ? (setPickedIcon(null), setIconTab(''), set({ material: value, icons: {}, color: colorsFor(w.panel, value).some(c => c.name === w.color) ? w.color : '', technology: technologiesFor(w.panel, value).includes(w.technology) ? w.technology : '' }, `${label} selected: ${value}`))
     : w[key] === value ? setW(p => ({ ...p, [key]: '' })) : set({ [key]: value } as Partial<Wizard>, `${label} selected: ${value}`)
 
   /** a different panel has its own materials and sizes, so everything chosen after it is reset */
@@ -287,14 +287,16 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   }
 
   // the material decides which icon set(s) open
-  const allowedSets = iconSetsFor(w.panel, w.material)
-  const activeIconTab = allowedSets.includes(iconTab) ? iconTab : allowedSets[0]
-  const visibleIcons = useMemo(() => {
+  const iconTabs = iconTabsFor(w.panel, w.material)
+  const activeIconTab = iconTabs.includes(iconTab) ? iconTab : iconTabs[0]
+  const visibleGroups = useMemo(() => {
     const q = iconSearch.trim().toLowerCase()
-    const pool = ICON_CATEGORIES.filter(c => allowedSets.includes(c.name))
-    if (q) return pool.flatMap(c => c.icons).filter(i => i.name.toLowerCase().includes(q) || i.id.toLowerCase().includes(q))
-    return pool.find(c => c.name === activeIconTab)?.icons ?? []
-  }, [activeIconTab, iconSearch, allowedSets.join('|')])
+    if (!q) return iconGroups(w.panel, w.material, activeIconTab).filter(g => g.icons.length > 0)
+    // a search looks through every set the material allows
+    return iconSetsFor(w.panel, w.material).flatMap(set => iconGroups(w.panel, w.material, set))
+      .map(g => ({ ...g, icons: g.icons.filter(i => i.name.toLowerCase().includes(q) || i.id.toLowerCase().includes(q)) }))
+      .filter(g => g.icons.length > 0)
+  }, [w.panel, w.material, activeIconTab, iconSearch])
 
   const downloadIcons = () => {
     const a = document.createElement('a')
@@ -419,18 +421,23 @@ function IconsBuilder({ projectId }: { projectId: string }) {
               </div>
               <Button variant="warning" icon={<Download className="w-4 h-4" />} onClick={downloadIcons}>Download Icons List</Button>
             </div>
-            <Tabs items={allowedSets} value={iconSearch ? '' : activeIconTab} onChange={v => { setIconSearch(''); setIconTab(v) }} />
-            <div className="rounded-xl bg-gray-950/60 p-3 flex flex-wrap gap-2 min-h-[56px]">
-              {visibleIcons.length === 0 && <p className="text-xs text-gray-600 p-2">{activeIconTab === 'My Icons' && !iconSearch ? 'Your own icons will appear here.' : 'No icons found.'}</p>}
-              {visibleIcons.map(ic => {
-                return (
-                  <button key={ic.id} type="button" title={ic.name} onClick={() => { setPickedIcon(ic); say(`Icon picked: ${ic.name} — now click a key`) }}
-                    className={cn('w-11 h-11 rounded-lg bg-gray-900 border flex items-center justify-center text-sky-400 font-semibold',
-                      pickedIcon?.id === ic.id ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600')}>
-                    <img src={ic.src} alt={ic.name} className="w-7 h-7 object-contain" />
-                  </button>
-                )
-              })}
+            <Tabs items={iconTabs} value={iconSearch ? '' : activeIconTab} onChange={v => { setIconSearch(''); setIconTab(v) }} />
+            <div className="rounded-xl bg-gray-950/60 p-3 space-y-3 min-h-[56px]">
+              {visibleGroups.length === 0 && <p className="text-xs text-gray-600 p-2">{activeIconTab === 'My Icons' && !iconSearch ? 'Your own icons will appear here.' : 'No icons found.'}</p>}
+              {visibleGroups.map(group => (
+                <div key={group.name}>
+                  {visibleGroups.length > 1 && <p className="text-xs font-semibold text-gray-400 mb-1.5">{group.name} icons</p>}
+                  <div className="flex flex-wrap gap-2">
+                    {group.icons.map(ic => (
+                      <button key={ic.id} type="button" title={ic.name} onClick={() => { setPickedIcon(ic); say(`Icon picked: ${ic.name} — now click a key`) }}
+                        className={cn('w-11 h-11 rounded-lg bg-gray-900 border flex items-center justify-center text-sky-400 font-semibold',
+                          pickedIcon?.id === ic.id ? 'border-yellow-500 ring-1 ring-yellow-500' : 'border-gray-800 hover:border-gray-600')}>
+                        <img src={ic.src} alt={ic.name} className="w-7 h-7 object-contain" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
             {preview({ interactive: true })}
             <p className="text-xs text-gray-500">Pick an icon, then click a blue key on the panel to give it that icon. Icons are optional.</p>
