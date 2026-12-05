@@ -334,6 +334,9 @@ service cloud.firestore {
     // Accounts — uploaded source documents (invoices, quotations, order docs).
     // Matches canAccess()'s 'accounts' module: the accounts role plus dept
     // heads, who sign off on what accounts issues.
+    match /fedexShipments/{shipmentId} {
+      allow read, write: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+    }
     match /accountDocuments/{docId} {
       allow read, write: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
     }

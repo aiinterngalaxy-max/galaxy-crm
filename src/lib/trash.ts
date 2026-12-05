@@ -25,6 +25,7 @@ const LABEL_MAP: Record<string, string> = {
   inventory: 'Inventory Item',
   nonWorkingInventory: 'Non-Working Item',
   accountDocuments: 'Account Document',
+  fedexShipments: 'Shipment',
   suppliers: 'Supplier',
   demoLogs: 'Demo',
   employees: 'Employee',
@@ -43,6 +44,8 @@ const LABEL_MAP: Record<string, string> = {
  * single field.
  */
 const EXTERNAL_FILE_GETTERS: Record<string, (data: Record<string, unknown>) => string[]> = {
+  fedexShipments: data =>
+    ((data.documents ?? []) as { driveFileId?: string }[]).map(d => d.driveFileId ?? '').filter(Boolean),
   accountDocuments: data => {
     const ids: unknown[] = [
       data.driveFileId,
@@ -82,7 +85,7 @@ async function mirrorExternalFile(
 function displayName(collectionName: string, data: Record<string, unknown>): string {
   const type = LABEL_MAP[collectionName] ?? collectionName
   const name = (
-    data.name ?? data.title ?? data.quotationCode ?? data.projectCode ?? data.leadCode ?? data.fileName ?? data.employeeName ?? ''
+    data.name ?? data.title ?? data.trackingNumber ?? data.quotationCode ?? data.projectCode ?? data.leadCode ?? data.fileName ?? data.employeeName ?? ''
   ) as string
   return name ? `${type}: ${name}` : type
 }

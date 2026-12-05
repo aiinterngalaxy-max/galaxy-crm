@@ -16,6 +16,7 @@ const COLLECTION_COLORS: Record<string, string> = {
   jobDescriptions: 'bg-indigo-900/30 text-indigo-300 border-indigo-800/40',
   quoteDocuments: 'bg-amber-900/30 text-amber-300 border-amber-800/40',
   accountDocuments: 'bg-teal-900/30 text-teal-300 border-teal-800/40',
+  fedexShipments: 'bg-purple-900/30 text-purple-300 border-purple-800/40',
 }
 
 function timeAgo(ts: unknown): string {
