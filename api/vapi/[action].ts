@@ -1461,6 +1461,91 @@ async function handleDebugVoiceStatus(req: VercelRequest, res: VercelResponse) {
   })
 }
 
+// ── /api/vapi/delivery-reminders — GitHub Actions cron, mornings IST ──────
+// Project Timeline deliveries: reminds super admins, management and the
+// project's PM on the two days before the delivery date (Monday → Saturday and
+// Sunday), on the day itself, and daily while it is still not approved. Writes
+// a bell notification and sends a phone/desktop push.
+//
+// The window mirrors REMIND_DAYS_BEFORE in src/lib/deliveryTimeline.ts.
+
+const DELIVERY_REMIND_DAYS_BEFORE = 2
+
+async function handleDeliveryReminders(req: VercelRequest, res: VercelResponse) {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ error: 'unauthorized' })
+  }
+
+  // The bell notification must still be written if push is not configured.
+  let pushError: string | null = null
+  try { ensureVapidConfigured() } catch (err: any) { pushError = err.message }
+
+  const db = getAdminDb()
+  const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+
+  const projects = await db.collection('projects').where('hasOpenDelivery', '==', true).get()
+  const due: { projectId: string; title: string; pm: string; delivery: any; days: number }[] = []
+  for (const p of projects.docs) {
+    const data = p.data()
+    for (const delivery of data.deliveries || []) {
+      if (delivery.status === 'approved') continue
+      const days = Math.round((Date.parse(delivery.date) - Date.parse(today)) / 86_400_000)
+      if (Number.isNaN(days) || days > DELIVERY_REMIND_DAYS_BEFORE) continue
+      due.push({ projectId: p.id, title: data.title || data.projectCode || 'Project', pm: data.assignedPM || '', delivery, days })
+    }
+  }
+  if (due.length === 0) return res.status(200).json({ due: 0, notified: 0, sent: 0 })
+
+  const managers = await db.collection('users').where('role', 'in', ['super_admin', 'management']).get()
+  const managerIds = managers.docs.map(d => d.id)
+  const subs = pushError ? [] : (await db.collection('pushSubscriptions').get()).docs
+
+  let notified = 0
+  let sent = 0
+  const errors: string[] = []
+
+  for (const { projectId, title, pm, delivery, days } of due) {
+    const products = (delivery.items || []).map((i: any) => `${i.label} × ${i.qty}`).join(', ')
+    const day = new Date(`${delivery.date}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' })
+    const heading = days > 0 ? `Send products on ${day}: ${title}`
+      : days === 0 ? `Delivery today: ${title}`
+      : `Delivery overdue: ${title}`
+    const body = days > 0 ? products : `${products}. Tick the list and upload the challan photo to approve.`
+
+    for (const uid of new Set([...managerIds, pm].filter(Boolean))) {
+      // One per delivery, person and day: create() fails if it already exists,
+      // so running this twice never doubles up.
+      try {
+        await db.collection('notifications').doc(`delivery_${delivery.id}_${uid}_${today}`).create({
+          recipientId: uid, type: 'delivery_due', title: heading, body,
+          relatedEntityType: 'project', relatedEntityId: projectId,
+          isRead: false, createdAt: FieldValue.serverTimestamp(),
+        })
+      } catch (err: any) {
+        if (err?.code !== 6) errors.push(`notify ${uid}: ${err?.message || 'unknown error'}`)
+        continue
+      }
+      notified++
+
+      const payload = JSON.stringify({ title: heading, body, url: `/projects/${projectId}`, tag: `delivery-${delivery.id}` })
+      for (const subDoc of subs) {
+        const sub = subDoc.data() as { uid: string; endpoint: string; keys: { p256dh: string; auth: string } }
+        if (sub.uid !== uid) continue
+        try {
+          await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload)
+          sent++
+        } catch (err: any) {
+          if (err?.statusCode === 404 || err?.statusCode === 410) await subDoc.ref.delete()
+          else errors.push(`push ${subDoc.id}: ${err?.message || 'unknown error'}`)
+        }
+      }
+    }
+  }
+
+  return res.status(200).json({ due: due.length, notified, sent, pushError, errors })
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -1474,6 +1559,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'delete-call': return handleDeleteCall(req, res)
     case 'translate-transcript': return handleTranslateTranscript(req, res)
     case 'push-follow-ups': return handlePushFollowUps(req, res)
+    case 'delivery-reminders': return handleDeliveryReminders(req, res)
     case 'check-stale-locations': return handleCheckStaleLocations(req, res)
     case 'backfill-flagged-negative': return handleBackfillFlaggedNegative(req, res)
     case 'debug-voice-status': return handleDebugVoiceStatus(req, res)

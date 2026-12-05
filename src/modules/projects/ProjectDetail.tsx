@@ -27,6 +27,7 @@ import {
 import type { Project, Milestone, MilestoneStatus, SiteReport, User as AppUser } from '../../types'
 import { PageLoader } from '../../components/ui/LoadingSpinner'
 import { ProjectMaterials } from './ProjectMaterials'
+import { ProjectTimeline } from './ProjectTimeline'
 import { ProjectFaultyItems } from './ProjectFaultyItems'
 import { ProjectRoomWise } from './ProjectRoomWise'
 import { pickClientName } from './icons/clientName'
@@ -1577,6 +1578,9 @@ export function ProjectDetail() {
           </div>
         )}
       </Card>
+
+      {/* ── Timeline (scheduled deliveries) ── */}
+      {id && <ProjectTimeline projectId={id} canManage={canManage} userName={user?.name || user?.email || 'Unknown'} />}
 
       {/* ── Workflow ── */}
       <div data-tour="workflow-stages">
