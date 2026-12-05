@@ -42,7 +42,9 @@ export default async function handler(req: Request) {
       const r = await fetch(url, { redirect: 'follow', cache: 'no-store' })
       const type = r.headers.get('content-type') || ''
       if (r.ok && !type.includes('text/html')) {
-        return new Response(await r.arrayBuffer(), {
+        // Streamed: sheets with pictures run to 15 MB, and waiting for the whole
+        // file before answering ran past the function's time limit.
+        return new Response(r.body, {
           headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' },
         })
       }

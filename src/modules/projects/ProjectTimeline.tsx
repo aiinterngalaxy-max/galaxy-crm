@@ -14,13 +14,13 @@ import { compressForUpload } from '../../lib/uploadCompression'
 import { usePushSubscription } from '../../hooks/usePushSubscription'
 import {
   approvalBlockers, daysUntil, deliveryPhase, extraBase, hasOpenDelivery, istDateKey,
-  quoteLines, reconcileWithQuote,
+  quoteKey, quoteLines, reconcileWithQuote,
   type DeliveryItem, type DeliveryPhase, type ProjectDelivery, type QuoteLine,
 } from '../../lib/deliveryTimeline'
 import { cn } from '../../lib/utils'
 import toast from 'react-hot-toast'
 
-const QUOTE_REFRESH_MS = 2 * 60_000
+const QUOTE_REFRESH_MS = 5 * 60_000
 
 const QUICK_PRODUCTS = ['Door Lock', 'LCD', 'Lights', 'Curtains']
 
@@ -65,6 +65,11 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
   const [quoteError, setQuoteError] = useState('')
   const [reading, setReading] = useState(false)
   const [search, setSearch] = useState('')
+  // The last successful read, saved on the project so the list shows at once
+  // while a fresh copy (slow for sheets with pictures) is downloading.
+  const [saved, setSaved] = useState<{ link: string; lines: QuoteLine[] } | null>(null)
+  const [filter, setFilter] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState<string | null>(null)
   const { status: pushStatus, subscribe } = usePushSubscription()
@@ -74,6 +79,7 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
     doc(db, 'projects', projectId),
     snap => {
       setDeliveries((snap.data()?.deliveries as ProjectDelivery[] | undefined) ?? [])
+      setSaved((snap.data()?.timelineQuote as { link: string; lines: QuoteLine[] } | undefined) ?? null)
       setLoadError('')
     },
     err => setLoadError(err.message),
@@ -124,7 +130,16 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
         const current = (snap.data()?.deliveries as ProjectDelivery[] | undefined) ?? []
         const result = reconcileWithQuote(current, lines)
         added = result.added
-        if (result.list !== current) tx.update(ref, { deliveries: result.list, updatedAt: serverTimestamp() })
+        const kept = snap.data()?.timelineQuote as { link: string; lines: QuoteLine[] } | undefined
+        const fresh = { link: soLink!, lines }
+        const quoteChanged = kept?.link !== soLink || JSON.stringify(kept?.lines.map(l => [l.label, l.qty])) !== JSON.stringify(lines.map(l => [l.label, l.qty]))
+        if (result.list !== current || quoteChanged) {
+          tx.update(ref, {
+            ...(result.list !== current ? { deliveries: result.list } : {}),
+            ...(quoteChanged ? { timelineQuote: fresh } : {}),
+            updatedAt: serverTimestamp(),
+          })
+        }
       })
       if (added.length) toast.success(`Now in the quotation: ${added.join(', ')}`)
     } catch (err) {
@@ -139,6 +154,7 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
   useEffect(() => {
     setQuote(null)
     setQuoteError('')
+    setPicked([])
     if (!soLink) return
     const refresh = () => { if (document.visibilityState === 'visible') readRef.current() }
     readRef.current()
@@ -151,12 +167,12 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
   const patch = (id: string, apply: (d: ProjectDelivery) => ProjectDelivery) =>
     change(list => list.map(d => d.id === id && d.status !== 'approved' ? apply(d) : d))
 
-  async function openForm(existing?: ProjectDelivery) {
+  async function openForm(existing?: ProjectDelivery, preset: DeliveryItem[] = []) {
     setNewItem('')
     setSearch('')
     setDraft(existing
       ? { id: existing.id, date: existing.date, note: existing.note, items: existing.items }
-      : { id: null, date: '', note: '', items: [] })
+      : { id: null, date: '', note: '', items: preset })
     // A fresh read every time, so the list matches the quotation as it is now.
     if (soLink) readQuote()
     try {
@@ -276,7 +292,18 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
     a.status !== b.status ? (a.status === 'approved' ? 1 : -1)
       : a.status === 'approved' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date))
 
-  const matches = (quote ?? []).filter(l => l.label.toLowerCase().includes(search.trim().toLowerCase()))
+  const shown = quote ?? (saved && saved.link === soLink ? saved.lines : null)
+  const matches = (shown ?? []).filter(l => l.label.toLowerCase().includes(search.trim().toLowerCase()))
+  const visible = (shown ?? []).filter(l => l.label.toLowerCase().includes(filter.trim().toLowerCase()))
+  const chosen = (shown ?? []).filter(l => picked.includes(l.keys[0]))
+  const scheduledQty = (line: QuoteLine) => deliveries.flatMap(d => d.items)
+    .filter(i => i.source !== 'extra' && line.keys.includes(quoteKey(i.label)))
+    .reduce((sum, i) => sum + i.qty, 0)
+
+  function scheduleChosen() {
+    openForm(undefined, chosen.map(l => ({ id: newId(), label: l.label, qty: l.qty, checked: false, source: 'quotation' as const })))
+    setPicked([])
+  }
 
   return (
     <div data-tour="project-timeline">
@@ -303,6 +330,47 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
       </div>
 
       {quoteError && <p className="text-sm text-red-400 mb-2">Quotation not read: {quoteError}</p>}
+
+      {soLink && (
+        <Card className="mb-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+            <p className="text-sm font-semibold text-gray-100">Products in quotation{shown ? ` (${shown.length})` : ''}</p>
+            {reading && <p className="text-xs text-amber-300">Reading the SO sheet… large sheets can take 30 seconds</p>}
+          </div>
+          {shown && shown.length > 8 && <Input placeholder="Search products" value={filter} onChange={e => setFilter(e.target.value)} />}
+          {shown && (
+            <ul className="mt-2 max-h-72 overflow-y-auto">
+              {visible.map(l => {
+                const key = l.keys[0]
+                const already = scheduledQty(l)
+                return (
+                  <li key={key}>
+                    <label className={cn('flex items-start gap-2 text-sm py-1', canManage && 'cursor-pointer')}>
+                      {canManage && (
+                        <input type="checkbox" className="w-4 h-4 mt-0.5 shrink-0 accent-amber-500" checked={picked.includes(key)}
+                          onChange={e => setPicked(p => e.target.checked ? [...p, key] : p.filter(k => k !== key))} />
+                      )}
+                      <span className="flex-1 min-w-0 text-gray-200">{l.label}</span>
+                      {already > 0 && <span className="text-xs text-emerald-400 shrink-0">{already} on timeline</span>}
+                      <span className="text-xs text-gray-400 shrink-0">× {l.qty}</span>
+                    </label>
+                  </li>
+                )
+              })}
+              {visible.length === 0 && <li className="text-xs text-gray-500 py-1">No matching product.</li>}
+            </ul>
+          )}
+          {!shown && !reading && !quoteError && <p className="text-xs text-gray-500">Not read yet. Press Refresh quotation.</p>}
+          {canManage && chosen.length > 0 && (
+            <div className="mt-2">
+              <Button size="sm" icon={<CalendarClock className="w-3.5 h-3.5" />} onClick={scheduleChosen}>
+                Schedule delivery ({chosen.length})
+              </Button>
+            </div>
+          )}
+        </Card>
+      )}
+      {!soLink && <p className="text-sm text-amber-300 mb-2">Add the SO link with "Upload SO Link" at the top of the page to list the quotation products here.</p>}
 
       {loadError && <p className="text-sm text-red-400 mb-2">Could not load the timeline: {loadError}</p>}
 
@@ -453,9 +521,9 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
               {!soLink && <p className="text-xs text-amber-300">No SO link on this project yet. Add it with "Upload SO Link" at the top of the page.</p>}
               {soLink && reading && <p className="text-xs text-gray-500">Reading the quotation…</p>}
               {soLink && !reading && quoteError && <p className="text-xs text-red-400">{quoteError}</p>}
-              {quote && (
+              {shown && (
                 <>
-                  {quote.length > 8 && <Input placeholder="Search the quotation" value={search} onChange={e => setSearch(e.target.value)} />}
+                  {shown.length > 8 && <Input placeholder="Search the quotation" value={search} onChange={e => setSearch(e.target.value)} />}
                   <div className="flex flex-wrap gap-1.5 mt-2 max-h-40 overflow-y-auto">
                     {matches.map(l => (
                       <button key={l.keys[0]} type="button" onClick={() => addItem(l.label, l.qty, 'quotation')}
@@ -467,7 +535,7 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
                   </div>
                 </>
               )}
-              {!quote && !reading && materials.length > 0 && (
+              {!shown && !reading && materials.length > 0 && (
                 <div className="mt-2">
                   <p className="text-xs text-gray-500 mb-1">Pending in this project's materials</p>
                   <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
