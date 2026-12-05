@@ -19,19 +19,24 @@ export const chartCols = (n: number) => (n <= 2 ? Math.max(1, n) : n === 3 ? 2 :
 export const panelLabel = (w: Wizard) =>
   w.panel === 'Elysia' ? w.size.replace(/\s*Touch/i, 'T') : (w.sizeVariant || w.size)
 
-export interface AreaGroup { area: string; items: Wizard[] }
+export interface AreaGroup<T = Wizard> { area: string; items: T[] }
 
-/** Panels grouped by room, in the order the rooms first appear. Blank rooms go under "Unassigned". */
-export function groupByArea(items: Wizard[]): AreaGroup[] {
-  const map = new Map<string, AreaGroup>()
-  for (const w of items) {
-    const name = (w.area ?? '').trim()
+/**
+ * Items grouped by room, so a room's panels stay together whatever order they were added in. Rooms keep
+ * the order they first appear; blank rooms go last under "Unassigned".
+ */
+export function groupBy<T>(items: T[], roomOf: (item: T) => string | undefined): AreaGroup<T>[] {
+  const map = new Map<string, AreaGroup<T>>()
+  for (const item of items) {
+    const name = (roomOf(item) ?? '').trim().replace(/\s+/g, ' ')
     const key = name.toLowerCase()
     if (!map.has(key)) map.set(key, { area: name || 'Unassigned', items: [] })
-    map.get(key)!.items.push(w)
+    map.get(key)!.items.push(item)
   }
-  return [...map.values()]
+  return [...map].sort((a, b) => Number(!a[0]) - Number(!b[0])).map(([, group]) => group)
 }
+
+export const groupByArea = (items: Wizard[]): AreaGroup[] => groupBy(items, w => w.area)
 
 const loadImage = (src: string) =>
   new Promise<HTMLImageElement | null>(resolve => {
@@ -174,26 +179,35 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
     return y + 20
   }
 
+  const scale = 0.42 // chart units -> pt
   let y = header()
+  const top = y
   const groups = groupByArea(items)
   let sr = 0
   for (const grp of groups) {
     sr += 1
-    let first = true
+    const rows = []
     for (const w of grp.items) {
       const icons = await chartImage(w, 'icons')
       const loads = await chartImage(w, 'loads')
-      const scale = 0.42 // chart units -> pt
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
       const socketLines: string[] = socketSummary(w) ? doc.splitTextToSize(socketSummary(w), cols[2].w - 8) : []
       const extraH = socketLines.length * 8
       const rowH = Math.max(34, (icons ? icons.h * scale : 0) + 12, extraH ? 34 + extraH : 0)
-      if (y + rowH > PH - M) { doc.addPage(); y = header() }
+      rows.push({ w, icons, loads, socketLines, extraH, rowH })
+    }
+    // a room that fits on one page is not split: it starts on the next page instead
+    const roomH = rows.reduce((n, r) => n + r.rowH, 0)
+    if (y > top && y + roomH > PH - M && top + roomH <= PH - M) { doc.addPage(); y = header() }
+    let first = true
+    let continued = false
+    for (const { w, icons, loads, socketLines, extraH, rowH } of rows) {
+      if (y + rowH > PH - M) { doc.addPage(); y = header(); continued = !first; first = true }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
       if (first) {
         doc.text(String(sr), x0(0) + cols[0].w / 2, y + rowH / 2 + 3, { align: 'center' })
-        doc.text(grp.area.toUpperCase(), x0(1) + cols[1].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[1].w - 8 })
+        doc.text(`${grp.area.toUpperCase()}${continued ? ' (CONTD.)' : ''}`, x0(1) + cols[1].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[1].w - 8 })
       }
       first = false
       const panelY = y + rowH / 2 - extraH / 2

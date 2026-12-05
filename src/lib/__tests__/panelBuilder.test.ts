@@ -152,6 +152,15 @@ describe('icon set by material', () => {
   })
 })
 
+describe('cart by room', () => {
+  it('keeps a room together whatever order panels were added, blank rooms last', async () => {
+    const { groupBy } = await import('../../modules/projects/icons/iconChartPdf')
+    const added = ['Bedroom', '', 'Master Bedroom', 'bedroom ', 'Living', 'Master  Bedroom', 'Bedroom']
+    expect(groupBy(added.map((room, i) => ({ room, i })), x => x.room).map(g => [g.area, g.items.map(x => x.i)]))
+      .toEqual([['Bedroom', [0, 3, 6]], ['Master Bedroom', [2, 5]], ['Living', [4]], ['Unassigned', [1]]])
+  })
+})
+
 describe('icon chart', () => {
   it('groups panels by room, blank rooms under Unassigned', async () => {
     const { groupByArea, chartCols, panelLabel } = await import('../../modules/projects/icons/iconChartPdf')
