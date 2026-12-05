@@ -166,31 +166,43 @@ export function parseSoTotals(buf: ArrayBuffer, items: SheetQuotationItem[]): So
   }
 }
 
+const downloading = new Map<string, Promise<ArrayBuffer>>()
+
+/**
+ * Downloads the sheet through the /api/sheet-fetch proxy. The project page asks
+ * for it from several places at once, so requests in flight are shared.
+ * Cache-busted so a fresh copy is read every time.
+ */
+function downloadSheet(link: string): Promise<ArrayBuffer> {
+  let pending = downloading.get(link)
+  if (!pending) {
+    pending = (async () => {
+      const res = await fetch(`/api/sheet-fetch?link=${encodeURIComponent(link)}&t=${Date.now()}`, { cache: 'no-store' })
+      if (!res.ok) {
+        let msg = res.status === 504 ? 'The SO sheet took too long to download. Try again.' : 'Could not read the SO link'
+        try { msg = (await res.json()).error || msg } catch { /* keep default */ }
+        throw new Error(msg)
+      }
+      return res.arrayBuffer()
+    })().finally(() => downloading.delete(link))
+    downloading.set(link, pending)
+  }
+  return pending
+}
+
 /**
  * Just the grand total + pending balance, with no requirement that item rows exist.
  * Used by the project page's live refresh so a payment change is picked up even if
- * the item table can't be parsed. Cache-busted so a fresh copy of the sheet is read.
+ * the item table can't be parsed.
  */
 export async function fetchSoTotals(link: string): Promise<SoTotals> {
-  const res = await fetch(`/api/sheet-fetch?link=${encodeURIComponent(link)}&t=${Date.now()}`, { cache: 'no-store' })
-  if (!res.ok) {
-    let msg = 'Could not read the SO link'
-    try { msg = (await res.json()).error || msg } catch { /* keep default */ }
-    throw new Error(msg)
-  }
-  const buf = await res.arrayBuffer()
+  const buf = await downloadSheet(link)
   return parseSoTotals(buf, parseSoWorkbook(buf))
 }
 
-/** Fetch via the /api/sheet-fetch proxy and parse. Throws with a user-readable message. */
+/** Downloads and parses. Throws with a user-readable message. */
 export async function fetchSoSheet(link: string): Promise<{ items: SheetQuotationItem[]; totals: SoTotals }> {
-  const res = await fetch(`/api/sheet-fetch?link=${encodeURIComponent(link)}`)
-  if (!res.ok) {
-    let msg = 'Could not read the SO link'
-    try { msg = (await res.json()).error || msg } catch { /* keep default */ }
-    throw new Error(msg)
-  }
-  const buf = await res.arrayBuffer()
+  const buf = await downloadSheet(link)
   const items = parseSoWorkbook(buf)
   if (!items.length) throw new Error('No item rows with a Qty column were found in the sheet')
   return { items, totals: parseSoTotals(buf, items) }

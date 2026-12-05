@@ -38,6 +38,11 @@ describe('timeline against the quotation', () => {
     expect(lines(['Door Lock', 1], ['door locks', 2])).toMatchObject([{ label: 'Door Lock', qty: 3 }])
   })
 
+  it('leaves out tax and payment rows and tidies line breaks', () => {
+    expect(lines(['Add: GST @18%', 0.18], ['Received in Galaxy llp 13-07-2026', 9900], ['GF-4M-4S\n-socket', 1]))
+      .toMatchObject([{ label: 'GF-4M-4S -socket', qty: 1 }])
+  })
+
   it('keeps an extra flagged until the quotation has it, then keeps the tick', () => {
     const list = withExtra('Video Door Phone', 1, 0)
     expect(reconcileWithQuote(list, lines(['Door Lock', 1])).list).toBe(list)

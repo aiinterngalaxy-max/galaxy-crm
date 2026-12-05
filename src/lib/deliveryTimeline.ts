@@ -28,13 +28,17 @@ export function quoteKey(label: string): string {
   return label.toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/s$/, '')
 }
 
+// Tax and payment rows that carry a number in the quantity column.
+const NOT_A_PRODUCT = /^\s*(add|less)\s*:|\b(gst|received|balance|payment|discount)\b/i
+
 /** One line per product, with quantities added up across rooms and tabs. */
 export function quoteLines(rows: { label: string; altLabel?: string; quantity: number | null }[]): QuoteLine[] {
   const byKey = new Map<string, QuoteLine>()
   for (const r of rows) {
-    const key = quoteKey(r.label)
-    if (!key) continue
-    const line = byKey.get(key) ?? { label: r.label, qty: 0, keys: [key] }
+    const label = r.label.replace(/\s+/g, ' ').trim()
+    const key = quoteKey(label)
+    if (!key || NOT_A_PRODUCT.test(label)) continue
+    const line = byKey.get(key) ?? { label, qty: 0, keys: [key] }
     line.qty += r.quantity ?? 0
     const alt = quoteKey(r.altLabel ?? '')
     if (alt && !line.keys.includes(alt)) line.keys.push(alt)
