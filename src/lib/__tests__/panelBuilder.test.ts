@@ -71,7 +71,28 @@ describe('Elysia panel', () => {
     expect(m.materialsFor('Touch Panel')).toEqual(['Glass', 'Acrylic'])
     expect(m.sizesFor('Elysia').map(s => s.value)).toEqual(['1 Touch', '2 Touch', '3 Touch', '4 Touch', '6 Touch', '8 Touch'])
     expect(m.moduleCount('6 Touch')).toBe(6)
-    expect(m.isStepValid(3, { ...EMPTY_WIZARD, panel: 'Elysia', size: '1 Touch' })).toBe(true)
+  })
+
+  it('asks colour and technology after material, and socket after size', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    const flow = (panel: string) => m.stepOrder(panel).map(i => m.stepLabel(i, panel))
+    expect(flow('Elysia')).toEqual(['Panel', 'Material', 'Color', 'Technology', 'Size', 'Socket', 'Icons', 'Cart'])
+    expect(flow('Touch Panel')).toEqual(['Panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Technology', 'Cart'])
+    expect(m.stepAfter(1, 'Elysia')).toBe(5)
+    expect(m.stepBefore(2, 'Elysia')).toBe(6)
+  })
+
+  it('needs a socket answer, and a socket picked when "with"', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    const w = { ...EMPTY_WIZARD, panel: 'Elysia', size: '4 Touch', accessories: m.elysiaTouches('4 Touch') }
+    expect(m.isStepValid(3, w)).toBe(false)
+    expect(m.isStepValid(3, { ...w, socket: 'without' })).toBe(true)
+    expect(m.isStepValid(3, { ...w, socket: 'with' })).toBe(false)
+    const one = m.setSocketQty({ ...w, socket: 'with' }, 'Apple Wire Socket', 2)
+    expect(m.isStepValid(3, one)).toBe(true)
+    expect(m.socketSummary(one)).toBe('With socket: Apple Wire Socket × 2')
+    expect(m.socketSummary({ ...one, panel: 'Touch Panel' })).toBe('')
+    expect(m.clearStep(3, one).accessories).toHaveLength(1)
   })
 })
 

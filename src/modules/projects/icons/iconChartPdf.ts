@@ -1,4 +1,4 @@
-import type { Wizard } from './iconsData'
+import { socketSummary, type Wizard } from './iconsData'
 import { colorHex, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -184,7 +184,10 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
       const icons = await chartImage(w, 'icons')
       const loads = await chartImage(w, 'loads')
       const scale = 0.42 // chart units -> pt
-      const rowH = Math.max(34, (icons ? icons.h * scale : 0) + 12)
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
+      const socketLines: string[] = socketSummary(w) ? doc.splitTextToSize(socketSummary(w), cols[2].w - 8) : []
+      const extraH = socketLines.length * 8
+      const rowH = Math.max(34, (icons ? icons.h * scale : 0) + 12, extraH ? 34 + extraH : 0)
       if (y + rowH > PH - M) { doc.addPage(); y = header() }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
@@ -193,9 +196,11 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
         doc.text(grp.area.toUpperCase(), x0(1) + cols[1].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[1].w - 8 })
       }
       first = false
-      doc.text(panelLabel(w), x0(2) + cols[2].w / 2, y + rowH / 2 - 2, { align: 'center' })
+      const panelY = y + rowH / 2 - extraH / 2
+      doc.text(panelLabel(w), x0(2) + cols[2].w / 2, panelY - 2, { align: 'center' })
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
-      doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, y + rowH / 2 + 10, { align: 'center', maxWidth: cols[2].w - 6 })
+      doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, panelY + 10, { align: 'center', maxWidth: cols[2].w - 6 })
+      if (socketLines.length) { doc.setFontSize(7); doc.text(socketLines, x0(2) + cols[2].w / 2, panelY + 20, { align: 'center' }) }
       // same size and position in their columns, so the two charts read as one pair
       for (const [chart, col] of [[icons, 3], [loads, 4]] as const) {
         if (chart) doc.addImage(chart.url, 'PNG', x0(col) + (cols[col].w - chart.w * scale) / 2, y + 6, chart.w * scale, chart.h * scale)
