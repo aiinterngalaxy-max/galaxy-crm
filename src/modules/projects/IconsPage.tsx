@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, STEP_TITLES, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, elysiaSlabs, elysiaTri, elysiaColumns, moduleCount,
+  STEP_LABELS, stepOrder, stepAfter, stepBefore, stepLabel, stepTitle, ELYSIA_SOCKETS, setSocketQty, socketSummary, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, elysiaSlabs, elysiaTri, elysiaColumns, moduleCount,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -40,11 +40,6 @@ function RoomPicker({ value, onChange, extra = [] }: { value: string; onChange: 
     </div>
   )
 }
-const ACC_STEP = 3
-/** Elysia has no Accessories step */
-const nextStep = (s: number, elysia: boolean) => Math.min(LAST, s + 1 === ACC_STEP && elysia ? s + 2 : s + 1)
-const prevStep = (s: number, elysia: boolean) => Math.max(0, s - 1 === ACC_STEP && elysia ? s - 2 : s - 1)
-
 // ─── small building blocks ─────────────────────────────────────────────────────
 
 function OptionCard({ label, children, selected, onClick, fill, dark }: {
@@ -140,31 +135,36 @@ function MiniTri({ n }: { n: number }) {
 
 function Stepper({ step, reached, w, onGo }: { step: number; reached: number; w: Wizard; onGo: (i: number) => void }) {
   // Any step already visited can be reopened, as long as every step before it is still complete.
-  const firstInvalid = STEP_LABELS.findIndex((_, j) => j < LAST && !isStepValid(j, w))
-  const limit = Math.min(reached, firstInvalid === -1 ? LAST : firstInvalid)
+  const order = stepOrder(w.panel)
+  const at = order.indexOf(step)
+  const end = order.length - 1
+  const invalidAt = order.findIndex(id => id !== LAST && !isStepValid(id, w))
+  const firstInvalid = invalidAt === -1 ? end : invalidAt
+  const limit = Math.min(reached, firstInvalid)
   return (
     <div className="overflow-x-auto pb-1">
       <div className="flex items-start min-w-[640px]">
-        {STEP_LABELS.map((label, i) => ({ label, i })).filter(x => !(w.panel === 'Elysia' && x.i === ACC_STEP)).map(({ label, i }, pos) => {
-          const done = i <= limit && i !== step && i < (firstInvalid === -1 ? LAST : firstInvalid)
-          const canGo = i <= limit && i !== step
+        {order.map((i, pos) => {
+          const label = stepLabel(i, w.panel)
+          const done = pos <= limit && i !== step && pos < firstInvalid
+          const canGo = pos <= limit && i !== step
           const cap = done ? caption(i, w) : ''
           return (
             <div key={label} className="flex-1 flex flex-col items-center relative">
               <div className="h-4 text-[10px] text-yellow-400 truncate max-w-[90px]">{cap}</div>
               <div className="flex items-center w-full">
-                <div className={cn('flex-1 h-0.5', i === 0 ? 'bg-transparent' : i <= step ? 'bg-yellow-600' : 'bg-gray-800')} />
+                <div className={cn('flex-1 h-0.5', pos === 0 ? 'bg-transparent' : pos <= at ? 'bg-yellow-600' : 'bg-gray-800')} />
                 <button
                   type="button"
                   disabled={!canGo}
                   onClick={() => onGo(i)}
                   className={cn('w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0',
                     i === step ? 'bg-yellow-600 text-white' : done ? 'bg-yellow-700 text-white' : 'bg-gray-800 text-gray-500')}
-                  aria-label={`Step ${i + 1}: ${label}`}
+                  aria-label={`Step ${pos + 1}: ${label}`}
                 >
                   {done ? <Check className="w-4 h-4" /> : pos + 1}
                 </button>
-                <div className={cn('flex-1 h-0.5', i === LAST ? 'bg-transparent' : i < step ? 'bg-yellow-600' : 'bg-gray-800')} />
+                <div className={cn('flex-1 h-0.5', pos === end ? 'bg-transparent' : pos < at ? 'bg-yellow-600' : 'bg-gray-800')} />
               </div>
               <div className={cn('mt-1 text-[11px]', i === step ? 'text-gray-100 font-medium' : 'text-gray-500')}>{label}</div>
             </div>
@@ -187,8 +187,8 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   const goBack = useGoBack('/projects')
   const [step, setStep] = useState(0)
   const [reached, setReached] = useState(0)
-  useEffect(() => { setReached(r => Math.max(r, step)) }, [step])
   const [w, setW] = useState<Wizard>(EMPTY_WIZARD)
+  useEffect(() => { setReached(r => Math.max(r, stepOrder(w.panel).indexOf(step))) }, [step]) // eslint-disable-line react-hooks/exhaustive-deps
   const [autoNext, setAutoNext] = useState(false)
   const [cart, setCart] = useState<CartItem[]>(() => loadCart(projectId))
   const saveCart = (next: CartItem[]) => {
@@ -228,7 +228,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
     if (msg) say(msg)
     if (autoNext && canAdvance && step < LAST) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(s => nextStep(s, w.panel === 'Elysia')), 350)
+      advance.current = setTimeout(() => setStep(s => stepAfter(s, patch.panel ?? w.panel)), 350)
     }
   }
   /** click again to deselect */
@@ -240,12 +240,13 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   /** a different panel has its own materials and sizes, so everything chosen after it is reset */
   const pickPanel = (value: string) => {
     if (w.panel === value) { setW(p => ({ ...p, panel: '' })); return }
-    setW(p => ({ ...p, panel: value, material: '', size: '', sizeVariant: '', accessories: [], icons: {} }))
+    setW(p => ({ ...p, panel: value, material: '', size: '', sizeVariant: '', accessories: [], icons: {}, socket: '', sockets: {} }))
+    setReached(0)
     setAccTab(null)
     say(`Panel selected: ${value}`)
     if (autoNext) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(s => nextStep(s, w.panel === 'Elysia')), 350)
+      advance.current = setTimeout(() => setStep(s => stepAfter(s, value)), 350)
     }
   }
 
@@ -257,7 +258,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
     say(`Size selected: ${value}`)
     if (autoNext && !variants.length) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(w.panel === 'Elysia' ? 4 : 3), 350)
+      advance.current = setTimeout(() => setStep(3), 350)
     }
   }
 
@@ -339,14 +340,14 @@ function IconsBuilder({ projectId }: { projectId: string }) {
       variant={w.sizeVariant}
       placed={w.accessories}
       icons={w.icons}
-      color={step >= 5 ? w.color : undefined}
+      color={stepOrder(w.panel).indexOf(step) >= stepOrder(w.panel).indexOf(5) ? w.color : undefined}
       onKey={opts?.interactive ? assignIcon : undefined}
       onClearIcon={opts?.interactive ? clearIcon : undefined}
-      onRemove={step === 3 ? id => setW(p => removeAccessory(p, id)) : undefined}
+      onRemove={step === 3 && w.panel !== 'Elysia' ? id => setW(p => removeAccessory(p, id)) : undefined}
     />
   )
 
-  const noSize = <p className="text-sm text-gray-500 py-6">Choose a size first (step 3).</p>
+  const noSize = <p className="text-sm text-gray-500 py-6">Choose a size first.</p>
 
   // ─── the eight steps ───
   const body = (() => {
@@ -395,6 +396,37 @@ function IconsBuilder({ projectId }: { projectId: string }) {
           </div>
         )
       case 3:
+        if (w.panel === 'Elysia') return !w.size ? noSize : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-3 rounded-xl bg-gray-950/60 p-4">
+              <OptionCard label="Socket" selected={w.socket === 'with'} onClick={() => setW(p => ({ ...p, socket: 'with' }))}>With socket</OptionCard>
+              <OptionCard label="Socket" selected={w.socket === 'without'}
+                onClick={() => set({ socket: 'without', sockets: {} }, 'Without socket')}>Without socket</OptionCard>
+            </div>
+            {w.socket === 'with' && (
+              <div className="rounded-xl bg-gray-950/60 p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {ELYSIA_SOCKETS.map(name => {
+                  const qty = w.sockets?.[name] ?? 0
+                  return (
+                    <div key={name} className={cn('rounded-xl border bg-gray-900 px-4 py-3 flex items-center justify-between gap-3',
+                      qty ? 'border-yellow-500' : 'border-gray-800')}>
+                      <span className="text-sm font-bold text-gray-100">{name}</span>
+                      <div className="flex items-center gap-2 text-sm text-gray-200 shrink-0">
+                        <button type="button" aria-label={`Fewer ${name}`} disabled={!qty} onClick={() => setW(p => setSocketQty(p, name, qty - 1))}
+                          className="w-7 h-7 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 flex items-center justify-center"><Minus className="w-3.5 h-3.5" /></button>
+                        <span className="w-5 text-center">{qty}</span>
+                        <button type="button" aria-label={`More ${name}`} onClick={() => setW(p => setSocketQty(p, name, qty + 1))}
+                          className="w-7 h-7 rounded bg-gray-800 hover:bg-gray-700 flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {w.socket === 'with' && <p className="text-xs text-gray-500">Choose how many of each socket go with one panel.</p>}
+            {preview()}
+          </div>
+        )
         return !w.size ? noSize : (
           <div className="space-y-4">
             <Tabs items={tabs.map(t => `${t} Modular`)} value={`${activeTab} Modular`} onChange={v => setAccTab(Number(v[0]))} />
@@ -479,6 +511,12 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                 {([['Panel', w.panel], ['Material', w.material], ['Size', w.sizeVariant || w.size], ['Technology', w.technology]] as const).map(([k, v]) => (
                   <div key={k} className="flex justify-between"><span className="text-gray-500">{k}</span><span className="text-gray-200">{v || '—'}</span></div>
                 ))}
+                {w.panel === 'Elysia' && (
+                  <div className="pt-2 border-t border-gray-800">
+                    <div className="text-gray-400 font-semibold mb-1">Socket</div>
+                    <span className="text-gray-200">{socketSummary(w) || '—'}</span>
+                  </div>
+                )}
                 {w.panel !== 'Elysia' && <div className="pt-2 border-t border-gray-800">
                   <div className="text-gray-400 font-semibold mb-1">Accessories</div>
                   {accessorySummary(w.accessories).map(g => <div key={g.group}><b className="text-gray-300">{g.group}:</b> <span className="text-gray-200">{g.items}</span></div>)}
@@ -535,7 +573,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                   <b className="text-gray-100">{c.w.area ? `${c.w.area} — ` : ''}{c.w.sizeVariant || c.w.size}</b>
                   <span className="text-gray-400"> · {c.w.panel} · {c.w.material} · {c.w.color || '—'} · {c.w.technology} · Qty {c.w.qty}</span>
                   <div className="text-xs text-gray-500 truncate">
-                    {c.w.panel === 'Elysia' ? `${c.w.size} · ${Object.keys(c.w.icons).length} icon(s)` : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
+                    {c.w.panel === 'Elysia' ? [c.w.size, `${Object.keys(c.w.icons).length} icon(s)`, socketSummary(c.w)].filter(Boolean).join(' · ') : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}
                   </div>
                 </div>
                 <button className="text-xs text-red-400 hover:text-red-300 shrink-0" onClick={() => saveCart(cart.filter(x => x.id !== c.id))}>Remove</button>
@@ -550,7 +588,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
           <div className="flex items-start gap-4 flex-wrap">
             <div className="flex items-center gap-2 min-w-[190px] pt-5">
               <div className="w-1 h-6 rounded bg-green-500" />
-              <h2 className="text-base font-bold text-gray-100">{STEP_TITLES[step]}</h2>
+              <h2 className="text-base font-bold text-gray-100">{stepTitle(step, w.panel)}</h2>
             </div>
             <div className="flex-1 min-w-[320px]"><Stepper step={step} reached={reached} w={w} onGo={setStep} /></div>
           </div>
@@ -610,9 +648,9 @@ function IconsBuilder({ projectId }: { projectId: string }) {
               <Trash2 className="w-4 h-4" /> Clear Selection
             </button>
             <div className="flex items-center gap-2 flex-wrap">
-              <Button variant="secondary" disabled={step === 0} onClick={() => setStep(s => prevStep(s, w.panel === 'Elysia'))}>Back</Button>
+              <Button variant="secondary" disabled={step === 0} onClick={() => setStep(s => stepBefore(s, w.panel))}>Back</Button>
               {step < LAST ? (
-                <Button variant="warning" disabled={!valid} onClick={() => setStep(s => nextStep(s, w.panel === 'Elysia'))}>Next</Button>
+                <Button variant="warning" disabled={!valid} onClick={() => setStep(s => stepAfter(s, w.panel))}>Next</Button>
               ) : (
                 <>
                   <Button variant="secondary" disabled={!w.size} onClick={downloadPreview}>Download Preview</Button>
@@ -650,7 +688,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                       <div className="text-sm font-bold text-gray-100">{i + 1}. {c.w.sizeVariant || c.w.size}</div>
                       <div className="text-gray-400">{c.w.panel} · {c.w.material}</div>
                       <div className="text-gray-400">{c.w.color || '—'} · {c.w.technology || '—'}</div>
-                      <div className="text-gray-500">{c.w.panel === 'Elysia' ? `${Object.keys(c.w.icons).length} icon(s)` : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}</div>
+                      <div className="text-gray-500">{c.w.panel === 'Elysia' ? [`${Object.keys(c.w.icons).length} icon(s)`, socketSummary(c.w)].filter(Boolean).join(' · ') : accessorySummary(c.w.accessories).map(g => `${g.group}: ${g.items}`).join(' | ') || 'No accessories'}</div>
                       <div className="text-gray-300">Qty {c.w.qty}</div>
                     </div>
                   </div>
