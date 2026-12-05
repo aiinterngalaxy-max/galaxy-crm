@@ -206,16 +206,18 @@ async function importFromMailbox(numbers: string[], key: string, secret: string)
   const added: string[] = []
   const existing: string[] = []
   const missing: string[] = []
-  for (const n of numbers) {
+  // All at once, not one by one: the mailbox script runs in the US, the database is far
+  // from there, and an edge function is cut off after about 25 seconds.
+  await Promise.all(numbers.map(async n => {
     const r = await fetch(`${docs}/${n}`, { headers: auth })
     if (r.ok) existing.push(n)
     else if (r.status === 404) missing.push(n)
     else throw new Error(`Could not read the database (${r.status})`)
-  }
+  }))
   const results = missing.length ? await askFedex(missing, key, secret) : []
-  for (const n of missing) {
+  await Promise.all(missing.map(async n => {
     const t = results.find(x => x.trackingNumber === n && isOurShipment(x))
-    if (!t) continue
+    if (!t) return
     const now = Date.now()
     // createDocument never overwrites: a row someone added meanwhile is left alone.
     const r = await fetch(`${docs}?documentId=${n}`, {
@@ -231,7 +233,7 @@ async function importFromMailbox(numbers: string[], key: string, secret: string)
     if (r.ok) added.push(n)
     else if (r.status === 409) existing.push(n)
     else throw new Error(`Could not save to the database (${r.status})`)
-  }
+  }))
   return { added, existing, skipped: numbers.filter(n => !added.includes(n) && !existing.includes(n)) }
 }
 
