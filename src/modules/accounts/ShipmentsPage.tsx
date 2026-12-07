@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, ChevronRight, Download, FileSpreadsheet, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronRight, Download, FileSpreadsheet, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -8,7 +8,7 @@ import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
-import { auth, db, collection, doc, getDoc, getDocs, limit, query, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
+import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
   BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, needsRefresh, parseTrackingNumbers, readFitRows, trackDate,
   type Shipment, type ShipmentBox, type TrackResult,
@@ -108,19 +108,39 @@ async function loadCustomers(): Promise<CustomerOption[]> {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function CustomerSelect({ shipment: s, customers }: { shipment: Shipment; customers: CustomerOption[] }) {
+const ADD_NEW = '__add_new__'
+
+/** Saved like a customer made anywhere else in the CRM, so it shows up on the Customers page too. */
+async function createCustomer(name: string): Promise<CustomerOption> {
+  const ref = await addDoc(collection(db, 'customers'), {
+    name, phone: '', email: null, address: '', type: 'residential', tags: [],
+    totalProjectValue: 0, totalPaid: 0, quotationIds: [], projectIds: [],
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  })
+  return { id: ref.id, name }
+}
+
+function CustomerSelect({ shipment: s, customers, onAdded }: {
+  shipment: Shipment; customers: CustomerOption[]; onAdded: (c: CustomerOption) => void
+}) {
   const [saving, setSaving] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
   // A customer deleted since it was picked still shows, so the choice is never silently lost.
   const options = s.customerId && !customers.some(c => c.id === s.customerId)
     ? [{ id: s.customerId, name: s.customerName || 'Removed customer' }, ...customers]
     : customers
 
+  const assign = async (chosen: CustomerOption | undefined) => {
+    await updateDoc(doc(db, COLLECTION, s.id), { customerId: chosen?.id ?? '', customerName: chosen?.name ?? '' })
+    toast.success(chosen ? `Assigned to ${chosen.name}` : 'Customer removed')
+  }
+
   const pick = async (id: string) => {
+    if (id === ADD_NEW) { setNewName(''); setAdding(true); return }
     setSaving(true)
     try {
-      const chosen = options.find(c => c.id === id)
-      await updateDoc(doc(db, COLLECTION, s.id), { customerId: chosen?.id ?? '', customerName: chosen?.name ?? '' })
-      toast.success(chosen ? `Assigned to ${chosen.name}` : 'Customer removed')
+      await assign(options.find(c => c.id === id))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save the customer')
     } finally {
@@ -128,11 +148,53 @@ function CustomerSelect({ shipment: s, customers }: { shipment: Shipment; custom
     }
   }
 
+  const cancel = () => { setAdding(false); setNewName('') }
+
+  const save = async () => {
+    const name = newName.trim().replace(/\s+/g, ' ')
+    if (!name) { toast.error('Type the customer name'); return }
+    setSaving(true)
+    try {
+      // The same name typed again picks the customer already saved instead of making a duplicate.
+      let customer = customers.find(c => c.name.toLowerCase() === name.toLowerCase())
+      if (!customer) {
+        customer = await createCustomer(name)
+        onAdded(customer)
+      }
+      await assign(customer)
+      cancel()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not add the customer')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (adding) {
+    return (
+      <span className="inline-flex items-center gap-1 w-44">
+        <input autoFocus aria-label="New customer name" placeholder="New customer name"
+          className="form-input py-1 px-2.5 text-xs flex-1 min-w-0" value={newName} disabled={saving} maxLength={120}
+          onChange={e => setNewName(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel() }} />
+        <button type="button" onClick={save} disabled={saving} title="Save customer" aria-label="Save customer"
+          className="p-1 rounded text-gold-400 hover:bg-gray-800 disabled:opacity-50">
+          {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+        </button>
+        <button type="button" onClick={cancel} disabled={saving} title="Cancel" aria-label="Cancel"
+          className="p-1 rounded text-gray-500 hover:text-gray-300 hover:bg-gray-800 disabled:opacity-50">
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </span>
+    )
+  }
+
   return (
     <select aria-label={`Customer for ${s.trackingNumber}`} className="form-input py-1 text-xs w-44"
       value={s.customerId ?? ''} disabled={saving} onChange={e => pick(e.target.value)}>
       <option value="">Not assigned</option>
       {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      <option value={ADD_NEW}>+ Add new customer</option>
     </select>
   )
 }
@@ -169,6 +231,11 @@ export function ShipmentsPage() {
     const t = setTimeout(() => setFlash(false), 1500)
     return () => clearTimeout(t)
   }, [scrollTick])
+
+  // A customer added from any dropdown shows up in every other dropdown straight away.
+  const addCustomer = useCallback((c: CustomerOption) => {
+    setCustomers(prev => prev.some(p => p.id === c.id) ? prev : [...prev, c].sort((a, b) => a.name.localeCompare(b.name)))
+  }, [])
 
   const openDetails = (id: string) => { setOpenId(id); setScrollTick(t => t + 1) }
 
@@ -353,7 +420,7 @@ export function ShipmentsPage() {
               <X className="w-4 h-4" />
             </button>
           </div>
-          <ShipmentDetail key={selected.id} shipment={selected} customers={customers} />
+          <ShipmentDetail key={selected.id} shipment={selected} customers={customers} onCustomerAdded={addCustomer} />
         </Card>
         </div>
       )}
@@ -394,7 +461,7 @@ export function ShipmentsPage() {
                           )
                           : label === CUSTOMER_COLUMN
                             // Picking a customer must not also open the details.
-                            ? <span onClick={e => e.stopPropagation()}><CustomerSelect shipment={s} customers={customers} /></span>
+                            ? <span onClick={e => e.stopPropagation()}><CustomerSelect shipment={s} customers={customers} onAdded={addCustomer} /></span>
                           : value(s)}
                       </td>
                     ))}
@@ -419,7 +486,9 @@ export function ShipmentsPage() {
   )
 }
 
-function ShipmentDetail({ shipment: s, customers }: { shipment: Shipment; customers: CustomerOption[] }) {
+function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
+  shipment: Shipment; customers: CustomerOption[]; onCustomerAdded: (c: CustomerOption) => void
+}) {
   const [confirming, setConfirming] = useState(false)
 
   const remove = async () => {
@@ -438,7 +507,7 @@ function ShipmentDetail({ shipment: s, customers }: { shipment: Shipment; custom
           <div key={label} className="min-w-0">
             <dt className="text-[10px] uppercase tracking-wider text-gray-600">{label}</dt>
             <dd className="text-sm text-gray-200 break-words">
-              {label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} /> : value(s)}
+              {label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} onAdded={onCustomerAdded} /> : value(s)}
             </dd>
           </div>
         ))}
