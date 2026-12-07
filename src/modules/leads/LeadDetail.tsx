@@ -5,7 +5,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Phone, Mail, MapPin, Edit2, Calendar,
   CheckCircle2, XCircle, Plus, Clock, UserCheck, ExternalLink,
-  FileText as QuoteIcon, FolderOpen, Trash2, MessageSquare, Star, MessageCircle
+  FileText as QuoteIcon, Trash2, MessageSquare, Star, MessageCircle
 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -15,14 +15,12 @@ import { Select } from '../../components/ui/Select'
 import { Textarea } from '../../components/ui/Textarea'
 import { Input } from '../../components/ui/Input'
 import { ActivityLog } from './ActivityLog'
-import { nextProjectCode } from '../../lib/counters'
-import { DEFAULT_WORKFLOW_STAGES } from '../projects/ProjectDetail'
 import { useGoBack } from '../../hooks/useGoBack'
 import { QuoteDocuments } from '../../components/QuoteDocuments'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   db, doc, getDoc, updateDoc, addDoc, collection, getDocs, query, where,
-  serverTimestamp, Timestamp, deleteDoc, orderBy, setDoc, onSnapshot, arrayUnion,
+  serverTimestamp, Timestamp, deleteDoc, orderBy, setDoc, onSnapshot,
 } from '../../lib/firebase'
 import {
   LEAD_STATUS_CONFIG, getScoreColor, getScoreBg, getLeadScoreBreakdown, formatDate,
@@ -71,7 +69,6 @@ export function LeadDetail() {
   const [actRecording, setActRecording] = useState<RecordingAttachment | null>(null)
   const [showConvertModal, setShowConvertModal] = useState(false)
   const [converting, setConverting] = useState(false)
-  const [convertingProject, setConvertingProject] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -241,91 +238,6 @@ export function LeadDetail() {
       console.error(err)
     } finally {
       setConverting(false)
-    }
-  }
-
-  // Lead → Project in one click: makes the customer profile too if it doesn't exist yet,
-  // then creates the project (same default workflow stages as the quotation flow).
-  const convertToProject = async () => {
-    if (!lead || !id) return
-    if (lead.convertedToProjectId) { navigate(`/projects/${lead.convertedToProjectId}`); return }
-    setConvertingProject(true)
-    try {
-      let customerId = lead.convertedToCustomerId
-      if (!customerId) {
-        const customerRef = await addDoc(collection(db, 'customers'), {
-          name: lead.name, email: lead.email || '', phone: lead.phone, address: lead.address || '',
-          customerType: 'residential', tags: [], leadId: id, projectIds: [], quotationIds: [], invoiceIds: [],
-          totalRevenue: 0, outstandingAmount: 0, isActive: true,
-          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-        })
-        customerId = customerRef.id
-      }
-
-      const projectRef = await addDoc(collection(db, 'projects'), {
-        projectCode: await nextProjectCode(),
-        title: `${lead.name} — ${lead.projectType || 'Home Automation'}`,
-        customerId,
-        customerName: lead.name,
-        leadId: id,
-        quotationId: 'direct_entry',
-        status: 'planning',
-        riskLevel: 'low',
-        riskFlags: [],
-        completionPercent: 0,
-        workflowTotal: DEFAULT_WORKFLOW_STAGES.length,
-        workflowDone: 0,
-        stagesPaidAmount: 0,
-        milestones: [],
-        assignedPM: user?.id || '',
-        assignedPMName: user?.name || '',
-        clientContact: lead.phone || '',
-        siteAddress: lead.address || '',
-        city: '',
-        landmark: '',
-        projectValue: 0,
-        totalValue: 0,
-        totalPaid: 0,
-        collectedAmount: 0,
-        createdBy: user?.id || '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-
-      await Promise.all(
-        DEFAULT_WORKFLOW_STAGES.map(stage =>
-          addDoc(collection(db, 'projects', projectRef.id, 'workflow'), {
-            ...stage,
-            paymentAmount: 0,
-            status: stage.orderIndex === 0 ? 'in_progress' : 'locked',
-            createdAt: serverTimestamp(),
-          })
-        )
-      )
-
-      await updateDoc(doc(db, 'customers', customerId), { projectIds: arrayUnion(projectRef.id), updatedAt: serverTimestamp() })
-      await updateDoc(doc(db, 'leads', id), {
-        convertedToCustomerId: customerId,
-        convertedToProjectId: projectRef.id,
-        status: 'won',
-        updatedAt: serverTimestamp(),
-      })
-      await addDoc(collection(db, 'leads', id, 'activities'), {
-        leadId: id,
-        type: 'status_change',
-        description: 'Lead converted to project.',
-        performedBy: user?.id,
-        performedByName: user?.name,
-        createdAt: serverTimestamp(),
-      })
-
-      toast.success('Lead converted to project!')
-      navigate(`/projects/${projectRef.id}`)
-    } catch (err) {
-      toast.error('Failed to convert to project')
-      console.error(err)
-    } finally {
-      setConvertingProject(false)
     }
   }
 
@@ -653,12 +565,6 @@ export function LeadDetail() {
               Convert to Customer
             </Button>
           )}
-          {isWon && canEdit && (
-            <Button size="sm" variant="primary" icon={<FolderOpen className="w-3.5 h-3.5" />}
-              loading={convertingProject} onClick={convertToProject}>
-              {lead.convertedToProjectId ? 'View Project' : 'Convert to Project'}
-            </Button>
-          )}
           {isConverted && (
             <Button size="sm" variant="secondary" icon={<ExternalLink className="w-3.5 h-3.5" />}
               onClick={() => navigate(`/customers/${lead.convertedToCustomerId}`)}>
@@ -679,16 +585,10 @@ export function LeadDetail() {
             </div>
           </div>
           {canEdit && (
-            <div className="flex gap-2 flex-wrap">
-              <Button data-tour="convert-btn" size="sm" variant="success" icon={<UserCheck className="w-3.5 h-3.5" />}
-                onClick={() => setShowConvertModal(true)}>
-                Convert Now
-              </Button>
-              <Button size="sm" variant="primary" icon={<FolderOpen className="w-3.5 h-3.5" />}
-                loading={convertingProject} onClick={convertToProject}>
-                Convert to Project
-              </Button>
-            </div>
+            <Button data-tour="convert-btn" size="sm" variant="success" icon={<UserCheck className="w-3.5 h-3.5" />}
+              onClick={() => setShowConvertModal(true)}>
+              Convert Now
+            </Button>
           )}
         </div>
       )}
@@ -716,12 +616,6 @@ export function LeadDetail() {
               onClick={() => navigate(`/quotations/new?customerId=${lead.convertedToCustomerId}&leadId=${id}`)}>
               New Quotation
             </Button>
-            {canEdit && (
-              <Button size="sm" variant="primary" icon={<FolderOpen className="w-3.5 h-3.5" />}
-                loading={convertingProject} onClick={convertToProject}>
-                {lead.convertedToProjectId ? 'View Project' : 'Convert to Project'}
-              </Button>
-            )}
           </div>
         </div>
       )}
