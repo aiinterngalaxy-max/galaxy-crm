@@ -41,6 +41,22 @@ async function refreshShipments(numbers: string[]): Promise<void> {
   }
 }
 
+/**
+ * Scrolls only the nearest scrolling panel (the layout's <main>) so `el` sits at its top.
+ * Not scrollIntoView: that also scrolls the layout's overflow-hidden wrappers, which
+ * pushes the header off-screen and leaves a blank strip at the bottom.
+ */
+function scrollPanelTo(el: HTMLElement, gap = 16) {
+  let panel = el.parentElement
+  while (panel && !/(auto|scroll)/.test(getComputedStyle(panel).overflowY)) panel = panel.parentElement
+  if (!panel) {
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - gap, behavior: 'smooth' })
+    return
+  }
+  const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - gap
+  panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+}
+
 interface CustomerOption { id: string; name: string }
 
 /** Read once per page visit, not per row. */
@@ -98,7 +114,7 @@ export function ShipmentsPage() {
   const [notConfigured, setNotConfigured] = useState(false)
   const autoRefreshed = useRef(false)
   const [customers, setCustomers] = useState<CustomerOption[]>([])
-  // The page scrolls inside the layout's <main>, not the window, so scroll the details card itself.
+  // The page scrolls inside the layout's <main>, not the window, so scroll that panel to the details card.
   // Bumped on every click, so clicking the already-open shipment scrolls back up too.
   const detailsRef = useRef<HTMLDivElement>(null)
   const [scrollTick, setScrollTick] = useState(0)
@@ -107,7 +123,7 @@ export function ShipmentsPage() {
 
   useEffect(() => {
     if (!scrollTick) return
-    detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (detailsRef.current) scrollPanelTo(detailsRef.current)
     // A short highlight so the eye lands on the details that just opened.
     setFlash(true)
     const t = setTimeout(() => setFlash(false), 1500)
@@ -286,7 +302,7 @@ export function ShipmentsPage() {
       </div>
 
       {selected && (
-        <div ref={detailsRef} className="scroll-mt-4">
+        <div ref={detailsRef}>
         <Card padding="sm" className={cn('transition-shadow duration-700', flash && 'ring-2 ring-gold-400/70')}>
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-gray-100">
