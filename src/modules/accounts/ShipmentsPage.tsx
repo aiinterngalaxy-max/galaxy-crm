@@ -57,6 +57,46 @@ function scrollPanelTo(el: HTMLElement, gap = 16) {
   panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
 }
 
+/**
+ * A horizontal scroll area with a second scroll bar above it, kept in sync with the
+ * usual one below, so a wide table can be scrolled sideways without going to its end.
+ * The top bar only shows when the content is wider than the area.
+ */
+function TopAndBottomScroll({ children }: { children: React.ReactNode }) {
+  const top = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const [overflows, setOverflows] = useState(false)
+
+  useEffect(() => {
+    const el = body.current
+    if (!el) return
+    const measure = () => { setWidth(el.scrollWidth); setOverflows(el.scrollWidth > el.clientWidth + 1) }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [])
+
+  // Each bar follows the other; skip the echo when the values already match.
+  const follow = (from: HTMLDivElement | null, to: HTMLDivElement | null) => {
+    if (from && to && to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft
+  }
+
+  return (
+    <>
+      <div ref={top} aria-hidden onScroll={() => follow(top.current, body.current)}
+        className={cn('overflow-x-auto overflow-y-hidden', !overflows && 'hidden')}>
+        <div style={{ width, height: 1 }} />
+      </div>
+      <div ref={body} className="overflow-x-auto" onScroll={() => follow(body.current, top.current)}>
+        {children}
+      </div>
+    </>
+  )
+}
+
 interface CustomerOption { id: string; name: string }
 
 /** Read once per page visit, not per row. */
@@ -331,7 +371,7 @@ export function ShipmentsPage() {
       {shown.length > 0 && (
         <Card padding="none">
           {!selected && <p className="px-3 pt-2.5 text-xs text-gray-500">Click a shipment to see all its details.</p>}
-          <div className="overflow-x-auto">
+          <TopAndBottomScroll>
             <table className="w-full text-xs whitespace-nowrap">
               <thead>
                 <tr className="border-b border-gray-800 text-left text-[10px] uppercase tracking-wider text-gray-500">
@@ -362,7 +402,7 @@ export function ShipmentsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TopAndBottomScroll>
           <div className="flex items-center justify-between gap-3 border-t border-gray-800 px-3 py-2 text-xs text-gray-500">
             <span>Showing {current * perPage + 1} to {current * perPage + rows.length} of {shown.length}</span>
             <span className="flex items-center gap-2">
