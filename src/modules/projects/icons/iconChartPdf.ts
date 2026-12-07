@@ -1,4 +1,4 @@
-import { CURTAIN_2M, DIMMER_2M, isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
+import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
 import { colorHex, colorFrame, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -76,12 +76,20 @@ const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) ? {} : 
 const SOCKET_ROW_H = 118
 const HORIZ_MARGIN = 130
 
+/** Fixed controls (dimmer slider, fan touches, curtain open/close) of a panel's accessories, or null when it has none. */
+function chartExtras(w: Wizard): { dimm: boolean; fan: number; curtain: boolean } | null {
+  const list = w.accessories.filter(p => hasExtras(p.name)).map(p => extrasOf(p.name))
+  if (!list.length) return null
+  return { dimm: list.some(e => e.dimm), fan: list.reduce((n, e) => n + e.fan, 0), curtain: list.some(e => e.curtain) }
+}
+const EXTRA_COL_W = 60
+
 function keyLayout(w: Wizard): Box[] {
   const n = keyIds(w).length
   const box = (x: number, y: number, bw = CELL, bh = CELL): Box => ({ x, y, w: bw, h: bh })
   const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
-  // curtain accessory: its two touches stack in the left column, the open / close touches go in the right one
-  if (w.panel !== 'Elysia' && w.accessories.some(p => p.name === CURTAIN_2M)) return Array.from({ length: n }, (_, i) => box(0, i * CELL))
+  // fan / dimmer / curtain accessories: the touches fill the first columns, the fixed controls come after them
+  if (w.panel !== 'Elysia' && chartExtras(w)) return grid(extrasKeyCols(n))
   if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
   if (n === 1) return [box(0, 0, CELL * 2, CELL * 2)]
   if (n === 2) return grid(2, CELL, CELL * 2)
@@ -130,11 +138,13 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const boxes = chartLayout(w)
   const sides = socketSidesOf(w)
   const horiz = isHoriz(w)
-  const curtain = w.panel !== 'Elysia' && w.accessories.some(p => p.name === CURTAIN_2M)
-  const dimm = w.panel !== 'Elysia' && w.accessories.some(p => p.name === DIMMER_2M)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), dimm ? Math.min(...boxes.map(b => b.x)) + CELL + 60 : 0, curtain ? Math.min(...boxes.map(b => b.x)) + CELL * 2 : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const ex = w.panel !== 'Elysia' ? chartExtras(w) : null
+  const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
+  const minX = Math.min(...boxes.map(b => b.x))
+  const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
-  const height = Math.max(keysH, dimm || curtain ? CELL * 2 : 0) + (horiz ? SOCKET_ROW_H : 0)
+  const height = Math.max(keysH, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
   c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
@@ -175,35 +185,52 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     // under the second and fourth touch columns, like the real plate
     drawSocket(amps[0] ?? '6A', width * .32 - SOCKET_W / 2, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', width * .68 - SOCKET_W / 2, keysH, SOCKET_ROW_H)
   }
-  // the curtain: open (arrows apart) and close (arrows together) touches in the right-hand column
-  if (curtain) {
-    const cx = Math.min(...boxes.map(b => b.x)) + CELL * 1.5
+  // fixed controls after the touches: dimmer slider, fan touch(es), curtain open / close
+  if (ex) {
     const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
-    ;(['open', 'close'] as const).forEach((kind, r) => {
-      const cy = CELL * r + CELL / 2
+    const bodyH = height - (horiz ? SOCKET_ROW_H : 0)
+    const square = (cx: number, cy: number, label: string, paint: () => void) => {
       if (mode === 'loads') {
-        g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2)
-        g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(kind === 'open' ? 'CURTAIN OPEN' : 'CURTAIN CLOSE', cx, cy, CELL - 8)
+        g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - EXTRA_COL_W / 2 + 1, cy - CELL / 2 + 1, EXTRA_COL_W - 2, CELL - 2)
+        g.fillStyle = '#111'; g.font = '700 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, cx, cy, EXTRA_COL_W - 6)
         return
       }
       g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.roundRect(cx - 20, cy - 20, 40, 40, 8); g.stroke()
-      g.fillStyle = ink
-      const tri = (tip: number, base: number) => { g.beginPath(); g.moveTo(cx + tip, cy); g.lineTo(cx + base, cy - 8); g.lineTo(cx + base, cy + 8); g.closePath(); g.fill() }
-      if (kind === 'open') { tri(-14, -4); tri(14, 4) } else { tri(-4, -14); tri(4, 14) }
-      g.fillRect(cx - 0.8, cy - 10, 1.6, 20)
-    })
-  }
-  // the dimmer: a tall slider with level marks, to the right of its touch
-  if (dimm) {
-    const sx = Math.min(...boxes.map(b => b.x)) + CELL + 4, sy = 10, sw = 46, sh = height - 20 - (horiz ? SOCKET_ROW_H : 0)
-    if (mode === 'loads') {
-      g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(sx, sy, sw, sh)
-      g.fillStyle = '#111'; g.font = '700 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('DIMMER', sx + sw / 2, sy + sh / 2)
-    } else {
-      g.strokeStyle = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)') : '#222'; g.lineWidth = 1.5
-      g.beginPath(); g.roundRect(sx, sy, sw, sh, 8); g.stroke()
-      for (let i = 0; i < 8; i++) { const ty = sy + 12 + i * ((sh - 24) / 7); g.beginPath(); g.moveTo(sx + 11, ty); g.lineTo(sx + sw - 11, ty); g.stroke() }
+      g.fillStyle = ink; paint()
     }
+    const tri = (cx: number, cy: number, tip: number, base: number) => { g.beginPath(); g.moveTo(cx + tip, cy); g.lineTo(cx + base, cy - 8); g.lineTo(cx + base, cy + 8); g.closePath(); g.fill() }
+    exCols.forEach((c, ci) => {
+      const cx = exStart + ci * EXTRA_COL_W + EXTRA_COL_W / 2
+      if (c === 'dimm') {
+        const sy = 10, sh = bodyH - 20, sw = 46
+        if (mode === 'loads') {
+          g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - sw / 2, sy, sw, sh)
+          g.fillStyle = '#111'; g.font = '700 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('DIMMER', cx, sy + sh / 2)
+        } else {
+          g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.roundRect(cx - sw / 2, sy, sw, sh, 8); g.stroke()
+          for (let i = 0; i < 8; i++) { const ty = sy + 12 + i * ((sh - 24) / 7); g.beginPath(); g.moveTo(cx - sw / 2 + 11, ty); g.lineTo(cx + sw / 2 - 11, ty); g.stroke() }
+        }
+      } else if (c === 'fan') {
+        for (let i = 0; i < ex.fan; i++) {
+          const cy = ex.fan === 1 ? bodyH / 2 : CELL * i + CELL / 2
+          square(cx, cy, 'FAN', () => {
+            g.beginPath(); g.arc(cx, cy, 2.4, 0, Math.PI * 2); g.fill()
+            for (let a = 0; a < 3; a++) {
+              g.save(); g.translate(cx, cy); g.rotate((a * 120 * Math.PI) / 180)
+              g.beginPath(); g.moveTo(0, -2); g.bezierCurveTo(-8, -12, -2, -17, 3, -13); g.bezierCurveTo(7, -9, 4, -4, 1.5, -2); g.closePath(); g.fill(); g.restore()
+            }
+          })
+        }
+      } else {
+        ;(['open', 'close'] as const).forEach((kind, r) => {
+          const cy = CELL * r + CELL / 2
+          square(cx, cy, kind === 'open' ? 'CURTAIN OPEN' : 'CURTAIN CLOSE', () => {
+            if (kind === 'open') { tri(cx, cy, -14, -4); tri(cx, cy, 14, 4) } else { tri(cx, cy, -4, -14); tri(cx, cy, 4, 14) }
+            g.fillRect(cx - 0.8, cy - 10, 1.6, 20)
+          })
+        })
+      }
+    })
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)
