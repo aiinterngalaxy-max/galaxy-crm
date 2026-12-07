@@ -87,10 +87,10 @@ function TopAndBottomScroll({ children }: { children: React.ReactNode }) {
   return (
     <>
       <div ref={top} aria-hidden onScroll={() => follow(top.current, body.current)}
-        className={cn('overflow-x-auto overflow-y-hidden', !overflows && 'hidden')}>
+        className={cn('plain-scroll overflow-x-auto overflow-y-hidden', !overflows && 'hidden')}>
         <div style={{ width, height: 1 }} />
       </div>
-      <div ref={body} className="overflow-x-auto" onScroll={() => follow(body.current, top.current)}>
+      <div ref={body} className="plain-scroll overflow-x-auto" onScroll={() => follow(body.current, top.current)}>
         {children}
       </div>
     </>
