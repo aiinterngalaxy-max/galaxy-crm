@@ -471,18 +471,18 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: photo ? `repeat(${kc}, 44px)` : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 150 : 112, ...(photo ? { justifyContent: 'center', alignContent: 'center', gap: 14 } : {}) }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 150 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
                 const lit = !!on[`${p.id}:${k}`] || hover === `${p.id}:${k}`
                 return (
-                  <div key={k} className="relative flex" onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
+                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''}`} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
                   <button
                     type="button"
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
-                    className={`relative w-full rounded-md flex items-center justify-center ${photo ? 'h-[44px]' : 'min-h-[76px]'} hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
+                    className={`relative ${photo ? 'w-[44px] h-[44px]' : 'w-full min-h-[76px]'} rounded-md flex items-center justify-center hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
                     style={photo ? {
                       // like the real panel: a thin outlined square, blue on the top row, red on the next
                       background: 'transparent', boxShadow: 'none',
