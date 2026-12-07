@@ -1,5 +1,5 @@
 import { isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
-import { colorHex, engraveInk } from './PanelPreview'
+import { colorHex, colorFrame, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
 /** Every key on a panel, in order: `${placedId}:${index}`. */
@@ -60,14 +60,20 @@ export function chartLayout(w: Wizard): Box[] {
   // 12 Module with two sockets: the touches sit in the middle of the plate with space either side
   if (isHoriz(w)) return base.map(b => ({ ...b, x: b.x + HORIZ_MARGIN }))
   // a built-in socket on the left pushes the keys to the right to make room for it
-  return socketSidesOf(w).left ? base.map(b => ({ ...b, x: b.x + SOCKET_W })) : base
+  const sides = socketSidesOf(w)
+  if (!sides.left && !sides.right) return base
+  // keys sit in the middle of the (at least SOCKET_MIN_H tall) plate beside the socket
+  const keysBottom = Math.max(...base.map(b => b.y + b.h))
+  const dy = Math.max(0, (SOCKET_MIN_H - keysBottom) / 2)
+  return base.map(b => ({ ...b, x: b.x + (sides.left ? SOCKET_W : 0), y: b.y + dy }))
 }
 
 /** Built-in sockets of a Touch Panel size variant, and the side each is on. */
-const SOCKET_W = 84
+const SOCKET_W = 120
+const SOCKET_MIN_H = 120 // a side socket never gets a shorter column than this
 const isHoriz = (w: Wizard) => w.panel !== 'Elysia' && socketsHorizontal(w.sizeVariant)
 const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) ? {} : socketSides(w.sizeVariant, w.socketSide))
-const SOCKET_ROW_H = 78
+const SOCKET_ROW_H = 118
 const HORIZ_MARGIN = 130
 
 function keyLayout(w: Wizard): Box[] {
@@ -99,7 +105,7 @@ export function slabsOf(w: Wizard): Box[] {
 }
 
 /** The plate in the chosen colour, drawn behind the icons. */
-function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, height: number, hex: string, darkGaps: boolean) {
+function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, height: number, hex: string, darkGaps: boolean, frame?: string) {
   // 6 and 8 Touch are separate slabs with the dark wall box showing between them
   g.fillStyle = darkGaps ? '#0b0b10' : hex; g.fillRect(0, 0, width, height)
   for (const s of slabs) {
@@ -112,6 +118,7 @@ function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, he
     g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1; g.strokeRect(...r)
   }
   g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(1, 1, width - 2, height - 2)
+  if (frame) { g.strokeStyle = frame; g.lineWidth = 8; g.strokeRect(4, 4, width - 8, height - 8) }
 }
 
 /** One chart image for a panel: the icons, or the wire-load labels in the same shape. */
@@ -122,7 +129,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const sides = socketSidesOf(w)
   const horiz = isHoriz(w)
   const width = Math.max(Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
-  const keysH = Math.max(...boxes.map(b => b.y + b.h))
+  const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
   const height = keysH + (horiz ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
   c.width = width * SHARP; c.height = height * SHARP
@@ -133,7 +140,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const wide = w.panel === 'Elysia' && ids.length === 8
   // a panel with a socket is drawn like the on-screen preview: bare plate, outlined keys, socket face
   const photo = w.panel !== 'Elysia'
-  if (plate) paintPlate(g, photo ? [] : slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6))
+  if (plate) paintPlate(g, photo ? [] : slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6), colorFrame(w.color))
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
   // the 8 Touch plate is engraved in white, like the real one
@@ -148,7 +155,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       return
     }
     // Vitrum socket: a dark square in a pale frame (grey frame on a dark plate) with the universal pin slots
-    const sz = Math.min(72, SOCKET_W - 8, h - 8)
+    const sz = Math.min(104, SOCKET_W - 8, h - 8)
     const fx = mx - sz / 2, fy = my - sz / 2, dark = !isLight(plate || '#ffffff')
     g.fillStyle = dark ? '#4a4a50' : '#efe9dc'; g.fillRect(fx, fy, sz, sz)
     g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1; g.strokeRect(fx, fy, sz, sz)

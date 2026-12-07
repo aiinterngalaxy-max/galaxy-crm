@@ -102,7 +102,7 @@ describe('Elysia without accessories', () => {
     expect(m.elysiaTouches('4 Touch')).toEqual([{ id: 'touch', tab: 4, name: '4 Touch', span: 4, keys: 4 }])
     expect(m.colorsFor('Elysia', 'Aluminum').some(c => c.name === 'Wooden')).toBe(false)
     expect(m.colorsFor('Elysia', 'Skin').some(c => c.name === 'Wooden')).toBe(true)
-    expect(m.colorsFor('Touch Panel', 'Glass')).toHaveLength(10)
+    expect(m.colorsFor('Touch Panel', 'Glass').map(c => c.name)).toEqual(['Black', 'White', 'Gold', 'Silver', 'Black + White', 'Black + Silver'])
   })
 })
 
