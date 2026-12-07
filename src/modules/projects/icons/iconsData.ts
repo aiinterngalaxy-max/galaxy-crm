@@ -134,6 +134,8 @@ export const ACCESSORY_TABS = [2, 4, 6] as const
  * Keys = the gangs plus one touch key for each fan, dimmer or curtain control.
  */
 /** 2 Module with one touch and a vertical dimmer slider beside it (drawn as the real plate, not as two keys) */
+/** 2 Module with two touches and the curtain open / close touches (fixed symbols) beside them */
+export const CURTAIN_2M = '2M 2 GANG + 1 CURTAIN'
 export const DIMMER_2M = '2M 1 GANG + 1 DIMM'
 
 const VITRUM_ACCESSORIES: Record<number, Array<{ name: string; keys: number }>> = {
@@ -142,28 +144,41 @@ const VITRUM_ACCESSORIES: Record<number, Array<{ name: string; keys: number }>> 
     { name: '2M 1 (30A) 1 GANG', keys: 1 },
     { name: '2M 3 GANG', keys: 3 },
     { name: '2M 4 GANG', keys: 4 },
-    { name: '2M 2 GANG + 1 FAN', keys: 3 },
-    { name: DIMMER_2M, keys: 1 }, // one touch; the dimmer is a slider, not a key
-    { name: '2M 2 GANG + 1 CURTAIN', keys: 3 },
+    { name: '2M 2 GANG + 1 FAN', keys: 2 },
+    { name: DIMMER_2M, keys: 1 },
+    { name: CURTAIN_2M, keys: 2 },
   ],
   4: [
     { name: '4M 4 GANG', keys: 4 },
-    { name: '4M 4 GANG + 2 FAN', keys: 6 },
-    { name: '4M 6 GANG + 1 FAN', keys: 7 },
+    { name: '4M 4 GANG + 2 FAN', keys: 4 },
+    { name: '4M 6 GANG + 1 FAN', keys: 6 },
     { name: '4M 8 GANG', keys: 8 },
   ],
   6: [
-    { name: '6M 8 GANG + 2 FAN', keys: 10 },
-    { name: '6M 9 GANG + 1 FAN', keys: 10 },
-    { name: '6M 9 GANG + 1 DIMM', keys: 10 },
-    { name: '6M 6 GANG + 1 DIMM + 1 FAN', keys: 8 },
-    { name: '6M 8 GANG + 1 DIMM + 1 FAN', keys: 10 },
+    { name: '6M 8 GANG + 2 FAN', keys: 8 },
+    { name: '6M 9 GANG + 1 FAN', keys: 9 },
+    { name: '6M 9 GANG + 1 DIMM', keys: 9 },
+    { name: '6M 6 GANG + 1 DIMM + 1 FAN', keys: 6 },
+    { name: '6M 8 GANG + 1 DIMM + 1 FAN', keys: 8 },
     { name: '6M 10 GANG', keys: 10 },
-    { name: '6M 1HP + 9 GANG + 1 FAN', keys: 11 },
+    { name: '6M 1HP + 9 GANG + 1 FAN', keys: 10 },
     { name: '6M 1HP + 11 GANG', keys: 12 },
     { name: '6M 12 GANG', keys: 12 },
   ],
 }
+
+/**
+ * What a Vitrum accessory is made of: touches (gangs, plus a 1HP one) and fixed controls (a dimmer slider, fan
+ * touches, curtain open / close). Only the touches are keys that take an icon.
+ */
+export function extrasOf(name: string): { dimm: boolean; fan: number; curtain: boolean; gangs: number } {
+  const fan = /FAN/i.test(name) ? Number(name.match(/(\d+)\s*FAN/i)?.[1] ?? 1) : 0
+  const gangs = Number(name.match(/(\d+)\s*GANG/i)?.[1] ?? 0) + (/1HP/i.test(name) ? 1 : 0)
+  return { dimm: /DIMM/i.test(name), fan, curtain: /CURTAIN/i.test(name), gangs }
+}
+export const hasExtras = (name: string): boolean => { const e = extrasOf(name); return e.dimm || e.fan > 0 || e.curtain }
+/** columns of the touches next to the fixed controls: one column for up to 2 touches, else two rows */
+export const extrasKeyCols = (gangs: number): number => (gangs <= 2 ? 1 : Math.ceil(gangs / 2))
 
 export function accessoriesFor(tab: number): string[] {
   return (VITRUM_ACCESSORIES[tab] ?? []).map(a => a.name)

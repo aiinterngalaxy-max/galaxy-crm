@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, DIMMER_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -21,6 +21,30 @@ interface Props {
   socketSide?: 'left' | 'right'
   /** drag the single socket to the other side (or tap its arrows) */
   onSocketSide?: (side: 'left' | 'right') => void
+}
+
+/** Curtain touch symbol: open = arrows pointing apart, close = arrows pointing together, a thin line between */
+function CurtainSymbol({ kind, color }: { kind: 'open' | 'close'; color: string }) {
+  const open = kind === 'open'
+  return (
+    <svg width="26" height="26" viewBox="0 0 26 26" fill={color} aria-hidden>
+      <polygon points={open ? '4,13 10,8.5 10,17.5' : '10,13 4,8.5 4,17.5'} />
+      <polygon points={open ? '22,13 16,8.5 16,17.5' : '16,13 22,8.5 22,17.5'} />
+      <rect x="12.4" y="7" width="1.2" height="12" />
+    </svg>
+  )
+}
+
+/** Fan touch symbol: three blades round a hub */
+function FanSymbol({ color }: { color: string }) {
+  return (
+    <svg width="26" height="26" viewBox="0 0 26 26" fill={color} aria-hidden>
+      <circle cx="13" cy="13" r="2.2" />
+      {[0, 120, 240].map(a => (
+        <path key={a} transform={`rotate(${a} 13 13)`} d="M13 11 C9 6 12 2.5 14.5 4.5 C16.5 6.5 15 9.5 13.8 11 Z" />
+      ))}
+    </svg>
+  )
 }
 
 /** Plate widths in px, in proportion to the real Vitrum plates (a 2 Module plate is square, 12 Module is the widest) */
@@ -536,19 +560,26 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         {sides.left && socketBox(sides.left, 0, 'left')}
         <div className="grid gap-2 content-start" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {placed.map(p => {
-          const kc = touch ? touch[0] : keyColumns(p.keys, p.span)
+          const ex = !touch && photo && hasExtras(p.name) ? extrasOf(p.name) : null
+          // touches in the first columns, then the fixed controls: dimmer slider, fan touch(es), curtain open / close
+          const exKc = ex ? extrasKeyCols(p.keys) : 0
+          const exRows = ex ? Math.max(1, Math.ceil(p.keys / exKc)) : 1
+          const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
+          const kc = touch ? touch[0] : ex ? exKc : keyColumns(p.keys, p.span)
+          const ring = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
+          const inkc = light ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.8)'
           return (
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: p.name === DIMMER_2M ? 'repeat(2, minmax(0, 1fr))' : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: ex ? `repeat(${kc}, minmax(0, 1fr)) ${exCols.map(c => (c === 'dimm' ? '40px' : '48px')).join(' ')}` : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
                 const lit = !!on[`${p.id}:${k}`] || hover === `${p.id}:${k}`
                 return (
-                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''} ${p.name === DIMMER_2M ? 'self-start mt-4' : ''}`} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
+                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''} `} style={ex ? { gridColumn: (k % kc) + 1, gridRow: Math.floor(k / kc) + 1, alignSelf: 'center' } : undefined} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
                   <button
                     type="button"
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
@@ -593,15 +624,26 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   </div>
                 )
               })}
-              {p.name === DIMMER_2M && (
-                <div className="flex justify-center items-center" aria-label="Dimmer slider">
-                  <div className="flex flex-col justify-between rounded-lg px-2 py-2" style={{ width: 38, height: 118, border: `1.5px solid ${light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'}` }}>
-                    {Array.from({ length: 8 }, (_, i) => (
-                      <span key={i} className="block rounded-full" style={{ height: 2, background: light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)' }} />
-                    ))}
-                  </div>
+              {ex && exCols.map((c, ci) => (
+                <div key={c} className="flex flex-col items-center justify-center gap-3" style={{ gridColumn: kc + ci + 1, gridRow: `1 / span ${exRows}` }}>
+                  {c === 'dimm' && (
+                    <div className="flex flex-col justify-between rounded-lg px-2 py-2" aria-label="Dimmer slider" title="Dimmer"
+                      style={{ width: 38, height: exRows > 1 ? 118 : 100, border: `1.5px solid ${ring}` }}>
+                      {Array.from({ length: 8 }, (_, i) => <span key={i} className="block rounded-full" style={{ height: 2, background: ring }} />)}
+                    </div>
+                  )}
+                  {c === 'fan' && Array.from({ length: ex.fan }, (_, i) => (
+                    <div key={i} className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" title="Fan" style={{ border: `1.5px solid ${ring}` }}>
+                      <FanSymbol color={inkc} />
+                    </div>
+                  ))}
+                  {c === 'curtain' && (['open', 'close'] as const).map(kind => (
+                    <div key={kind} className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" title={kind === 'open' ? 'Curtain open' : 'Curtain close'} style={{ border: `1.5px solid ${ring}` }}>
+                      <CurtainSymbol kind={kind} color={inkc} />
+                    </div>
+                  ))}
                 </div>
-              )}
+              ))}
               {onRemove && (
                 <button
                   type="button"
