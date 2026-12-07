@@ -98,6 +98,14 @@ export function ShipmentsPage() {
   const [notConfigured, setNotConfigured] = useState(false)
   const autoRefreshed = useRef(false)
   const [customers, setCustomers] = useState<CustomerOption[]>([])
+  // The page scrolls inside the layout's <main>, not the window, so scroll the details card itself.
+  // Bumped on every click, so clicking the already-open shipment scrolls back up too.
+  const detailsRef = useRef<HTMLDivElement>(null)
+  const [scrollTick, setScrollTick] = useState(0)
+
+  useEffect(() => {
+    if (scrollTick) detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [scrollTick])
 
   useEffect(() => {
     loadCustomers().then(setCustomers).catch(err => {
@@ -269,6 +277,7 @@ export function ShipmentsPage() {
       </div>
 
       {selected && (
+        <div ref={detailsRef} className="scroll-mt-4">
         <Card padding="sm">
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-gray-100">{selected.trackingNumber}</p>
@@ -278,6 +287,7 @@ export function ShipmentsPage() {
           </div>
           <ShipmentDetail key={selected.id} shipment={selected} customers={customers} />
         </Card>
+        </div>
       )}
 
       {loading && (
@@ -305,7 +315,7 @@ export function ShipmentsPage() {
                     {COLUMNS.map(([label, value], i) => (
                       <td key={label} className="px-3 py-2.5 text-gray-300 max-w-[16rem] truncate" title={value(s)}>
                         {i === 0
-                          ? <button onClick={() => { setOpenId(s.id); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="text-gold-400 hover:underline">{value(s)}</button>
+                          ? <button onClick={() => { setOpenId(s.id); setScrollTick(t => t + 1) }} className="text-gold-400 hover:underline">{value(s)}</button>
                           : label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} />
                           : value(s)}
                       </td>
