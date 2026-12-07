@@ -276,3 +276,6 @@ export function socketSides(variant: string, side?: 'left' | 'right'): { left?: 
   if (list.length === 1) return side === 'right' ? { right: list[0] } : { left: list[0] }
   return {}
 }
+
+/** "12 Module 2 Socket H": both sockets along the bottom edge instead of down the two sides. */
+export const socketsHorizontal = (variant: string): boolean => /Socket\s*H(?![A-Za-z])/i.test(variant) && socketsOf(variant).length === 2

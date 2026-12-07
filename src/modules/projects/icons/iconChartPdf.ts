@@ -1,4 +1,4 @@
-import { socketSummary, socketSides, type Wizard } from './iconsData'
+import { socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
 import { colorHex, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -57,13 +57,16 @@ export interface Box { x: number; y: number; w: number; h: number }
  */
 export function chartLayout(w: Wizard): Box[] {
   const base = keyLayout(w)
+  if (isHoriz(w)) return base
   // a built-in socket on the left pushes the keys to the right to make room for it
   return socketSidesOf(w).left ? base.map(b => ({ ...b, x: b.x + SOCKET_W })) : base
 }
 
 /** Built-in sockets of a Touch Panel size variant, and the side each is on. */
 const SOCKET_W = 84
-const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' ? {} : socketSides(w.sizeVariant, w.socketSide))
+const isHoriz = (w: Wizard) => w.panel !== 'Elysia' && socketsHorizontal(w.sizeVariant)
+const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) ? {} : socketSides(w.sizeVariant, w.socketSide))
+const SOCKET_ROW_H = 78
 
 function keyLayout(w: Wizard): Box[] {
   const n = keyIds(w).length
@@ -115,8 +118,10 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   if (!ids.length) return null
   const boxes = chartLayout(w)
   const sides = socketSidesOf(w)
-  const width = Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0)
-  const height = Math.max(...boxes.map(b => b.y + b.h))
+  const horiz = isHoriz(w)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0)
+  const keysH = Math.max(...boxes.map(b => b.y + b.h))
+  const height = keysH + (horiz ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
   c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
@@ -130,15 +135,15 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   // the 8 Touch plate is engraved in white, like the real one
   const glyph = !plate ? '#111' : wide ? engraveInk(plate) : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
   // the socket, drawn in its own column at the left or right end
-  const drawSocket = (amp: string, sx: number) => {
-    const mx = sx + SOCKET_W / 2, my = height / 2
+  const drawSocket = (amp: string, sx: number, top = 0, h = height) => {
+    const mx = sx + SOCKET_W / 2, my = top + h / 2
     if (mode === 'loads') {
-      g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(sx + 1, 1, SOCKET_W - 2, height - 2)
+      g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(sx + 1, top + 1, SOCKET_W - 2, h - 2)
       g.fillStyle = '#111'; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText('SOCKET', mx, my - 8); g.fillText(amp, mx, my + 10)
       return
     }
-    const sz = Math.min(64, SOCKET_W - 14, height - 14)
+    const sz = Math.min(64, SOCKET_W - 14, h - 14)
     const fx = mx - sz / 2, fy = my - sz / 2
     g.fillStyle = '#f4f4f5'; g.beginPath(); g.roundRect(fx, fy, sz, sz, 10); g.fill()
     g.strokeStyle = '#9ca3af'; g.lineWidth = 2; g.beginPath(); g.roundRect(fx, fy, sz, sz, 10); g.stroke()
@@ -147,7 +152,11 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     g.beginPath(); g.arc(mx, fy + sz * .46, 3.5, 0, Math.PI * 2); g.fill()
     g.fillStyle = '#fff'; g.font = '700 10px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
     g.fillStyle = plate && w.color !== 'White' ? '#fff' : '#111'
-    g.fillText(`${amp} SOCKET`, mx, height - 4)
+    g.fillText(`${amp} SOCKET`, mx, top + h - 4)
+  }
+  if (horiz) {
+    const amps = w.sizeVariant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
+    drawSocket(amps[0] ?? '6A', 0, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', width - SOCKET_W, keysH, SOCKET_ROW_H)
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)

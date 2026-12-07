@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -351,11 +351,13 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   // an Elysia plate is laid out by its touch grid, not by modules
   const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
   const sockets = socketsOf(variant ?? '')
-  const sides = socketSides(variant ?? '', socketSide)
+  // 12 Module "Socket H": the two sockets sit side by side along the bottom, under the keys
+  const horiz = socketsHorizontal(variant ?? '')
+  const sides = horiz ? {} as { left?: string; right?: string } : socketSides(variant ?? '', socketSide)
   // sockets stand in their own columns on the left / right; the keys sit between them
-  const sideCols = sockets.length * SOCKET_MODULES
-  const cols = touch ? touch[0] : Math.min(modules - sideCols, 6) || Math.min(modules, 6)
-  const free = Math.max(0, modules - usedModules(placed) - sideCols)
+  const sideCols = horiz ? 0 : sockets.length * SOCKET_MODULES
+  const cols = touch ? touch[0] : horiz ? 6 : Math.min(modules - sideCols, 6) || Math.min(modules, 6)
+  const free = horiz ? Math.max(0, 6 - usedModules(placed)) : Math.max(0, modules - usedModules(placed) - sideCols)
   const hex = colorHex(color)
   const light = isLight(hex)
   // the block, key and label tones follow the plate colour so a white plate still reads as a real one
@@ -540,6 +542,13 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         ))}
 
         </div>
+        {horiz && (
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' }}>
+            <div style={{ gridColumn: 'span 2', display: 'flex' }} className="[&>*]:flex-1">{socketBox(sockets[0], 0, 'left')}</div>
+            <div style={{ gridColumn: 'span 2' }} />
+            <div style={{ gridColumn: 'span 2', display: 'flex' }} className="[&>*]:flex-1">{socketBox(sockets[1], 1, 'right')}</div>
+          </div>
+        )}
         {sides.right && socketBox(sides.right, 1, 'right')}
       </div>
     </div>
