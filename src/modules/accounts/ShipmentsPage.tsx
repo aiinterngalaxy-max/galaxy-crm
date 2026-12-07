@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Download, FileSpreadsheet, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Download, FileSpreadsheet, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -103,9 +103,18 @@ export function ShipmentsPage() {
   const detailsRef = useRef<HTMLDivElement>(null)
   const [scrollTick, setScrollTick] = useState(0)
 
+  const [flash, setFlash] = useState(false)
+
   useEffect(() => {
-    if (scrollTick) detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (!scrollTick) return
+    detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // A short highlight so the eye lands on the details that just opened.
+    setFlash(true)
+    const t = setTimeout(() => setFlash(false), 1500)
+    return () => clearTimeout(t)
   }, [scrollTick])
+
+  const openDetails = (id: string) => { setOpenId(id); setScrollTick(t => t + 1) }
 
   useEffect(() => {
     loadCustomers().then(setCustomers).catch(err => {
@@ -278,9 +287,12 @@ export function ShipmentsPage() {
 
       {selected && (
         <div ref={detailsRef} className="scroll-mt-4">
-        <Card padding="sm">
+        <Card padding="sm" className={cn('transition-shadow duration-700', flash && 'ring-2 ring-gold-400/70')}>
           <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold text-gray-100">{selected.trackingNumber}</p>
+            <p className="text-sm font-semibold text-gray-100">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-gray-500 mr-2">Shipment details</span>
+              {selected.trackingNumber}
+            </p>
             <button onClick={() => setOpenId(null)} aria-label="Close details" className="p-1.5 text-gray-500 hover:text-gray-200">
               <X className="w-4 h-4" />
             </button>
@@ -302,6 +314,7 @@ export function ShipmentsPage() {
 
       {shown.length > 0 && (
         <Card padding="none">
+          {!selected && <p className="px-3 pt-2.5 text-xs text-gray-500">Click a shipment to see all its details.</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-xs whitespace-nowrap">
               <thead>
@@ -311,12 +324,21 @@ export function ShipmentsPage() {
               </thead>
               <tbody>
                 {rows.map(s => (
-                  <tr key={s.id} className={cn('border-b border-gray-800/60 last:border-0', openId === s.id && 'bg-gray-800/40')}>
+                  <tr key={s.id} onClick={() => openDetails(s.id)}
+                    className={cn('group cursor-pointer border-b border-gray-800/60 last:border-0 hover:bg-gray-800/30', openId === s.id && 'bg-gray-800/40')}>
                     {COLUMNS.map(([label, value], i) => (
-                      <td key={label} className="px-3 py-2.5 text-gray-300 max-w-[16rem] truncate" title={value(s)}>
+                      <td key={label} className="px-3 py-2.5 text-gray-300 max-w-[16rem] truncate" title={i === 0 ? 'View details' : value(s)}>
                         {i === 0
-                          ? <button onClick={() => { setOpenId(s.id); setScrollTick(t => t + 1) }} className="text-gold-400 hover:underline">{value(s)}</button>
-                          : label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} />
+                          ? (
+                            <button onClick={e => { e.stopPropagation(); openDetails(s.id) }}
+                              className="inline-flex items-center gap-1 text-gold-400 underline decoration-gold-400/40 underline-offset-2 hover:decoration-gold-400">
+                              {value(s)}
+                              <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition" aria-hidden />
+                            </button>
+                          )
+                          : label === CUSTOMER_COLUMN
+                            // Picking a customer must not also open the details.
+                            ? <span onClick={e => e.stopPropagation()}><CustomerSelect shipment={s} customers={customers} /></span>
                           : value(s)}
                       </td>
                     ))}
