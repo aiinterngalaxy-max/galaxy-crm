@@ -27,6 +27,8 @@ interface Props {
 const VITRUM_WIDTH: Record<number, number> = { 2: 190, 3: 250, 4: 330, 6: 470, 8: 560, 12: 560 }
 
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
+/** frame colour of a two-tone plate (Black + White, Black + Silver); none for plain colours */
+export const colorFrame = (name?: string) => COLORS.find(c => c.name === name)?.frame
 
 /** keys inside a block: one row when they fit the block's modules, otherwise two rows */
 const keyColumns = (keys: number, span: number) => (keys <= span ? keys : Math.ceil(keys / 2))
@@ -362,6 +364,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const cols = touch ? touch[0] : horiz ? 6 : Math.min(modules - sideCols, 6) || Math.min(modules, 6)
   const free = horiz ? Math.max(0, 6 - usedModules(placed)) : Math.max(0, modules - usedModules(placed) - sideCols)
   const hex = colorHex(color)
+  const frame = colorFrame(color)
   const light = isLight(hex)
   // the block, key and label tones follow the plate colour so a white plate still reads as a real one
   const recess = light ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.07)'
@@ -380,7 +383,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           <div
             key={`socket-${i}-${amp}`}
             className={`rounded-lg flex flex-col items-center justify-center gap-1.5 py-3 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
-            style={{ background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 150 : 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
+            style={{ background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
             title={movable ? `${amp} Socket - drag to the left or right` : `${amp} Socket`}
             onPointerDown={movable ? e => {
               if ((e.target as HTMLElement).closest('button')) return
@@ -398,9 +401,10 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           >
             {photo ? (
               // Vitrum socket: a dark square set in a pale (or, on a dark plate, grey) frame, with the universal pin slots
+              <div className="w-[128px] h-[128px] flex items-center justify-center">
               <div
                 className="relative w-[92px] h-[92px] rounded-[3px]"
-                style={{ background: light ? '#efe9dc' : '#4a4a50', boxShadow: '0 1px 2px rgba(0,0,0,.45)' }}
+                style={{ background: light ? '#efe9dc' : '#4a4a50', boxShadow: '0 1px 2px rgba(0,0,0,.45)', transform: 'scale(1.38)' }}
               >
                 <div className="absolute inset-[7px] rounded-[2px]" style={{ background: '#1c1c20' }}>
                   <span className="absolute left-1/2 top-[10px] -translate-x-1/2 w-1.5 h-4 rounded-[2px]" style={{ background: '#cfcfd2' }} />
@@ -408,6 +412,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   <span className="absolute left-[13px] bottom-[14px] w-4 h-1.5 rounded-[2px]" style={{ background: '#cfcfd2' }} />
                   <span className="absolute right-[13px] bottom-[14px] w-4 h-1.5 rounded-[2px]" style={{ background: '#cfcfd2' }} />
                 </div>
+              </div>
               </div>
             ) : (
               <>
@@ -462,7 +467,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         style={{
           maxWidth: 560, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '26px 18px 14px',
           boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
-          border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
+          border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
         }}
       >
         <div className="grid mx-auto" style={{ width: '58%', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', rowGap: 26, justifyItems: 'center' }}>
@@ -520,7 +525,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         borderRadius: 16,
         padding: 14,
         boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
-        border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
+        border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
       }}
     >
       <div
@@ -536,7 +541,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 150 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
@@ -603,7 +608,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         })}
 
         {Array.from({ length: free }, (_, i) => (
-          <div key={`free-${i}`} className="rounded-lg" style={{ minHeight: photo ? 150 : 112, border: `1px dashed ${edge}`, opacity: .7 }} />
+          <div key={`free-${i}`} className="rounded-lg" style={{ minHeight: photo ? 168 : 112, border: `1px dashed ${edge}`, opacity: .7 }} />
         ))}
 
         </div>

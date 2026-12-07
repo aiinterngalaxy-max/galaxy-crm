@@ -93,7 +93,7 @@ export const ELYSIA_SIZES: SizeOption[] = [1, 2, 3, 4, 6, 8].map(n => ({
 }))
 export const sizesFor = (panel: string): SizeOption[] => (panel === 'Elysia' ? ELYSIA_SIZES : SIZES)
 
-export const COLORS: Array<{ name: string; hex: string }> = [
+export const COLORS: Array<{ name: string; hex: string; frame?: string }> = [
   { name: 'Black', hex: '#000000' },
   { name: 'White', hex: '#ffffff' },
   { name: 'Grey', hex: '#a3a3a3' },
@@ -104,11 +104,19 @@ export const COLORS: Array<{ name: string; hex: string }> = [
   { name: 'Red', hex: '#dc2626' },
   { name: 'Rose Gold', hex: '#b76e79' },
   { name: 'Wooden', hex: '#8b5a2b' },
+  // Vitrum two-tone: a black plate with a frame in the second colour
+  { name: 'Black + White', hex: '#000000', frame: '#ffffff' },
+  { name: 'Black + Silver', hex: '#000000', frame: '#c0c0c0' },
 ]
 
-/** Colours offered for a panel: Elysia Aluminum does not come in Wooden. */
+/** Vitrum Touch Panel colours: the four plain ones and the two black-plate combinations. */
+export const TOUCH_PANEL_COLORS = ['Black', 'White', 'Gold', 'Silver', 'Black + White', 'Black + Silver']
+
+/** Colours offered for a panel: Touch Panel has six; Elysia Aluminum does not come in Wooden (nor in the two-tones). */
 export const colorsFor = (panel: string, material: string) =>
-  panel === 'Elysia' && material === 'Aluminum' ? COLORS.filter(c => c.name !== 'Wooden') : COLORS
+  panel === 'Touch Panel' ? TOUCH_PANEL_COLORS.map(n => COLORS.find(c => c.name === n)!)
+    : panel === 'Elysia' && material === 'Aluminum' ? COLORS.filter(c => c.name !== 'Wooden' && !c.frame)
+    : COLORS.filter(c => !c.frame)
 
 /** Elysia has no Accessories step: an N Touch panel is simply N touch keys on one block. */
 export function elysiaTouches(size: string): Placed[] {
