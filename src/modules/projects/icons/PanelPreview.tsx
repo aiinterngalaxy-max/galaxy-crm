@@ -465,14 +465,14 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', rowGap: 26, justifyItems: 'center' }}>
           {Array.from({ length: Math.max(10, flat.length) }, (_, i) => {
             const f = flat[i]
-            if (!f) return <div key={`slot-${i}`} className="w-[48px] h-[48px] rounded-full" style={{ border: `1.5px dashed ${edge}`, opacity: .5 }} />
+            if (!f) return <div key={`slot-${i}`} className="w-[48px] h-[48px] rounded-lg" style={{ border: `1.5px dashed ${edge}`, opacity: .5 }} />
             const id = `${f.p.id}:${f.k}`
             const icon = iconById(icons[id] ?? '')
             const lit = !!on[id] || hover === id
             return (
               <div key={id} className="relative" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
                 <button type="button" onClick={() => toggleOrPlace(f.p.id, f.k)} aria-label={`${f.p.name} key ${f.k + 1}`}
-                  className="w-[48px] h-[48px] rounded-full flex items-center justify-center hover:brightness-125 transition"
+                  className="w-[48px] h-[48px] rounded-lg flex items-center justify-center hover:brightness-125 transition"
                   style={{ background: 'transparent', border: `1.5px solid ${ring}` }}>
                   {icon && (
                     <span role="img" aria-label={icon.name} className="w-6 h-6 block"
@@ -487,6 +487,12 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 {icon && onClearIcon && (
                   <button type="button" onClick={() => onClearIcon(f.p.id, f.k)} title="Remove this icon" aria-label={`Remove icon from key ${f.k + 1}`}
                     className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow">
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                {onRemove && f.k === 0 && (
+                  <button type="button" onClick={() => onRemove(f.p.id)} title={`Remove ${f.p.name}`} aria-label={`Remove ${f.p.name}`}
+                    className="absolute -top-2 -left-2 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow">
                     <X className="w-3 h-3" />
                   </button>
                 )}

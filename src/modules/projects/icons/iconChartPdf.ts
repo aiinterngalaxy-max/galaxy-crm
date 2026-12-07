@@ -175,7 +175,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       // real Vitrum glass: a thin rounded outline, dark on a pale plate and pale on a dark one
       g.strokeStyle = isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)'; g.lineWidth = 1.5
       g.beginPath()
-      if (horiz) g.arc(mx, my, 22, 0, Math.PI * 2); else g.roundRect(mx - 20, my - 20, 40, 40, 8)
+      g.roundRect(mx - 20, my - 20, 40, 40, 8)
       g.stroke()
     }
     if (mode === 'icons') {
