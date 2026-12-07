@@ -1,33 +1,40 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { IndianRupee } from 'lucide-react'
 import { formatCurrency } from '../../lib/utils'
 import type { PaymentDueItem } from '../../hooks/usePaymentDue'
 
-// Same rhythm as the lead follow-up banner: visible 10s, hidden, back every 2 minutes
-// - for as long as anyone still owes money. It stops only when the balance is cleared.
+// The red banner shows only on the Projects pages, once an hour for 10 seconds - never in
+// between. The hour is counted across page changes and reloads (saved in localStorage).
 const SHOW_DURATION_MS = 10_000
-const CYCLE_INTERVAL_MS = 2 * 60_000
+const BANNER_INTERVAL_MS = 60 * 60_000
+const LAST_SHOWN_KEY = 'paymentBannerLastShown'
 // Browser pop-up (when notifications are allowed) repeats hourly while still unpaid.
 const POPUP_INTERVAL_MS = 60 * 60_000
+const LAST_POPUP_KEY = 'paymentPopupLastShown'
+
+const lastAt = (k: string) => Number(localStorage.getItem(k) || 0)
 
 export function PaymentDueBell({ due }: { due: PaymentDueItem[] }) {
   const navigate = useNavigate()
-  const [visible, setVisible] = useState(true)
-  // Restart the cycle (and show at once) only when who owes what actually changes.
-  const key = due.map(d => `${d.project.id}:${d.balance}`).join('|')
+  const { pathname } = useLocation()
+  const onProjects = pathname === '/projects' || pathname.startsWith('/projects/')
+  const [visible, setVisible] = useState(false)
+  const anyBanner = due.length > 0 && onProjects
 
   useEffect(() => {
-    if (due.length === 0) return
-    setVisible(true)
-    const hide = setTimeout(() => setVisible(false), SHOW_DURATION_MS)
-    const cycle = setInterval(() => {
+    if (!anyBanner) { setVisible(false); return }
+    let hide: ReturnType<typeof setTimeout> | undefined
+    const check = () => {
+      if (Date.now() - lastAt(LAST_SHOWN_KEY) < BANNER_INTERVAL_MS) return
+      localStorage.setItem(LAST_SHOWN_KEY, String(Date.now()))
       setVisible(true)
-      setTimeout(() => setVisible(false), SHOW_DURATION_MS)
-    }, CYCLE_INTERVAL_MS)
-    return () => { clearTimeout(hide); clearInterval(cycle) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+      hide = setTimeout(() => setVisible(false), SHOW_DURATION_MS)
+    }
+    check()
+    const t = setInterval(check, 30_000)
+    return () => { clearInterval(t); if (hide) clearTimeout(hide) }
+  }, [anyBanner])
 
   // Browser pop-up, like the lead follow-up one: now, then hourly while still unpaid.
   const anyDue = due.length > 0
@@ -35,6 +42,8 @@ export function PaymentDueBell({ due }: { due: PaymentDueItem[] }) {
     if (!anyDue || !('Notification' in window)) return
     const fire = () => {
       if (Notification.permission !== 'granted') return
+      if (Date.now() - lastAt(LAST_POPUP_KEY) < POPUP_INTERVAL_MS) return
+      localStorage.setItem(LAST_POPUP_KEY, String(Date.now()))
       const first = due[0]
       const name = first.project.title || first.project.projectCode || 'Project'
       new Notification('Galaxy CRM - Payment Pending', {
@@ -47,12 +56,12 @@ export function PaymentDueBell({ due }: { due: PaymentDueItem[] }) {
     }
     if (Notification.permission === 'default') Notification.requestPermission().then(fire).catch(() => {})
     else fire()
-    const t = setInterval(fire, POPUP_INTERVAL_MS)
+    const t = setInterval(fire, 60_000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anyDue])
 
-  if (due.length === 0 || !visible) return null
+  if (!anyBanner || !visible) return null
 
   return (
     <div
