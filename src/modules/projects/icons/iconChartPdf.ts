@@ -13,7 +13,7 @@ export const loadLabel = (w: Wizard, id: string): string => {
 }
 
 /** columns of the little icon / wire-load grids */
-export const chartCols = (n: number) => (n <= 2 ? Math.max(1, n) : n === 3 ? 2 : n === 4 ? 2 : n === 6 ? 3 : 4)
+export const chartCols = (n: number) => (n <= 2 ? Math.max(1, n) : n === 3 ? 2 : n === 4 ? 2 : n === 6 ? 3 : Math.ceil(n / 2))
 
 /** short panel label, e.g. "4T" for Elysia 4 Touch, otherwise the module size */
 export const panelLabel = (w: Wizard) =>
@@ -129,7 +129,9 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   // the icon chart is shown in the chosen plate colour; without a colour, and for wire loads, it is a white grid
   const plate = mode === 'icons' && w.color ? colorHex(w.color) : ''
   const wide = w.panel === 'Elysia' && ids.length === 8
-  if (plate) paintPlate(g, slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6))
+  // a panel with a socket is drawn like the on-screen preview: bare plate, outlined keys, socket face
+  const photo = !!(sides.left || sides.right || horiz)
+  if (plate) paintPlate(g, photo ? [] : slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6))
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
   // the 8 Touch plate is engraved in white, like the real one
@@ -165,11 +167,16 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     const { x, y, w: bw, h: bh } = boxes[i]
     const mx = x + bw / 2, my = y + bh / 2
     if (!plate) { g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, bw - 2, bh - 2) }
+    else if (photo && mode === 'icons') {
+      const rowNo = [...new Set(boxes.map(b => b.y))].sort((a, b) => a - b).indexOf(y)
+      g.strokeStyle = rowNo % 2 === 0 ? '#3b82f6' : '#ef4444'; g.lineWidth = 2
+      g.beginPath(); g.roundRect(mx - 22, my - 22, 44, 44, 6); g.stroke()
+    }
     if (mode === 'icons') {
       const icon = iconById(w.icons[ids[i]] ?? '')
       const img = icon ? await loadImage(icon.src) : null
       if (icon && img) {
-        const size = wide ? 36 : Math.min(48, bh - 24)
+        const size = wide ? 36 : photo ? 28 : Math.min(48, bh - 24)
         const tint = document.createElement('canvas'); tint.width = tint.height = 128
         const tg = tint.getContext('2d')!
         tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = glyph; tg.fillRect(0, 0, 128, 128)
@@ -201,8 +208,8 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
   const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight()
   const M = 28
   const cols = [
-    { k: 'Sr', w: 34 }, { k: 'Area', w: 130 }, { k: 'Panel', w: 92 }, { k: 'Icon Chart', w: 170 },
-    { k: 'Wire Load Chart', w: 190 }, { k: 'Color', w: 100 }, { k: 'Qty', w: 40 },
+    { k: 'Sr', w: 34 }, { k: 'Area', w: 90 }, { k: 'Panel', w: 108 }, { k: 'Icon Chart', w: 190 },
+    { k: 'Wire Load Chart', w: 200 }, { k: 'Color', w: 100 }, { k: 'Qty', w: 40 },
   ]
   const x0 = (i: number) => M + cols.slice(0, i).reduce((n, c) => n + c.w, 0)
   const tableW = cols.reduce((n, c) => n + c.w, 0)
@@ -237,15 +244,18 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
       const socketLines: string[] = socketSummary(w) ? doc.splitTextToSize(socketSummary(w), cols[2].w - 8) : []
       const extraH = socketLines.length * 8
-      const rowH = Math.max(34, (icons ? icons.h * scale : 0) + 12, extraH ? 34 + extraH : 0)
-      rows.push({ w, icons, loads, socketLines, extraH, rowH })
+      // both charts share one scale, shrunk so the wider one fits its column
+      const sc = Math.min(scale, ...[[icons, 3], [loads, 4]].flatMap(([c, col]) => (c ? [(cols[col as number].w - 10) / (c as { w: number }).w] : [])))
+      const labelLines: string[] = (doc.setFont('helvetica', 'bold'), doc.setFontSize(10), doc.splitTextToSize(panelLabel(w), cols[2].w - 8))
+      const rowH = Math.max(34, (icons ? icons.h * sc : 0) + 12, 34 + extraH + Math.max(0, labelLines.length - 1) * 11)
+      rows.push({ w, icons, loads, socketLines, extraH, rowH, sc, labelLines })
     }
     // a room that fits on one page is not split: it starts on the next page instead
     const roomH = rows.reduce((n, r) => n + r.rowH, 0)
     if (y > top && y + roomH > PH - M && top + roomH <= PH - M) { doc.addPage(); y = header() }
     let first = true
     let continued = false
-    for (const { w, icons, loads, socketLines, extraH, rowH } of rows) {
+    for (const { w, icons, loads, socketLines, extraH, rowH, sc, labelLines } of rows) {
       if (y + rowH > PH - M) { doc.addPage(); y = header(); continued = !first; first = true }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
@@ -254,14 +264,15 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
         doc.text(`${grp.area.toUpperCase()}${continued ? ' (CONTD.)' : ''}`, x0(1) + cols[1].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[1].w - 8 })
       }
       first = false
-      const panelY = y + rowH / 2 - extraH / 2
-      doc.text(panelLabel(w), x0(2) + cols[2].w / 2, panelY - 2, { align: 'center' })
+      const extraLines = Math.max(0, labelLines.length - 1) * 11
+      const panelY = y + rowH / 2 - (extraH + extraLines) / 2
+      doc.text(labelLines, x0(2) + cols[2].w / 2, panelY - 2, { align: 'center', lineHeightFactor: 1.1 })
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
-      doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, panelY + 10, { align: 'center', maxWidth: cols[2].w - 6 })
-      if (socketLines.length) { doc.setFontSize(7); doc.text(socketLines, x0(2) + cols[2].w / 2, panelY + 20, { align: 'center' }) }
+      doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, panelY + 10 + extraLines, { align: 'center', maxWidth: cols[2].w - 6 })
+      if (socketLines.length) { doc.setFontSize(7); doc.text(socketLines, x0(2) + cols[2].w / 2, panelY + 20 + extraLines, { align: 'center' }) }
       // same size and position in their columns, so the two charts read as one pair
       for (const [chart, col] of [[icons, 3], [loads, 4]] as const) {
-        if (chart) doc.addImage(chart.url, 'PNG', x0(col) + (cols[col].w - chart.w * scale) / 2, y + 6, chart.w * scale, chart.h * scale)
+        if (chart) doc.addImage(chart.url, 'PNG', x0(col) + (cols[col].w - chart.w * sc) / 2, y + (rowH - chart.h * sc) / 2, chart.w * sc, chart.h * sc)
       }
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
       doc.text((w.color || '—').toUpperCase(), x0(5) + cols[5].w / 2, y + rowH / 2 + 3, { align: 'center' })
