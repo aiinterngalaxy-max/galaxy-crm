@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, stepOrder, stepAfter, stepBefore, stepLabel, stepTitle, ELYSIA_SOCKETS, setSocketQty, socketSummary, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, elysiaSlabs, elysiaTri, elysiaColumns, moduleCount,
+  STEP_LABELS, stepOrder, stepAfter, stepBefore, stepLabel, stepTitle, ELYSIA_SOCKETS, setSocketQty, socketSummary, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, autoTouches, AUTO_TOUCHES, elysiaSlabs, elysiaTri, elysiaColumns, moduleCount,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -280,9 +280,23 @@ function IconsBuilder({ projectId }: { projectId: string }) {
     say(`Size selected: ${value}`)
     if (autoNext && !variants.length) {
       if (advance.current) clearTimeout(advance.current)
-      advance.current = setTimeout(() => setStep(3), 350)
+      advance.current = setTimeout(() => setStep(stepAfter(2, w.panel)), 350)
     }
   }
+
+  // a Touch Panel has no Accessories step: its touches are filled in from the size (and the socket choice)
+  useEffect(() => {
+    if (w.panel !== 'Touch Panel' || !w.size) return
+    const next = autoTouches(w.size, w.sizeVariant)
+    setW(p => {
+      if (p.panel !== 'Touch Panel') return p
+      if (p.accessories.length && p.accessories[0].id !== AUTO_TOUCHES) return p // a saved panel keeps its own layout
+      const same = p.accessories.length === next.length && p.accessories.every((a, i) => a.keys === next[i].keys && a.span === next[i].span)
+      if (same) return p
+      const icons = Object.fromEntries(Object.entries(p.icons).filter(([k]) => next[0] && k.startsWith(`${AUTO_TOUCHES}:`) && Number(k.split(':')[1]) < next[0].keys))
+      return { ...p, accessories: next, icons }
+    })
+  }, [w.panel, w.size, w.sizeVariant])
 
   const tabs = tabsFor(w.size)
   const activeTab = accTab && tabs.includes(accTab as 2 | 4 | 6) ? accTab : tabs[0]
@@ -542,7 +556,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                   </div>
                 )}
                 {w.panel !== 'Elysia' && <div className="pt-2 border-t border-gray-800">
-                  <div className="text-gray-400 font-semibold mb-1">Accessories</div>
+                  <div className="text-gray-400 font-semibold mb-1">Touches</div>
                   {accessorySummary(w.accessories).map(g => <div key={g.group}><b className="text-gray-300">{g.group}:</b> <span className="text-gray-200">{g.items}</span></div>)}
                   {w.accessories.length === 0 && <span className="text-gray-600">—</span>}
                 </div>}

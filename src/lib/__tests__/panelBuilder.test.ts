@@ -77,9 +77,18 @@ describe('Elysia panel', () => {
     const m = await import('../../modules/projects/icons/iconsData')
     const flow = (panel: string) => m.stepOrder(panel).map(i => m.stepLabel(i, panel))
     expect(flow('Elysia')).toEqual(['Panel', 'Material', 'Color', 'Technology', 'Size', 'Socket', 'Icons', 'Cart'])
-    expect(flow('Touch Panel')).toEqual(['Panel', 'Material', 'Size', 'Accessories', 'Icons', 'Color', 'Technology', 'Cart'])
+    expect(flow('Touch Panel')).toEqual(['Panel', 'Material', 'Size', 'Icons', 'Color', 'Technology', 'Cart'])
     expect(m.stepAfter(1, 'Elysia')).toBe(5)
     expect(m.stepBefore(2, 'Elysia')).toBe(6)
+  })
+
+  it('fills a Touch Panel with touches from its size (two per free module, 12 at most, 10 with a socket)', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    expect(m.autoTouches('2 Module', '')[0].keys).toBe(4)
+    expect(m.autoTouches('6 Module', '6 Module')[0].keys).toBe(12)
+    expect(m.autoTouches('4 Module', '4 Module 1 Socket (6A)')[0].keys).toBe(4)
+    expect(m.autoTouches('8 Module', '8 Module 1 Socket (6A)')[0].keys).toBe(10)
+    expect(m.autoTouches('12 Module', '12 Module 2 Socket H (6A+6A)')[0].keys).toBe(10)
   })
 
   it('needs a socket answer, and a socket picked when "with"', async () => {
