@@ -462,7 +462,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
         }}
       >
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', rowGap: 26, justifyItems: 'center' }}>
+        <div className="grid mx-auto" style={{ width: '58%', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', rowGap: 26, justifyItems: 'center' }}>
           {Array.from({ length: Math.max(10, flat.length) }, (_, i) => {
             const f = flat[i]
             if (!f) return <div key={`slot-${i}`} className="w-[48px] h-[48px] rounded-lg" style={{ border: `1.5px dashed ${edge}`, opacity: .5 }} />
@@ -500,9 +500,9 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             )
           })}
         </div>
-        <div className="grid mt-6" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
-          <div style={{ gridColumn: 2, display: 'flex', justifyContent: 'center' }}>{socketBox(sockets[0], 0, 'left')}</div>
-          <div style={{ gridColumn: 4, display: 'flex', justifyContent: 'center' }}>{socketBox(sockets[1], 1, 'right')}</div>
+        <div className="grid mt-6 mx-auto" style={{ width: '72%', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+          <div style={{ display: 'flex', justifyContent: 'center' }}>{socketBox(sockets[0], 0, 'left')}</div>
+          <div style={{ display: 'flex', justifyContent: 'center' }}>{socketBox(sockets[1], 1, 'right')}</div>
         </div>
       </div>
     )
