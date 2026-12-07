@@ -17,6 +17,9 @@ export interface Shipment {
   removed?: boolean
   /** What the FedEx Import Tool download says about this shipment. */
   fit?: FitInfo
+  /** Galaxy customer this shipment is for, picked by hand. The name is kept so the list needs no lookup. */
+  customerId?: string
+  customerName?: string
 }
 
 export const REFRESH_AFTER_MS = 3 * 60 * 60 * 1000
@@ -147,6 +150,9 @@ export function trackDate(value: string): string {
 /** Shown when FedEx did not give a value. Nothing is typed, estimated or defaulted. */
 export const NONE = '-'
 
+/** The one column that is picked in the CRM instead of coming from FedEx. */
+export const CUSTOMER_COLUMN = 'Customer'
+
 type Column = [string, (s: Shipment) => string]
 const col = (label: string, value: (s: Shipment) => string | undefined): Column => [label, s => value(s) || NONE]
 const place = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(', ')
@@ -154,6 +160,7 @@ const place = (...parts: (string | undefined)[]) => parts.filter(Boolean).join('
 /** Table, details panel and downloaded file. Live tracking wins over the Import Tool file. */
 export const COLUMNS: Column[] = [
   col('Tracking number', s => s.trackingNumber),
+  col(CUSTOMER_COLUMN, s => s.customerName),
   col('Status', s => s.tracking?.status || s.fit?.status),
   col('Actions', s => s.fit?.actions),
   col('Assigned to', s => s.fit?.assignedTo),

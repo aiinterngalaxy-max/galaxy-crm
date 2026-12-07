@@ -8,9 +8,9 @@ import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
-import { auth, db, collection, doc, getDoc, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
+import { auth, db, collection, doc, getDoc, getDocs, limit, query, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  BOXES, COLUMNS, filterShipments, inBox, needsRefresh, parseTrackingNumbers, readFitRows, trackDate,
+  BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, needsRefresh, parseTrackingNumbers, readFitRows, trackDate,
   type Shipment, type ShipmentBox, type TrackResult,
 } from './shipments'
 
@@ -41,6 +41,46 @@ async function refreshShipments(numbers: string[]): Promise<void> {
   }
 }
 
+interface CustomerOption { id: string; name: string }
+
+/** Read once per page visit, not per row. */
+async function loadCustomers(): Promise<CustomerOption[]> {
+  const snap = await getDocs(query(collection(db, 'customers'), limit(1000)))
+  return snap.docs
+    .map(d => ({ id: d.id, name: String(d.data().name ?? '').trim() }))
+    .filter(c => c.name)
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function CustomerSelect({ shipment: s, customers }: { shipment: Shipment; customers: CustomerOption[] }) {
+  const [saving, setSaving] = useState(false)
+  // A customer deleted since it was picked still shows, so the choice is never silently lost.
+  const options = s.customerId && !customers.some(c => c.id === s.customerId)
+    ? [{ id: s.customerId, name: s.customerName || 'Removed customer' }, ...customers]
+    : customers
+
+  const pick = async (id: string) => {
+    setSaving(true)
+    try {
+      const chosen = options.find(c => c.id === id)
+      await updateDoc(doc(db, COLLECTION, s.id), { customerId: chosen?.id ?? '', customerName: chosen?.name ?? '' })
+      toast.success(chosen ? `Assigned to ${chosen.name}` : 'Customer removed')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save the customer')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <select aria-label={`Customer for ${s.trackingNumber}`} className="form-input py-1 text-xs w-44"
+      value={s.customerId ?? ''} disabled={saving} onChange={e => pick(e.target.value)}>
+      <option value="">Not assigned</option>
+      {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  )
+}
+
 export function ShipmentsPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -57,6 +97,14 @@ export function ShipmentsPage() {
   const [busy, setBusy] = useState(false)
   const [notConfigured, setNotConfigured] = useState(false)
   const autoRefreshed = useRef(false)
+  const [customers, setCustomers] = useState<CustomerOption[]>([])
+
+  useEffect(() => {
+    loadCustomers().then(setCustomers).catch(err => {
+      console.error('[shipments] customers failed', err)
+      toast.error(`Could not load customers: ${err instanceof Error ? err.message : 'unknown error'}`)
+    })
+  }, [])
 
   const refresh = useCallback(async (numbers: string[], quiet = false) => {
     if (numbers.length === 0) return
@@ -228,7 +276,7 @@ export function ShipmentsPage() {
               <X className="w-4 h-4" />
             </button>
           </div>
-          <ShipmentDetail key={selected.id} shipment={selected} />
+          <ShipmentDetail key={selected.id} shipment={selected} customers={customers} />
         </Card>
       )}
 
@@ -258,6 +306,7 @@ export function ShipmentsPage() {
                       <td key={label} className="px-3 py-2.5 text-gray-300 max-w-[16rem] truncate" title={value(s)}>
                         {i === 0
                           ? <button onClick={() => { setOpenId(s.id); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="text-gold-400 hover:underline">{value(s)}</button>
+                          : label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} />
                           : value(s)}
                       </td>
                     ))}
@@ -282,7 +331,7 @@ export function ShipmentsPage() {
   )
 }
 
-function ShipmentDetail({ shipment: s }: { shipment: Shipment }) {
+function ShipmentDetail({ shipment: s, customers }: { shipment: Shipment; customers: CustomerOption[] }) {
   const [confirming, setConfirming] = useState(false)
 
   const remove = async () => {
@@ -300,7 +349,9 @@ function ShipmentDetail({ shipment: s }: { shipment: Shipment }) {
         {COLUMNS.map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-[10px] uppercase tracking-wider text-gray-600">{label}</dt>
-            <dd className="text-sm text-gray-200 break-words">{value(s)}</dd>
+            <dd className="text-sm text-gray-200 break-words">
+              {label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} /> : value(s)}
+            </dd>
           </div>
         ))}
       </dl>
