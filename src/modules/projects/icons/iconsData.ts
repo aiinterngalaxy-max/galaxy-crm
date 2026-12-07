@@ -120,18 +120,50 @@ export function elysiaTouches(size: string): Placed[] {
 export const ACCESSORY_TABS = [2, 4, 6] as const
 
 /**
- * The 2 Modular list is taken from the live site. The 4 / 6 Modular lists were NOT opened there,
- * so they follow the same pattern and must be replaced with the real names.
+ * Accessory blocks, named as in the Vitrum Master quotation 2026-27 (Zigbee list). Sockets are not here:
+ * they come from the size variant ("6 Module 1 Socket (6A)"), so a "4M 2 GANG + 1 FAN + SOCKET" product is a
+ * 2 Modular "2 GANG + 1 FAN" block on a 4 Module plate with one socket.
+ * Keys = the gangs plus one touch key for each fan, dimmer or curtain control.
  */
-export function accessoriesFor(tab: number): string[] {
-  if (tab === 2) {
-    return ['2 Switch', '2 Switch 1 HV', '2 TW', '2 HV', 'Bell', 'Curtain', '2 Dimmer(Phase Cut)', '4 Scene Controller', '4 Switch (2-Module)', '2 Curtain']
-  }
-  return [`${tab} Switch`, `${tab} Switch 1 HV`, `${tab} TW`, `${tab} HV`, 'Bell', 'Curtain', `${tab} Dimmer(Phase Cut)`, '4 Scene Controller']
+const VITRUM_ACCESSORIES: Record<number, Array<{ name: string; keys: number }>> = {
+  2: [
+    { name: '2M 1 GANG Bell', keys: 1 },
+    { name: '2M 1 (30A) 1 GANG', keys: 1 },
+    { name: '2M 3 GANG', keys: 3 },
+    { name: '2M 4 GANG', keys: 4 },
+    { name: '2M 2 GANG + 1 FAN', keys: 3 },
+    { name: '2M 1 GANG + 1 DIMM', keys: 2 },
+    { name: '2M 2 GANG + 1 CURTAIN', keys: 3 },
+  ],
+  4: [
+    { name: '4M 4 GANG', keys: 4 },
+    { name: '4M 4 GANG + 2 FAN', keys: 6 },
+    { name: '4M 6 GANG + 1 FAN', keys: 7 },
+    { name: '4M 8 GANG', keys: 8 },
+  ],
+  6: [
+    { name: '6M 8 GANG + 2 FAN', keys: 10 },
+    { name: '6M 9 GANG + 1 FAN', keys: 10 },
+    { name: '6M 9 GANG + 1 DIMM', keys: 10 },
+    { name: '6M 6 GANG + 1 DIMM + 1 FAN', keys: 8 },
+    { name: '6M 8 GANG + 1 DIMM + 1 FAN', keys: 10 },
+    { name: '6M 10 GANG', keys: 10 },
+    { name: '6M 1HP + 9 GANG + 1 FAN', keys: 11 },
+    { name: '6M 1HP + 11 GANG', keys: 12 },
+    { name: '6M 12 GANG', keys: 12 },
+  ],
 }
 
-/** Number of keys (buttons) an accessory shows on the panel: its leading number, else 1. */
+export function accessoriesFor(tab: number): string[] {
+  return (VITRUM_ACCESSORIES[tab] ?? []).map(a => a.name)
+}
+
+/** Number of keys (buttons) an accessory shows on the panel: from the Vitrum list, else its leading number, else 1. */
 export function keysFor(name: string): number {
+  for (const list of Object.values(VITRUM_ACCESSORIES)) {
+    const hit = list.find(a => a.name === name)
+    if (hit) return hit.keys
+  }
   const m = name.match(/^(\d+)\s/)
   return m ? Math.min(8, Number(m[1])) : 1
 }
