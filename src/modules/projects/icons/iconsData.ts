@@ -66,8 +66,18 @@ export interface SizeOption {
   variants: string[]
 }
 
+/** The seven Vitrum 2 Module products: picking 2 Module means picking one of these (and only these). */
+export const SOCKET_2M = '2M SOCKET'
+export const PRODUCTS_2M = ['2M 1 (30A) 1 GANG', '2M 3 GANG', '2M 4 GANG', '2M 2 GANG + 1 FAN', '2M 1 GANG + 1 DIMM', '2M 2 GANG + 1 CURTAIN', SOCKET_2M]
+/** touches of each 2 Module product that take an icon (the fan, dimmer and curtain controls are fixed) */
+const KEYS_2M: Record<string, number> = {
+  '2M 1 (30A) 1 GANG': 2, '2M 3 GANG': 3, '2M 4 GANG': 4, '2M 2 GANG + 1 FAN': 2, '2M 1 GANG + 1 DIMM': 1, '2M 2 GANG + 1 CURTAIN': 2, [SOCKET_2M]: 1,
+}
+/** products whose touches stack in a single column on the plate */
+export const isStacked = (name: string): boolean => name === '2M 1 (30A) 1 GANG' || name === '2M 3 GANG'
+
 export const SIZES: SizeOption[] = [
-  { value: '2 Module', layout: [1, 1], variants: [] },
+  { value: '2 Module', layout: [1, 1], variants: PRODUCTS_2M },
   { value: '3 Module', layout: [2, 1], variants: [] },
   { value: '4 Module', layout: [2, 1], variants: ['4 Module', '4 Module 1 Socket (6A)', '4 Module 1 Socket (16A)'] },
   { value: '6 Module', layout: [3, 1], variants: ['6 Module', '6 Module 1 Socket (6A)', '6 Module 2 Socket (6A+6A)', '6 Module 1 Socket (16A)', '6 Module 2 Socket (16A+6A)', '6 Module 2 Socket (16A+16A)'] },
@@ -316,6 +326,7 @@ export const AUTO_TOUCHES = 'auto'
  * at most 12 on a plate, or 10 when it carries a socket.
  */
 export function autoTouches(size: string, variant: string): Placed[] {
+  if (size === '2 Module' && KEYS_2M[variant]) return [{ id: AUTO_TOUCHES, tab: 2, name: variant, span: 2, keys: KEYS_2M[variant] }]
   const free = moduleCount(size) - socketsOf(variant).length * SOCKET_MODULES
   if (free <= 0) return []
   const keys = Math.min(free * 2, socketsOf(variant).length ? 10 : 12)
