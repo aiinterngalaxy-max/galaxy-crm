@@ -301,11 +301,11 @@ export function isLight(hex: string): boolean {
   return lum > 150
 }
 
-/** Which sockets go on the left and right of a panel. Two: one each. One: the chosen side (default left). */
+/** Which sockets go on the left and right of a panel. Two: one each. One: the chosen side (default right, like the real plate). */
 export function socketSides(variant: string, side?: 'left' | 'right'): { left?: string; right?: string } {
   const list = socketsOf(variant)
   if (list.length >= 2) return { left: list[0], right: list[1] }
-  if (list.length === 1) return side === 'right' ? { right: list[0] } : { left: list[0] }
+  if (list.length === 1) return side === 'left' ? { left: list[0] } : { right: list[0] }
   return {}
 }
 

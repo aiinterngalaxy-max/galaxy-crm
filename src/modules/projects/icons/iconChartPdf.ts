@@ -132,7 +132,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const plate = mode === 'icons' && w.color ? colorHex(w.color) : ''
   const wide = w.panel === 'Elysia' && ids.length === 8
   // a panel with a socket is drawn like the on-screen preview: bare plate, outlined keys, socket face
-  const photo = !!(sides.left || sides.right || horiz)
+  const photo = w.panel !== 'Elysia'
   if (plate) paintPlate(g, photo ? [] : slabsOf(w), width, height, plate, wide || (w.panel === 'Elysia' && ids.length === 6))
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, width, height) }
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
