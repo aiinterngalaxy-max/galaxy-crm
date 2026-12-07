@@ -7,6 +7,7 @@ import { Input } from '../../components/ui/Input'
 import { Textarea } from '../../components/ui/Textarea'
 import {
   db, doc, onSnapshot, runTransaction, serverTimestamp,
+  addDoc, collection, getDoc, getDocs, query, where,
 } from '../../lib/firebase'
 import { fetchSoSheet } from '../../lib/soSheetParse'
 import { uploadToCloudinary } from '../../lib/cloudinaryUpload'
@@ -212,6 +213,9 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
     if (!draft.date) return void toast.error('Pick the delivery date')
     if (items.length === 0) return void toast.error('Add at least one product')
     setSaving(true)
+    // Extras that were not on this delivery before: management must add them to the quotation.
+    const before = draft.id ? deliveries.find(d => d.id === draft.id)?.items ?? [] : []
+    const newExtras = items.filter(i => i.source === 'extra' && !before.some(b => b.id === i.id))
     const ok = draft.id
       ? await patch(draft.id, d => {
           // Moving the date means a fresh cross-check on the new day.
@@ -235,7 +239,30 @@ export function ProjectTimeline({ projectId, canManage, userName, soLink }: Prop
     setSaving(false)
     if (ok) {
       setDraft(null)
+      if (newExtras.length) void notifyExtras(newExtras, draft.date)
       if (quote) syncExtras(quote)
+    }
+  }
+
+  // Tells management and the project's PM right away that products were added
+  // outside the quotation, so the quotation can be updated.
+  async function notifyExtras(extras: DeliveryItem[], date: string) {
+    try {
+      const proj = (await getDoc(doc(db, 'projects', projectId))).data() as { title?: string; projectCode?: string; assignedPM?: string } | undefined
+      const managers = await getDocs(query(collection(db, 'users'), where('role', 'in', ['super_admin', 'management'])))
+      const ids = new Set(managers.docs.map(d => d.id))
+      if (proj?.assignedPM) ids.add(proj.assignedPM)
+      const name = proj?.title || proj?.projectCode || 'Project'
+      const list = extras.map(i => i.label).join(', ')
+      await Promise.all([...ids].map(uid => addDoc(collection(db, 'notifications'), {
+        recipientId: uid, type: 'delivery_due',
+        title: `Update quotation: ${name}`,
+        body: `${userName || 'Someone'} added extra product${extras.length > 1 ? 's' : ''} to the ${date} delivery that ${extras.length > 1 ? 'are' : 'is'} not in the quotation: ${list}. Please update the quotation.`,
+        relatedEntityType: 'project', relatedEntityId: projectId,
+        isRead: false, createdAt: serverTimestamp(),
+      })))
+    } catch (err) {
+      console.error('Extra-product alert failed', err)
     }
   }
 
