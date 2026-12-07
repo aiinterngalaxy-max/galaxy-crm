@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { moduleCount, usedModules, socketsOf, socketSides, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
@@ -365,14 +365,29 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
 
   // with two sockets, one sits on the far left and the other on the far right
   const movable = sockets.length === 1 && !!onSocketSide
+  // Pointer-based drag (mouse, finger or pen): the socket follows the pointer; where it is let go decides the side.
+  const gridRef = useRef<HTMLDivElement>(null)
+  const dragFrom = useRef<number | null>(null)
+  const [dragDx, setDragDx] = useState<number | null>(null)
   const socketBox = (amp: string, i: number, side: 'left' | 'right') => (
           <div
             key={`socket-${i}-${amp}`}
             className={`rounded-lg flex flex-col items-center justify-center gap-1.5 py-3 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
-            style={{ background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
+            style={{ background: recess, border: `1px solid ${edge}`, minHeight: 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
             title={movable ? `${amp} Socket - drag to the left or right` : `${amp} Socket`}
-            draggable={movable}
-            onDragStart={e => { e.dataTransfer.setData('text/plain', 'socket'); e.dataTransfer.effectAllowed = 'move' }}
+            onPointerDown={movable ? e => {
+              if ((e.target as HTMLElement).closest('button')) return
+              dragFrom.current = e.clientX; setDragDx(0)
+              e.currentTarget.setPointerCapture(e.pointerId)
+            } : undefined}
+            onPointerMove={movable ? e => { if (dragFrom.current !== null) setDragDx(e.clientX - dragFrom.current) } : undefined}
+            onPointerUp={movable ? e => {
+              if (dragFrom.current === null) return
+              const r = gridRef.current?.getBoundingClientRect()
+              if (r) onSocketSide!(e.clientX < r.left + r.width / 2 ? 'left' : 'right')
+              dragFrom.current = null; setDragDx(null)
+            } : undefined}
+            onPointerCancel={movable ? () => { dragFrom.current = null; setDragDx(null) } : undefined}
           >
             <div
               className="relative w-[64px] h-[64px] rounded-xl"
@@ -428,12 +443,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
       <div
         className="grid gap-2"
         style={{ gridTemplateColumns: `${sides.left ? 'minmax(0,2fr) ' : ''}minmax(0,${cols}fr)${sides.right ? ' minmax(0,2fr)' : ''}` }}
-        onDragOver={movable ? e => e.preventDefault() : undefined}
-        onDrop={movable ? e => {
-          e.preventDefault()
-          const r = e.currentTarget.getBoundingClientRect()
-          onSocketSide!(e.clientX < r.left + r.width / 2 ? 'left' : 'right')
-        } : undefined}
+        ref={gridRef}
       >
         {sides.left && socketBox(sides.left, 0, 'left')}
         <div className="grid gap-2 content-start" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
