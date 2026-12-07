@@ -23,6 +23,9 @@ interface Props {
   onSocketSide?: (side: 'left' | 'right') => void
 }
 
+/** Plate widths in px, in proportion to the real Vitrum plates (a 2 Module plate is square, 12 Module is the widest) */
+const VITRUM_WIDTH: Record<number, number> = { 2: 190, 3: 250, 4: 330, 6: 470, 8: 560, 12: 560 }
+
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
 
 /** keys inside a block: one row when they fit the block's modules, otherwise two rows */
@@ -368,7 +371,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   // with two sockets, one sits on the far left and the other on the far right
   const movable = sockets.length === 1 && !!onSocketSide
   // a panel with sockets looks like the real one: bare plate, big socket faces at the ends, small outlined keys between
-  const photo = sockets.length > 0
+  const photo = !(placed.length === 1 && placed[0].id === 'touch') // every Vitrum Touch Panel size; Elysia keeps its own plates
   // Pointer-based drag (mouse, finger or pen): the socket follows the pointer; where it is let go decides the side.
   const gridRef = useRef<HTMLDivElement>(null)
   const dragFrom = useRef<number | null>(null)
@@ -512,7 +515,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     <div
       className="w-full"
       style={{
-        maxWidth: touch ? touch[0] * 128 + 32 : 560,
+        maxWidth: touch ? touch[0] * 128 + 32 : photo ? (VITRUM_WIDTH[modules] ?? 560) : 560,
         background: `${SHEEN}, ${hex}`,
         borderRadius: 16,
         padding: 14,
