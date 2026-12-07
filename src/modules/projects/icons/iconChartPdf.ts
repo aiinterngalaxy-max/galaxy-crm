@@ -1,4 +1,4 @@
-import { isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
+import { DIMMER_2M, isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
 import { colorHex, colorFrame, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -128,9 +128,10 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const boxes = chartLayout(w)
   const sides = socketSidesOf(w)
   const horiz = isHoriz(w)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const dimm = w.panel !== 'Elysia' && w.accessories.some(p => p.name === DIMMER_2M)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), dimm ? Math.min(...boxes.map(b => b.x)) + CELL + 60 : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
-  const height = keysH + (horiz ? SOCKET_ROW_H : 0)
+  const height = Math.max(keysH, dimm ? CELL * 2 : 0) + (horiz ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
   c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
@@ -170,6 +171,18 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     const amps = w.sizeVariant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
     // under the second and fourth touch columns, like the real plate
     drawSocket(amps[0] ?? '6A', width * .32 - SOCKET_W / 2, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', width * .68 - SOCKET_W / 2, keysH, SOCKET_ROW_H)
+  }
+  // the dimmer: a tall slider with level marks, to the right of its touch
+  if (dimm) {
+    const sx = Math.min(...boxes.map(b => b.x)) + CELL + 4, sy = 10, sw = 46, sh = height - 20 - (horiz ? SOCKET_ROW_H : 0)
+    if (mode === 'loads') {
+      g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(sx, sy, sw, sh)
+      g.fillStyle = '#111'; g.font = '700 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('DIMMER', sx + sw / 2, sy + sh / 2)
+    } else {
+      g.strokeStyle = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)') : '#222'; g.lineWidth = 1.5
+      g.beginPath(); g.roundRect(sx, sy, sw, sh, 8); g.stroke()
+      for (let i = 0; i < 8; i++) { const ty = sy + 12 + i * ((sh - 24) / 7); g.beginPath(); g.moveTo(sx + 11, ty); g.lineTo(sx + sw - 11, ty); g.stroke() }
+    }
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)

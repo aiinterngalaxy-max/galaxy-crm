@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, DIMMER_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -541,14 +541,14 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: p.name === DIMMER_2M ? 'repeat(2, minmax(0, 1fr))' : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
                 const lit = !!on[`${p.id}:${k}`] || hover === `${p.id}:${k}`
                 return (
-                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''}`} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
+                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''} ${p.name === DIMMER_2M ? 'self-start mt-4' : ''}`} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
                   <button
                     type="button"
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
@@ -593,6 +593,15 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   </div>
                 )
               })}
+              {p.name === DIMMER_2M && (
+                <div className="flex justify-center items-center" aria-label="Dimmer slider">
+                  <div className="flex flex-col justify-between rounded-lg px-2 py-2" style={{ width: 38, height: 118, border: `1.5px solid ${light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'}` }}>
+                    {Array.from({ length: 8 }, (_, i) => (
+                      <span key={i} className="block rounded-full" style={{ height: 2, background: light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)' }} />
+                    ))}
+                  </div>
+                </div>
+              )}
               {onRemove && (
                 <button
                   type="button"
