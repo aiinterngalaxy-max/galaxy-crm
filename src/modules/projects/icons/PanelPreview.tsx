@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -17,6 +17,10 @@ interface Props {
   onRemove?: (placedId: string) => void
   /** clicking the small x on a key that has an icon (to take the icon off) */
   onClearIcon?: (placedId: string, keyIndex: number) => void
+  /** with one socket: which side it is on (two sockets are always one each side) */
+  socketSide?: 'left' | 'right'
+  /** drag the single socket to the other side (or tap its arrows) */
+  onSocketSide?: (side: 'left' | 'right') => void
 }
 
 export const colorHex = (name?: string) => COLORS.find(c => c.name === name)?.hex ?? '#000000'
@@ -340,15 +344,18 @@ function TriPlate({ n, hex, light, icons, on, onKey, onClearIcon }: {
   )
 }
 
-export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon }: Props) {
+export function PanelPreview({ size, variant, placed, icons, color, onKey, onRemove, onClearIcon, socketSide, onSocketSide }: Props) {
   const [on, setOn] = useState<Record<string, boolean>>({})
   const [hover, setHover] = useState<string | null>(null)
   const modules = moduleCount(size) || 6
   // an Elysia plate is laid out by its touch grid, not by modules
   const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
-  const cols = touch ? touch[0] : Math.min(modules, 6)
   const sockets = socketsOf(variant ?? '')
-  const free = Math.max(0, modules - usedModules(placed) - sockets.length * SOCKET_MODULES)
+  const sides = socketSides(variant ?? '', socketSide)
+  // sockets stand in their own columns on the left / right; the keys sit between them
+  const sideCols = sockets.length * SOCKET_MODULES
+  const cols = touch ? touch[0] : Math.min(modules - sideCols, 6) || Math.min(modules, 6)
+  const free = Math.max(0, modules - usedModules(placed) - sideCols)
   const hex = colorHex(color)
   const light = isLight(hex)
   // the block, key and label tones follow the plate colour so a white plate still reads as a real one
@@ -357,12 +364,15 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const ink = light ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.8)'
 
   // with two sockets, one sits on the far left and the other on the far right
-  const socketBox = (amp: string, i: number) => (
+  const movable = sockets.length === 1 && !!onSocketSide
+  const socketBox = (amp: string, i: number, side: 'left' | 'right') => (
           <div
             key={`socket-${i}-${amp}`}
-            className="rounded-lg flex flex-col items-center justify-center gap-1.5 py-3"
-            style={{ gridColumn: `span ${Math.min(SOCKET_MODULES, cols)}`, background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
-            title={`${amp} Socket`}
+            className={`rounded-lg flex flex-col items-center justify-center gap-1.5 py-3 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
+            style={{ background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
+            title={movable ? `${amp} Socket - drag to the left or right` : `${amp} Socket`}
+            draggable={movable}
+            onDragStart={e => { e.dataTransfer.setData('text/plain', 'socket'); e.dataTransfer.effectAllowed = 'move' }}
           >
             <div
               className="relative w-[64px] h-[64px] rounded-xl"
@@ -373,6 +383,13 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
               <span className="absolute right-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
             </div>
             <span className="text-[10px] font-semibold tracking-wide" style={{ color: ink }}>{amp} SOCKET</span>
+            {movable && (
+              <button type="button" onClick={() => onSocketSide!(side === 'left' ? 'right' : 'left')}
+                className="text-[10px] px-1.5 rounded border" style={{ color: ink, borderColor: edge }}
+                aria-label={`Move socket to the ${side === 'left' ? 'right' : 'left'}`}>
+                {side === 'left' ? 'Move right →' : '← Move left'}
+              </button>
+            )}
           </div>
   )
 
@@ -408,9 +425,18 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
       }}
     >
-      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-        {sockets.slice(0, 1).map(socketBox)}
-
+      <div
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `${sides.left ? 'minmax(0,2fr) ' : ''}minmax(0,${cols}fr)${sides.right ? ' minmax(0,2fr)' : ''}` }}
+        onDragOver={movable ? e => e.preventDefault() : undefined}
+        onDrop={movable ? e => {
+          e.preventDefault()
+          const r = e.currentTarget.getBoundingClientRect()
+          onSocketSide!(e.clientX < r.left + r.width / 2 ? 'left' : 'right')
+        } : undefined}
+      >
+        {sides.left && socketBox(sides.left, 0, 'left')}
+        <div className="grid gap-2 content-start" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {placed.map(p => {
           const kc = touch ? touch[0] : keyColumns(p.keys, p.span)
           return (
@@ -483,7 +509,8 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           <div key={`free-${i}`} className="rounded-lg" style={{ minHeight: 112, border: `1px dashed ${edge}`, opacity: .7 }} />
         ))}
 
-        {sockets.slice(1).map((amp, i) => socketBox(amp, i + 1))}
+        </div>
+        {sides.right && socketBox(sides.right, 1, 'right')}
       </div>
     </div>
   )
@@ -499,7 +526,7 @@ const loadImage = (src: string) =>
 
 /** Draws the same look to a PNG for "Download Preview". */
 export async function previewToPng(
-  size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {},
+  size: string, placed: Placed[], color?: string, variant?: string, icons: Record<string, string> = {}, socketSide?: 'left' | 'right',
 ): Promise<string> {
   if (placed.length === 1 && placed[0].id === 'touch' && elysiaTri(placed[0].keys)) {
     const hx = colorHex(color)
@@ -611,11 +638,15 @@ export async function previewToPng(
   }
   const modules = moduleCount(size) || 6
   const touch = placed.length === 1 && placed[0].id === 'touch' ? elysiaGrid(placed[0].keys) : null
-  const cols = touch ? touch[0] : Math.min(modules, 6)
-  const rows = touch ? 1 : Math.ceil(modules / cols)
+  const sidesPng = socketSides(variant ?? '', socketSide)
+  const sideModules = socketsOf(variant ?? '').length * SOCKET_MODULES
+  const cols = touch ? touch[0] : Math.min(modules - sideModules, 6) || Math.min(modules, 6)
+  const rows = touch ? 1 : Math.ceil((modules - sideModules) / cols)
   const slotW = touch ? 124 : 120, gap = 8, pad = 20
   const slotH = touch ? touch[1] * 124 : 130
-  const W = pad * 2 + cols * slotW + (cols - 1) * gap
+  const leftW = sidesPng.left ? SOCKET_MODULES * slotW + (SOCKET_MODULES - 1) * gap + gap : 0
+  const rightW = sidesPng.right ? SOCKET_MODULES * slotW + (SOCKET_MODULES - 1) * gap + gap : 0
+  const W = pad * 2 + leftW + rightW + cols * slotW + (cols - 1) * gap
   const H = pad * 2 + rows * slotH + (rows - 1) * gap
   const c = document.createElement('canvas')
   c.width = W; c.height = H
@@ -636,28 +667,27 @@ export async function previewToPng(
 
   const cell = (i: number, span: number) => {
     const r = Math.floor(i / cols), col = i % cols
-    return { x: pad + col * (slotW + gap), y: pad + r * (slotH + gap), w: span * slotW + (span - 1) * gap }
+    return { x: pad + leftW + col * (slotW + gap), y: pad + r * (slotH + gap), w: span * slotW + (span - 1) * gap }
   }
   const block = (x: number, y: number, w: number) => {
     g.fillStyle = recess; g.beginPath(); g.roundRect(x, y, w, slotH, 10); g.fill()
     g.strokeStyle = edge; g.lineWidth = 1; g.setLineDash([]); g.beginPath(); g.roundRect(x, y, w, slotH, 10); g.stroke()
   }
 
-  const drawSocket = (amp: string, at: number) => {
-    const { x, y, w } = cell(at, SOCKET_MODULES)
-    block(x, y, w)
-    const sx = x + w / 2 - 32, sy = y + 18
+  const drawSocket = (amp: string, x: number) => {
+    const y = pad, w = SOCKET_MODULES * slotW + (SOCKET_MODULES - 1) * gap, fullH = H - pad * 2
+    g.fillStyle = recess; g.beginPath(); g.roundRect(x, y, w, fullH, 10); g.fill()
+    g.strokeStyle = edge; g.lineWidth = 1; g.setLineDash([]); g.beginPath(); g.roundRect(x, y, w, fullH, 10); g.stroke()
+    const sx = x + w / 2 - 32, sy = y + fullH / 2 - 46
     g.fillStyle = '#e4e4e7'; g.beginPath(); g.roundRect(sx, sy, 64, 64, 12); g.fill()
     g.strokeStyle = '#a1a1aa'; g.lineWidth = 2; g.beginPath(); g.roundRect(sx, sy, 64, 64, 12); g.stroke()
     g.fillStyle = '#27272a'
     g.fillRect(sx + 28, sy + 11, 8, 12); g.fillRect(sx + 14, sy + 41, 8, 12); g.fillRect(sx + 42, sy + 41, 8, 12)
-    g.fillStyle = ink; g.font = 'bold 11px sans-serif'; g.textAlign = 'center'; g.fillText(`${amp} SOCKET`, x + w / 2, y + slotH - 14)
+    g.fillStyle = ink; g.font = 'bold 11px sans-serif'; g.textAlign = 'center'; g.fillText(`${amp} SOCKET`, x + w / 2, sy + 64 + 18)
   }
-  // with two sockets, one sits on the far left and the other on the far right
-  const sockets = socketsOf(variant ?? '')
-  const rightSockets = sockets.slice(1)
+  // sockets stand in their own columns: left and/or right of the keys
   let slot = 0
-  if (sockets[0]) { drawSocket(sockets[0], slot); slot += SOCKET_MODULES }
+  if (sidesPng.left) drawSocket(sidesPng.left, pad)
 
   for (const p of placed) {
     const { x, y, w } = cell(slot, touch ? cols : p.span)
@@ -689,10 +719,10 @@ export async function previewToPng(
     slot += touch ? modules : p.span
   }
 
-  for (; slot < modules - rightSockets.length * SOCKET_MODULES; slot++) {
+  for (; slot < modules - sideModules; slot++) {
     const { x, y } = cell(slot, 1)
     g.strokeStyle = edge; g.setLineDash([5, 4]); g.beginPath(); g.roundRect(x, y, slotW, slotH, 10); g.stroke()
   }
-  for (const amp of rightSockets) { drawSocket(amp, slot); slot += SOCKET_MODULES }
+  if (sidesPng.right) drawSocket(sidesPng.right, pad + leftW + cols * slotW + (cols - 1) * gap + gap)
   return c.toDataURL('image/png')
 }
