@@ -82,7 +82,9 @@ service cloud.firestore {
     // Customers
     match /customers/{customerId} {
       allow read: if isAuth() && isNotPending();
-      allow create, update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'bd_exec', 'project_manager'];
+      allow update: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'bd_exec', 'project_manager'];
+      // accounts adds customers from Accounts → Shipments ("Add new customer" in the Customer dropdown).
+      allow create: if isAuth() && getRole() in ['super_admin', 'management', 'dept_head', 'bd_exec', 'project_manager', 'accounts'];
       allow delete: if isManagement();
     }
 
