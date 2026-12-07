@@ -394,14 +394,17 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             onPointerCancel={movable ? () => { dragFrom.current = null; setDragDx(null) } : undefined}
           >
             {photo ? (
+              // Vitrum socket: a dark square set in a pale (or, on a dark plate, grey) frame, with the universal pin slots
               <div
-                className="relative w-[96px] h-[96px] rounded-2xl"
-                style={{ background: 'linear-gradient(145deg,#ffffff,#e5e5e8)', boxShadow: '0 1px 3px rgba(0,0,0,.5), inset 0 0 0 2px #9ca3af' }}
+                className="relative w-[92px] h-[92px] rounded-[3px]"
+                style={{ background: light ? '#efe9dc' : '#4a4a50', boxShadow: '0 1px 2px rgba(0,0,0,.45)' }}
               >
-                <span className="absolute left-1/2 top-[14px] -translate-x-1/2 w-3.5 h-5 rounded-sm bg-gray-900" />
-                <span className="absolute left-[20px] bottom-[18px] w-3.5 h-5 rounded-sm bg-gray-900" />
-                <span className="absolute right-[20px] bottom-[18px] w-3.5 h-5 rounded-sm bg-gray-900" />
-                <span className="absolute left-1/2 top-[40px] -translate-x-1/2 w-3 h-3 rounded-full bg-gray-900" />
+                <div className="absolute inset-[7px] rounded-[2px]" style={{ background: '#1c1c20' }}>
+                  <span className="absolute left-1/2 top-[10px] -translate-x-1/2 w-1.5 h-4 rounded-[2px]" style={{ background: '#cfcfd2' }} />
+                  <span className="absolute left-1/2 top-[30px] -translate-x-1/2 w-2 h-2 rounded-full" style={{ background: '#8a8a90' }} />
+                  <span className="absolute left-[13px] bottom-[14px] w-4 h-1.5 rounded-[2px]" style={{ background: '#cfcfd2' }} />
+                  <span className="absolute right-[13px] bottom-[14px] w-4 h-1.5 rounded-[2px]" style={{ background: '#cfcfd2' }} />
+                </div>
               </div>
             ) : (
               <>
@@ -484,9 +487,9 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
                     className={`relative ${photo ? 'w-[44px] h-[44px]' : 'w-full min-h-[76px]'} rounded-md flex items-center justify-center hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
                     style={photo ? {
-                      // like the real panel: a thin outlined square, blue on the top row, red on the next
+                      // like the real Vitrum glass: a thin rounded outline, no fill
                       background: 'transparent', boxShadow: 'none',
-                      border: `2px solid ${Math.floor(k / kc) % 2 === 0 ? '#3b82f6' : '#ef4444'}`,
+                      border: `1.5px solid ${light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'}`, borderRadius: 8,
                     } : {
                       background: light ? 'linear-gradient(160deg,rgba(255,255,255,.9),rgba(0,0,0,.06))' : 'linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02))',
                       boxShadow: light ? 'inset 0 1px 0 #fff, inset 0 -1px 2px rgba(0,0,0,.2)' : 'inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 3px rgba(0,0,0,.45)',

@@ -1,4 +1,4 @@
-import { socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
+import { isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
 import { colorHex, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -145,16 +145,17 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       g.fillText('SOCKET', mx, my - 8); g.fillText(amp, mx, my + 10)
       return
     }
-    const sz = Math.min(64, SOCKET_W - 14, h - 14)
-    const fx = mx - sz / 2, fy = my - sz / 2
-    g.fillStyle = '#f4f4f5'; g.beginPath(); g.roundRect(fx, fy, sz, sz, 10); g.fill()
-    g.strokeStyle = '#9ca3af'; g.lineWidth = 2; g.beginPath(); g.roundRect(fx, fy, sz, sz, 10); g.stroke()
-    g.fillStyle = '#18181b'
-    g.fillRect(mx - 4, fy + sz * .14, 8, 13); g.fillRect(fx + sz * .2, fy + sz * .6, 8, 13); g.fillRect(fx + sz * .8 - 8, fy + sz * .6, 8, 13)
-    g.beginPath(); g.arc(mx, fy + sz * .46, 3.5, 0, Math.PI * 2); g.fill()
-    g.fillStyle = '#fff'; g.font = '700 10px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
-    g.fillStyle = plate && w.color !== 'White' ? '#fff' : '#111'
-    g.fillText(`${amp} SOCKET`, mx, top + h - 4)
+    // Vitrum socket: a dark square in a pale frame (grey frame on a dark plate) with the universal pin slots
+    const sz = Math.min(72, SOCKET_W - 8, h - 8)
+    const fx = mx - sz / 2, fy = my - sz / 2, dark = !isLight(plate || '#ffffff')
+    g.fillStyle = dark ? '#4a4a50' : '#efe9dc'; g.fillRect(fx, fy, sz, sz)
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1; g.strokeRect(fx, fy, sz, sz)
+    const m = sz * .08, ix = fx + m, iy = fy + m, isz = sz - m * 2
+    g.fillStyle = '#1c1c20'; g.fillRect(ix, iy, isz, isz)
+    g.fillStyle = '#cfcfd2'
+    g.fillRect(mx - isz * .04, iy + isz * .12, isz * .08, isz * .24)
+    g.fillRect(ix + isz * .16, iy + isz * .72, isz * .24, isz * .09); g.fillRect(ix + isz * .6, iy + isz * .72, isz * .24, isz * .09)
+    g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(mx, iy + isz * .5, isz * .045, 0, Math.PI * 2); g.fill()
   }
   if (horiz) {
     const amps = w.sizeVariant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
@@ -169,8 +170,9 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     if (!plate) { g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, bw - 2, bh - 2) }
     else if (photo && mode === 'icons') {
       const rowNo = [...new Set(boxes.map(b => b.y))].sort((a, b) => a - b).indexOf(y)
-      g.strokeStyle = rowNo % 2 === 0 ? '#3b82f6' : '#ef4444'; g.lineWidth = 2
-      g.beginPath(); g.roundRect(mx - 22, my - 22, 44, 44, 6); g.stroke()
+      // real Vitrum glass: a thin rounded outline, dark on a pale plate and pale on a dark one
+      g.strokeStyle = isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)'; g.lineWidth = 1.5
+      g.beginPath(); g.roundRect(mx - 20, my - 20, 40, 40, 8); g.stroke()
     }
     if (mode === 'icons') {
       const icon = iconById(w.icons[ids[i]] ?? '')
