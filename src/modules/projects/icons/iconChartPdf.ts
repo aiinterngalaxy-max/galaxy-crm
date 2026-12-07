@@ -57,7 +57,8 @@ export interface Box { x: number; y: number; w: number; h: number }
  */
 export function chartLayout(w: Wizard): Box[] {
   const base = keyLayout(w)
-  if (isHoriz(w)) return base
+  // 12 Module with two sockets: the touches sit in the middle of the plate with space either side
+  if (isHoriz(w)) return base.map(b => ({ ...b, x: b.x + HORIZ_MARGIN }))
   // a built-in socket on the left pushes the keys to the right to make room for it
   return socketSidesOf(w).left ? base.map(b => ({ ...b, x: b.x + SOCKET_W })) : base
 }
@@ -67,12 +68,13 @@ const SOCKET_W = 84
 const isHoriz = (w: Wizard) => w.panel !== 'Elysia' && socketsHorizontal(w.sizeVariant)
 const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) ? {} : socketSides(w.sizeVariant, w.socketSide))
 const SOCKET_ROW_H = 78
+const HORIZ_MARGIN = 130
 
 function keyLayout(w: Wizard): Box[] {
   const n = keyIds(w).length
   const box = (x: number, y: number, bw = CELL, bh = CELL): Box => ({ x, y, w: bw, h: bh })
   const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
-  if (w.panel !== 'Elysia') return grid(isHoriz(w) ? 5 : chartCols(n))
+  if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
   if (n === 1) return [box(0, 0, CELL * 2, CELL * 2)]
   if (n === 2) return grid(2, CELL, CELL * 2)
   if (n === 3) return [box(0, 0), box(0, CELL), box(CELL, 0, CELL, CELL * 2)]
@@ -119,7 +121,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const boxes = chartLayout(w)
   const sides = socketSidesOf(w)
   const horiz = isHoriz(w)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h))
   const height = keysH + (horiz ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
@@ -160,8 +162,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   if (horiz) {
     const amps = w.sizeVariant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
     // under the second and fourth touch columns, like the real plate
-    const colW = width / 5
-    drawSocket(amps[0] ?? '6A', colW * 1.5 - SOCKET_W / 2, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', colW * 3.5 - SOCKET_W / 2, keysH, SOCKET_ROW_H)
+    drawSocket(amps[0] ?? '6A', width * .32 - SOCKET_W / 2, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', width * .68 - SOCKET_W / 2, keysH, SOCKET_ROW_H)
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)
