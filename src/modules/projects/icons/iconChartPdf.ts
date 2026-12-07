@@ -1,4 +1,4 @@
-import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, type Wizard } from './iconsData'
+import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, isStacked, SOCKET_2M, type Wizard } from './iconsData'
 import { colorHex, colorFrame, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -72,8 +72,9 @@ export function chartLayout(w: Wizard): Box[] {
 const SOCKET_W = 120
 const SOCKET_MIN_H = 120 // a side socket never gets a shorter column than this
 const isHoriz = (w: Wizard) => w.panel !== 'Elysia' && socketsHorizontal(w.sizeVariant)
-const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) ? {} : socketSides(w.sizeVariant, w.socketSide))
+const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) || w.sizeVariant === SOCKET_2M ? {} : socketSides(w.sizeVariant, w.socketSide))
 const SOCKET_ROW_H = 118
+const is2mSocket = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === SOCKET_2M
 const HORIZ_MARGIN = 130
 
 /** Fixed controls (dimmer slider, fan touches, curtain open/close) of a panel's accessories, or null when it has none. */
@@ -89,6 +90,8 @@ function keyLayout(w: Wizard): Box[] {
   const box = (x: number, y: number, bw = CELL, bh = CELL): Box => ({ x, y, w: bw, h: bh })
   const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
   // fan / dimmer / curtain accessories: the touches fill the first columns, the fixed controls come after them
+  if (is2mSocket(w)) return [box(0, 0, SOCKET_W, 44)]
+  if (w.panel !== 'Elysia' && isStacked(w.sizeVariant)) return grid(1)
   if (w.panel !== 'Elysia' && chartExtras(w)) return grid(extrasKeyCols(n))
   if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
   if (n === 1) return [box(0, 0, CELL * 2, CELL * 2)]
@@ -142,9 +145,9 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
   const minX = Math.min(...boxes.map(b => b.x))
   const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
-  const height = Math.max(keysH, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz ? SOCKET_ROW_H : 0)
+  const height = Math.max(keysH, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz || is2mSocket(w) ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
   c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
@@ -180,6 +183,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     g.fillRect(ix + isz * .16, iy + isz * .72, isz * .24, isz * .09); g.fillRect(ix + isz * .6, iy + isz * .72, isz * .24, isz * .09)
     g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(mx, iy + isz * .5, isz * .045, 0, Math.PI * 2); g.fill()
   }
+  if (is2mSocket(w)) drawSocket('', 0, 44, SOCKET_ROW_H)
   if (horiz) {
     const amps = w.sizeVariant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
     // under the second and fourth touch columns, like the real plate
@@ -219,6 +223,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
               g.save(); g.translate(cx, cy); g.rotate((a * 120 * Math.PI) / 180)
               g.beginPath(); g.moveTo(0, -2); g.bezierCurveTo(-8, -12, -2, -17, 3, -13); g.bezierCurveTo(7, -9, 4, -4, 1.5, -2); g.closePath(); g.fill(); g.restore()
             }
+            if (w.sizeVariant === '2M 2 GANG + 1 FAN') for (let b = -1; b <= 1; b++) g.fillRect(cx + b * 7 - 1.5, cy + 28, 3, 9)
           })
         }
       } else {
@@ -231,6 +236,11 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
         })
       }
     })
+  }
+  // 2M dimmer: a small square under the single touch, beside the tall slider
+  if (ex?.dimm && mode === 'icons' && ids.length === 1 && plate) {
+    g.strokeStyle = isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)'; g.lineWidth = 1.5
+    g.beginPath(); g.roundRect(boxes[0].x + boxes[0].w / 2 - 9, boxes[0].y + boxes[0].h + 12, 18, 18, 4); g.stroke()
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)

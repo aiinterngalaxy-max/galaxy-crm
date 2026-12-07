@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -403,11 +403,11 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
   const gridRef = useRef<HTMLDivElement>(null)
   const dragFrom = useRef<number | null>(null)
   const [dragDx, setDragDx] = useState<number | null>(null)
-  const socketBox = (amp: string, i: number, side: 'left' | 'right') => (
+  const socketBox = (amp: string, i: number, side: 'left' | 'right', tight = false) => (
           <div
             key={`socket-${i}-${amp}`}
             className={`rounded-lg flex flex-col items-center justify-center gap-1.5 py-3 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
-            style={{ background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
+            style={{ background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? (tight ? 130 : 168) : 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
             title={movable ? `${amp} Socket - drag to the left or right` : `${amp} Socket`}
             onPointerDown={movable ? e => {
               if ((e.target as HTMLElement).closest('button')) return
@@ -480,6 +480,30 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
       onClearIcon={onClearIcon}
     />
   )
+
+  // 2M SOCKET: a small touch on top and the socket filling the rest of the square plate
+  if ((variant ?? '') === SOCKET_2M && placed[0]) {
+    const id = `${placed[0].id}:0`
+    const icon = iconById(icons[id] ?? '')
+    const lit = !!on[id] || hover === id
+    const ring2 = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
+    return (
+      <div className="w-full" style={{ maxWidth: 190, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '18px 14px 10px',
+        boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
+        border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
+        <div className="flex justify-center relative mb-2" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
+          <button type="button" onClick={() => toggleOrPlace(placed[0].id, 0)} aria-label="Socket plate touch"
+            className="w-[56px] h-[24px] rounded-md flex items-center justify-center hover:brightness-125 transition" style={{ background: 'transparent', border: `1.5px solid ${ring2}` }}>
+            {icon && (
+              <span role="img" aria-label={icon.name} className="w-4 h-4 block"
+                style={{ background: lit ? onColor(light) : OFF, WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`, WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
+            )}
+          </button>
+        </div>
+        <div className="flex justify-center">{socketBox(sockets[0], 0, 'left', true)}</div>
+      </div>
+    )
+  }
 
   // 12 Module with two sockets: ten round touches always in two rows of five at the top, the sockets below them
   if (horiz) {
@@ -563,9 +587,9 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           const ex = !touch && photo && hasExtras(p.name) ? extrasOf(p.name) : null
           // touches in the first columns, then the fixed controls: dimmer slider, fan touch(es), curtain open / close
           const exKc = ex ? extrasKeyCols(p.keys) : 0
-          const exRows = ex ? Math.max(1, Math.ceil(p.keys / exKc)) : 1
+          const exRows = ex ? Math.max(ex.dimm ? 2 : 1, Math.ceil(p.keys / exKc)) : 1
           const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
-          const kc = touch ? touch[0] : ex ? exKc : keyColumns(p.keys, p.span)
+          const kc = touch ? touch[0] : ex ? exKc : isStacked(p.name) ? 1 : keyColumns(p.keys, p.span)
           const ring = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
           const inkc = light ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.8)'
           return (
@@ -624,12 +648,22 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   </div>
                 )
               })}
+              {ex && ex.dimm && p.keys === 1 && (
+                <div className="flex justify-center self-start" style={{ gridColumn: 1, gridRow: 2 }}>
+                  <div className="w-[18px] h-[18px] rounded-[4px]" style={{ border: `1.5px solid ${ring}` }} />
+                </div>
+              )}
               {ex && exCols.map((c, ci) => (
                 <div key={c} className="flex flex-col items-center justify-center gap-3" style={{ gridColumn: kc + ci + 1, gridRow: `1 / span ${exRows}` }}>
                   {c === 'dimm' && (
                     <div className="flex flex-col justify-between rounded-lg px-2 py-2" aria-label="Dimmer slider" title="Dimmer"
                       style={{ width: 38, height: exRows > 1 ? 118 : 100, border: `1.5px solid ${ring}` }}>
                       {Array.from({ length: 8 }, (_, i) => <span key={i} className="block rounded-full" style={{ height: 2, background: ring }} />)}
+                    </div>
+                  )}
+                  {c === 'fan' && p.name === '2M 2 GANG + 1 FAN' && (
+                    <div className="flex gap-1" aria-label="Fan speed">
+                      {[0, 1, 2].map(i => <span key={i} className="block rounded-full" style={{ width: 4, height: 9, background: ring }} />)}
                     </div>
                   )}
                   {c === 'fan' && Array.from({ length: ex.fan }, (_, i) => (

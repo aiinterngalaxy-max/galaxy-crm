@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
+  autoTouches,
+  SIZES,
   EMPTY_WIZARD, placeAccessory, removeAccessory, tabsFor, keysFor, isStepValid, clearStep, moduleCount, usedModules, accessorySummary,
 } from '../../modules/projects/icons/iconsData'
 
@@ -203,5 +205,13 @@ describe('icon chart from the SO', () => {
     expect(w.icons['touch:0']).toBe('skin-27')
     expect(w.icons['touch:2']).toBeUndefined() // Skin set has no chandelier icon; the label still prints
     expect(w.loads?.['touch:2']).toBe('CHANDELIER')
+  })
+
+  it('2 Module offers exactly the seven products, each with its own key count', () => {
+    expect(SIZES.find(s => s.value === '2 Module')).toBeTruthy()
+    expect(SIZES.find(s => s.value === '2 Module')?.variants).toHaveLength(7)
+    expect(autoTouches('2 Module', '2M 3 GANG')[0].keys).toBe(3)
+    expect(autoTouches('2 Module', '2M 2 GANG + 1 FAN')[0].keys).toBe(2)
+    expect(autoTouches('2 Module', '2M SOCKET')[0].keys).toBe(1)
   })
 })
