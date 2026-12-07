@@ -351,7 +351,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
 
   const downloadPreview = async () => {
     const a = document.createElement('a')
-    a.href = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons)
+    a.href = await previewToPng(w.size, w.accessories, w.color, w.sizeVariant, w.icons, w.socketSide)
     a.download = 'panel-preview.png'
     a.click()
   }
@@ -362,6 +362,8 @@ function IconsBuilder({ projectId }: { projectId: string }) {
       variant={w.sizeVariant}
       placed={w.accessories}
       icons={w.icons}
+      socketSide={w.socketSide}
+      onSocketSide={opts?.interactive ? side => setW(p => ({ ...p, socketSide: side })) : undefined}
       color={stepOrder(w.panel).indexOf(step) >= stepOrder(w.panel).indexOf(5) ? w.color : undefined}
       onKey={opts?.interactive ? assignIcon : undefined}
       onClearIcon={opts?.interactive ? clearIcon : undefined}
@@ -710,7 +712,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                   <div className="flex gap-3">
                     <div className="shrink-0 overflow-hidden" style={{ width: 120, height: 120 }}>
                       <div style={{ width: 270, transform: 'scale(.44)', transformOrigin: 'top left' }}>
-                        <PanelPreview size={c.w.size} variant={c.w.sizeVariant} placed={c.w.accessories} icons={c.w.icons} color={c.w.color} />
+                        <PanelPreview size={c.w.size} variant={c.w.sizeVariant} placed={c.w.accessories} icons={c.w.icons} color={c.w.color} socketSide={c.w.socketSide} />
                       </div>
                     </div>
                     <div className="min-w-0 text-xs space-y-0.5">
