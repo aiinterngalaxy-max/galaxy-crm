@@ -162,7 +162,6 @@ export function formatInvoiceValue(value: string | undefined): string {
 
 type Column = [string, (s: Shipment) => string]
 const col = (label: string, value: (s: Shipment) => string | undefined): Column => [label, s => value(s) || NONE]
-const place = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(', ')
 
 /** Table, details panel and downloaded file. Live tracking wins over the Import Tool file. */
 export const COLUMNS: Column[] = [
@@ -177,8 +176,6 @@ export const COLUMNS: Column[] = [
   col('Product', s => s.tracking?.contents),
   col('Shipper company', s => s.fit?.supplierCompany),
   col('Shipper name', s => s.fit?.supplierContact),
-  col('From', s => s.tracking?.origin || place(s.fit?.shipperCity, s.fit?.shipperCountry)),
-  col('To', s => s.tracking?.destination),
   col('Delivered', s => trackDate(s.tracking?.actualDelivery ?? '')),
   col('Service type', s => s.tracking?.service || s.fit?.serviceType),
   col('No of packages', s => s.tracking?.packages || s.fit?.packages),

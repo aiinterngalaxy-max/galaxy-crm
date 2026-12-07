@@ -295,6 +295,24 @@
   /* Firefox has no width control, so ask for the full-size bar instead of thin. */
   .table-scroll { scrollbar-width: auto; scrollbar-color: #C9A840 var(--scrollbar-track); }
 
+  /* A plain, steady scroll bar in the theme colours: gold bar on the theme's track,
+     no fading in and out, no growing on hover, no arrow buttons.
+     Chrome ignores the ::-webkit-scrollbar rules wherever scrollbar-width or
+     scrollbar-color is set (the global * rule above sets both), and then draws its
+     own animated bar. Putting both back to auto here lets the rules below apply. */
+  .plain-scroll { scrollbar-width: auto; scrollbar-color: auto; }
+  .plain-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+  .plain-scroll::-webkit-scrollbar-track { background: var(--scrollbar-track); border-radius: 999px; }
+  .plain-scroll::-webkit-scrollbar-thumb,
+  .plain-scroll::-webkit-scrollbar-thumb:hover,
+  .plain-scroll::-webkit-scrollbar-thumb:active { background: #C9A840; border-radius: 999px; }
+  .plain-scroll::-webkit-scrollbar-button { display: none; }
+  .plain-scroll::-webkit-scrollbar-corner { background: transparent; }
+  /* Browsers without ::-webkit-scrollbar (Firefox) get the same colours this way. */
+  @supports not selector(::-webkit-scrollbar) {
+    .plain-scroll { scrollbar-color: #C9A840 var(--scrollbar-track); }
+  }
+
   /* Hides the native up/down stepper on <input type="number">: these are hand-entered
      stock counts, not values anyone nudges with a spinner. */
   .no-spinner::-webkit-inner-spin-button, .no-spinner::-webkit-outer-spin-button {
