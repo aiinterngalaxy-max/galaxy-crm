@@ -309,5 +309,5 @@ export function socketSides(variant: string, side?: 'left' | 'right'): { left?: 
   return {}
 }
 
-/** "12 Module 2 Socket H": both sockets along the bottom edge instead of down the two sides. */
-export const socketsHorizontal = (variant: string): boolean => /Socket\s*H(?![A-Za-z])/i.test(variant) && socketsOf(variant).length === 2
+/** Any 12 Module panel with two sockets: ten round touches in two rows of five, both sockets along the bottom. */
+export const socketsHorizontal = (variant: string): boolean => /^12\s*Module/i.test(variant) && socketsOf(variant).length === 2

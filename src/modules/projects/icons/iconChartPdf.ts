@@ -72,7 +72,7 @@ function keyLayout(w: Wizard): Box[] {
   const n = keyIds(w).length
   const box = (x: number, y: number, bw = CELL, bh = CELL): Box => ({ x, y, w: bw, h: bh })
   const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
-  if (w.panel !== 'Elysia') return grid(chartCols(n))
+  if (w.panel !== 'Elysia') return grid(isHoriz(w) ? 5 : chartCols(n))
   if (n === 1) return [box(0, 0, CELL * 2, CELL * 2)]
   if (n === 2) return grid(2, CELL, CELL * 2)
   if (n === 3) return [box(0, 0), box(0, CELL), box(CELL, 0, CELL, CELL * 2)]
@@ -159,7 +159,9 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   }
   if (horiz) {
     const amps = w.sizeVariant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
-    drawSocket(amps[0] ?? '6A', 0, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', width - SOCKET_W, keysH, SOCKET_ROW_H)
+    // under the second and fourth touch columns, like the real plate
+    const colW = width / 5
+    drawSocket(amps[0] ?? '6A', colW * 1.5 - SOCKET_W / 2, keysH, SOCKET_ROW_H); drawSocket(amps[1] ?? amps[0] ?? '6A', colW * 3.5 - SOCKET_W / 2, keysH, SOCKET_ROW_H)
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)
@@ -172,7 +174,9 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       const rowNo = [...new Set(boxes.map(b => b.y))].sort((a, b) => a - b).indexOf(y)
       // real Vitrum glass: a thin rounded outline, dark on a pale plate and pale on a dark one
       g.strokeStyle = isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)'; g.lineWidth = 1.5
-      g.beginPath(); g.roundRect(mx - 20, my - 20, 40, 40, 8); g.stroke()
+      g.beginPath()
+      if (horiz) g.arc(mx, my, 22, 0, Math.PI * 2); else g.roundRect(mx - 20, my - 20, 40, 40, 8)
+      g.stroke()
     }
     if (mode === 'icons') {
       const icon = iconById(w.icons[ids[i]] ?? '')

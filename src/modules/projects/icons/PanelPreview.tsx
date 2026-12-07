@@ -449,6 +449,59 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     />
   )
 
+  // 12 Module with two sockets: ten round touches always in two rows of five at the top, the sockets below them
+  if (horiz) {
+    const flat = placed.flatMap(p => Array.from({ length: p.keys }, (_, k) => ({ p, k })))
+    const ring = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
+    return (
+      <div
+        className="w-full"
+        style={{
+          maxWidth: 560, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '26px 18px 14px',
+          boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
+          border: light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)',
+        }}
+      >
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', rowGap: 26, justifyItems: 'center' }}>
+          {Array.from({ length: Math.max(10, flat.length) }, (_, i) => {
+            const f = flat[i]
+            if (!f) return <div key={`slot-${i}`} className="w-[48px] h-[48px] rounded-full" style={{ border: `1.5px dashed ${edge}`, opacity: .5 }} />
+            const id = `${f.p.id}:${f.k}`
+            const icon = iconById(icons[id] ?? '')
+            const lit = !!on[id] || hover === id
+            return (
+              <div key={id} className="relative" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
+                <button type="button" onClick={() => toggleOrPlace(f.p.id, f.k)} aria-label={`${f.p.name} key ${f.k + 1}`}
+                  className="w-[48px] h-[48px] rounded-full flex items-center justify-center hover:brightness-125 transition"
+                  style={{ background: 'transparent', border: `1.5px solid ${ring}` }}>
+                  {icon && (
+                    <span role="img" aria-label={icon.name} className="w-6 h-6 block"
+                      style={{
+                        background: lit ? onColor(light) : OFF,
+                        WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
+                        WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
+                        WebkitMaskPosition: 'center', maskPosition: 'center',
+                      }} />
+                  )}
+                </button>
+                {icon && onClearIcon && (
+                  <button type="button" onClick={() => onClearIcon(f.p.id, f.k)} title="Remove this icon" aria-label={`Remove icon from key ${f.k + 1}`}
+                    className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow">
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        <div className="grid mt-6" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+          <div style={{ gridColumn: 2, display: 'flex', justifyContent: 'center' }}>{socketBox(sockets[0], 0, 'left')}</div>
+          <div style={{ gridColumn: 4, display: 'flex', justifyContent: 'center' }}>{socketBox(sockets[1], 1, 'right')}</div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div
       className="w-full"
