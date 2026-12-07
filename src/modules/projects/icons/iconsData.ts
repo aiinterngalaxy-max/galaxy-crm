@@ -25,8 +25,8 @@ export const technologiesFor = (panel: string, material: string): readonly strin
   : material === 'Skin' ? ['Remote Based', 'WiFi', 'Zigbee']
   : TECHNOLOGIES
 
-/** Step ids index STEP_TITLES. Step 3 is Accessories on a Touch Panel and Socket on Elysia. */
-const TOUCH_ORDER = [0, 1, 2, 3, 4, 5, 6, 7]
+/** Step ids index STEP_TITLES. Step 3 is Socket on Elysia; a Touch Panel skips it. */
+const TOUCH_ORDER = [0, 1, 2, 4, 5, 6, 7] // a Touch Panel has no Accessories step: its touches come from the size
 /** Elysia asks Color and Technology straight after Material, then Size, Socket and Icons. */
 const ELYSIA_ORDER = [0, 1, 5, 6, 2, 3, 4, 7]
 export const stepOrder = (panel: string): number[] => (panel === 'Elysia' ? ELYSIA_ORDER : TOUCH_ORDER)
@@ -300,9 +300,26 @@ export function clearStep(step: number, w: Wizard): Wizard {
 
 /** "2 Modular: 2 Switch, Bell" lines for the order summary. */
 export function accessorySummary(list: Placed[]): Array<{ group: string; items: string }> {
-  const groups = new Map<number, string[]>()
-  list.forEach(p => groups.set(p.tab, [...(groups.get(p.tab) ?? []), p.name]))
-  return [...groups].map(([tab, names]) => ({ group: `${tab} Modular`, items: names.join(', ') }))
+  const groups = new Map<string, string[]>()
+  list.forEach(p => {
+    const group = p.id === AUTO_TOUCHES ? 'Touches' : `${p.tab} Modular`
+    groups.set(group, [...(groups.get(group) ?? []), p.id === AUTO_TOUCHES ? `${p.keys} touches` : p.name])
+  })
+  return [...groups].map(([group, names]) => ({ group, items: names.join(', ') }))
+}
+
+/** id of the one block that fills a Touch Panel plate */
+export const AUTO_TOUCHES = 'auto'
+
+/**
+ * The touches of a Touch Panel, from its size alone: two per free module (a socket takes 2 modules),
+ * at most 12 on a plate, or 10 when it carries a socket.
+ */
+export function autoTouches(size: string, variant: string): Placed[] {
+  const free = moduleCount(size) - socketsOf(variant).length * SOCKET_MODULES
+  if (free <= 0) return []
+  const keys = Math.min(free * 2, socketsOf(variant).length ? 10 : 12)
+  return [{ id: AUTO_TOUCHES, tab: free, name: 'Touch Panel', span: free, keys }]
 }
 
 /**
