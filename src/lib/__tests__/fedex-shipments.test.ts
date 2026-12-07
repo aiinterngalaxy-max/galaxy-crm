@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  COLUMNS, NONE, filterShipments, inBox, parseTrackingNumbers, readFitRows, trackDate, type Shipment,
+  COLUMNS, NONE, filterShipments, formatInvoiceValue, inBox, parseTrackingNumbers, readFitRows, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
 // Hand-made sample in the shape of FedEx's Track reply; not a real shipment.
@@ -162,6 +162,15 @@ describe('FedEx Import Tool file', () => {
 })
 
 describe('shipment helpers', () => {
+  it('shows USD invoice values with a dollar sign and leaves other currencies alone', () => {
+    expect(formatInvoiceValue('273.00 USD')).toBe('$273.00')
+    expect(formatInvoiceValue('1,234.50 usd')).toBe('$1,234.50')
+    expect(formatInvoiceValue('USD 11.50')).toBe('$11.50')
+    expect(formatInvoiceValue('100.00 EUR')).toBe('100.00 EUR')
+    expect(formatInvoiceValue('')).toBe('')
+    expect(formatInvoiceValue(undefined)).toBe('')
+  })
+
   it('reads pasted tracking numbers', () => {
     expect(parseTrackingNumbers('7712 3456 7890, 771234567890\nhello')).toEqual({ valid: ['771234567890'], invalid: ['hello'] })
   })

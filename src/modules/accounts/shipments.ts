@@ -153,6 +153,13 @@ export const NONE = '-'
 /** The one column that is picked in the CRM instead of coming from FedEx. */
 export const CUSTOMER_COLUMN = 'Customer'
 
+/** "273.00 USD" → "$273.00". Any other currency is shown as FedEx gave it. */
+export function formatInvoiceValue(value: string | undefined): string {
+  const v = (value ?? '').trim()
+  const usd = /USD/i.test(v) && v.match(/^(?:USD\s*)?([\d.,]+)\s*(?:USD)?$/i)
+  return usd ? `$${usd[1]}` : v
+}
+
 type Column = [string, (s: Shipment) => string]
 const col = (label: string, value: (s: Shipment) => string | undefined): Column => [label, s => value(s) || NONE]
 const place = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(', ')
@@ -164,7 +171,7 @@ export const COLUMNS: Column[] = [
   col('Status', s => s.tracking?.status || s.fit?.status),
   col('Ship date', s => trackDate(shipDay(s))),
   col('ETA', s => (s.tracking?.delivered ? '' : trackDate(s.tracking?.estimatedDelivery ?? ''))),
-  col('Invoice value', s => s.fit?.invoiceValue),
+  col('Invoice value', s => formatInvoiceValue(s.fit?.invoiceValue)),
   col('Duties and taxes charges', s => s.fit?.dutiesCharges?.toFixed(2)),
   col('Duties and taxes status', s => s.fit?.dutiesStatus),
   col('Product', s => s.tracking?.contents),
