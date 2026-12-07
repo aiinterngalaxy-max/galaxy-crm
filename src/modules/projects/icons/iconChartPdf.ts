@@ -1,4 +1,4 @@
-import { socketSummary, type Wizard } from './iconsData'
+import { socketSummary, socketSides, type Wizard } from './iconsData'
 import { colorHex, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -56,6 +56,16 @@ export interface Box { x: number; y: number; w: number; h: number }
  * match, and Elysia panels follow the shape of the real plate. Boxes are in key order.
  */
 export function chartLayout(w: Wizard): Box[] {
+  const base = keyLayout(w)
+  // a built-in socket on the left pushes the keys to the right to make room for it
+  return socketSidesOf(w).left ? base.map(b => ({ ...b, x: b.x + SOCKET_W })) : base
+}
+
+/** Built-in sockets of a Touch Panel size variant, and the side each is on. */
+const SOCKET_W = 84
+const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' ? {} : socketSides(w.sizeVariant, w.socketSide))
+
+function keyLayout(w: Wizard): Box[] {
   const n = keyIds(w).length
   const box = (x: number, y: number, bw = CELL, bh = CELL): Box => ({ x, y, w: bw, h: bh })
   const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
@@ -104,7 +114,9 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const ids = keyIds(w)
   if (!ids.length) return null
   const boxes = chartLayout(w)
-  const width = Math.max(...boxes.map(b => b.x + b.w)), height = Math.max(...boxes.map(b => b.y + b.h))
+  const sides = socketSidesOf(w)
+  const width = Math.max(...boxes.map(b => b.x + b.w)) + (sides.right ? SOCKET_W : 0)
+  const height = Math.max(...boxes.map(b => b.y + b.h))
   const c = document.createElement('canvas')
   c.width = width * SHARP; c.height = height * SHARP
   const g = c.getContext('2d')!
@@ -117,6 +129,29 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   // orange like the lit icons on the plate; white on an orange plate, where orange would vanish
   // the 8 Touch plate is engraved in white, like the real one
   const glyph = !plate ? '#111' : wide ? engraveInk(plate) : w.color === 'Orange' ? '#ffffff' : '#ff8a1f'
+  // the socket, drawn in its own column at the left or right end
+  const drawSocket = (amp: string, sx: number) => {
+    const mx = sx + SOCKET_W / 2, my = height / 2
+    if (mode === 'loads') {
+      g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(sx + 1, 1, SOCKET_W - 2, height - 2)
+      g.fillStyle = '#111'; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+      g.fillText('SOCKET', mx, my - 8); g.fillText(amp, mx, my + 10)
+      return
+    }
+    const sz = Math.min(64, SOCKET_W - 14, height - 14)
+    const fx = mx - sz / 2, fy = my - sz / 2
+    g.fillStyle = '#f4f4f5'; g.beginPath(); g.roundRect(fx, fy, sz, sz, 10); g.fill()
+    g.strokeStyle = '#9ca3af'; g.lineWidth = 2; g.beginPath(); g.roundRect(fx, fy, sz, sz, 10); g.stroke()
+    g.fillStyle = '#18181b'
+    g.fillRect(mx - 4, fy + sz * .14, 8, 13); g.fillRect(fx + sz * .2, fy + sz * .6, 8, 13); g.fillRect(fx + sz * .8 - 8, fy + sz * .6, 8, 13)
+    g.beginPath(); g.arc(mx, fy + sz * .46, 3.5, 0, Math.PI * 2); g.fill()
+    g.fillStyle = '#fff'; g.font = '700 10px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'
+    g.fillStyle = plate && w.color !== 'White' ? '#fff' : '#111'
+    g.fillText(`${amp} SOCKET`, mx, height - 4)
+  }
+  if (sides.left) drawSocket(sides.left, 0)
+  if (sides.right) drawSocket(sides.right, width - SOCKET_W)
+
   for (let i = 0; i < ids.length; i++) {
     const { x, y, w: bw, h: bh } = boxes[i]
     const mx = x + bw / 2, my = y + bh / 2
