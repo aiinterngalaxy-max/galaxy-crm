@@ -365,6 +365,8 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
 
   // with two sockets, one sits on the far left and the other on the far right
   const movable = sockets.length === 1 && !!onSocketSide
+  // a panel with sockets looks like the real one: bare plate, big socket faces at the ends, small outlined keys between
+  const photo = sockets.length > 0
   // Pointer-based drag (mouse, finger or pen): the socket follows the pointer; where it is let go decides the side.
   const gridRef = useRef<HTMLDivElement>(null)
   const dragFrom = useRef<number | null>(null)
@@ -373,7 +375,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           <div
             key={`socket-${i}-${amp}`}
             className={`rounded-lg flex flex-col items-center justify-center gap-1.5 py-3 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
-            style={{ background: recess, border: `1px solid ${edge}`, minHeight: 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
+            style={{ background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 150 : 112, ...(movable ? { touchAction: 'none', userSelect: 'none', position: 'relative', zIndex: dragDx !== null ? 10 : undefined, transform: dragDx !== null ? `translateX(${dragDx}px)` : undefined, boxShadow: dragDx !== null ? '0 8px 20px rgba(0,0,0,.5)' : undefined } : {}) }}
             title={movable ? `${amp} Socket - drag to the left or right` : `${amp} Socket`}
             onPointerDown={movable ? e => {
               if ((e.target as HTMLElement).closest('button')) return
@@ -389,15 +391,29 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             } : undefined}
             onPointerCancel={movable ? () => { dragFrom.current = null; setDragDx(null) } : undefined}
           >
-            <div
-              className="relative w-[64px] h-[64px] rounded-xl"
-              style={{ background: 'linear-gradient(145deg,#fafafa,#d4d4d8)', boxShadow: '0 2px 5px rgba(0,0,0,.45), inset 0 0 0 2px #a1a1aa' }}
-            >
-              <span className="absolute left-1/2 top-[11px] -translate-x-1/2 w-2 h-3 rounded-sm bg-gray-800" />
-              <span className="absolute left-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
-              <span className="absolute right-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
-            </div>
-            <span className="text-[10px] font-semibold tracking-wide" style={{ color: ink }}>{amp} SOCKET</span>
+            {photo ? (
+              <div
+                className="relative w-[96px] h-[96px] rounded-2xl"
+                style={{ background: 'linear-gradient(145deg,#ffffff,#e5e5e8)', boxShadow: '0 1px 3px rgba(0,0,0,.5), inset 0 0 0 2px #9ca3af' }}
+              >
+                <span className="absolute left-1/2 top-[14px] -translate-x-1/2 w-3.5 h-5 rounded-sm bg-gray-900" />
+                <span className="absolute left-[20px] bottom-[18px] w-3.5 h-5 rounded-sm bg-gray-900" />
+                <span className="absolute right-[20px] bottom-[18px] w-3.5 h-5 rounded-sm bg-gray-900" />
+                <span className="absolute left-1/2 top-[40px] -translate-x-1/2 w-3 h-3 rounded-full bg-gray-900" />
+              </div>
+            ) : (
+              <>
+                <div
+                  className="relative w-[64px] h-[64px] rounded-xl"
+                  style={{ background: 'linear-gradient(145deg,#fafafa,#d4d4d8)', boxShadow: '0 2px 5px rgba(0,0,0,.45), inset 0 0 0 2px #a1a1aa' }}
+                >
+                  <span className="absolute left-1/2 top-[11px] -translate-x-1/2 w-2 h-3 rounded-sm bg-gray-800" />
+                  <span className="absolute left-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
+                  <span className="absolute right-[14px] bottom-[11px] w-2 h-3 rounded-sm bg-gray-800" />
+                </div>
+                <span className="text-[10px] font-semibold tracking-wide" style={{ color: ink }}>{amp} SOCKET</span>
+              </>
+            )}
             {movable && (
               <button type="button" onClick={() => onSocketSide!(side === 'left' ? 'right' : 'left')}
                 className="text-[10px] px-1.5 rounded border" style={{ color: ink, borderColor: edge }}
@@ -453,7 +469,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: `repeat(${kc}, minmax(0, 1fr))`, background: recess, border: `1px solid ${edge}`, minHeight: 112 }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: photo ? `repeat(${kc}, 44px)` : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 150 : 112, ...(photo ? { justifyContent: 'center', alignContent: 'center', gap: 14 } : {}) }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
@@ -464,8 +480,12 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   <button
                     type="button"
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
-                    className={`relative w-full rounded-md flex items-center justify-center min-h-[76px] hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
-                    style={{
+                    className={`relative w-full rounded-md flex items-center justify-center ${photo ? 'h-[44px]' : 'min-h-[76px]'} hover:brightness-125 transition${touch ? ' aspect-square' : ''}`}
+                    style={photo ? {
+                      // like the real panel: a thin outlined square, blue on the top row, red on the next
+                      background: 'transparent', boxShadow: 'none',
+                      border: `2px solid ${Math.floor(k / kc) % 2 === 0 ? '#3b82f6' : '#ef4444'}`,
+                    } : {
                       background: light ? 'linear-gradient(160deg,rgba(255,255,255,.9),rgba(0,0,0,.06))' : 'linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02))',
                       boxShadow: light ? 'inset 0 1px 0 #fff, inset 0 -1px 2px rgba(0,0,0,.2)' : 'inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 3px rgba(0,0,0,.45)',
                       border: `1px solid ${edge}`,
@@ -476,7 +496,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                       <span
                         role="img"
                         aria-label={icon.name}
-                        className="w-8 h-8 block transition-colors"
+                        className={`${photo ? 'w-6 h-6' : 'w-8 h-8'} block transition-colors`}
                         style={{
                           background: lit ? onColor(light) : OFF,
                           WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`,
@@ -516,7 +536,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         })}
 
         {Array.from({ length: free }, (_, i) => (
-          <div key={`free-${i}`} className="rounded-lg" style={{ minHeight: 112, border: `1px dashed ${edge}`, opacity: .7 }} />
+          <div key={`free-${i}`} className="rounded-lg" style={{ minHeight: photo ? 150 : 112, border: `1px dashed ${edge}`, opacity: .7 }} />
         ))}
 
         </div>
