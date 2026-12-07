@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, DIMMER_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, DIMMER_2M, CURTAIN_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -21,6 +21,18 @@ interface Props {
   socketSide?: 'left' | 'right'
   /** drag the single socket to the other side (or tap its arrows) */
   onSocketSide?: (side: 'left' | 'right') => void
+}
+
+/** Curtain touch symbol: open = arrows pointing apart, close = arrows pointing together, a thin line between */
+function CurtainSymbol({ kind, color }: { kind: 'open' | 'close'; color: string }) {
+  const open = kind === 'open'
+  return (
+    <svg width="26" height="26" viewBox="0 0 26 26" fill={color} aria-hidden>
+      <polygon points={open ? '4,13 10,8.5 10,17.5' : '10,13 4,8.5 4,17.5'} />
+      <polygon points={open ? '22,13 16,8.5 16,17.5' : '16,13 22,8.5 22,17.5'} />
+      <rect x="12.4" y="7" width="1.2" height="12" />
+    </svg>
+  )
 }
 
 /** Plate widths in px, in proportion to the real Vitrum plates (a 2 Module plate is square, 12 Module is the widest) */
@@ -541,14 +553,14 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             <div
               key={p.id}
               className="relative rounded-lg p-1.5 grid gap-1.5"
-              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: p.name === DIMMER_2M ? 'repeat(2, minmax(0, 1fr))' : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
+              style={{ gridColumn: `span ${touch ? cols : Math.min(p.span, cols)}`, gridTemplateColumns: p.name === DIMMER_2M || p.name === CURTAIN_2M ? 'repeat(2, minmax(0, 1fr))' : `repeat(${kc}, minmax(0, 1fr))`, background: photo ? 'transparent' : recess, border: photo ? 'none' : `1px solid ${edge}`, minHeight: photo ? 168 : 112, ...(photo ? { alignContent: 'center', rowGap: 14 } : {}) }}
               title={p.name}
             >
               {Array.from({ length: p.keys }, (_, k) => {
                 const icon = iconById(icons[`${p.id}:${k}`] ?? '')
                 const lit = !!on[`${p.id}:${k}`] || hover === `${p.id}:${k}`
                 return (
-                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''} ${p.name === DIMMER_2M ? 'self-start mt-4' : ''}`} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
+                  <div key={k} className={`relative flex ${photo ? 'justify-center' : ''} ${p.name === DIMMER_2M ? 'self-start mt-4' : ''}`} style={p.name === CURTAIN_2M ? { gridColumn: 1 } : undefined} onMouseEnter={() => setHover(`${p.id}:${k}`)} onMouseLeave={() => setHover(null)}>
                   <button
                     type="button"
                     onClick={() => (icon ? setOn(o => ({ ...o, [`${p.id}:${k}`]: !o[`${p.id}:${k}`] })) : onKey?.(p.id, k))}
@@ -593,6 +605,14 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                   </div>
                 )
               })}
+              {p.name === CURTAIN_2M && (['open', 'close'] as const).map((kind, r) => (
+                <div key={kind} className="flex justify-center" style={{ gridColumn: 2, gridRow: r + 1 }}>
+                  <div className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" title={kind === 'open' ? 'Curtain open' : 'Curtain close'}
+                    style={{ border: `1.5px solid ${light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'}` }}>
+                    <CurtainSymbol kind={kind} color={light ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.8)'} />
+                  </div>
+                </div>
+              ))}
               {p.name === DIMMER_2M && (
                 <div className="flex justify-center items-center" aria-label="Dimmer slider">
                   <div className="flex flex-col justify-between rounded-lg px-2 py-2" style={{ width: 38, height: 118, border: `1.5px solid ${light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'}` }}>
