@@ -133,6 +133,9 @@ export const ACCESSORY_TABS = [2, 4, 6] as const
  * 2 Modular "2 GANG + 1 FAN" block on a 4 Module plate with one socket.
  * Keys = the gangs plus one touch key for each fan, dimmer or curtain control.
  */
+/** 2 Module with one touch and a vertical dimmer slider beside it (drawn as the real plate, not as two keys) */
+export const DIMMER_2M = '2M 1 GANG + 1 DIMM'
+
 const VITRUM_ACCESSORIES: Record<number, Array<{ name: string; keys: number }>> = {
   2: [
     { name: '2M 1 GANG Bell', keys: 1 },
@@ -140,7 +143,7 @@ const VITRUM_ACCESSORIES: Record<number, Array<{ name: string; keys: number }>> 
     { name: '2M 3 GANG', keys: 3 },
     { name: '2M 4 GANG', keys: 4 },
     { name: '2M 2 GANG + 1 FAN', keys: 3 },
-    { name: '2M 1 GANG + 1 DIMM', keys: 2 },
+    { name: DIMMER_2M, keys: 1 }, // one touch; the dimmer is a slider, not a key
     { name: '2M 2 GANG + 1 CURTAIN', keys: 3 },
   ],
   4: [
