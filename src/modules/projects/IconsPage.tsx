@@ -363,7 +363,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
       placed={w.accessories}
       icons={w.icons}
       socketSide={w.socketSide}
-      onSocketSide={opts?.interactive ? side => setW(p => ({ ...p, socketSide: side })) : undefined}
+      onSocketSide={side => setW(p => ({ ...p, socketSide: side }))}
       color={stepOrder(w.panel).indexOf(step) >= stepOrder(w.panel).indexOf(5) ? w.color : undefined}
       onKey={opts?.interactive ? assignIcon : undefined}
       onClearIcon={opts?.interactive ? clearIcon : undefined}
