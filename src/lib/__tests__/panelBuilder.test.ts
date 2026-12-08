@@ -235,4 +235,16 @@ describe('icon chart from the SO', () => {
     expect(loadNameFor('glass-61')).toBe('') // unclear icon: left blank to type by hand
     expect(loadNameFor('glass-85')).toBe('')
   })
+
+  it('6 Module and 8 Module list the sheet products; "6M / 8M" ones are in both', () => {
+    const v = (n: string) => SIZES.find(s => s.value === n)!.variants
+    expect(v('6 Module')).toEqual(expect.arrayContaining(['6M 12 GANG', '6M 1HP + 11 GANG', '6M 9 GANG + 1 FAN', '6M 1HP + 9 GANG + 1 FAN', '6M 9 GANG + 1 DIMM', '6M 6 GANG + 1 DIMM + 1 FAN', '6M 8 GANG + 1 DIMM + 1 FAN', '6M 10 GANG']))
+    expect(v('8 Module')).toEqual(expect.arrayContaining(['8M 1HP + 11 GANG', '8M 1HP + 9 GANG + 1 FAN', '8M 8 GANG + 1 DIMM + 1 FAN']))
+    expect(v('8 Module')).not.toContain('8M 12 GANG')
+    const keys = (size: string, variant: string) => autoTouches(size, variant)[0].keys
+    expect([keys('6 Module', '6M 12 GANG'), keys('6 Module', '6M 1HP + 11 GANG'), keys('6 Module', '6M 9 GANG + 1 FAN'), keys('6 Module', '6M 1HP + 9 GANG + 1 FAN'),
+      keys('6 Module', '6M 9 GANG + 1 DIMM'), keys('6 Module', '6M 6 GANG + 1 DIMM + 1 FAN'), keys('6 Module', '6M 8 GANG + 1 DIMM + 1 FAN'), keys('6 Module', '6M 10 GANG')])
+      .toEqual([12, 12, 9, 10, 9, 6, 8, 10])
+    expect([keys('8 Module', '8M 1HP + 11 GANG'), keys('8 Module', '8M 1HP + 9 GANG + 1 FAN'), keys('8 Module', '8M 8 GANG + 1 DIMM + 1 FAN')]).toEqual([12, 10, 8])
+  })
 })

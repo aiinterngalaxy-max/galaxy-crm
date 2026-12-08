@@ -84,11 +84,41 @@ export const isProduct4M = (name: string): boolean => name in KEYS_4M
 /** what sits on the right of a 4M product: a universal socket, USB + C type, or nothing */
 export const rightOf4M = (name: string): 'socket' | 'usb' | null => (/USB/i.test(name) ? 'usb' : /SOCKET/i.test(name) ? 'socket' : null)
 
+/**
+ * 6 / 8 Module products drawn on two key rows: touches, an optional 1HP touch, fan up / down squares, a tall fan bar,
+ * a tall dimmer slider and a small indicator square. The 8 Module plate carries the same layouts as the 6 Module one.
+ */
+export type WideKind = 'key' | 'hp' | 'fanUp' | 'fanDown' | 'fanBar' | 'dimm' | 'ind'
+export interface WideItem { kind: WideKind; col: number; row: 0 | 1; /** index of the touch, for key / hp */ key?: number }
+export interface WideLayout { cols: number; round?: boolean; items: WideItem[] }
+const wkeys = (row: 0 | 1, from: number, to: number, k0: number): WideItem[] => Array.from({ length: to - from + 1 }, (_, i) => ({ kind: 'key' as const, col: from + i, row, key: k0 + i }))
+const WIDE_BASE: Record<string, WideLayout> = {
+  '12 GANG': { cols: 6, items: [...wkeys(0, 0, 5, 0), ...wkeys(1, 0, 5, 6)] },
+  '1HP + 11 GANG': { cols: 6, items: [{ kind: 'hp', col: 0, row: 0, key: 0 }, ...wkeys(0, 1, 5, 1), ...wkeys(1, 0, 5, 6)] },
+  '9 GANG + 1 FAN': { cols: 6, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 3, 5), { kind: 'ind', col: 4, row: 1 }, { kind: 'fanBar', col: 5, row: 0 }] },
+  '1HP + 9 GANG + 1 FAN': { cols: 6, items: [{ kind: 'hp', col: 0, row: 0, key: 0 }, ...wkeys(0, 1, 4, 1), { kind: 'fanUp', col: 5, row: 0 }, ...wkeys(1, 0, 4, 5), { kind: 'fanDown', col: 5, row: 1 }] },
+  '9 GANG + 1 DIMM': { cols: 6, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 3, 5), { kind: 'ind', col: 4, row: 1 }, { kind: 'dimm', col: 5, row: 0 }] },
+  '6 GANG + 1 DIMM + 1 FAN': { cols: 6, items: [...wkeys(0, 0, 2, 0), ...wkeys(1, 0, 2, 3), { kind: 'fanBar', col: 3, row: 0 }, { kind: 'ind', col: 4, row: 1 }, { kind: 'dimm', col: 5, row: 0 }] },
+  '8 GANG + 1 DIMM + 1 FAN': { cols: 6, items: [{ kind: 'fanUp', col: 0, row: 0 }, ...wkeys(0, 1, 4, 0), { kind: 'fanDown', col: 0, row: 1 }, ...wkeys(1, 1, 4, 4), { kind: 'dimm', col: 5, row: 0 }] },
+  '10 GANG': { cols: 5, round: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5)] },
+}
+/** 6M names, and the 8M names for the products the sheet lists for both ("6M / 8M"): 8M has no 10 GANG, 12 GANG, 9 GANG ones */
+const WIDE_6M = ['12 GANG', '1HP + 11 GANG', '9 GANG + 1 FAN', '1HP + 9 GANG + 1 FAN', '9 GANG + 1 DIMM', '6 GANG + 1 DIMM + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG']
+const WIDE_8M = ['1HP + 11 GANG', '1HP + 9 GANG + 1 FAN', '8 GANG + 1 DIMM + 1 FAN']
+export const PRODUCTS_6M = WIDE_6M.map(n => '6M ' + n)
+export const PRODUCTS_8M = WIDE_8M.map(n => '8M ' + n)
+export const wideLayout = (variant: string): WideLayout | null => {
+  const m = variant.match(/^[68]M (.+)$/)
+  return m && ((variant.startsWith('6M ') && WIDE_6M.includes(m[1])) || (variant.startsWith('8M ') && WIDE_8M.includes(m[1]))) ? WIDE_BASE[m[1]] : null
+}
+export const isWide = (variant: string): boolean => wideLayout(variant) !== null
+const wideKeys = (variant: string): number => (wideLayout(variant)?.items ?? []).filter(i => i.key !== undefined).length
+
 export const SIZES: SizeOption[] = [
   { value: '2 Module', layout: [1, 1], variants: PRODUCTS_2M },
   { value: '4 Module', layout: [2, 1], variants: ['4 Module', '4 Module 1 Socket (6A)', '4 Module 1 Socket (16A)', ...PRODUCTS_4M] },
-  { value: '6 Module', layout: [3, 1], variants: ['6 Module', '6 Module 1 Socket (6A)', '6 Module 2 Socket (6A+6A)', '6 Module 1 Socket (16A)', '6 Module 2 Socket (16A+6A)', '6 Module 2 Socket (16A+16A)'] },
-  { value: '8 Module', layout: [4, 1], variants: ['8 Module', '8 Module 1 Socket (6A)', '8 Module 2 Socket (6A+6A)', '8 Module 1 Socket (16A)', '8 Module 2 Socket (16A+6A)', '8 Module 2 Socket (16A+16A)'] },
+  { value: '6 Module', layout: [3, 1], variants: ['6 Module', '6 Module 1 Socket (6A)', '6 Module 2 Socket (6A+6A)', '6 Module 1 Socket (16A)', '6 Module 2 Socket (16A+6A)', '6 Module 2 Socket (16A+16A)', ...PRODUCTS_6M] },
+  { value: '8 Module', layout: [4, 1], variants: ['8 Module', '8 Module 1 Socket (6A)', '8 Module 2 Socket (6A+6A)', '8 Module 1 Socket (16A)', '8 Module 2 Socket (16A+6A)', '8 Module 2 Socket (16A+16A)', ...PRODUCTS_8M] },
   { value: '12 Module', layout: [3, 2], variants: ['12 Module', '12 Module 2 Socket H (6A+6A)', '12 Module 2 Socket V (6A+6A)'] },
 ]
 
@@ -334,6 +364,7 @@ export const AUTO_TOUCHES = 'auto'
  * at most 12 on a plate, or 10 when it carries a socket.
  */
 export function autoTouches(size: string, variant: string): Placed[] {
+  if ((size === '6 Module' || size === '8 Module') && isWide(variant)) return [{ id: AUTO_TOUCHES, tab: moduleCount(size), name: variant, span: moduleCount(size), keys: wideKeys(variant) }]
   if (size === '4 Module' && KEYS_4M[variant]) return [{ id: AUTO_TOUCHES, tab: 4, name: variant, span: 4, keys: KEYS_4M[variant] }]
   if (size === '2 Module' && KEYS_2M[variant]) return [{ id: AUTO_TOUCHES, tab: 2, name: variant, span: 2, keys: KEYS_2M[variant] }]
   const free = moduleCount(size) - socketsOf(variant).length * SOCKET_MODULES
