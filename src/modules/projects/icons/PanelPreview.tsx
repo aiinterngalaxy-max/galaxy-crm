@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, FAN_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, FAN_2M, isProduct4M, rightOf4M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -43,6 +43,29 @@ function FanSymbol({ color }: { color: string }) {
       {[0, 120, 240].map(a => (
         <path key={a} transform={`rotate(${a} 13 13)`} d="M13 11 C9 6 12 2.5 14.5 4.5 C16.5 6.5 15 9.5 13.8 11 Z" />
       ))}
+    </svg>
+  )
+}
+
+/** Right half of a 4M product: a universal socket, with a C type and a USB port beside it when `usb` */
+function SocketFace4M({ usb, light }: { usb: boolean; light: boolean }) {
+  const w = usb ? 150 : 100
+  return (
+    <svg width={usb ? 124 : 92} height={92} viewBox={`0 0 ${w} 100`} aria-label={usb ? 'Socket with USB and C type' : 'Socket'}>
+      <rect x="1" y="1" width={w - 2} height="98" rx="5" fill={light ? '#efe9dc' : '#4a4a50'} />
+      <rect x="7" y="7" width={w - 14} height="86" rx="3" fill="#1c1c20" />
+      <rect x="47" y="16" width="6" height="18" rx="2" fill="#cfcfd2" />
+      <circle cx="50" cy="52" r="4.5" fill="#8a8a90" />
+      <rect x="22" y="70" width="18" height="6" rx="2" fill="#cfcfd2" />
+      <rect x="60" y="70" width="18" height="6" rx="2" fill="#cfcfd2" />
+      {usb && (
+        <g>
+          <line x1="98" y1="14" x2="98" y2="86" stroke="#3a3a40" strokeWidth="1" />
+          <rect x="108" y="22" width="26" height="10" rx="5" fill="#0c0c0f" stroke="#cfcfd2" strokeWidth="1.5" />
+          <rect x="110" y="52" width="22" height="30" rx="2" fill="#0c0c0f" stroke="#cfcfd2" strokeWidth="1.5" />
+          <rect x="114" y="58" width="14" height="5" fill="#cfcfd2" />
+        </g>
+      )}
     </svg>
   )
 }
@@ -507,7 +530,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
 
   // 2M 2 GANG + 1 FAN, like the real plate: touches down the left, fan up / down on the right,
   // and a middle row with a dot, the fan symbol and the speed bars
-  if ((variant ?? '') === FAN_2M && placed[0]) {
+  if (((variant ?? '') === FAN_2M || isProduct4M(variant ?? '')) && placed[0]) {
     const ring2 = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
     const ink2 = light ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)'
     const touchBtn = (k: number) => {
@@ -535,6 +558,35 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         </div>
       </div>
     )
+    if (isProduct4M(variant ?? '')) {
+      const right = rightOf4M(variant ?? '')
+      const dot = <div className="flex justify-center"><span className="block rounded-full" style={{ width: 6, height: 6, background: ink2 }} /></div>
+      const fanMid = <div className="flex justify-center" style={{ height: 26 }}><FanSymbol color="#e5484d" /></div>
+      const twoFan = !right
+      const isFanProduct = /FAN/i.test(variant ?? '')
+      return (
+        <div className="w-full flex items-center justify-around gap-3" style={{ maxWidth: twoFan ? 330 : 340, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '20px 22px', aspectRatio: '2 / 1',
+          boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
+          border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
+          {twoFan ? (
+            <div className="grid grid-cols-4 gap-x-3 gap-y-3 items-center w-full">
+              {fanBtn(true)}{touchBtn(0)}{touchBtn(1)}{fanBtn(true)}
+              {fanMid}<div />{<div />}{fanMid}
+              {fanBtn(false)}{touchBtn(2)}{touchBtn(3)}{fanBtn(false)}
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-3 items-center" style={{ width: 112 }}>
+                {touchBtn(0)}{isFanProduct ? fanBtn(true) : touchBtn(1)}
+                {isFanProduct ? <div className="col-span-2 flex justify-center">{fanMid}</div> : <>{dot}<div /></>}
+                {isFanProduct ? touchBtn(1) : touchBtn(2)}{isFanProduct ? fanBtn(false) : touchBtn(3)}
+              </div>
+              <SocketFace4M usb={right === 'usb'} light={light} />
+            </>
+          )}
+        </div>
+      )
+    }
     return (
       <div className="w-full" style={{ maxWidth: 190, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '20px 24px', aspectRatio: '1 / 1', display: 'flex', alignItems: 'center',
         boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',

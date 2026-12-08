@@ -77,9 +77,16 @@ const KEYS_2M: Record<string, number> = {
 /** products whose touches stack in a single column on the plate */
 export const isStacked = (name: string): boolean => name === '2M 1 (30A) 1 GANG' || name === '2M 3 GANG'
 
+/** 4 Module products: a touch / fan area on the left and, for most, a socket (or USB + C type) on the right. */
+export const PRODUCTS_4M = ['4M 2 GANG + 1 FAN + SOCKET', '4M 2 GANG + 1 FAN + USB + C TYPE', '4M 4 GANG + SOCKET', '4M 4 GANG + USB + C TYPE', '4M 4 GANG + 2 FAN']
+const KEYS_4M: Record<string, number> = { '4M 2 GANG + 1 FAN + SOCKET': 2, '4M 2 GANG + 1 FAN + USB + C TYPE': 2, '4M 4 GANG + SOCKET': 4, '4M 4 GANG + USB + C TYPE': 4, '4M 4 GANG + 2 FAN': 4 }
+export const isProduct4M = (name: string): boolean => name in KEYS_4M
+/** what sits on the right of a 4M product: a universal socket, USB + C type, or nothing */
+export const rightOf4M = (name: string): 'socket' | 'usb' | null => (/USB/i.test(name) ? 'usb' : /SOCKET/i.test(name) ? 'socket' : null)
+
 export const SIZES: SizeOption[] = [
   { value: '2 Module', layout: [1, 1], variants: PRODUCTS_2M },
-  { value: '4 Module', layout: [2, 1], variants: ['4 Module', '4 Module 1 Socket (6A)', '4 Module 1 Socket (16A)'] },
+  { value: '4 Module', layout: [2, 1], variants: ['4 Module', '4 Module 1 Socket (6A)', '4 Module 1 Socket (16A)', ...PRODUCTS_4M] },
   { value: '6 Module', layout: [3, 1], variants: ['6 Module', '6 Module 1 Socket (6A)', '6 Module 2 Socket (6A+6A)', '6 Module 1 Socket (16A)', '6 Module 2 Socket (16A+6A)', '6 Module 2 Socket (16A+16A)'] },
   { value: '8 Module', layout: [4, 1], variants: ['8 Module', '8 Module 1 Socket (6A)', '8 Module 2 Socket (6A+6A)', '8 Module 1 Socket (16A)', '8 Module 2 Socket (16A+6A)', '8 Module 2 Socket (16A+16A)'] },
   { value: '12 Module', layout: [3, 2], variants: ['12 Module', '12 Module 2 Socket H (6A+6A)', '12 Module 2 Socket V (6A+6A)'] },
@@ -245,6 +252,7 @@ export const usedModules = (list: Placed[]) => list.reduce((n, p) => n + p.span,
 
 /** Sockets built into a size variant, e.g. "6 Module 2 Socket (16A+6A)" -> ['16A', '6A']. */
 export function socketsOf(variant: string): string[] {
+  if (isProduct4M(variant)) return [] // drawn as part of the product plate
   if (!/Socket/i.test(variant)) return []
   const amps = variant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
   const count = Number(variant.match(/Module\s+(\d+)\s+Socket/i)?.[1] ?? 1)
@@ -326,6 +334,7 @@ export const AUTO_TOUCHES = 'auto'
  * at most 12 on a plate, or 10 when it carries a socket.
  */
 export function autoTouches(size: string, variant: string): Placed[] {
+  if (size === '4 Module' && KEYS_4M[variant]) return [{ id: AUTO_TOUCHES, tab: 4, name: variant, span: 4, keys: KEYS_4M[variant] }]
   if (size === '2 Module' && KEYS_2M[variant]) return [{ id: AUTO_TOUCHES, tab: 2, name: variant, span: 2, keys: KEYS_2M[variant] }]
   const free = moduleCount(size) - socketsOf(variant).length * SOCKET_MODULES
   if (free <= 0) return []

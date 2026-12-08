@@ -1,4 +1,4 @@
-import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, isStacked, SOCKET_2M, FAN_2M, type Wizard } from './iconsData'
+import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, isStacked, SOCKET_2M, FAN_2M, isProduct4M, rightOf4M, type Wizard } from './iconsData'
 import { colorHex, colorFrame, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -75,11 +75,25 @@ const isHoriz = (w: Wizard) => w.panel !== 'Elysia' && socketsHorizontal(w.sizeV
 const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) || w.sizeVariant === SOCKET_2M ? {} : socketSides(w.sizeVariant, w.socketSide))
 const SOCKET_ROW_H = 118
 const isFan2m = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === FAN_2M
+const is4m = (w: Wizard) => w.panel !== 'Elysia' && isProduct4M(w.sizeVariant)
+/** 4M products: where the keys sit, the fan squares (x centre, up / down), and the right-hand socket face */
+const GAP_4M = 14
+function layout4m(variant: string) {
+  const right = rightOf4M(variant)
+  const fans = /FAN/i.test(variant)
+  const faceW = right === 'usb' ? 150 : right === 'socket' ? 100 : 0
+  const keys: [number, number][] = !right ? [[CELL, 0], [CELL * 2, 0], [CELL, CELL], [CELL * 2, CELL]] : fans ? [[0, 0], [0, CELL]] : [[0, 0], [CELL, 0], [0, CELL], [CELL, CELL]]
+  const fanX = !right ? [CELL / 2, CELL * 3.5] : fans ? [CELL * 1.5] : []
+  const markX = fanX.length ? fanX : right ? [CELL / 2] : []
+  const faceX = CELL * 2 + GAP_4M
+  return { right, fans, faceW, keys, fanX, markX, faceX, width: right ? faceX + faceW : CELL * 4 }
+}
 const is2mSocket = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === SOCKET_2M
 const HORIZ_MARGIN = 130
 
 /** Fixed controls (dimmer slider, fan touches, curtain open/close) of a panel's accessories, or null when it has none. */
 function chartExtras(w: Wizard): { dimm: boolean; fan: number; curtain: boolean } | null {
+  if (is4m(w)) return null
   if (isFan2m(w)) return null // drawn as its own plate
   const list = w.accessories.filter(p => hasExtras(p.name)).map(p => extrasOf(p.name))
   if (!list.length) return null
@@ -94,6 +108,7 @@ function keyLayout(w: Wizard): Box[] {
   // fan / dimmer / curtain accessories: the touches fill the first columns, the fixed controls come after them
   if (is2mSocket(w)) return [box(0, 0, SOCKET_W, 44)]
   if (isFan2m(w)) return [box(0, 0), box(0, CELL)]
+  if (is4m(w)) return layout4m(w.sizeVariant).keys.map(([x, y]) => box(x, y))
   if (w.panel !== 'Elysia' && isStacked(w.sizeVariant)) return grid(1)
   if (w.panel !== 'Elysia' && chartExtras(w)) return grid(extrasKeyCols(n))
   if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
@@ -148,7 +163,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
   const minX = Math.min(...boxes.map(b => b.x))
   const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
   const height = Math.max(keysH, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz || is2mSocket(w) ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
@@ -218,6 +233,53 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
         g.beginPath(); g.moveTo(0, -1.6); g.bezierCurveTo(-6, -9, -1.5, -13, 2.4, -10); g.bezierCurveTo(5.5, -7, 3, -3, 1.2, -1.6); g.closePath(); g.fill(); g.restore()
       }
       for (let b = -1; b <= 1; b++) { g.beginPath(); g.arc(fx, midY + b * 7, 2, 0, Math.PI * 2); g.fill() }
+    }
+  }
+  // 4M products: fan up / down squares, the middle marks (dot or fan symbol) and the right-hand socket face
+  if (is4m(w)) {
+    const L = layout4m(w.sizeVariant)
+    const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
+    L.fanX.forEach(fx => {
+      ;([[CELL / 2, 'FAN +', true], [CELL + CELL / 2, 'FAN -', false]] as const).forEach(([cy, label, up]) => {
+        if (mode === 'loads') {
+          g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2)
+          g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, fx, cy)
+          return
+        }
+        g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.roundRect(fx - 20, cy - 20, 40, 40, 8); g.stroke()
+        g.lineWidth = 2; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath()
+        if (up) { g.moveTo(fx - 7, cy + 4); g.lineTo(fx, cy - 4); g.lineTo(fx + 7, cy + 4) } else { g.moveTo(fx - 7, cy - 4); g.lineTo(fx, cy + 4); g.lineTo(fx + 7, cy - 4) }
+        g.stroke()
+      })
+      if (mode === 'icons') {
+        g.fillStyle = '#e5484d'; g.beginPath(); g.arc(fx, CELL, 1.8, 0, Math.PI * 2); g.fill()
+        for (let a = 0; a < 3; a++) {
+          g.save(); g.translate(fx, CELL); g.rotate((a * 120 * Math.PI) / 180)
+          g.beginPath(); g.moveTo(0, -1.6); g.bezierCurveTo(-6, -9, -1.5, -13, 2.4, -10); g.bezierCurveTo(5.5, -7, 3, -3, 1.2, -1.6); g.closePath(); g.fill(); g.restore()
+        }
+      }
+    })
+    if (mode === 'icons' && !L.fans && L.right) { g.fillStyle = ink; g.beginPath(); g.arc(CELL / 2, CELL, 3, 0, Math.PI * 2); g.fill() }
+    if (L.right) {
+      const fx0 = L.faceX, fy0 = CELL - 50, fw = L.faceW, usb = L.right === 'usb'
+      if (mode === 'loads') {
+        g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx0 + 1, fy0 + 1, fw - 2, 98)
+        g.fillStyle = '#111'; g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+        g.fillText('SOCKET', fx0 + fw / 2, fy0 + (usb ? 40 : 50)); if (usb) g.fillText('USB + C TYPE', fx0 + fw / 2, fy0 + 60)
+      } else {
+        const dark = !isLight(plate || '#ffffff')
+        g.fillStyle = dark ? '#4a4a50' : '#efe9dc'; g.beginPath(); g.roundRect(fx0 + 1, fy0 + 1, fw - 2, 98, 5); g.fill()
+        g.fillStyle = '#1c1c20'; g.beginPath(); g.roundRect(fx0 + 7, fy0 + 7, fw - 14, 86, 3); g.fill()
+        g.fillStyle = '#cfcfd2'
+        g.fillRect(fx0 + 47, fy0 + 16, 6, 18); g.fillRect(fx0 + 22, fy0 + 70, 18, 6); g.fillRect(fx0 + 60, fy0 + 70, 18, 6)
+        g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(fx0 + 50, fy0 + 52, 4.5, 0, Math.PI * 2); g.fill()
+        if (usb) {
+          g.strokeStyle = '#cfcfd2'; g.lineWidth = 1.5; g.fillStyle = '#0c0c0f'
+          g.beginPath(); g.roundRect(fx0 + 108, fy0 + 22, 26, 10, 5); g.fill(); g.stroke()
+          g.beginPath(); g.roundRect(fx0 + 110, fy0 + 52, 22, 30, 2); g.fill(); g.stroke()
+          g.fillStyle = '#cfcfd2'; g.fillRect(fx0 + 114, fy0 + 58, 14, 5)
+        }
+      }
     }
   }
   // fixed controls after the touches: dimmer slider, fan touch(es), curtain open / close
