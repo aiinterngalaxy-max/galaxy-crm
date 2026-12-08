@@ -44,11 +44,13 @@ export function iconsCsv(): string {
   return ['Set,Number,Name', ...rows].join('\n')
 }
 
-/** Icon sets that may be used for a panel: Elysia Aluminum -> Aluminum only, Elysia Skin -> Aluminum and Skin, otherwise all sets. */
+/** Icon sets that may be used for a panel: Elysia Aluminum -> Aluminum only, Elysia Skin -> Aluminum and Skin, Touch Panel Glass -> Glass only, otherwise every other set. */
 export function iconSetsFor(panel: string, material: string): string[] {
   if (panel === 'Elysia' && material === 'Aluminum') return ['Aluminum']
   if (panel === 'Elysia' && material === 'Skin') return ['Aluminum', 'Skin']
-  return ICON_CATEGORIES.map(c => c.name)
+  // Touch Panel Glass shows only the Glass icons; Acrylic keeps the other sets
+  if (material === 'Glass') return ['Glass']
+  return ICON_CATEGORIES.map(c => c.name).filter(n => n !== 'Glass')
 }
 
 export const BOTH_SETS = 'Aluminum + Skin'
