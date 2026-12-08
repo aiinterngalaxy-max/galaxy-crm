@@ -3,6 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
+  allocationsOf, allocationSummary, allocationUpdate, STOCK, type Allocation,
   COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, isLabelCreated, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
@@ -207,6 +208,34 @@ describe('shipment helpers', () => {
     expect(needsRefresh(at('Label created', 'OC'), 16 * min)).toBe(true)
     expect(needsRefresh(at('In transit', 'IT'), 16 * min)).toBe(false)
     expect(needsRefresh(at('In transit', 'IT'), 181 * min)).toBe(true)
+  })
+
+  it('clubs one shipment for several customers and/or stock', () => {
+    const acme: Allocation = { kind: 'customer', id: 'a', name: 'Acme Homes' }
+    const mehta: Allocation = { kind: 'customer', id: 'm', name: 'Mehta Residence' }
+    expect(allocationSummary([])).toBe('Not assigned')
+    expect(allocationSummary([STOCK])).toBe('Stock')
+    expect(allocationSummary([acme])).toBe('Acme Homes')
+    expect(allocationSummary([acme, mehta])).toBe('Acme Homes +1')
+    expect(allocationSummary([acme, STOCK])).toBe('Stock + 1 customer')
+    expect(allocationSummary([acme, STOCK, mehta])).toBe('Stock + 2 customers')
+    // Stock is listed first; customerId/customerName follow the first customer.
+    expect(allocationUpdate([acme, STOCK, mehta])).toEqual({ allocations: [STOCK, acme, mehta], customerId: 'a', customerName: 'Acme Homes' })
+    expect(allocationUpdate([STOCK])).toEqual({ allocations: [STOCK], customerId: '', customerName: '' })
+    expect(allocationUpdate([])).toEqual({ allocations: [], customerId: '', customerName: '' })
+  })
+
+  it('reads shipments saved with a single customer before clubbing existed', () => {
+    expect(allocationsOf({ customerId: 'a', customerName: 'Acme Homes' })).toEqual([{ kind: 'customer', id: 'a', name: 'Acme Homes' }])
+    expect(allocationsOf({ customerId: '', customerName: '' })).toEqual([])
+    expect(allocationsOf({})).toEqual([])
+    // Once a list is saved it wins, even when empty.
+    expect(allocationsOf({ allocations: [], customerId: 'a', customerName: 'Acme Homes' })).toEqual([])
+    const customer = COLUMNS.find(([label]) => label === 'Customer')![1]
+    const s = { id: '1', trackingNumber: '1', createdAtMs: 0 }
+    expect(customer({ ...s, allocations: [{ kind: 'customer', id: 'a', name: 'Acme Homes' }, STOCK] })).toBe('Stock, Acme Homes')
+    expect(customer({ ...s, customerId: 'a', customerName: 'Acme Homes' })).toBe('Acme Homes')
+    expect(customer(s)).toBe(NONE)
   })
 
   it('reads pasted tracking numbers', () => {

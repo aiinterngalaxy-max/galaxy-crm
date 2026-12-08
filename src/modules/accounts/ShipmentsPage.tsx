@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Check, ChevronRight, Download, FileSpreadsheet, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Download, FileSpreadsheet, Loader2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -10,8 +11,8 @@ import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
-  type Shipment, type ShipmentBox, type TrackResult,
+  allocationsOf, allocationSummary, allocationUpdate, BOXES, COLUMNS, CUSTOMER_COLUMN, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
+  type Allocation, type Shipment, type ShipmentBox, type TrackResult,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
@@ -108,8 +109,6 @@ async function loadCustomers(): Promise<CustomerOption[]> {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-const ADD_NEW = '__add_new__'
-
 /** Saved like a customer made anywhere else in the CRM, so it shows up on the Customers page too. */
 async function createCustomer(name: string): Promise<CustomerOption> {
   const ref = await addDoc(collection(db, 'customers'), {
@@ -120,37 +119,79 @@ async function createCustomer(name: string): Promise<CustomerOption> {
   return { id: ref.id, name }
 }
 
-function CustomerSelect({ shipment: s, customers, onAdded }: {
+/** Long customer lists are cut here; the search box reaches the rest. */
+const PICKER_LIMIT = 200
+const PICKER_WIDTH = 272
+
+/**
+ * Who a shipment is for: Stock, any number of customers, or both ("clubbed").
+ * Opens a small panel on the page body, so the table's scroll area never clips it.
+ * Every tick is saved at once.
+ */
+function CustomerPicker({ shipment: s, customers, onAdded }: {
   shipment: Shipment; customers: CustomerOption[]; onAdded: (c: CustomerOption) => void
 }) {
+  const picks = allocationsOf(s)
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number }>({ left: 0, maxHeight: 0 })
   const [saving, setSaving] = useState(false)
+  const [search, setSearch] = useState('')
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
-  // A customer deleted since it was picked still shows, so the choice is never silently lost.
-  const options = s.customerId && !customers.some(c => c.id === s.customerId)
-    ? [{ id: s.customerId, name: s.customerName || 'Removed customer' }, ...customers]
-    : customers
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
 
-  const assign = async (chosen: CustomerOption | undefined) => {
-    await updateDoc(doc(db, COLLECTION, s.id), { customerId: chosen?.id ?? '', customerName: chosen?.name ?? '' })
-    toast.success(chosen ? `Assigned to ${chosen.name}` : 'Customer removed')
+  const close = useCallback(() => { setOpen(false); setSearch(''); setAdding(false); setNewName('') }, [])
+
+  const show = () => {
+    const r = buttonRef.current?.getBoundingClientRect()
+    if (!r) return
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - PICKER_WIDTH - 8))
+    const below = window.innerHeight - r.bottom - 12
+    const above = r.top - 12
+    // Opens upwards only when there is clearly more room above, e.g. on the last rows.
+    setPos(below >= 260 || below >= above
+      ? { left, top: r.bottom + 4, maxHeight: Math.min(below, 420) }
+      : { left, bottom: window.innerHeight - r.top + 4, maxHeight: Math.min(above, 420) })
+    setOpen(true)
   }
 
-  const pick = async (id: string) => {
-    if (id === ADD_NEW) { setNewName(''); setAdding(true); return }
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: Event) => {
+      const t = e.target as Node
+      if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) close()
+    }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); buttonRef.current?.focus() } }
+    document.addEventListener('mousedown', outside)
+    window.addEventListener('scroll', outside, true) // the page moved, so the panel would be in the wrong place
+    window.addEventListener('resize', close)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      window.removeEventListener('scroll', outside, true)
+      window.removeEventListener('resize', close)
+      document.removeEventListener('keydown', key)
+    }
+  }, [open, close])
+
+  const save = async (next: Allocation[]) => {
     setSaving(true)
     try {
-      await assign(options.find(c => c.id === id))
+      await updateDoc(doc(db, COLLECTION, s.id), allocationUpdate(next))
+      return true
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not save the customer')
+      toast.error(err instanceof Error ? err.message : 'Could not save who this shipment is for')
+      return false
     } finally {
       setSaving(false)
     }
   }
 
-  const cancel = () => { setAdding(false); setNewName('') }
+  const picked = (id: string) => picks.some(a => a.id === id)
+  const toggle = (a: Allocation) => save(picked(a.id) ? picks.filter(p => p.id !== a.id) : [...picks, a])
 
-  const save = async () => {
+  const addCustomer = async () => {
     const name = newName.trim().replace(/\s+/g, ' ')
     if (!name) { toast.error('Type the customer name'); return }
     setSaving(true)
@@ -161,8 +202,9 @@ function CustomerSelect({ shipment: s, customers, onAdded }: {
         customer = await createCustomer(name)
         onAdded(customer)
       }
-      await assign(customer)
-      cancel()
+      if (!picked(customer.id)) await updateDoc(doc(db, COLLECTION, s.id), allocationUpdate([...picks, { kind: 'customer', ...customer }]))
+      toast.success(`Added ${customer.name}`)
+      setAdding(false); setNewName(''); setSearch('')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not add the customer')
     } finally {
@@ -170,32 +212,105 @@ function CustomerSelect({ shipment: s, customers, onAdded }: {
     }
   }
 
-  if (adding) {
-    return (
-      <span className="inline-flex items-center gap-1 w-44">
-        <input autoFocus aria-label="New customer name" placeholder="New customer name"
-          className="form-input py-1 px-2.5 text-xs flex-1 min-w-0" value={newName} disabled={saving} maxLength={120}
-          onChange={e => setNewName(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel() }} />
-        <button type="button" onClick={save} disabled={saving} title="Save customer" aria-label="Save customer"
-          className="p-1 rounded text-gold-400 hover:bg-gray-800 disabled:opacity-50">
-          {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-        </button>
-        <button type="button" onClick={cancel} disabled={saving} title="Cancel" aria-label="Cancel"
-          className="p-1 rounded text-gray-500 hover:text-gray-300 hover:bg-gray-800 disabled:opacity-50">
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </span>
-    )
-  }
+  // A customer deleted since it was picked still shows, so it can be unticked and is never silently lost.
+  const gone = picks.filter(a => a.kind === 'customer' && !customers.some(c => c.id === a.id)).map(({ id, name }) => ({ id, name }))
+  const needle = search.trim().toLowerCase()
+  const matching = [...gone, ...customers]
+    .filter(c => !needle || c.name.toLowerCase().includes(needle))
+    // Ticked ones first, so they are easy to find and untick in a long list.
+    .sort((a, b) => Number(picked(b.id)) - Number(picked(a.id)))
+  const shown = matching.slice(0, PICKER_LIMIT)
+  const showStock = !needle || 'stock'.includes(needle) || STOCK.name.toLowerCase().includes(needle)
+  const summary = allocationSummary(picks)
+
+  const row = 'flex items-center gap-2 w-full rounded-lg px-2 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-700/60 disabled:opacity-60'
+  const box = (on: boolean) => cn('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+    on ? 'border-gold-400 bg-gold-400 text-gray-950' : 'border-gray-500')
 
   return (
-    <select aria-label={`Customer for ${s.trackingNumber}`} className="form-input py-1 text-xs w-44"
-      value={s.customerId ?? ''} disabled={saving} onChange={e => pick(e.target.value)}>
-      <option value="">Not assigned</option>
-      {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-      <option value={ADD_NEW}>+ Add new customer</option>
-    </select>
+    <>
+      <button ref={buttonRef} type="button" aria-haspopup="dialog" aria-expanded={open}
+        aria-label={`Customer for ${s.trackingNumber}: ${summary}`}
+        title={picks.map(a => a.name).join(', ') || 'Not assigned'}
+        onClick={() => (open ? close() : show())}
+        className="form-input py-1 text-xs w-44 flex items-center justify-between gap-1 text-left">
+        <span className={cn('truncate', !picks.length && 'text-gray-500')}>{summary}</span>
+        {saving
+          ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin opacity-70" />
+          : <ChevronDown className={cn('w-3.5 h-3.5 shrink-0 opacity-70 transition-transform', open && 'rotate-180')} />}
+      </button>
+
+      {open && createPortal(
+        <div ref={panelRef} role="dialog" aria-label={`Who shipment ${s.trackingNumber} is for`}
+          style={{ position: 'fixed', left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight, width: PICKER_WIDTH }}
+          className="z-50 flex flex-col rounded-xl border border-gray-700 bg-gray-800 p-1.5 shadow-2xl">
+          <div className="relative mb-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+            <input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder="Search customers…"
+              aria-label="Search customers" className="form-input py-1.5 pl-8 pr-2.5 text-xs" />
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {showStock && (
+              <>
+                <button type="button" role="checkbox" aria-checked={picked(STOCK_ID)} disabled={saving}
+                  onClick={() => toggle(STOCK)} className={row}>
+                  <span className={box(picked(STOCK_ID))}>{picked(STOCK_ID) && <Check className="h-3 w-3" />}</span>
+                  <span className="font-medium">Stock</span>
+                  <span className="text-gray-500">(warehouse)</span>
+                </button>
+                <div className="my-1 border-t border-gray-700" />
+              </>
+            )}
+            {shown.map(c => (
+              <button key={c.id} type="button" role="checkbox" aria-checked={picked(c.id)} disabled={saving}
+                onClick={() => toggle({ kind: 'customer', ...c })} className={row}>
+                <span className={box(picked(c.id))}>{picked(c.id) && <Check className="h-3 w-3" />}</span>
+                <span className="truncate">{c.name}</span>
+              </button>
+            ))}
+            {!shown.length && <p className="px-2 py-2 text-xs text-gray-500">No customer matches “{search.trim()}”.</p>}
+            {matching.length > shown.length && (
+              <p className="px-2 py-1.5 text-[11px] text-gray-500">Showing {shown.length} of {matching.length}. Type to find others.</p>
+            )}
+          </div>
+
+          <div className="mt-1 border-t border-gray-700 pt-1">
+            {adding ? (
+              <div className="flex items-center gap-1 px-1 py-0.5">
+                <input autoFocus aria-label="New customer name" placeholder="New customer name" maxLength={120}
+                  className="form-input py-1 px-2.5 text-xs flex-1 min-w-0" value={newName} disabled={saving}
+                  onChange={e => setNewName(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') addCustomer()
+                    // Esc leaves the name box, not the whole panel.
+                    if (e.key === 'Escape') { e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); setAdding(false); setNewName('') }
+                  }} />
+                <button type="button" onClick={addCustomer} disabled={saving} title="Save customer" aria-label="Save customer"
+                  className="p-1 rounded text-gold-400 hover:bg-gray-700 disabled:opacity-50">
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                </button>
+                <button type="button" onClick={() => { setAdding(false); setNewName('') }} disabled={saving} title="Cancel" aria-label="Cancel"
+                  className="p-1 rounded text-gray-500 hover:text-gray-300 hover:bg-gray-700 disabled:opacity-50">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button type="button" disabled={saving} className={cn(row, 'text-gold-400')}
+                onClick={() => { setNewName(shown.length ? '' : search.trim()); setAdding(true) }}>
+                <Plus className="h-3.5 w-3.5" /> Add new customer
+              </button>
+            )}
+            {picks.length > 0 && (
+              <button type="button" disabled={saving} onClick={() => save([])} className={cn(row, 'text-gray-400')}>
+                <X className="h-3.5 w-3.5" /> Clear (Not assigned)
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   )
 }
 
@@ -474,7 +589,7 @@ export function ShipmentsPage() {
                           )
                           : label === CUSTOMER_COLUMN
                             // Picking a customer must not also open the details.
-                            ? <span onClick={e => e.stopPropagation()}><CustomerSelect shipment={s} customers={customers} onAdded={addCustomer} /></span>
+                            ? <span onClick={e => e.stopPropagation()}><CustomerPicker shipment={s} customers={customers} onAdded={addCustomer} /></span>
                           : value(s)}
                       </td>
                     ))}
@@ -520,7 +635,7 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
           <div key={label} className="min-w-0">
             <dt className="text-[10px] uppercase tracking-wider text-gray-600">{label}</dt>
             <dd className="text-sm text-gray-200 break-words">
-              {label === CUSTOMER_COLUMN ? <CustomerSelect shipment={s} customers={customers} onAdded={onCustomerAdded} /> : value(s)}
+              {label === CUSTOMER_COLUMN ? <CustomerPicker shipment={s} customers={customers} onAdded={onCustomerAdded} /> : value(s)}
             </dd>
           </div>
         ))}
