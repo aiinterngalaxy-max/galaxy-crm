@@ -570,9 +570,21 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
           {twoFan ? (
             <div className="grid grid-cols-4 gap-x-3 gap-y-3 items-center w-full">
-              {fanBtn(true)}{touchBtn(0)}{touchBtn(1)}{fanBtn(true)}
-              {fanMid}<div />{<div />}{fanMid}
-              {fanBtn(false)}{touchBtn(2)}{touchBtn(3)}{fanBtn(false)}
+              {variant === '4M 8 GANG' ? (
+                <>{touchBtn(0)}{touchBtn(1)}{touchBtn(2)}{touchBtn(3)}<div className="col-span-4" style={{ height: 26 }} />{touchBtn(4)}{touchBtn(5)}{touchBtn(6)}{touchBtn(7)}</>
+              ) : variant === '4M 6 GANG + 1 FAN' ? (
+                <>
+                  {touchBtn(0)}{touchBtn(1)}{touchBtn(2)}{fanBtn(true)}
+                  <div /><div /><div />{fanMid}
+                  {touchBtn(3)}{touchBtn(4)}{touchBtn(5)}{fanBtn(false)}
+                </>
+              ) : (
+                <>
+                  {fanBtn(true)}{touchBtn(0)}{touchBtn(1)}{fanBtn(true)}
+                  {fanMid}<div />{<div />}{fanMid}
+                  {fanBtn(false)}{touchBtn(2)}{touchBtn(3)}{fanBtn(false)}
+                </>
+              )}
             </div>
           ) : (
             <>
