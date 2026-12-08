@@ -160,6 +160,8 @@ describe('icon set by material', () => {
     expect(iconTabsFor('Elysia', 'Skin')).toEqual([BOTH_SETS, 'Aluminum', 'Skin'])
     expect(shown('Skin', BOTH_SETS)).toHaveLength(105 + 82)
     expect(iconTabsFor('Touch Panel', 'Glass')).toContain('Skin')
+    expect(iconTabsFor('Touch Panel', 'Glass')).toContain('Glass')
+    expect(iconTabsFor('Elysia', 'Skin')).not.toContain('Glass')
   })
 })
 
