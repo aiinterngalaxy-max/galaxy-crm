@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  allocationsOf, allocationSummary, allocationUpdate, STOCK, type Allocation,
+  allocationsOf, allocationSummary, allocationUpdate, STOCK, type Allocation, shipperCompanies,
   COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, isLabelCreated, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
@@ -236,6 +236,26 @@ describe('shipment helpers', () => {
     expect(customer({ ...s, allocations: [{ kind: 'customer', id: 'a', name: 'Acme Homes' }, STOCK] })).toBe('Stock, Acme Homes')
     expect(customer({ ...s, customerId: 'a', customerName: 'Acme Homes' })).toBe('Acme Homes')
     expect(customer(s)).toBe(NONE)
+  })
+
+  it('lists each shipper company once and filters by it', () => {
+    const ship = (id: string, supplierCompany: string, extra: Partial<Shipment> = {}): Shipment =>
+      ({ id, trackingNumber: id, createdAtMs: Number(id), fit: { supplierCompany } as Shipment['fit'], ...extra })
+    const list = [
+      ship('1', 'ACME, LTD'), ship('2', 'Acme,  Ltd '), ship('3', 'ACME, LTD'),
+      ship('4', 'Zeta Electric'), ship('5', ''), ship('6', 'Beta Corp', { removed: true }),
+      { id: '7', trackingNumber: '7', createdAtMs: 7 },
+    ]
+    expect(shipperCompanies(list)).toEqual([
+      { key: 'acme, ltd', name: 'ACME, LTD', count: 3 },
+      { key: 'zeta electric', name: 'Zeta Electric', count: 1 },
+      { key: '', name: 'No shipper company', count: 2 },
+    ])
+    expect(filterShipments(list, '', 'all', 'acme, ltd').map(s => s.id).sort()).toEqual(['1', '2', '3'])
+    expect(filterShipments(list, '', 'all', '').map(s => s.id).sort()).toEqual(['5', '7'])
+    expect(filterShipments(list, '', 'all', null)).toHaveLength(6)
+    // Works together with search.
+    expect(filterShipments(list, '3', 'all', 'acme, ltd').map(s => s.id)).toEqual(['3'])
   })
 
   it('reads pasted tracking numbers', () => {

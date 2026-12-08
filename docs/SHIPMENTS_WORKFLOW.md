@@ -29,6 +29,12 @@ customer in the Customers list. The table shows a short summary ("Stock + 2 cust
 panel, the download and search use the full names. Stored on the shipment as `allocations`; shipments
 saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
 
+## Finding shipments
+Search looks in every column; the × in the search box (or Esc) clears it. Click the Shipper company
+column header to show one company's shipments: each company is listed once (names that differ only in
+capitals or spacing count as one) with how many shipments it has. The × on the "Showing only" chip
+shows all companies again.
+
 ## Routine
 1. Daily: nothing. Mail numbers are added and tracking updates by itself.
 2. Weekly (and whenever invoice or duty details are needed): in FiT click All shipments, Download,

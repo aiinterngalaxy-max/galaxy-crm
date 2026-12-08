@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Download, FileSpreadsheet, Loader2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Download, FileSpreadsheet, ListFilter, Loader2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
@@ -11,8 +11,8 @@ import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  allocationsOf, allocationSummary, allocationUpdate, BOXES, COLUMNS, CUSTOMER_COLUMN, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
-  type Allocation, type Shipment, type ShipmentBox, type TrackResult,
+  allocationsOf, allocationSummary, allocationUpdate, BOXES, COLUMNS, CUSTOMER_COLUMN, SHIPPER_COLUMN, shipperCompanies, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
+  type Allocation, type Shipment, type ShipperOption, type ShipmentBox, type TrackResult,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
@@ -124,32 +124,26 @@ const PICKER_LIMIT = 200
 const PICKER_WIDTH = 272
 
 /**
- * Who a shipment is for: Stock, any number of customers, or both ("clubbed").
- * Opens a small panel on the page body, so the table's scroll area never clips it.
- * Every tick is saved at once.
+ * A small panel opened from a button and drawn on the page body, so a scroll area (the table)
+ * never clips it. Opens upwards only when there is clearly more room above. Closes on Esc,
+ * a click outside, scrolling or resizing.
  */
-function CustomerPicker({ shipment: s, customers, onAdded }: {
-  shipment: Shipment; customers: CustomerOption[]; onAdded: (c: CustomerOption) => void
-}) {
-  const picks = allocationsOf(s)
+function useFloatingPanel(width: number, onClose?: () => void) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number }>({ left: 0, maxHeight: 0 })
-  const [saving, setSaving] = useState(false)
-  const [search, setSearch] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [newName, setNewName] = useState('')
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  useEffect(() => { onCloseRef.current = onClose }, [onClose])
 
-  const close = useCallback(() => { setOpen(false); setSearch(''); setAdding(false); setNewName('') }, [])
+  const close = useCallback(() => { setOpen(false); onCloseRef.current?.() }, [])
 
   const show = () => {
     const r = buttonRef.current?.getBoundingClientRect()
     if (!r) return
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - PICKER_WIDTH - 8))
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8))
     const below = window.innerHeight - r.bottom - 12
     const above = r.top - 12
-    // Opens upwards only when there is clearly more room above, e.g. on the last rows.
     setPos(below >= 260 || below >= above
       ? { left, top: r.bottom + 4, maxHeight: Math.min(below, 420) }
       : { left, bottom: window.innerHeight - r.top + 4, maxHeight: Math.min(above, 420) })
@@ -174,6 +168,27 @@ function CustomerPicker({ shipment: s, customers, onAdded }: {
       document.removeEventListener('keydown', key)
     }
   }, [open, close])
+
+  const style: React.CSSProperties = { position: 'fixed', left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight, width }
+  return { open, show, close, buttonRef, panelRef, style }
+}
+
+/**
+ * Who a shipment is for: Stock, any number of customers, or both ("clubbed").
+ * Opens a small panel on the page body, so the table's scroll area never clips it.
+ * Every tick is saved at once.
+ */
+function CustomerPicker({ shipment: s, customers, onAdded }: {
+  shipment: Shipment; customers: CustomerOption[]; onAdded: (c: CustomerOption) => void
+}) {
+  const picks = allocationsOf(s)
+  const [saving, setSaving] = useState(false)
+  const [search, setSearch] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
+  const { open, show, close, buttonRef, panelRef, style } = useFloatingPanel(PICKER_WIDTH, () => {
+    setSearch(''); setAdding(false); setNewName('')
+  })
 
   const save = async (next: Allocation[]) => {
     setSaving(true)
@@ -242,7 +257,7 @@ function CustomerPicker({ shipment: s, customers, onAdded }: {
 
       {open && createPortal(
         <div ref={panelRef} role="dialog" aria-label={`Who shipment ${s.trackingNumber} is for`}
-          style={{ position: 'fixed', left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight, width: PICKER_WIDTH }}
+          style={style}
           className="z-50 flex flex-col rounded-xl border border-gray-700 bg-gray-800 p-1.5 shadow-2xl">
           <div className="relative mb-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
@@ -314,6 +329,64 @@ function CustomerPicker({ shipment: s, customers, onAdded }: {
   )
 }
 
+const FILTER_WIDTH = 288
+
+/** The Shipper company column header: click to show only one company's shipments. */
+function ShipperFilter({ options, value, onChange }: {
+  options: ShipperOption[]; value: string | null; onChange: (key: string | null) => void
+}) {
+  const [search, setSearch] = useState('')
+  const { open, show, close, buttonRef, panelRef, style } = useFloatingPanel(FILTER_WIDTH, () => setSearch(''))
+  const chosen = options.find(o => o.key === value)
+  const needle = search.trim().toLowerCase()
+  const matching = options.filter(o => !needle || o.name.toLowerCase().includes(needle))
+  const pick = (key: string | null) => { onChange(key); close() }
+  const row = 'flex items-center gap-2 w-full rounded-lg px-2 py-1.5 text-left text-xs normal-case tracking-normal text-gray-200 hover:bg-gray-700/60'
+
+  return (
+    <>
+      <button ref={buttonRef} type="button" aria-haspopup="dialog" aria-expanded={open}
+        aria-label={chosen ? `Shipper company: showing ${chosen.name}. Change filter` : 'Filter by shipper company'}
+        onClick={() => (open ? close() : show())}
+        className={cn('inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-300', chosen && 'text-gold-400 hover:text-gold-300')}>
+        {SHIPPER_COLUMN}
+        <ListFilter className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      {open && createPortal(
+        <div ref={panelRef} role="dialog" aria-label="Filter by shipper company" style={style}
+          className="z-50 flex flex-col rounded-xl border border-gray-700 bg-gray-800 p-1.5 shadow-2xl">
+          <div className="relative mb-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+            <input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder="Search shipper companies…"
+              aria-label="Search shipper companies" className="form-input py-1.5 pl-8 pr-2.5 text-xs" />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label="Shipper companies">
+            {!needle && (
+              <>
+                <button type="button" role="option" aria-selected={value === null} onClick={() => pick(null)} className={row}>
+                  <Check className={cn('h-3.5 w-3.5 shrink-0 text-gold-400', value !== null && 'invisible')} />
+                  <span className="font-medium">All companies</span>
+                </button>
+                <div className="my-1 border-t border-gray-700" />
+              </>
+            )}
+            {matching.map(o => (
+              <button key={o.key || '(none)'} type="button" role="option" aria-selected={value === o.key}
+                onClick={() => pick(o.key)} className={row} title={o.name}>
+                <Check className={cn('h-3.5 w-3.5 shrink-0 text-gold-400', value !== o.key && 'invisible')} />
+                <span className={cn('truncate flex-1', !o.key && 'italic text-gray-400')}>{o.name}</span>
+                <span className="shrink-0 tabular-nums text-gray-500">{o.count}</span>
+              </button>
+            ))}
+            {!matching.length && <p className="px-2 py-2 text-xs normal-case tracking-normal text-gray-500">No shipper company matches “{search.trim()}”.</p>}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  )
+}
+
 export function ShipmentsPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -322,6 +395,9 @@ export function ShipmentsPage() {
   const [error, setError] = useState('')
   const [entry, setEntry] = useState('')
   const [search, setSearch] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  // shipperKey of the one shipper company shown; null shows all.
+  const [shipper, setShipper] = useState<string | null>(null)
   const [box, setBox] = useState<ShipmentBox>('all')
   const [perPage, setPerPage] = useState(25)
   const [page, setPage] = useState(0)
@@ -467,7 +543,10 @@ export function ShipmentsPage() {
     }
   }
 
-  const shown = filterShipments(list, search, box)
+  const shippers = shipperCompanies(list)
+  const shipperName = shipper === null ? '' : (shippers.find(o => o.key === shipper)?.name ?? '')
+  const filterShipper = (key: string | null) => { setShipper(key); setPage(0) }
+  const shown = filterShipments(list, search, box, shipper)
   const pages = Math.max(1, Math.ceil(shown.length / perPage))
   const current = Math.min(page, pages - 1)
   const rows = shown.slice(current * perPage, (current + 1) * perPage)
@@ -526,8 +605,16 @@ export function ShipmentsPage() {
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
-        <Input label="Search" placeholder="Search any column" value={search}
-          leftIcon={<Search className="w-4 h-4" />} onChange={e => { setSearch(e.target.value); setPage(0) }} />
+        <Input ref={searchRef} label="Search" placeholder="Search any column" value={search}
+          leftIcon={<Search className="w-4 h-4" />} onChange={e => { setSearch(e.target.value); setPage(0) }}
+          onKeyDown={e => { if (e.key === 'Escape' && search) { setSearch(''); setPage(0) } }}
+          rightIcon={search && (
+            <button type="button" aria-label="Clear search" title="Clear search"
+              onClick={() => { setSearch(''); setPage(0); searchRef.current?.focus() }}
+              className="flex items-center rounded p-0.5 text-gray-400 hover:bg-gray-700 hover:text-gray-200">
+              <X className="w-4 h-4" />
+            </button>
+          )} />
         <label className={cn('flex items-center justify-center gap-1.5 whitespace-nowrap text-sm text-gray-200 border border-gray-700 rounded-lg px-3 py-2 cursor-pointer hover:border-gold-500/50', importing && 'opacity-50 pointer-events-none')}>
           {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />} Upload FedEx file
           <input type="file" accept=".csv" className="hidden" aria-label="Upload FedEx file"
@@ -535,6 +622,20 @@ export function ShipmentsPage() {
         </label>
         <Button variant="secondary" disabled={!shown.length} icon={<Download className="w-4 h-4" />} onClick={download}>Download</Button>
       </div>
+
+      {shipper !== null && (
+        <div className="-mt-3 flex items-center gap-2 text-xs text-gray-400">
+          Showing only
+          <span className="inline-flex items-center gap-1 rounded-full border border-gold-500/40 bg-gold-500/10 py-0.5 pl-2.5 pr-1 text-gold-300">
+            {SHIPPER_COLUMN}: {shipperName || 'No shipper company'}
+            <button type="button" aria-label="Show all shipper companies" title="Show all shipper companies"
+              onClick={() => filterShipper(null)} className="rounded-full p-0.5 hover:bg-gold-500/20">
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+          <span className="tabular-nums">{shown.length} shipment{shown.length === 1 ? '' : 's'}</span>
+        </div>
+      )}
 
       {selected && (
         <div ref={detailsRef}>
@@ -570,7 +671,14 @@ export function ShipmentsPage() {
             <table className="w-full text-xs whitespace-nowrap">
               <thead>
                 <tr className="border-b border-gray-800 text-left text-[10px] uppercase tracking-wider text-gray-500">
-                  {TABLE_COLUMNS.map(([label], i) => <th key={label} className="px-3 py-2">{label}{i === 0 && <span className="sr-only"> (open for details)</span>}</th>)}
+                  {TABLE_COLUMNS.map(([label], i) => (
+                    <th key={label} className="px-3 py-2">
+                      {label === SHIPPER_COLUMN
+                        ? <ShipperFilter options={shippers} value={shipper} onChange={filterShipper} />
+                        : label}
+                      {i === 0 && <span className="sr-only"> (open for details)</span>}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
