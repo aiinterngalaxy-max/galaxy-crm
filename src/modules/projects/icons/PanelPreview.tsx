@@ -585,7 +585,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         <div className="w-full" style={{ maxWidth: VITRUM_WIDTH[modules] ?? 470, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '22px 26px',
           boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
           border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
-          <div className="grid items-center justify-items-center" style={{ gridTemplateColumns: `repeat(${wide.cols}, 1fr)`, gridTemplateRows: '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
+          <div className="grid items-center justify-items-center" style={{ gridTemplateColumns: `repeat(${wide.cols}, 1fr)${wide.socket ? ' 1.5fr' : ''}`, gridTemplateRows: '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
             {wide.items.map((it, n) => {
               const at = { gridColumn: it.col + 1, gridRow: rowOf(it.row) }
               if (it.kind === 'key' || it.kind === 'hp') return <div key={n} style={at}>{touchBtn(it.key!, { round: wide.round, hp: it.kind === 'hp' })}</div>
@@ -593,10 +593,11 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 return (
                   <Fragment key={n}>
                     <div style={at}>{fanBtn(it.kind === 'fanUp')}</div>
-                    {it.kind === 'fanUp' && <div style={{ gridColumn: it.col + 1, gridRow: 2 }}><FanSymbol color={red} /></div>}
+                    {it.kind === 'fanUp' && !wide.items.some(o => o.kind === 'fanSym') && <div style={{ gridColumn: it.col + 1, gridRow: 2 }}><FanSymbol color={red} /></div>}
                   </Fragment>
                 )
               }
+              if (it.kind === 'fanSym') return <div key={n} className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" style={{ ...at, border: `1.5px solid ${ring2}` }} title="Fan"><FanSymbol color={red} /></div>
               if (it.kind === 'ind') return <div key={n} className="w-[44px] h-[44px] rounded-lg" style={{ ...at, border: `1.5px solid ${ring2}` }} />
               if (it.kind === 'fanBar') {
                 return (
@@ -613,6 +614,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 </div>
               )
             })}
+            {wide.socket && <div style={{ gridColumn: wide.cols + 1, ...tall }} className="flex items-center"><SocketFace4M usb={false} light={light} /></div>}
           </div>
         </div>
       )

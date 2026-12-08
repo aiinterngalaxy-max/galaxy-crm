@@ -247,4 +247,14 @@ describe('icon chart from the SO', () => {
       .toEqual([12, 12, 9, 10, 9, 6, 8, 10])
     expect([keys('8 Module', '8M 1HP + 11 GANG'), keys('8 Module', '8M 1HP + 9 GANG + 1 FAN'), keys('8 Module', '8M 8 GANG + 1 DIMM + 1 FAN')]).toEqual([12, 10, 8])
   })
+
+  it('8 Module lists the three socket products with their own key counts', async () => {
+    const { socketsOf } = await import('../../modules/projects/icons/iconsData')
+    const v = SIZES.find(s => s.value === '8 Module')!.variants
+    expect(v).toEqual(expect.arrayContaining(['8M 10 GANG + SOCKET', '8M 6 GANG + 1 DIMM + 1 FAN + SOCKET', '8M 7 GANG + 1 FAN + SOCKET']))
+    expect(autoTouches('8 Module', '8M 10 GANG + SOCKET')[0].keys).toBe(10)
+    expect(autoTouches('8 Module', '8M 6 GANG + 1 DIMM + 1 FAN + SOCKET')[0].keys).toBe(6)
+    expect(autoTouches('8 Module', '8M 7 GANG + 1 FAN + SOCKET')[0].keys).toBe(7)
+    expect(socketsOf('8M 10 GANG + SOCKET')).toEqual([]) // the socket is part of the plate, not a separate one
+  })
 })

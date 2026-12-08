@@ -88,9 +88,9 @@ export const rightOf4M = (name: string): 'socket' | 'usb' | null => (/USB/i.test
  * 6 / 8 Module products drawn on two key rows: touches, an optional 1HP touch, fan up / down squares, a tall fan bar,
  * a tall dimmer slider and a small indicator square. The 8 Module plate carries the same layouts as the 6 Module one.
  */
-export type WideKind = 'key' | 'hp' | 'fanUp' | 'fanDown' | 'fanBar' | 'dimm' | 'ind'
+export type WideKind = 'key' | 'hp' | 'fanUp' | 'fanDown' | 'fanSym' | 'fanBar' | 'dimm' | 'ind'
 export interface WideItem { kind: WideKind; col: number; row: 0 | 1; /** index of the touch, for key / hp */ key?: number }
-export interface WideLayout { cols: number; round?: boolean; items: WideItem[] }
+export interface WideLayout { cols: number; round?: boolean; /** a universal socket in its own column on the right */ socket?: boolean; items: WideItem[] }
 const wkeys = (row: 0 | 1, from: number, to: number, k0: number): WideItem[] => Array.from({ length: to - from + 1 }, (_, i) => ({ kind: 'key' as const, col: from + i, row, key: k0 + i }))
 const WIDE_BASE: Record<string, WideLayout> = {
   '12 GANG': { cols: 6, items: [...wkeys(0, 0, 5, 0), ...wkeys(1, 0, 5, 6)] },
@@ -101,10 +101,13 @@ const WIDE_BASE: Record<string, WideLayout> = {
   '6 GANG + 1 DIMM + 1 FAN': { cols: 6, items: [...wkeys(0, 0, 2, 0), ...wkeys(1, 0, 2, 3), { kind: 'fanBar', col: 3, row: 0 }, { kind: 'ind', col: 4, row: 1 }, { kind: 'dimm', col: 5, row: 0 }] },
   '8 GANG + 1 DIMM + 1 FAN': { cols: 6, items: [{ kind: 'fanUp', col: 0, row: 0 }, ...wkeys(0, 1, 4, 0), { kind: 'fanDown', col: 0, row: 1 }, ...wkeys(1, 1, 4, 4), { kind: 'dimm', col: 5, row: 0 }] },
   '10 GANG': { cols: 5, round: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5)] },
+  '10 GANG + SOCKET': { cols: 5, round: true, socket: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5)] },
+  '6 GANG + 1 DIMM + 1 FAN + SOCKET': { cols: 5, socket: true, items: [...wkeys(0, 0, 2, 0), ...wkeys(1, 0, 2, 3), { kind: 'dimm', col: 3, row: 0 }, { kind: 'fanBar', col: 4, row: 0 }] },
+  '7 GANG + 1 FAN + SOCKET': { cols: 5, socket: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 1, 5), { kind: 'fanUp', col: 2, row: 1 }, { kind: 'fanSym', col: 3, row: 1 }, { kind: 'fanDown', col: 4, row: 1 }] },
 }
 /** 6M names, and the 8M names for the products the sheet lists for both ("6M / 8M"): 8M has no 10 GANG, 12 GANG, 9 GANG ones */
 const WIDE_6M = ['12 GANG', '1HP + 11 GANG', '9 GANG + 1 FAN', '1HP + 9 GANG + 1 FAN', '9 GANG + 1 DIMM', '6 GANG + 1 DIMM + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG']
-const WIDE_8M = ['1HP + 11 GANG', '1HP + 9 GANG + 1 FAN', '8 GANG + 1 DIMM + 1 FAN']
+const WIDE_8M = ['1HP + 11 GANG', '1HP + 9 GANG + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG + SOCKET', '6 GANG + 1 DIMM + 1 FAN + SOCKET', '7 GANG + 1 FAN + SOCKET']
 export const PRODUCTS_6M = WIDE_6M.map(n => '6M ' + n)
 export const PRODUCTS_8M = WIDE_8M.map(n => '8M ' + n)
 export const wideLayout = (variant: string): WideLayout | null => {
@@ -282,7 +285,7 @@ export const usedModules = (list: Placed[]) => list.reduce((n, p) => n + p.span,
 
 /** Sockets built into a size variant, e.g. "6 Module 2 Socket (16A+6A)" -> ['16A', '6A']. */
 export function socketsOf(variant: string): string[] {
-  if (isProduct4M(variant)) return [] // drawn as part of the product plate
+  if (isProduct4M(variant) || isWide(variant)) return [] // drawn as part of the product plate
   if (!/Socket/i.test(variant)) return []
   const amps = variant.match(/\(([^)]+)\)/)?.[1].split('+').map(a => a.trim()) ?? []
   const count = Number(variant.match(/Module\s+(\d+)\s+Socket/i)?.[1] ?? 1)
