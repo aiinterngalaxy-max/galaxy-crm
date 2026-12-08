@@ -93,7 +93,7 @@ function keyLayout(w: Wizard): Box[] {
   const grid = (cols: number, bw = CELL, bh = CELL) => Array.from({ length: n }, (_, i) => box((i % cols) * bw, Math.floor(i / cols) * bh, bw, bh))
   // fan / dimmer / curtain accessories: the touches fill the first columns, the fixed controls come after them
   if (is2mSocket(w)) return [box(0, 0, SOCKET_W, 44)]
-  if (isFan2m(w)) return [box(0, 0), box(0, CELL + 40)]
+  if (isFan2m(w)) return [box(0, 0), box(0, CELL)]
   if (w.panel !== 'Elysia' && isStacked(w.sizeVariant)) return grid(1)
   if (w.panel !== 'Elysia' && chartExtras(w)) return grid(extrasKeyCols(n))
   if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
@@ -195,8 +195,8 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   // 2M 2 GANG + 1 FAN: fan up / down squares on the right, dot + fan symbol + speed dots in the middle row
   if (isFan2m(w)) {
     const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
-    const fx = CELL + CELL / 2, midY = CELL + 20
-    ;([[CELL / 2, 'FAN +', true], [CELL + 40 + CELL / 2, 'FAN -', false]] as const).forEach(([cy, label, up]) => {
+    const fx = CELL + CELL / 2, midY = CELL
+    ;([[CELL / 2, 'FAN +', true], [CELL + CELL / 2, 'FAN -', false]] as const).forEach(([cy, label, up]) => {
       if (mode === 'loads') {
         g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(CELL + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2)
         g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, fx, cy)
@@ -210,13 +210,14 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     if (mode === 'icons') {
       g.fillStyle = ink
       g.beginPath(); g.arc(CELL / 2, midY, 3, 0, Math.PI * 2); g.fill()
-      const cx = fx - 14, cy = midY
+      const cx = CELL, cy = midY
+      g.fillStyle = '#e5484d'
       g.beginPath(); g.arc(cx, cy, 1.8, 0, Math.PI * 2); g.fill()
       for (let a = 0; a < 3; a++) {
         g.save(); g.translate(cx, cy); g.rotate((a * 120 * Math.PI) / 180)
         g.beginPath(); g.moveTo(0, -1.6); g.bezierCurveTo(-6, -9, -1.5, -13, 2.4, -10); g.bezierCurveTo(5.5, -7, 3, -3, 1.2, -1.6); g.closePath(); g.fill(); g.restore()
       }
-      for (let b = 0; b < 3; b++) { g.beginPath(); g.arc(fx + 6 + b * 8, midY, 2, 0, Math.PI * 2); g.fill() }
+      for (let b = -1; b <= 1; b++) { g.beginPath(); g.arc(fx, midY + b * 7, 2, 0, Math.PI * 2); g.fill() }
     }
   }
   // fixed controls after the touches: dimmer slider, fan touch(es), curtain open / close
