@@ -123,10 +123,42 @@ export function inBox(s: Shipment, box: ShipmentBox): boolean {
 
 export const shipDay = (s: Shipment) => (s.fit?.shipDate || s.tracking?.shipDate || '').slice(0, 10)
 
-export function filterShipments(list: Shipment[], search: string, box: ShipmentBox): Shipment[] {
+/** Shipper company names that differ only in case or spacing count as one company. */
+export const shipperKey = (name: string | undefined) => (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+
+export interface ShipperOption {
+  /** shipperKey of the name; '' for shipments the FedEx file gave no shipper company for. */
+  key: string
+  name: string
+  count: number
+}
+
+/** Every shipper company once, A to Z, with how many shipments it has; "no shipper company" last. */
+export function shipperCompanies(list: Shipment[]): ShipperOption[] {
+  const groups = new Map<string, { count: number; spellings: Map<string, number> }>()
+  for (const s of list) {
+    if (s.removed) continue
+    const raw = (s.fit?.supplierCompany ?? '').trim().replace(/\s+/g, ' ')
+    const key = shipperKey(raw)
+    const g = groups.get(key) ?? { count: 0, spellings: new Map<string, number>() }
+    g.count++
+    g.spellings.set(raw, (g.spellings.get(raw) ?? 0) + 1)
+    groups.set(key, g)
+  }
+  return [...groups].map(([key, g]) => ({
+    key,
+    // Shown as it is spelt most often.
+    name: key ? [...g.spellings].sort((a, b) => b[1] - a[1])[0][0] : 'No shipper company',
+    count: g.count,
+  })).sort((a, b) => Number(!a.key) - Number(!b.key) || a.name.localeCompare(b.name))
+}
+
+/** `shipper` is a shipperKey to show only that company's shipments; null shows all. */
+export function filterShipments(list: Shipment[], search: string, box: ShipmentBox, shipper: string | null = null): Shipment[] {
   const needle = search.trim().toLowerCase()
   return list
     .filter(s => !s.removed && inBox(s, box))
+    .filter(s => shipper === null || shipperKey(s.fit?.supplierCompany) === shipper)
     .filter(s => !needle || COLUMNS.some(([, value]) => value(s).toLowerCase().includes(needle)))
     // Label created first (they have no ship date yet, so would otherwise sink to the bottom), then newest first.
     .sort((a, b) => Number(isLabelCreated(b)) - Number(isLabelCreated(a)) ||
@@ -204,6 +236,8 @@ export function trackDate(value: string): string {
 /** Shown when FedEx did not give a value. Nothing is typed, estimated or defaulted. */
 export const NONE = '-'
 
+export const SHIPPER_COLUMN = 'Shipper company'
+
 /** The one column that is picked in the CRM instead of coming from FedEx. */
 export const CUSTOMER_COLUMN = 'Customer'
 
@@ -235,7 +269,7 @@ export const COLUMNS: Column[] = [
   col('Duties and taxes charges', s => formatRupees(s.fit?.dutiesCharges)),
   col('Duties and taxes status', s => s.fit?.dutiesStatus),
   col('Product', s => s.tracking?.contents),
-  col('Shipper company', s => s.fit?.supplierCompany),
+  col(SHIPPER_COLUMN, s => s.fit?.supplierCompany),
   col('Shipper name', s => s.fit?.supplierContact),
   col('Delivered', s => trackDate(s.tracking?.actualDelivery ?? '')),
   col('Service type', s => s.tracking?.service || s.fit?.serviceType),
