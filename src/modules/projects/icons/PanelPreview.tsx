@@ -579,13 +579,13 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
     if (wide) {
       // two key rows with a gap between them; fan up / down, the fan bar and the dimmer slider sit in their own columns
       const red = '#e5484d'
-      const rowOf = (r: 0 | 1) => (r === 0 ? 1 : 3)
+      const rowOf = (r: 0 | 1 | 2 | 3) => [1, 3, 5, 6][r]
       const tall = { gridRow: '1 / span 3' } as const
       return (
         <div className="w-full" style={{ maxWidth: VITRUM_WIDTH[modules] ?? 470, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '22px 26px',
           boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
           border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
-          <div className="grid items-center justify-items-center" style={{ gridTemplateColumns: `repeat(${wide.cols}, 1fr)${wide.socket ? ' 1.5fr' : ''}`, gridTemplateRows: '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
+          <div className="grid items-center justify-items-center" style={{ gridTemplateColumns: `repeat(${wide.cols}, 1fr)${wide.socket ? ' 1.5fr' : ''}`, gridTemplateRows: wide.sockets2 ? '44px 26px 44px 14px 44px 44px' : '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
             {wide.items.map((it, n) => {
               const at = { gridColumn: it.col + 1, gridRow: rowOf(it.row) }
               if (it.kind === 'key' || it.kind === 'hp') return <div key={n} style={at}>{touchBtn(it.key!, { round: wide.round, hp: it.kind === 'hp' })}</div>
@@ -598,6 +598,9 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 )
               }
               if (it.kind === 'fanSym') return <div key={n} className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" style={{ ...at, border: `1.5px solid ${ring2}` }} title="Fan"><FanSymbol color={red} /></div>
+              if (it.kind === 'curtainOpen' || it.kind === 'curtainClose') {
+                return <div key={n} className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" style={{ ...at, border: `1.5px solid ${ring2}` }} title={it.kind === 'curtainOpen' ? 'Curtain open' : 'Curtain close'}><CurtainSymbol kind={it.kind === 'curtainOpen' ? 'open' : 'close'} color={ink2} /></div>
+              }
               if (it.kind === 'ind') return <div key={n} className="w-[44px] h-[44px] rounded-lg" style={{ ...at, border: `1.5px solid ${ring2}` }} />
               if (it.kind === 'fanBar') {
                 return (
@@ -614,6 +617,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 </div>
               )
             })}
+            {wide.sockets2 && [0, wide.cols - 1].map(c => <div key={'s' + c} style={{ gridColumn: c + 1, gridRow: '5 / span 2' }} className="flex items-center justify-center"><SocketFace4M usb={false} light={light} /></div>)}
             {wide.socket && <div style={{ gridColumn: wide.cols + 1, ...tall }} className="flex items-center"><SocketFace4M usb={false} light={light} /></div>}
           </div>
         </div>
