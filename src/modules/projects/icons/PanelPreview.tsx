@@ -536,15 +536,15 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
       </div>
     )
     return (
-      <div className="w-full" style={{ maxWidth: 190, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '20px 24px',
+      <div className="w-full" style={{ maxWidth: 190, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '20px 24px', aspectRatio: '1 / 1', display: 'flex', alignItems: 'center',
         boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
         border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-2 items-center">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3 items-center w-full">
           {touchBtn(0)}{fanBtn(true)}
           <div className="flex justify-center"><span className="block rounded-full" style={{ width: 6, height: 6, background: ink2 }} /></div>
-          <div className="flex items-center justify-center gap-1.5">
-            <FanSymbol color={ink2} />
-            {[0, 1, 2].map(i => <span key={i} className="block rounded-full" style={{ width: 4, height: 4, background: ink2 }} />)}
+          <div className="relative flex flex-col items-center justify-center gap-[3px]" style={{ height: 26 }}>
+            {[0, 1, 2].map(i => <span key={i} className="block rounded-full" style={{ width: 4, height: 4, background: '#e5484d' }} />)}
+            <span className="absolute" style={{ left: 'calc(50% - 51px)', top: 0 }}><FanSymbol color="#e5484d" /></span>
           </div>
           {touchBtn(1)}{fanBtn(false)}
         </div>
