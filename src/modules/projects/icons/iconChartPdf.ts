@@ -1,4 +1,4 @@
-import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, isStacked, SOCKET_2M, FAN_2M, isProduct4M, rightOf4M, type Wizard } from './iconsData'
+import { extrasOf, hasExtras, extrasKeyCols, isLight, socketSummary, socketSides, socketsHorizontal, isStacked, SOCKET_2M, FAN_2M, isProduct4M, rightOf4M, wideLayout, type Wizard } from './iconsData'
 import { colorHex, colorFrame, engraveInk } from './PanelPreview'
 import { iconById, loadNameFor } from './iconLibrary'
 
@@ -75,6 +75,7 @@ const isHoriz = (w: Wizard) => w.panel !== 'Elysia' && socketsHorizontal(w.sizeV
 const socketSidesOf = (w: Wizard) => (w.panel === 'Elysia' || isHoriz(w) || w.sizeVariant === SOCKET_2M ? {} : socketSides(w.sizeVariant, w.socketSide))
 const SOCKET_ROW_H = 118
 const isFan2m = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === FAN_2M
+const wideOf = (w: Wizard) => (w.panel !== 'Elysia' ? wideLayout(w.sizeVariant) : null)
 const is4m = (w: Wizard) => w.panel !== 'Elysia' && isProduct4M(w.sizeVariant)
 /** 4M products: where the keys sit, the fan squares (x centre, up / down), and the right-hand socket face */
 const GAP_4M = 14
@@ -94,7 +95,7 @@ const HORIZ_MARGIN = 130
 
 /** Fixed controls (dimmer slider, fan touches, curtain open/close) of a panel's accessories, or null when it has none. */
 function chartExtras(w: Wizard): { dimm: boolean; fan: number; curtain: boolean } | null {
-  if (is4m(w)) return null
+  if (is4m(w) || wideOf(w)) return null
   if (isFan2m(w)) return null // drawn as its own plate
   const list = w.accessories.filter(p => hasExtras(p.name)).map(p => extrasOf(p.name))
   if (!list.length) return null
@@ -110,6 +111,8 @@ function keyLayout(w: Wizard): Box[] {
   if (is2mSocket(w)) return [box(0, 0, SOCKET_W, 44)]
   if (isFan2m(w)) return [box(0, 0), box(0, CELL)]
   if (is4m(w)) return layout4m(w.sizeVariant).keys.map(([x, y]) => box(x, y))
+  const wd = wideOf(w)
+  if (wd) return wd.items.filter(i => i.key !== undefined).sort((a, b) => a.key! - b.key!).map(i => box(i.col * CELL, i.row * CELL))
   if (w.panel !== 'Elysia' && isStacked(w.sizeVariant)) return grid(1)
   if (w.panel !== 'Elysia' && chartExtras(w)) return grid(extrasKeyCols(n))
   if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
@@ -164,7 +167,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
   const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
   const minX = Math.min(...boxes.map(b => b.x))
   const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
   const height = Math.max(keysH, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz || is2mSocket(w) ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
@@ -234,6 +237,48 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
         g.beginPath(); g.moveTo(0, -1.6); g.bezierCurveTo(-6, -9, -1.5, -13, 2.4, -10); g.bezierCurveTo(5.5, -7, 3, -3, 1.2, -1.6); g.closePath(); g.fill(); g.restore()
       }
       for (let b = -1; b <= 1; b++) { g.beginPath(); g.arc(fx, midY + b * 7, 2, 0, Math.PI * 2); g.fill() }
+    }
+  }
+  // 6 / 8M products: fan up / down squares, fan bar, dimmer slider and the indicator square
+  const wd = wideOf(w)
+  if (wd) {
+    const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
+    const red = '#e5484d'
+    const fanSym = (cx: number, cy: number) => {
+      g.fillStyle = red; g.beginPath(); g.arc(cx, cy, 1.8, 0, Math.PI * 2); g.fill()
+      for (let a = 0; a < 3; a++) {
+        g.save(); g.translate(cx, cy); g.rotate((a * 120 * Math.PI) / 180)
+        g.beginPath(); g.moveTo(0, -1.6); g.bezierCurveTo(-6, -9, -1.5, -13, 2.4, -10); g.bezierCurveTo(5.5, -7, 3, -3, 1.2, -1.6); g.closePath(); g.fill(); g.restore()
+      }
+    }
+    for (const it of wd.items) {
+      if (it.key !== undefined) continue
+      const cx = it.col * CELL + CELL / 2
+      const cy = it.kind === 'fanBar' || it.kind === 'dimm' ? CELL : it.row * CELL + CELL / 2
+      if (mode !== 'icons') {
+        const tallBox = it.kind === 'fanBar' || it.kind === 'dimm'
+        const bw = tallBox ? 52 : CELL - 2, bh = tallBox ? CELL * 2 - 8 : CELL - 2
+        g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh)
+        const label = it.kind === 'fanUp' ? 'FAN +' : it.kind === 'fanDown' ? 'FAN -' : it.kind === 'fanBar' ? 'FAN' : it.kind === 'dimm' ? 'DIMMER' : ''
+        g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, cx, cy)
+        continue
+      }
+      g.strokeStyle = ink; g.lineWidth = 1.5
+      if (it.kind === 'fanUp' || it.kind === 'fanDown') {
+        g.beginPath(); g.roundRect(cx - 20, cy - 20, 40, 40, 8); g.stroke()
+        g.lineWidth = 2; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath()
+        if (it.kind === 'fanUp') { g.moveTo(cx - 7, cy + 4); g.lineTo(cx, cy - 4); g.lineTo(cx + 7, cy + 4); fanSym(cx, CELL) } else { g.moveTo(cx - 7, cy - 4); g.lineTo(cx, cy + 4); g.lineTo(cx + 7, cy - 4) }
+        g.strokeStyle = ink; g.stroke()
+      } else if (it.kind === 'ind') {
+        g.beginPath(); g.roundRect(cx - 20, cy - 20, 40, 40, 8); g.stroke()
+      } else if (it.kind === 'fanBar') {
+        g.beginPath(); g.roundRect(cx - 20, cy - 56, 40, 112, 20); g.stroke()
+        g.fillStyle = red; g.beginPath(); g.arc(cx, cy - 30, 3, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(cx, cy + 30, 3, 0, Math.PI * 2); g.fill()
+        fanSym(cx, cy)
+      } else {
+        g.beginPath(); g.roundRect(cx - 23, cy - 60, 46, 120, 10); g.stroke()
+        for (let i = 0; i < 8; i++) { const ty = cy - 46 + i * 13; g.beginPath(); g.moveTo(cx - 10, ty); g.lineTo(cx + 10, ty); g.stroke() }
+      }
     }
   }
   // 4M products: fan up / down squares, the middle marks (dot or fan symbol) and the right-hand socket face
@@ -348,7 +393,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
       // real Vitrum glass: a thin rounded outline, dark on a pale plate and pale on a dark one
       g.strokeStyle = isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)'; g.lineWidth = 1.5
       g.beginPath()
-      g.roundRect(mx - 20, my - 20, 40, 40, 8)
+      g.roundRect(mx - 20, my - 20, 40, 40, wideOf(w)?.round ? 20 : 8)
       g.stroke()
     }
     if (mode === 'icons') {

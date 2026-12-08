@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, FAN_2M, isProduct4M, rightOf4M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, FAN_2M, isProduct4M, rightOf4M, wideLayout, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -538,10 +538,10 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
 
   // 2M 2 GANG + 1 FAN, like the real plate: touches down the left, fan up / down on the right,
   // and a middle row with a dot, the fan symbol and the speed bars
-  if (((variant ?? '') === FAN_2M || isProduct4M(variant ?? '')) && placed[0]) {
+  if (((variant ?? '') === FAN_2M || isProduct4M(variant ?? '') || wideLayout(variant ?? '')) && placed[0]) {
     const ring2 = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
     const ink2 = light ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)'
-    const touchBtn = (k: number) => {
+    const touchBtn = (k: number, opts?: { round?: boolean; hp?: boolean }) => {
       const id = `${placed[0].id}:${k}`
       const icon = iconById(icons[id] ?? '')
       const lit = !!on[id] || hover === id
@@ -549,7 +549,8 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         <div className="flex justify-center" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
           <div className="relative">
           <button type="button" onClick={() => toggleOrPlace(placed[0].id, k)} aria-label={`Fan plate touch ${k + 1}`}
-            className="w-[44px] h-[44px] rounded-lg flex items-center justify-center hover:brightness-125 transition" style={{ background: 'transparent', border: `1.5px solid ${ring2}` }}>
+            className={`w-[44px] h-[44px] ${opts?.round ? 'rounded-full' : 'rounded-lg'} flex items-center justify-center hover:brightness-125 transition`} style={{ background: 'transparent', border: `1.5px solid ${ring2}` }}>
+            {!icon && opts?.hp && <span className="text-[10px] font-bold" style={{ color: ink2 }}>HP</span>}
             {icon && (
               <span role="img" aria-label={icon.name} className="w-5 h-5 block"
                 style={{ background: lit ? onColor(light) : OFF, WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`, WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
@@ -574,6 +575,48 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         </div>
       </div>
     )
+    const wide = wideLayout(variant ?? '')
+    if (wide) {
+      // two key rows with a gap between them; fan up / down, the fan bar and the dimmer slider sit in their own columns
+      const red = '#e5484d'
+      const rowOf = (r: 0 | 1) => (r === 0 ? 1 : 3)
+      const tall = { gridRow: '1 / span 3' } as const
+      return (
+        <div className="w-full" style={{ maxWidth: VITRUM_WIDTH[modules] ?? 470, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '22px 26px',
+          boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
+          border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
+          <div className="grid items-center justify-items-center" style={{ gridTemplateColumns: `repeat(${wide.cols}, 1fr)`, gridTemplateRows: '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
+            {wide.items.map((it, n) => {
+              const at = { gridColumn: it.col + 1, gridRow: rowOf(it.row) }
+              if (it.kind === 'key' || it.kind === 'hp') return <div key={n} style={at}>{touchBtn(it.key!, { round: wide.round, hp: it.kind === 'hp' })}</div>
+              if (it.kind === 'fanUp' || it.kind === 'fanDown') {
+                return (
+                  <Fragment key={n}>
+                    <div style={at}>{fanBtn(it.kind === 'fanUp')}</div>
+                    {it.kind === 'fanUp' && <div style={{ gridColumn: it.col + 1, gridRow: 2 }}><FanSymbol color={red} /></div>}
+                  </Fragment>
+                )
+              }
+              if (it.kind === 'ind') return <div key={n} className="w-[44px] h-[44px] rounded-lg" style={{ ...at, border: `1.5px solid ${ring2}` }} />
+              if (it.kind === 'fanBar') {
+                return (
+                  <div key={n} className="w-[44px] rounded-full flex flex-col items-center justify-center gap-2 self-stretch" style={{ gridColumn: it.col + 1, ...tall, border: `1.5px solid ${ring2}` }} title="Fan">
+                    <span className="block rounded-full" style={{ width: 5, height: 5, background: red }} />
+                    <FanSymbol color={red} />
+                    <span className="block rounded-full" style={{ width: 5, height: 5, background: red }} />
+                  </div>
+                )
+              }
+              return (
+                <div key={n} className="w-[46px] rounded-xl flex flex-col items-center justify-center gap-[7px] self-stretch" style={{ gridColumn: it.col + 1, ...tall, border: `1.5px solid ${ring2}` }} title="Dimmer">
+                  {Array.from({ length: 8 }, (_, i) => <span key={i} className="block" style={{ width: 20, height: 1.5, background: ink2 }} />)}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
     if (isProduct4M(variant ?? '')) {
       const right = rightOf4M(variant ?? '')
       const dot = <div className="flex justify-center"><span className="block rounded-full" style={{ width: 6, height: 6, background: ink2 }} /></div>
