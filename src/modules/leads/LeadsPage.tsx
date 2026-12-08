@@ -52,6 +52,8 @@ interface StoredLeadsFilters {
   filterPlatform: string[]
   filterEmployee: string
   filterDate: string
+  // YYYY-MM-DD; '' = any. Matches the day a lead was last updated.
+  filterUpdated?: string
   // Same shape as filterPlatform: empty array = "All Months". Older sessions
   // stored a single string here ('all' or '2026-10'); see loadStoredLeadsFilters.
   filterMonth: string[]
@@ -158,6 +160,7 @@ export function LeadsPage() {
   const [filterPlatform, setFilterPlatform] = useState<string[]>(() => loadStoredLeadsFilters().filterPlatform ?? [])
   const [filterEmployee, setFilterEmployee] = useState<string>(() => loadStoredLeadsFilters().filterEmployee ?? 'all')
   const [filterDate, setFilterDate] = useState<string>(() => loadStoredLeadsFilters().filterDate ?? '')
+  const [filterUpdated, setFilterUpdated] = useState<string>(() => loadStoredLeadsFilters().filterUpdated ?? '')
   const [filterMonth, setFilterMonth] = useState<string[]>(() => loadStoredLeadsFilters().filterMonth ?? [])
   const [sortScore, setSortScore] = useState<'none' | 'high' | 'low'>(() => loadStoredLeadsFilters().sortScore ?? 'none')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -166,14 +169,14 @@ export function LeadsPage() {
   // switching to another tab and back) restores exactly what was selected.
   useEffect(() => {
     const toStore: StoredLeadsFilters = {
-      searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore,
+      searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterUpdated, filterMonth, sortScore,
     }
     try {
       sessionStorage.setItem(LEADS_FILTERS_KEY, JSON.stringify(toStore))
     } catch {
       // sessionStorage unavailable (private mode etc.) — filters just won't persist
     }
-  }, [searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore])
+  }, [searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterUpdated, filterMonth, sortScore])
 
   const canCreate = role ? canManageLeads(role) : false
 
@@ -289,15 +292,23 @@ export function LeadsPage() {
         const d: Date = ts?.toDate ? ts.toDate() : new Date(ts)
         return d.toISOString().slice(0, 10) === filterDate
       })()
+      const matchUpdated = !filterUpdated || (() => {
+        const ts = l.updatedAt as any
+        const d: Date = ts?.toDate ? ts.toDate() : new Date(ts)
+        if (isNaN(d.getTime())) return false
+        // compare in the user's local day, not UTC
+        const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        return local === filterUpdated
+      })()
       const matchMonth = filterMonth.length === 0 || filterMonth.includes(getLeadMonth(l))
       const matchSearch = !q || [l.name, l.phone, l.email, l.whatsapp, l.address, l.assignedToName, l.source]
         .some(field => field?.toLowerCase().includes(q))
-      return matchStage && matchPlatform && matchEmployee && matchDate && matchMonth && matchSearch
+      return matchStage && matchPlatform && matchEmployee && matchDate && matchUpdated && matchMonth && matchSearch
     })
     if (sortScore === 'high') list = [...list].sort((a, b) => b.aiScore - a.aiScore)
     else if (sortScore === 'low') list = [...list].sort((a, b) => a.aiScore - b.aiScore)
     return list
-  }, [leads, searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterMonth, sortScore])
+  }, [leads, searchQuery, filterStage, filterPlatform, filterEmployee, filterDate, filterUpdated, filterMonth, sortScore])
 
   return (
     <div className="space-y-5">
@@ -426,6 +437,24 @@ export function LeadsPage() {
           <option value="low">Score: Low → High</option>
         </select>
 
+        {/* Last updated filter — pick yesterday, the day before, etc. */}
+        <div className="relative flex items-center gap-1.5">
+          <span className="text-xs text-gray-500 whitespace-nowrap">Last updated</span>
+          <input
+            type="date"
+            value={filterUpdated}
+            onChange={e => setFilterUpdated(e.target.value)}
+            className="bg-gray-800 border border-gray-700 text-sm text-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer"
+          />
+          {filterUpdated && (
+            <button
+              onClick={() => setFilterUpdated('')}
+              className="absolute right-9 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 text-xs"
+              title="Clear last updated date"
+            >✕</button>
+          )}
+        </div>
+
         {/* Date added filter */}
         <div className="relative">
           <input
@@ -512,7 +541,7 @@ export function LeadsPage() {
           {!loading && filtered.length === 0 && (
             <EmptyState
               title="No leads found"
-              description={searchQuery || filterStage.length > 0 || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterMonth.length > 0 ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
+              description={searchQuery || filterStage.length > 0 || filterPlatform.length > 0 || filterEmployee !== 'all' || filterDate || filterUpdated || filterMonth.length > 0 ? 'Try adjusting the filters.' : 'Add your first lead to get started.'}
               action={canCreate ? { label: 'Add Lead', onClick: () => setShowForm(true), icon: <Plus className="w-4 h-4" /> } : undefined}
             />
           )}
