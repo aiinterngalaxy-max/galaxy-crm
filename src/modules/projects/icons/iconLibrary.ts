@@ -19,13 +19,19 @@ const SKIN = ["1", "2", "02(2)", "2b", "3", "4", "5", "6", "7", "8", "9", "10", 
   "101", "118", "104", "127", "135", "136", "137", "159", "171", "180", "183",
   "202", "203", "204", "205", "206", "208", "209", "210", "211", "212", "214", "215", "216", "218", "219", "220"]
 
+// Touch Panel Glass set: numbers 1-190 from "Galaxy Panel Vitrum Glass_A series" (scripts/extract-glass-icons.py)
+const GLASS = Array.from({ length: 190 }, (_, i) => String(i + 1))
+
 const elysiaIcon = (n: string): PanelIcon => ({ id: 'elysia-' + n, name: 'Aluminum ' + n, src: ICON_DATA['/icons/elysia/e' + n.padStart(3, '0') + '.png'] })
 // file names replace "(" and ")" so "02(2)" is stored as s02_2.png
 const skinIcon = (n: string): PanelIcon => ({ id: 'skin-' + n, name: 'Skin ' + n, src: ICON_DATA['/icons/skin/s' + n.replace('(', '_').replace(')', '') + '.png'] })
 
+const glassIcon = (n: string): PanelIcon => ({ id: 'glass-' + n, name: 'Glass ' + n, src: ICON_DATA['/icons/glass/g' + n.padStart(3, '0') + '.png'] })
+
 export const ICON_CATEGORIES: Array<{ name: string; icons: PanelIcon[] }> = [
   { name: 'Aluminum', icons: ELYSIA.map(elysiaIcon) },
   { name: 'Skin', icons: SKIN.map(skinIcon) },
+  { name: 'Glass', icons: GLASS.map(glassIcon) },
   { name: 'My Icons', icons: [] },
 ]
 
