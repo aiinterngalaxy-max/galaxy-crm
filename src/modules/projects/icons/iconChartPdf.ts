@@ -167,7 +167,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
   const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
   const minX = Math.min(...boxes.map(b => b.x))
   const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL + (wideOf(w)!.socket ? 14 + 100 : 0) : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
   const height = Math.max(keysH, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz || is2mSocket(w) ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
@@ -254,12 +254,13 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
     for (const it of wd.items) {
       if (it.key !== undefined) continue
       const cx = it.col * CELL + CELL / 2
+      const hasSym = wd.items.some(o => o.kind === 'fanSym')
       const cy = it.kind === 'fanBar' || it.kind === 'dimm' ? CELL : it.row * CELL + CELL / 2
       if (mode !== 'icons') {
         const tallBox = it.kind === 'fanBar' || it.kind === 'dimm'
         const bw = tallBox ? 52 : CELL - 2, bh = tallBox ? CELL * 2 - 8 : CELL - 2
         g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh)
-        const label = it.kind === 'fanUp' ? 'FAN +' : it.kind === 'fanDown' ? 'FAN -' : it.kind === 'fanBar' ? 'FAN' : it.kind === 'dimm' ? 'DIMMER' : ''
+        const label = it.kind === 'fanUp' ? 'FAN +' : it.kind === 'fanDown' ? 'FAN -' : it.kind === 'fanBar' || it.kind === 'fanSym' ? 'FAN' : it.kind === 'dimm' ? 'DIMMER' : ''
         g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, cx, cy)
         continue
       }
@@ -267,8 +268,10 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
       if (it.kind === 'fanUp' || it.kind === 'fanDown') {
         g.beginPath(); g.roundRect(cx - 20, cy - 20, 40, 40, 8); g.stroke()
         g.lineWidth = 2; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath()
-        if (it.kind === 'fanUp') { g.moveTo(cx - 7, cy + 4); g.lineTo(cx, cy - 4); g.lineTo(cx + 7, cy + 4); fanSym(cx, CELL) } else { g.moveTo(cx - 7, cy - 4); g.lineTo(cx, cy + 4); g.lineTo(cx + 7, cy - 4) }
+        if (it.kind === 'fanUp') { g.moveTo(cx - 7, cy + 4); g.lineTo(cx, cy - 4); g.lineTo(cx + 7, cy + 4); if (!hasSym) fanSym(cx, CELL) } else { g.moveTo(cx - 7, cy - 4); g.lineTo(cx, cy + 4); g.lineTo(cx + 7, cy - 4) }
         g.strokeStyle = ink; g.stroke()
+      } else if (it.kind === 'fanSym') {
+        g.beginPath(); g.roundRect(cx - 20, cy - 20, 40, 40, 8); g.stroke(); fanSym(cx, cy)
       } else if (it.kind === 'ind') {
         g.beginPath(); g.roundRect(cx - 20, cy - 20, 40, 40, 8); g.stroke()
       } else if (it.kind === 'fanBar') {
@@ -278,6 +281,18 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
       } else {
         g.beginPath(); g.roundRect(cx - 23, cy - 60, 46, 120, 10); g.stroke()
         for (let i = 0; i < 8; i++) { const ty = cy - 46 + i * 13; g.beginPath(); g.moveTo(cx - 10, ty); g.lineTo(cx + 10, ty); g.stroke() }
+      }
+    }
+    if (wd.socket) {
+      const fx0 = wd.cols * CELL + 14, fy0 = CELL - 50
+      if (mode !== 'icons') {
+        g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx0 + 1, fy0 + 1, 98, 98)
+        g.fillStyle = '#111'; g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SOCKET', fx0 + 50, fy0 + 50)
+      } else {
+        g.fillStyle = isLight(plate || '#ffffff') ? '#efe9dc' : '#4a4a50'; g.beginPath(); g.roundRect(fx0 + 1, fy0 + 1, 98, 98, 5); g.fill()
+        g.fillStyle = '#1c1c20'; g.beginPath(); g.roundRect(fx0 + 7, fy0 + 7, 86, 86, 3); g.fill()
+        g.fillStyle = '#cfcfd2'; g.fillRect(fx0 + 47, fy0 + 16, 6, 18); g.fillRect(fx0 + 22, fy0 + 70, 18, 6); g.fillRect(fx0 + 60, fy0 + 70, 18, 6)
+        g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(fx0 + 50, fy0 + 52, 4.5, 0, Math.PI * 2); g.fill()
       }
     }
   }
