@@ -134,7 +134,7 @@ export const isWide = (variant: string): boolean => wideLayout(variant) !== null
 const wideKeys = (variant: string): number => (wideLayout(variant)?.items ?? []).filter(i => i.key !== undefined).length
 
 export const SIZES: SizeOption[] = [
-  { value: '2 Module', layout: [1, 1], variants: PRODUCTS_2M },
+  { value: '2 Module', layout: [1, 1], variants: ['2 Module', ...PRODUCTS_2M] },
   { value: '4 Module', layout: [2, 1], variants: ['4 Module', '4 Module 1 Socket (6A)', '4 Module 1 Socket (16A)', ...PRODUCTS_4M] },
   { value: '6 Module', layout: [3, 1], variants: ['6 Module', '6 Module 1 Socket (6A)', '6 Module 2 Socket (6A+6A)', '6 Module 1 Socket (16A)', '6 Module 2 Socket (16A+6A)', '6 Module 2 Socket (16A+16A)', ...PRODUCTS_6M] },
   { value: '8 Module', layout: [4, 1], variants: ['8 Module', '8 Module 1 Socket (6A)', '8 Module 2 Socket (6A+6A)', '8 Module 1 Socket (16A)', '8 Module 2 Socket (16A+6A)', '8 Module 2 Socket (16A+16A)', ...PRODUCTS_8M] },
