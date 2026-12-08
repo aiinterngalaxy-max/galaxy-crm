@@ -39,11 +39,24 @@ export function parseTrackingNumbers(input: string): { valid: string[]; invalid:
   return { valid, invalid }
 }
 
+/** Label created: still waiting for FedEx's first scan, so asked again sooner. */
+export const LABEL_REFRESH_AFTER_MS = 15 * 60 * 1000
+
+/**
+ * The supplier has printed the label but FedEx has not scanned the package yet.
+ * FedEx's code for this is OC ("Shipment information sent to FedEx"). Live tracking wins over the file.
+ */
+export function isLabelCreated(s: Shipment): boolean {
+  if (s.tracking?.statusCode === 'OC') return true
+  return /label created|shipment information sent/i.test(s.tracking?.status || s.fit?.status || '')
+}
+
 export function needsRefresh(s: Shipment, now: number): boolean {
   // Saved before weight, service etc. were kept: fetch once more, delivered or not.
   if (s.tracking && s.tracking.service === undefined) return true
   if (s.tracking?.delivered) return false
-  return !s.tracking || now - s.tracking.fetchedAt > REFRESH_AFTER_MS
+  if (!s.tracking) return true
+  return now - s.tracking.fetchedAt > (isLabelCreated(s) ? LABEL_REFRESH_AFTER_MS : REFRESH_AFTER_MS)
 }
 
 export type ShipmentBox = 'all' | 'transit' | 'documents' | 'payment' | 'cleared'
@@ -76,7 +89,9 @@ export function filterShipments(list: Shipment[], search: string, box: ShipmentB
   return list
     .filter(s => !s.removed && inBox(s, box))
     .filter(s => !needle || COLUMNS.some(([, value]) => value(s).toLowerCase().includes(needle)))
-    .sort((a, b) => shipDay(b).localeCompare(shipDay(a)) || b.createdAtMs - a.createdAtMs)
+    // Label created first (they have no ship date yet, so would otherwise sink to the bottom), then newest first.
+    .sort((a, b) => Number(isLabelCreated(b)) - Number(isLabelCreated(a)) ||
+      shipDay(b).localeCompare(shipDay(a)) || b.createdAtMs - a.createdAtMs)
 }
 
 // ─── FedEx Import Tool download (shipments.csv) ──────────────────────────────
