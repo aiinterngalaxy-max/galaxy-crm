@@ -160,6 +160,12 @@ export function formatInvoiceValue(value: string | undefined): string {
   return usd ? `$${usd[1]}` : v
 }
 
+/** Duties and taxes are charged in India, so the FiT number is rupees: 1234.8 → "₹1,234.80". */
+export function formatRupees(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return ''
+  return `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
 type Column = [string, (s: Shipment) => string]
 const col = (label: string, value: (s: Shipment) => string | undefined): Column => [label, s => value(s) || NONE]
 
@@ -171,7 +177,7 @@ export const COLUMNS: Column[] = [
   col('Ship date', s => trackDate(shipDay(s))),
   col('ETA', s => (s.tracking?.delivered ? '' : trackDate(s.tracking?.estimatedDelivery ?? ''))),
   col('Invoice value', s => formatInvoiceValue(s.fit?.invoiceValue)),
-  col('Duties and taxes charges', s => s.fit?.dutiesCharges?.toFixed(2)),
+  col('Duties and taxes charges', s => formatRupees(s.fit?.dutiesCharges)),
   col('Duties and taxes status', s => s.fit?.dutiesStatus),
   col('Product', s => s.tracking?.contents),
   col('Shipper company', s => s.fit?.supplierCompany),
@@ -186,3 +192,7 @@ export const COLUMNS: Column[] = [
   col('Received at', s => s.tracking?.receivedAt),
   col('Broker option', s => s.fit?.brokerOption),
 ]
+
+/** Shown in the details panel and the download, but not as a table column. */
+const NOT_IN_TABLE = ['Product']
+export const TABLE_COLUMNS: Column[] = COLUMNS.filter(([label]) => !NOT_IN_TABLE.includes(label))

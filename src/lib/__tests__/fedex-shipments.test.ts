@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  COLUMNS, NONE, filterShipments, formatInvoiceValue, inBox, parseTrackingNumbers, readFitRows, trackDate, type Shipment,
+  COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
 // Hand-made sample in the shape of FedEx's Track reply; not a real shipment.
@@ -149,7 +149,7 @@ describe('FedEx Import Tool file', () => {
     expect(values[0]).toBe('123456789012')
     expect(values.slice(1).every(v => v === NONE)).toBe(true)
     const shown = Object.fromEntries(COLUMNS.map(([label, value]) => [label, value({ ...bare, fit: row.fit })]))
-    expect(shown).toMatchObject({ 'Shipper company': 'ACME, LTD', 'Duties and taxes charges': '1234.80', Product: NONE, 'Service type': NONE })
+    expect(shown).toMatchObject({ 'Shipper company': 'ACME, LTD', 'Duties and taxes charges': '₹1,234.80', Product: NONE, 'Service type': NONE })
   })
 
   it('counts boxes; delivered shipments only count in all', () => {
@@ -169,6 +169,20 @@ describe('shipment helpers', () => {
     expect(formatInvoiceValue('100.00 EUR')).toBe('100.00 EUR')
     expect(formatInvoiceValue('')).toBe('')
     expect(formatInvoiceValue(undefined)).toBe('')
+  })
+
+  it('shows duties and taxes in rupees', () => {
+    expect(formatRupees(1234.8)).toBe('₹1,234.80')
+    expect(formatRupees(123456.5)).toBe('₹1,23,456.50')
+    expect(formatRupees(0)).toBe('₹0.00')
+    expect(formatRupees(null)).toBe('')
+    expect(formatRupees(undefined)).toBe('')
+  })
+
+  it('keeps Product out of the table but in the details and download', () => {
+    expect(TABLE_COLUMNS.map(([label]) => label)).not.toContain('Product')
+    expect(COLUMNS.map(([label]) => label)).toContain('Product')
+    expect(TABLE_COLUMNS[0][0]).toBe('Tracking number')
   })
 
   it('reads pasted tracking numbers', () => {
