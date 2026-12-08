@@ -221,5 +221,7 @@ describe('icon chart from the SO', () => {
     expect(autoTouches('4 Module', '4M 2 GANG + 1 FAN + SOCKET')[0].keys).toBe(2)
     expect(autoTouches('4 Module', '4M 4 GANG + 2 FAN')[0].keys).toBe(4)
     expect(autoTouches('4 Module', '4M 4 GANG + SOCKET')[0].keys).toBe(4)
+    expect(autoTouches('4 Module', '4M 6 GANG + 1 FAN')[0].keys).toBe(6)
+    expect(autoTouches('4 Module', '4M 8 GANG')[0].keys).toBe(8)
   })
 })

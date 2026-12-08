@@ -78,8 +78,8 @@ const KEYS_2M: Record<string, number> = {
 export const isStacked = (name: string): boolean => name === '2M 1 (30A) 1 GANG' || name === '2M 3 GANG'
 
 /** 4 Module products: a touch / fan area on the left and, for most, a socket (or USB + C type) on the right. */
-export const PRODUCTS_4M = ['4M 2 GANG + 1 FAN + SOCKET', '4M 2 GANG + 1 FAN + USB + C TYPE', '4M 4 GANG + SOCKET', '4M 4 GANG + USB + C TYPE', '4M 4 GANG + 2 FAN']
-const KEYS_4M: Record<string, number> = { '4M 2 GANG + 1 FAN + SOCKET': 2, '4M 2 GANG + 1 FAN + USB + C TYPE': 2, '4M 4 GANG + SOCKET': 4, '4M 4 GANG + USB + C TYPE': 4, '4M 4 GANG + 2 FAN': 4 }
+export const PRODUCTS_4M = ['4M 2 GANG + 1 FAN + SOCKET', '4M 2 GANG + 1 FAN + USB + C TYPE', '4M 4 GANG + SOCKET', '4M 4 GANG + USB + C TYPE', '4M 4 GANG + 2 FAN', '4M 6 GANG + 1 FAN', '4M 8 GANG']
+const KEYS_4M: Record<string, number> = { '4M 2 GANG + 1 FAN + SOCKET': 2, '4M 2 GANG + 1 FAN + USB + C TYPE': 2, '4M 4 GANG + SOCKET': 4, '4M 4 GANG + USB + C TYPE': 4, '4M 4 GANG + 2 FAN': 4, '4M 6 GANG + 1 FAN': 6, '4M 8 GANG': 8 }
 export const isProduct4M = (name: string): boolean => name in KEYS_4M
 /** what sits on the right of a 4M product: a universal socket, USB + C type, or nothing */
 export const rightOf4M = (name: string): 'socket' | 'usb' | null => (/USB/i.test(name) ? 'usb' : /SOCKET/i.test(name) ? 'socket' : null)
