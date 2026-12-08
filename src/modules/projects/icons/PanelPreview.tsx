@@ -48,22 +48,24 @@ function FanSymbol({ color }: { color: string }) {
 }
 
 /** Right half of a 4M product: a universal socket, with a C type and a USB port beside it when `usb` */
-function SocketFace4M({ usb, light }: { usb: boolean; light: boolean }) {
+function SocketFace4M({ usb, light, px = 92 }: { usb: boolean; light: boolean; px?: number }) {
   const w = usb ? 150 : 100
+  // on a light plate the real socket is a white face with black pins; on a dark plate a dark face with pale pins
+  const face = light ? '#fbfaf6' : '#1c1c20', pin = light ? '#1c1c20' : '#cfcfd2', hub = light ? '#4a4a50' : '#8a8a90', port = light ? '#fbfaf6' : '#0c0c0f'
   return (
-    <svg width={usb ? 124 : 92} height={92} viewBox={`0 0 ${w} 100`} aria-label={usb ? 'Socket with USB and C type' : 'Socket'}>
-      <rect x="1" y="1" width={w - 2} height="98" rx="5" fill={light ? '#efe9dc' : '#4a4a50'} />
-      <rect x="7" y="7" width={w - 14} height="86" rx="3" fill="#1c1c20" />
-      <rect x="47" y="16" width="6" height="18" rx="2" fill="#cfcfd2" />
-      <circle cx="50" cy="52" r="4.5" fill="#8a8a90" />
-      <rect x="22" y="70" width="18" height="6" rx="2" fill="#cfcfd2" />
-      <rect x="60" y="70" width="18" height="6" rx="2" fill="#cfcfd2" />
+    <svg width={usb ? px * 1.35 : px} height={px} viewBox={`0 0 ${w} 100`} aria-label={usb ? 'Socket with USB and C type' : 'Socket'}>
+      <rect x="1" y="1" width={w - 2} height="98" rx="5" fill={light ? '#dcd8cc' : '#4a4a50'} />
+      <rect x="7" y="7" width={w - 14} height="86" rx="3" fill={face} />
+      <rect x="47" y="16" width="6" height="18" rx="2" fill={pin} />
+      <circle cx="50" cy="52" r="4.5" fill={hub} />
+      <rect x="22" y="70" width="18" height="6" rx="2" fill={pin} />
+      <rect x="60" y="70" width="18" height="6" rx="2" fill={pin} />
       {usb && (
         <g>
-          <line x1="98" y1="14" x2="98" y2="86" stroke="#3a3a40" strokeWidth="1" />
-          <rect x="108" y="22" width="26" height="10" rx="5" fill="#0c0c0f" stroke="#cfcfd2" strokeWidth="1.5" />
-          <rect x="110" y="52" width="22" height="30" rx="2" fill="#0c0c0f" stroke="#cfcfd2" strokeWidth="1.5" />
-          <rect x="114" y="58" width="14" height="5" fill="#cfcfd2" />
+          <line x1="98" y1="14" x2="98" y2="86" stroke={light ? '#c9c5b8' : '#3a3a40'} strokeWidth="1" />
+          <rect x="108" y="22" width="26" height="10" rx="5" fill={port} stroke={pin} strokeWidth="1.5" />
+          <rect x="110" y="52" width="22" height="30" rx="2" fill={port} stroke={pin} strokeWidth="1.5" />
+          <rect x="114" y="58" width="14" height="5" fill={pin} />
         </g>
       )}
     </svg>
@@ -581,19 +583,23 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
       const red = '#e5484d'
       const rowOf = (r: 0 | 1 | 2 | 3) => [1, 3, 5, 6][r]
       const tall = { gridRow: '1 / span 3' } as const
+      const P12 = { x0: 23, dx: 13.75, rows: [18.5, 37.5, 60.5, 82.5] }
       return (
         <div className="w-full" style={{ maxWidth: VITRUM_WIDTH[modules] ?? 470, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '22px 26px',
           boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
           border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
-          <div className="grid items-center justify-items-center" style={{ gridTemplateColumns: `repeat(${wide.cols}, 1fr)${wide.socket ? ' 1.5fr' : ''}`, gridTemplateRows: wide.sockets2 ? '44px 26px 44px 14px 44px 44px' : '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
+          <div className={wide.sockets2 ? 'relative' : 'grid items-center justify-items-center'} style={wide.sockets2 ? { aspectRatio: '1.53 / 1', margin: '-22px -26px' } : { gridTemplateColumns: `repeat(${wide.cols}, 1fr)${wide.socket ? ' 1.5fr' : ''}`, gridTemplateRows: '44px 26px 44px', rowGap: 4, columnGap: 8 }}>
             {wide.items.map((it, n) => {
-              const at = { gridColumn: it.col + 1, gridRow: rowOf(it.row) }
+              // 12 Module plates place everything by percentage on a 3:2 plate; the others sit on a grid
+              const at = wide.sockets2
+                ? { position: 'absolute' as const, left: `${P12.x0 + it.col * P12.dx}%`, top: `${P12.rows[it.row]}%`, transform: 'translate(-50%, -50%)' }
+                : { gridColumn: it.col + 1, gridRow: rowOf(it.row) }
               if (it.kind === 'key' || it.kind === 'hp') return <div key={n} style={at}>{touchBtn(it.key!, { round: wide.round, hp: it.kind === 'hp' })}</div>
               if (it.kind === 'fanUp' || it.kind === 'fanDown') {
                 return (
                   <Fragment key={n}>
                     <div style={at}>{fanBtn(it.kind === 'fanUp')}</div>
-                    {it.kind === 'fanUp' && !wide.items.some(o => o.kind === 'fanSym') && <div style={{ gridColumn: it.col + 1, gridRow: 2 }}><FanSymbol color={red} /></div>}
+                    {it.kind === 'fanUp' && !wide.sockets2 && !wide.items.some(o => o.kind === 'fanSym') && <div style={{ gridColumn: it.col + 1, gridRow: 2 }}><FanSymbol color={red} /></div>}
                   </Fragment>
                 )
               }
@@ -617,7 +623,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 </div>
               )
             })}
-            {wide.sockets2 && [0, wide.cols - 1].map(c => <div key={'s' + c} style={{ gridColumn: c + 1, gridRow: '5 / span 2' }} className="flex items-center justify-center"><SocketFace4M usb={false} light={light} /></div>)}
+            {wide.sockets2 && [0, wide.cols - 1].map(c => <div key={'s' + c} style={{ position: 'absolute', left: `${P12.x0 + c * P12.dx}%`, top: '71%', transform: 'translate(-50%, -50%)' }}><SocketFace4M usb={false} light={light} px={118} /></div>)}
             {wide.socket && <div style={{ gridColumn: wide.cols + 1, ...tall }} className="flex items-center"><SocketFace4M usb={false} light={light} /></div>}
           </div>
         </div>

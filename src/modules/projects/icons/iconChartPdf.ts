@@ -77,6 +77,7 @@ const SOCKET_ROW_H = 118
 const isFan2m = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === FAN_2M
 /** top of a wide-plate row: rows 2-3 are the band between two sockets, set a little lower */
 const wideY = (row: number) => (row < 2 ? row * CELL : CELL * 2 + 14 + (row - 2) * CELL)
+const wideMargin = (w: Wizard) => (wideOf(w)?.sockets2 ? 10 : 0)
 const wideOf = (w: Wizard) => (w.panel !== 'Elysia' ? wideLayout(w.sizeVariant) : null)
 const is4m = (w: Wizard) => w.panel !== 'Elysia' && isProduct4M(w.sizeVariant)
 /** 4M products: where the keys sit, the fan squares (x centre, up / down), and the right-hand socket face */
@@ -114,7 +115,7 @@ function keyLayout(w: Wizard): Box[] {
   if (isFan2m(w)) return [box(0, 0), box(0, CELL)]
   if (is4m(w)) return layout4m(w.sizeVariant).keys.map(([x, y]) => box(x, y))
   const wd = wideOf(w)
-  if (wd) return wd.items.filter(i => i.key !== undefined).sort((a, b) => a.key! - b.key!).map(i => box(i.col * CELL, wideY(i.row)))
+  if (wd) return wd.items.filter(i => i.key !== undefined).sort((a, b) => a.key! - b.key!).map(i => box(i.col * CELL + wideMargin(w), wideY(i.row)))
   if (w.panel !== 'Elysia' && isStacked(w.sizeVariant)) return grid(1)
   if (w.panel !== 'Elysia' && chartExtras(w)) return grid(extrasKeyCols(n))
   if (w.panel !== 'Elysia') return (isHoriz(w) ? grid(5, 60, CELL) : grid(chartCols(n)))
@@ -158,6 +159,21 @@ function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, he
   if (frame) { g.strokeStyle = frame; g.lineWidth = 8; g.strokeRect(4, 4, width - 8, height - 8) }
 }
 
+/** Universal socket face (optionally with C type + USB beside it): white face and black pins on a light plate, dark face and pale pins on a dark one */
+function drawWideSocket(g: CanvasRenderingContext2D, x: number, y: number, light: boolean, fw = 100, usb = false) {
+  const face = light ? '#fbfaf6' : '#1c1c20', pin = light ? '#1c1c20' : '#cfcfd2'
+  g.fillStyle = light ? '#dcd8cc' : '#4a4a50'; g.beginPath(); g.roundRect(x + 1, y + 1, fw - 2, 98, 5); g.fill()
+  g.fillStyle = face; g.beginPath(); g.roundRect(x + 7, y + 7, fw - 14, 86, 3); g.fill()
+  g.fillStyle = pin; g.fillRect(x + 47, y + 16, 6, 18); g.fillRect(x + 22, y + 70, 18, 6); g.fillRect(x + 60, y + 70, 18, 6)
+  g.fillStyle = light ? '#4a4a50' : '#8a8a90'; g.beginPath(); g.arc(x + 50, y + 52, 4.5, 0, Math.PI * 2); g.fill()
+  if (usb) {
+    g.strokeStyle = pin; g.lineWidth = 1.5; g.fillStyle = light ? '#fbfaf6' : '#0c0c0f'
+    g.beginPath(); g.roundRect(x + 108, y + 22, 26, 10, 5); g.fill(); g.stroke()
+    g.beginPath(); g.roundRect(x + 110, y + 52, 22, 30, 2); g.fill(); g.stroke()
+    g.fillStyle = pin; g.fillRect(x + 114, y + 58, 14, 5)
+  }
+}
+
 /** One chart image for a panel: the icons, or the wire-load labels in the same shape. */
 export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers'): Promise<{ url: string; w: number; h: number } | null> {
   const ids = keyIds(w)
@@ -169,7 +185,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
   const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
   const minX = Math.min(...boxes.map(b => b.x))
   const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL + (wideOf(w)!.socket ? 14 + 100 : 0) : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL + (wideOf(w)!.socket ? 14 + 100 : 0) + wideMargin(w) * 2 : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
   const height = Math.max(keysH, wideOf(w)?.sockets2 ? CELL * 4 + 14 : 0, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz || is2mSocket(w) ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
@@ -255,7 +271,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
     }
     for (const it of wd.items) {
       if (it.key !== undefined) continue
-      const cx = it.col * CELL + CELL / 2
+      const cx = it.col * CELL + CELL / 2 + wideMargin(w)
       const hasSym = wd.items.some(o => o.kind === 'fanSym')
       const cy = it.kind === 'fanBar' || it.kind === 'dimm' ? CELL : wideY(it.row) + CELL / 2
       if (mode !== 'icons') {
@@ -294,15 +310,12 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
     if (wd.sockets2) {
       const cyS = wideY(2) + CELL
       for (const col of [0, wd.cols - 1]) {
-        const fx0 = col * CELL + CELL / 2 - 50, fy0 = cyS - 50
+        const fx0 = col * CELL + CELL / 2 - 50 + wideMargin(w), fy0 = cyS - 50
         if (mode !== 'icons') {
           g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx0 + 1, fy0 + 1, 98, 98)
           g.fillStyle = '#111'; g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SOCKET', fx0 + 50, fy0 + 50)
         } else {
-          g.fillStyle = isLight(plate || '#ffffff') ? '#efe9dc' : '#4a4a50'; g.beginPath(); g.roundRect(fx0 + 1, fy0 + 1, 98, 98, 5); g.fill()
-          g.fillStyle = '#1c1c20'; g.beginPath(); g.roundRect(fx0 + 7, fy0 + 7, 86, 86, 3); g.fill()
-          g.fillStyle = '#cfcfd2'; g.fillRect(fx0 + 47, fy0 + 16, 6, 18); g.fillRect(fx0 + 22, fy0 + 70, 18, 6); g.fillRect(fx0 + 60, fy0 + 70, 18, 6)
-          g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(fx0 + 50, fy0 + 52, 4.5, 0, Math.PI * 2); g.fill()
+          drawWideSocket(g, fx0, fy0, isLight(plate || '#ffffff'))
         }
       }
     }
@@ -312,10 +325,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
         g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx0 + 1, fy0 + 1, 98, 98)
         g.fillStyle = '#111'; g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SOCKET', fx0 + 50, fy0 + 50)
       } else {
-        g.fillStyle = isLight(plate || '#ffffff') ? '#efe9dc' : '#4a4a50'; g.beginPath(); g.roundRect(fx0 + 1, fy0 + 1, 98, 98, 5); g.fill()
-        g.fillStyle = '#1c1c20'; g.beginPath(); g.roundRect(fx0 + 7, fy0 + 7, 86, 86, 3); g.fill()
-        g.fillStyle = '#cfcfd2'; g.fillRect(fx0 + 47, fy0 + 16, 6, 18); g.fillRect(fx0 + 22, fy0 + 70, 18, 6); g.fillRect(fx0 + 60, fy0 + 70, 18, 6)
-        g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(fx0 + 50, fy0 + 52, 4.5, 0, Math.PI * 2); g.fill()
+        drawWideSocket(g, fx0, fy0, isLight(plate || '#ffffff'))
       }
     }
   }
@@ -351,18 +361,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
         g.fillStyle = '#111'; g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
         g.fillText('SOCKET', fx0 + fw / 2, fy0 + (usb ? 40 : 50)); if (usb) g.fillText('USB + C TYPE', fx0 + fw / 2, fy0 + 60)
       } else {
-        const dark = !isLight(plate || '#ffffff')
-        g.fillStyle = dark ? '#4a4a50' : '#efe9dc'; g.beginPath(); g.roundRect(fx0 + 1, fy0 + 1, fw - 2, 98, 5); g.fill()
-        g.fillStyle = '#1c1c20'; g.beginPath(); g.roundRect(fx0 + 7, fy0 + 7, fw - 14, 86, 3); g.fill()
-        g.fillStyle = '#cfcfd2'
-        g.fillRect(fx0 + 47, fy0 + 16, 6, 18); g.fillRect(fx0 + 22, fy0 + 70, 18, 6); g.fillRect(fx0 + 60, fy0 + 70, 18, 6)
-        g.fillStyle = '#8a8a90'; g.beginPath(); g.arc(fx0 + 50, fy0 + 52, 4.5, 0, Math.PI * 2); g.fill()
-        if (usb) {
-          g.strokeStyle = '#cfcfd2'; g.lineWidth = 1.5; g.fillStyle = '#0c0c0f'
-          g.beginPath(); g.roundRect(fx0 + 108, fy0 + 22, 26, 10, 5); g.fill(); g.stroke()
-          g.beginPath(); g.roundRect(fx0 + 110, fy0 + 52, 22, 30, 2); g.fill(); g.stroke()
-          g.fillStyle = '#cfcfd2'; g.fillRect(fx0 + 114, fy0 + 58, 14, 5)
-        }
+        drawWideSocket(g, fx0, fy0, isLight(plate || '#ffffff'), usb ? fw : 100, usb)
       }
     }
   }
