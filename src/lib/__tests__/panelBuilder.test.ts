@@ -214,4 +214,12 @@ describe('icon chart from the SO', () => {
     expect(autoTouches('2 Module', '2M 2 GANG + 1 FAN')[0].keys).toBe(2)
     expect(autoTouches('2 Module', '2M SOCKET')[0].keys).toBe(1)
   })
+
+  it('4 Module offers the five products with their own key counts and no auto socket', () => {
+    const v = SIZES.find(s => s.value === '4 Module')!.variants
+    expect(v).toEqual(expect.arrayContaining(['4M 2 GANG + 1 FAN + SOCKET', '4M 2 GANG + 1 FAN + USB + C TYPE', '4M 4 GANG + SOCKET', '4M 4 GANG + USB + C TYPE', '4M 4 GANG + 2 FAN']))
+    expect(autoTouches('4 Module', '4M 2 GANG + 1 FAN + SOCKET')[0].keys).toBe(2)
+    expect(autoTouches('4 Module', '4M 4 GANG + 2 FAN')[0].keys).toBe(4)
+    expect(autoTouches('4 Module', '4M 4 GANG + SOCKET')[0].keys).toBe(4)
+  })
 })
