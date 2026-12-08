@@ -154,7 +154,7 @@ function paintPlate(g: CanvasRenderingContext2D, slabs: Box[], width: number, he
 }
 
 /** One chart image for a panel: the icons, or the wire-load labels in the same shape. */
-export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ url: string; w: number; h: number } | null> {
+export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers'): Promise<{ url: string; w: number; h: number } | null> {
   const ids = keyIds(w)
   if (!ids.length) return null
   const boxes = chartLayout(w)
@@ -184,7 +184,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   // the socket, drawn in its own column at the left or right end
   const drawSocket = (amp: string, sx: number, top = 0, h = height) => {
     const mx = sx + SOCKET_W / 2, my = top + h / 2
-    if (mode === 'loads') {
+    if (mode !== 'icons') {
       g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(sx + 1, top + 1, SOCKET_W - 2, h - 2)
       g.fillStyle = '#111'; g.font = '700 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText('SOCKET', mx, my - 8); g.fillText(amp, mx, my + 10)
@@ -213,7 +213,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
     const fx = CELL + CELL / 2, midY = CELL
     ;([[CELL / 2, 'FAN +', true], [CELL + CELL / 2, 'FAN -', false]] as const).forEach(([cy, label, up]) => {
-      if (mode === 'loads') {
+      if (mode !== 'icons') {
         g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(CELL + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2)
         g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, fx, cy)
         return
@@ -242,7 +242,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
     L.fanX.forEach(fx => {
       ;([[CELL / 2, 'FAN +', true], [CELL + CELL / 2, 'FAN -', false]] as const).forEach(([cy, label, up]) => {
-        if (mode === 'loads') {
+        if (mode !== 'icons') {
           g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2)
           g.fillStyle = '#111'; g.font = '700 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, fx, cy)
           return
@@ -263,7 +263,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     if (mode === 'icons' && !L.fans && L.right) { g.fillStyle = ink; g.beginPath(); g.arc(CELL / 2, CELL, 3, 0, Math.PI * 2); g.fill() }
     if (L.right) {
       const fx0 = L.faceX, fy0 = CELL - 50, fw = L.faceW, usb = L.right === 'usb'
-      if (mode === 'loads') {
+      if (mode !== 'icons') {
         g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(fx0 + 1, fy0 + 1, fw - 2, 98)
         g.fillStyle = '#111'; g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
         g.fillText('SOCKET', fx0 + fw / 2, fy0 + (usb ? 40 : 50)); if (usb) g.fillText('USB + C TYPE', fx0 + fw / 2, fy0 + 60)
@@ -288,7 +288,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
     const ink = plate ? (isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)') : '#111'
     const bodyH = height - (horiz ? SOCKET_ROW_H : 0)
     const square = (cx: number, cy: number, label: string, paint: () => void) => {
-      if (mode === 'loads') {
+      if (mode !== 'icons') {
         g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - EXTRA_COL_W / 2 + 1, cy - CELL / 2 + 1, EXTRA_COL_W - 2, CELL - 2)
         g.fillStyle = '#111'; g.font = '700 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, cx, cy, EXTRA_COL_W - 6)
         return
@@ -301,7 +301,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
       const cx = exStart + ci * EXTRA_COL_W + EXTRA_COL_W / 2
       if (c === 'dimm') {
         const sy = 10, sh = bodyH - 20, sw = 46
-        if (mode === 'loads') {
+        if (mode !== 'icons') {
           g.strokeStyle = '#222'; g.lineWidth = 2; g.strokeRect(cx - sw / 2, sy, sw, sh)
           g.fillStyle = '#111'; g.font = '700 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('DIMMER', cx, sy + sh / 2)
         } else {
@@ -364,6 +364,19 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
         g.drawImage(tint, mx - size / 2, my - size / 2, size, size)
         g.shadowColor = 'transparent'; g.shadowBlur = 0
       }
+    } else if (mode === 'numbers') {
+      // the icon in plain black with its sheet number under it, in the same boxes as the wire load chart
+      const icon = iconById(w.icons[ids[i]] ?? '')
+      const img = icon ? await loadImage(icon.src) : null
+      if (icon && img) {
+        const size = Math.min(44, bh - 34, bw - 14)
+        const tint = document.createElement('canvas'); tint.width = tint.height = 128
+        const tg = tint.getContext('2d')!
+        tg.drawImage(img, 0, 0, 128, 128); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#111'; tg.fillRect(0, 0, 128, 128)
+        g.drawImage(tint, mx - size / 2, my - size / 2 - 9, size, size)
+        g.fillStyle = '#111'; g.font = '700 17px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+        g.fillText(icon.name.replace(/^\S+\s+/, ''), mx, my + size / 2 - 2, bw - 8)
+      }
     } else {
       const label = loadLabel(w, ids[i]).trim().toUpperCase()
       if (label) {
@@ -380,15 +393,15 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   return { url: c.toDataURL('image/png'), w: width, h: height }
 }
 
-/** Landscape A4 icon chart, room by room: area, panel, icon chart, wire load chart, colour, qty. */
+/** Landscape A4 icon chart, room by room: area, panel, icon chart, wire load chart, icon numbers, colour, qty. */
 export async function buildIconChartPdf(items: Wizard[], client: string): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
   const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight()
   const M = 28
   const cols = [
-    { k: 'Sr', w: 34 }, { k: 'Area', w: 90 }, { k: 'Panel', w: 108 }, { k: 'Icon Chart', w: 190 },
-    { k: 'Wire Load Chart', w: 200 }, { k: 'Color', w: 100 }, { k: 'Qty', w: 40 },
+    { k: 'Sr', w: 30 }, { k: 'Area', w: 80 }, { k: 'Panel', w: 96 }, { k: 'Icon Chart', w: 160 },
+    { k: 'Wire Load Chart', w: 160 }, { k: 'Icon Numbers', w: 160 }, { k: 'Color', w: 70 }, { k: 'Qty', w: 30 },
   ]
   const x0 = (i: number) => M + cols.slice(0, i).reduce((n, c) => n + c.w, 0)
   const tableW = cols.reduce((n, c) => n + c.w, 0)
@@ -420,21 +433,22 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
     for (const w of grp.items) {
       const icons = await chartImage(w, 'icons')
       const loads = await chartImage(w, 'loads')
+      const numbers = await chartImage(w, 'numbers')
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
       const socketLines: string[] = socketSummary(w) ? doc.splitTextToSize(socketSummary(w), cols[2].w - 8) : []
       const extraH = socketLines.length * 8
       // both charts share one scale, shrunk so the wider one fits its column
-      const sc = Math.min(scale, ...[[icons, 3], [loads, 4]].flatMap(([c, col]) => (c ? [(cols[col as number].w - 10) / (c as { w: number }).w] : [])))
+      const sc = Math.min(scale, ...[[icons, 3], [loads, 4], [numbers, 5]].flatMap(([c, col]) => (c ? [(cols[col as number].w - 10) / (c as { w: number }).w] : [])))
       const labelLines: string[] = (doc.setFont('helvetica', 'bold'), doc.setFontSize(10), doc.splitTextToSize(panelLabel(w), cols[2].w - 8))
       const rowH = Math.max(34, (icons ? icons.h * sc : 0) + 12, 34 + extraH + Math.max(0, labelLines.length - 1) * 11)
-      rows.push({ w, icons, loads, socketLines, extraH, rowH, sc, labelLines })
+      rows.push({ w, icons, loads, numbers, socketLines, extraH, rowH, sc, labelLines })
     }
     // a room that fits on one page is not split: it starts on the next page instead
     const roomH = rows.reduce((n, r) => n + r.rowH, 0)
     if (y > top && y + roomH > PH - M && top + roomH <= PH - M) { doc.addPage(); y = header() }
     let first = true
     let continued = false
-    for (const { w, icons, loads, socketLines, extraH, rowH, sc, labelLines } of rows) {
+    for (const { w, icons, loads, numbers, socketLines, extraH, rowH, sc, labelLines } of rows) {
       if (y + rowH > PH - M) { doc.addPage(); y = header(); continued = !first; first = true }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
@@ -450,12 +464,12 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
       doc.text(`${w.panel} · ${w.material}`, x0(2) + cols[2].w / 2, panelY + 10 + extraLines, { align: 'center', maxWidth: cols[2].w - 6 })
       if (socketLines.length) { doc.setFontSize(7); doc.text(socketLines, x0(2) + cols[2].w / 2, panelY + 20 + extraLines, { align: 'center' }) }
       // same size and position in their columns, so the two charts read as one pair
-      for (const [chart, col] of [[icons, 3], [loads, 4]] as const) {
+      for (const [chart, col] of [[icons, 3], [loads, 4], [numbers, 5]] as const) {
         if (chart) doc.addImage(chart.url, 'PNG', x0(col) + (cols[col].w - chart.w * sc) / 2, y + (rowH - chart.h * sc) / 2, chart.w * sc, chart.h * sc)
       }
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
-      doc.text((w.color || '—').toUpperCase(), x0(5) + cols[5].w / 2, y + rowH / 2 + 3, { align: 'center' })
-      doc.text(String(w.qty), x0(6) + cols[6].w / 2, y + rowH / 2 + 3, { align: 'center' })
+      doc.text((w.color || '—').toUpperCase(), x0(6) + cols[6].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[6].w - 6 })
+      doc.text(String(w.qty), x0(7) + cols[7].w / 2, y + rowH / 2 + 3, { align: 'center' })
       y += rowH
     }
   }
