@@ -15,8 +15,9 @@ Where both have a value (status, from, service, packages, handling) live trackin
 
 ## Only in the FiT file
 Actions, assigned to, invoice value, duties and taxes charges and status, shipper company and name,
-recipient name and company, broker option, account number. The file names no currency for duties,
-so the number is shown as it is. Product appears only if FedEx tracking sends package contents.
+recipient name and company, broker option, account number. The file names no currency for duties;
+they are charged in India, so the number is shown in rupees (₹). Product appears only if FedEx tracking
+sends package contents, and only in the details panel and the download, not as a table column.
 
 ## Routine
 1. Daily: nothing. Mail numbers are added and tracking updates by itself.

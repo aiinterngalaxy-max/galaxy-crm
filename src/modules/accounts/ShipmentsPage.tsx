@@ -10,7 +10,7 @@ import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, needsRefresh, parseTrackingNumbers, readFitRows, trackDate,
+  BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
   type Shipment, type ShipmentBox, type TrackResult,
 } from './shipments'
 
@@ -442,14 +442,14 @@ export function ShipmentsPage() {
             <table className="w-full text-xs whitespace-nowrap">
               <thead>
                 <tr className="border-b border-gray-800 text-left text-[10px] uppercase tracking-wider text-gray-500">
-                  {COLUMNS.map(([label], i) => <th key={label} className="px-3 py-2">{label}{i === 0 && <span className="sr-only"> (open for details)</span>}</th>)}
+                  {TABLE_COLUMNS.map(([label], i) => <th key={label} className="px-3 py-2">{label}{i === 0 && <span className="sr-only"> (open for details)</span>}</th>)}
                 </tr>
               </thead>
               <tbody>
                 {rows.map(s => (
                   <tr key={s.id} onClick={() => openDetails(s.id)}
                     className={cn('group cursor-pointer border-b border-gray-800/60 last:border-0 hover:bg-gray-800/30', openId === s.id && 'bg-gray-800/40')}>
-                    {COLUMNS.map(([label, value], i) => (
+                    {TABLE_COLUMNS.map(([label, value], i) => (
                       <td key={label} className="px-3 py-2.5 text-gray-300 max-w-[16rem] truncate" title={i === 0 ? 'View details' : value(s)}>
                         {i === 0
                           ? (
