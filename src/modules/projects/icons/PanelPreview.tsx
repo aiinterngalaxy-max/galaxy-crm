@@ -515,6 +515,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
         boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
         border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
         <div className="flex justify-center relative mb-2" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
+          <div className="relative">
           <button type="button" onClick={() => toggleOrPlace(placed[0].id, 0)} aria-label="Socket plate touch"
             className="w-[56px] h-[24px] rounded-md flex items-center justify-center hover:brightness-125 transition" style={{ background: 'transparent', border: `1.5px solid ${ring2}` }}>
             {icon && (
@@ -522,6 +523,13 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 style={{ background: lit ? onColor(light) : OFF, WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`, WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
             )}
           </button>
+          {icon && onClearIcon && (
+            <button type="button" onClick={() => onClearIcon(placed[0].id, 0)} title="Remove this icon" aria-label="Remove this icon"
+              className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow">
+              <X className="w-3 h-3" />
+            </button>
+          )}
+          </div>
         </div>
         <div className="flex justify-center">{socketBox(sockets[0], 0, 'left', true)}</div>
       </div>
@@ -539,6 +547,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
       const lit = !!on[id] || hover === id
       return (
         <div className="flex justify-center" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
+          <div className="relative">
           <button type="button" onClick={() => toggleOrPlace(placed[0].id, k)} aria-label={`Fan plate touch ${k + 1}`}
             className="w-[44px] h-[44px] rounded-lg flex items-center justify-center hover:brightness-125 transition" style={{ background: 'transparent', border: `1.5px solid ${ring2}` }}>
             {icon && (
@@ -546,6 +555,13 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
                 style={{ background: lit ? onColor(light) : OFF, WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`, WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
             )}
           </button>
+          {icon && onClearIcon && (
+            <button type="button" onClick={() => onClearIcon(placed[0].id, k)} title="Remove this icon" aria-label="Remove this icon"
+              className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-500 hover:bg-red-400 text-white flex items-center justify-center shadow">
+              <X className="w-3 h-3" />
+            </button>
+          )}
+          </div>
         </div>
       )
     }
