@@ -370,7 +370,19 @@ function IconsBuilder({ projectId }: { projectId: string }) {
     a.click()
   }
 
+  // which panel, material, size and product is on screen, shown above every preview (Elysia and Touch Panel)
+  const selectionLabel = w.size ? (
+    <div className="mb-2" data-testid="selection-label">
+      <div className="text-[11px] text-gray-500">{[w.panel, w.material].filter(Boolean).join(' · ')}</div>
+      <div className="text-sm font-bold text-yellow-400">
+        {w.size}{w.sizeVariant && w.sizeVariant !== w.size ? <span className="text-gray-100"> · {w.sizeVariant}</span> : null}
+      </div>
+    </div>
+  ) : null
+
   const preview = (opts?: { interactive?: boolean }) => (
+    <>
+    {selectionLabel}
     <PanelPreview
       size={w.size}
       variant={w.sizeVariant}
@@ -383,6 +395,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
       onClearIcon={opts?.interactive ? clearIcon : undefined}
       onRemove={step === 3 && w.panel !== 'Elysia' ? id => setW(p => removeAccessory(p, id)) : undefined}
     />
+    </>
   )
 
   const noSize = <p className="text-sm text-gray-500 py-6">Choose a size first.</p>

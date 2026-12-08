@@ -210,9 +210,10 @@ describe('icon chart from the SO', () => {
     expect(w.loads?.['touch:2']).toBe('CHANDELIER')
   })
 
-  it('2 Module offers exactly the seven products, each with its own key count', () => {
+  it('2 Module offers the plain 2 Module first, then the seven products, each with its own key count', () => {
     expect(SIZES.find(s => s.value === '2 Module')).toBeTruthy()
-    expect(SIZES.find(s => s.value === '2 Module')?.variants).toHaveLength(7)
+    expect(SIZES.find(s => s.value === '2 Module')?.variants).toHaveLength(8)
+    expect(SIZES.find(s => s.value === '2 Module')?.variants[0]).toBe('2 Module')
     expect(autoTouches('2 Module', '2M 3 GANG')[0].keys).toBe(3)
     expect(autoTouches('2 Module', '2M 2 GANG + 1 FAN')[0].keys).toBe(2)
     expect(autoTouches('2 Module', '2M SOCKET')[0].keys).toBe(1)
