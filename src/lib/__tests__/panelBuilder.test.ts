@@ -257,4 +257,17 @@ describe('icon chart from the SO', () => {
     expect(autoTouches('8 Module', '8M 7 GANG + 1 FAN + SOCKET')[0].keys).toBe(7)
     expect(socketsOf('8M 10 GANG + SOCKET')).toEqual([]) // the socket is part of the plate, not a separate one
   })
+
+  it('12 Module lists the seven socket products with their own key counts', () => {
+    const v = SIZES.find(s => s.value === '12 Module')!.variants
+    const want: Record<string, number> = {
+      '12M 10 GANG + 2 SOCKET': 10, '12M 11 GANG + 1 FAN + 2 SOCKET': 11, '12M 14 GANG + 2 SOCKET': 14, '12M 7 GANG + 1 FAN + 2 SOCKET': 7,
+      '12M 8 GANG + 1 CURTAIN + 2 SOCKET': 8, '12M 12 GANG + 1 CURTAIN + 2 SOCKET': 12, '12M 4 GANG + 2 FAN + 2 SOCKET': 4,
+    }
+    for (const [name, keys] of Object.entries(want)) {
+      expect(v).toContain(name)
+      expect(autoTouches('12 Module', name)[0].keys).toBe(keys)
+    }
+    expect(v).toContain('12 Module 2 Socket H (6A+6A)') // the old options stay
+  })
 })
