@@ -227,4 +227,12 @@ describe('icon chart from the SO', () => {
     expect(autoTouches('4 Module', '4M 6 GANG + 1 FAN')[0].keys).toBe(6)
     expect(autoTouches('4 Module', '4M 8 GANG')[0].keys).toBe(8)
   })
+
+  it('Glass icons fill in a wire-load name only when the meaning is clear', async () => {
+    const { loadNameFor } = await import('../../modules/projects/icons/iconLibrary')
+    expect(loadNameFor('glass-17')).toBe('Fan')
+    expect(loadNameFor('glass-38')).toBe('AC')
+    expect(loadNameFor('glass-61')).toBe('') // unclear icon: left blank to type by hand
+    expect(loadNameFor('glass-85')).toBe('')
+  })
 })
