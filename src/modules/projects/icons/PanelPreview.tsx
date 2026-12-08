@@ -650,7 +650,7 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
               })}
               {ex && ex.dimm && p.keys === 1 && (
                 <div className="flex justify-center self-start" style={{ gridColumn: 1, gridRow: 2 }}>
-                  <div className="w-[18px] h-[18px] rounded-[4px]" style={{ border: `1.5px solid ${ring}` }} />
+                  <div className="w-[44px] h-[44px] rounded-md" style={{ border: `1.5px solid ${ring}` }} />
                 </div>
               )}
               {ex && exCols.map((c, ci) => (

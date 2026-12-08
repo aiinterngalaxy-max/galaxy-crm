@@ -240,7 +240,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads'): Promise<{ 
   // 2M dimmer: a small square under the single touch, beside the tall slider
   if (ex?.dimm && mode === 'icons' && ids.length === 1 && plate) {
     g.strokeStyle = isLight(plate) ? 'rgba(60,60,60,.85)' : 'rgba(215,215,215,.7)'; g.lineWidth = 1.5
-    g.beginPath(); g.roundRect(boxes[0].x + boxes[0].w / 2 - 9, boxes[0].y + boxes[0].h + 12, 18, 18, 4); g.stroke()
+    g.beginPath(); g.roundRect(boxes[0].x + boxes[0].w / 2 - 20, boxes[0].y + boxes[0].h + 6, 40, 40, 8); g.stroke()
   }
   if (sides.left) drawSocket(sides.left, 0)
   if (sides.right) drawSocket(sides.right, width - SOCKET_W)
