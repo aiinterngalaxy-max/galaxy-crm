@@ -10,7 +10,7 @@ import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
+  BOXES, COLUMNS, CUSTOMER_COLUMN, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
   type Shipment, type ShipmentBox, type TrackResult,
 } from './shipments'
 
@@ -276,6 +276,19 @@ export function ShipmentsPage() {
     setError(err.message)
     setLoading(false)
   }), [refresh])
+
+  // While the page stays open, keep asking FedEx about shipments that are due, so a label-created
+  // row fills in soon after FedEx's first scan without a reload. fetchedAt is saved on the shipment,
+  // so several people with the page open don't each ask FedEx about the same one.
+  const listRef = useRef<Shipment[]>([])
+  useEffect(() => { listRef.current = list }, [list])
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.hidden) return
+      refresh(listRef.current.filter(s => !s.removed && needsRefresh(s, Date.now())).map(s => s.trackingNumber), true)
+    }, LABEL_REFRESH_AFTER_MS)
+    return () => clearInterval(timer)
+  }, [refresh])
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault()

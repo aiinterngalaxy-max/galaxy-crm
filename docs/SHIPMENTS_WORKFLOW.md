@@ -7,11 +7,14 @@ Nothing is hardcoded, typed in, estimated, read from supplier documents or guess
 ## Sources
 | Source | How it arrives | How fresh |
 |---|---|---|
-| FedEx Track API | Automatically, with the keys in Vercel | Undelivered shipments update when the page is opened (if older than 3 hours) or on Refresh |
+| FedEx Track API | Automatically, with the keys in Vercel | Undelivered shipments update when the page is opened and every 15 minutes while it stays open: label created after 15 minutes, others after 3 hours. Refresh updates all undelivered ones now |
 | FedEx Import Tool (FiT) download | A person downloads `shipments.csv` and clicks Upload FedEx file | As fresh as the last upload |
 | FedEx mail in the company mailbox | `scripts/fedex-gmail/Code.gs`, every 15 minutes | Supplies tracking numbers only |
 
 Where both have a value (status, from, service, packages, handling) live tracking wins.
+
+Label created (the supplier printed the label, FedEx has not scanned the package yet) are listed first.
+FedEx has almost no detail for them until the first scan; the tracking part then fills in by itself.
 
 ## Only in the FiT file
 Actions, assigned to, invoice value, duties and taxes charges and status, shipper company and name,

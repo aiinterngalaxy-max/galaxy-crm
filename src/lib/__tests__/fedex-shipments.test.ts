@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
+  COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, isLabelCreated, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
 // Hand-made sample in the shape of FedEx's Track reply; not a real shipment.
@@ -183,6 +183,30 @@ describe('shipment helpers', () => {
     expect(TABLE_COLUMNS.map(([label]) => label)).not.toContain('Product')
     expect(COLUMNS.map(([label]) => label)).toContain('Product')
     expect(TABLE_COLUMNS[0][0]).toBe('Tracking number')
+  })
+
+  it('puts label-created shipments first, then newest ship date first', () => {
+    const track = (status: string, statusCode: string, shipDate: string) =>
+      ({ status, statusCode, shipDate, service: '', delivered: false, fetchedAt: 0 }) as unknown as Shipment['tracking']
+    const list: Shipment[] = [
+      { id: 'old', trackingNumber: '1', createdAtMs: 1, tracking: track('In transit', 'IT', '2026-12-01') },
+      { id: 'new', trackingNumber: '2', createdAtMs: 2, tracking: track('In transit', 'IT', '2026-12-05') },
+      { id: 'label', trackingNumber: '3', createdAtMs: 3, tracking: track('Label created', 'OC', '') },
+      { id: 'fileLabel', trackingNumber: '4', createdAtMs: 4, fit: { status: 'Label Created' } as Shipment['fit'] },
+    ]
+    expect(filterShipments(list, '', 'all').map(s => s.id)).toEqual(['fileLabel', 'label', 'new', 'old'])
+    // Live tracking wins over an older file status.
+    expect(isLabelCreated({ ...list[3], tracking: track('In transit', 'IT', '2026-12-06') })).toBe(false)
+  })
+
+  it('asks FedEx again about label-created shipments after 15 minutes, others after 3 hours', () => {
+    const at = (status: string, statusCode: string) =>
+      ({ id: 'x', trackingNumber: 'x', createdAtMs: 0, tracking: { status, statusCode, service: '', delivered: false, fetchedAt: 0 } }) as unknown as Shipment
+    const min = 60 * 1000
+    expect(needsRefresh(at('Label created', 'OC'), 10 * min)).toBe(false)
+    expect(needsRefresh(at('Label created', 'OC'), 16 * min)).toBe(true)
+    expect(needsRefresh(at('In transit', 'IT'), 16 * min)).toBe(false)
+    expect(needsRefresh(at('In transit', 'IT'), 181 * min)).toBe(true)
   })
 
   it('reads pasted tracking numbers', () => {
