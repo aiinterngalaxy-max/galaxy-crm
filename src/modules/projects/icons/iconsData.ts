@@ -68,6 +68,7 @@ export interface SizeOption {
 
 /** The seven Vitrum 2 Module products: picking 2 Module means picking one of these (and only these). */
 export const SOCKET_2M = '2M SOCKET'
+export const FAN_2M = '2M 2 GANG + 1 FAN'
 export const PRODUCTS_2M = ['2M 1 (30A) 1 GANG', '2M 3 GANG', '2M 4 GANG', '2M 2 GANG + 1 FAN', '2M 1 GANG + 1 DIMM', '2M 2 GANG + 1 CURTAIN', SOCKET_2M]
 /** touches of each 2 Module product that take an icon (the fan, dimmer and curtain controls are fixed) */
 const KEYS_2M: Record<string, number> = {

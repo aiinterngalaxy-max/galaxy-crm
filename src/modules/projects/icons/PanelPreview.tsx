@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
+import { moduleCount, usedModules, socketsOf, socketSides, socketsHorizontal, extrasOf, hasExtras, extrasKeyCols, isStacked, SOCKET_2M, FAN_2M, elysiaGrid, elysiaSlabs, elysiaTri, elysiaColumns, SOCKET_MODULES, isLight, COLORS, type Placed } from './iconsData'
 import { iconById } from './iconLibrary'
 
 interface Props {
@@ -501,6 +501,53 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
           </button>
         </div>
         <div className="flex justify-center">{socketBox(sockets[0], 0, 'left', true)}</div>
+      </div>
+    )
+  }
+
+  // 2M 2 GANG + 1 FAN, like the real plate: touches down the left, fan up / down on the right,
+  // and a middle row with a dot, the fan symbol and the speed bars
+  if ((variant ?? '') === FAN_2M && placed[0]) {
+    const ring2 = light ? 'rgba(60,60,60,.8)' : 'rgba(215,215,215,.65)'
+    const ink2 = light ? 'rgba(60,60,60,.85)' : 'rgba(225,225,225,.85)'
+    const touchBtn = (k: number) => {
+      const id = `${placed[0].id}:${k}`
+      const icon = iconById(icons[id] ?? '')
+      const lit = !!on[id] || hover === id
+      return (
+        <div className="flex justify-center" onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}>
+          <button type="button" onClick={() => toggleOrPlace(placed[0].id, k)} aria-label={`Fan plate touch ${k + 1}`}
+            className="w-[44px] h-[44px] rounded-lg flex items-center justify-center hover:brightness-125 transition" style={{ background: 'transparent', border: `1.5px solid ${ring2}` }}>
+            {icon && (
+              <span role="img" aria-label={icon.name} className="w-5 h-5 block"
+                style={{ background: lit ? onColor(light) : OFF, WebkitMaskImage: `url(${icon.src})`, maskImage: `url(${icon.src})`, WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
+            )}
+          </button>
+        </div>
+      )
+    }
+    const fanBtn = (up: boolean) => (
+      <div className="flex justify-center">
+        <div className="w-[44px] h-[44px] rounded-lg flex items-center justify-center" title={up ? 'Fan speed up' : 'Fan speed down'} style={{ border: `1.5px solid ${ring2}` }}>
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke={ink2} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <polyline points={up ? '4,12 9,6 14,12' : '4,6 9,12 14,6'} />
+          </svg>
+        </div>
+      </div>
+    )
+    return (
+      <div className="w-full" style={{ maxWidth: 190, background: `${SHEEN}, ${hex}`, borderRadius: 16, padding: '20px 24px',
+        boxShadow: '0 14px 28px rgba(0,0,0,.55), 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.4), inset 0 -2px 5px rgba(0,0,0,.3)',
+        border: frame ? `5px solid ${frame}` : light ? '1px solid #8b8b8b' : '1px solid rgba(255,255,255,.08)' }}>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 items-center">
+          {touchBtn(0)}{fanBtn(true)}
+          <div className="flex justify-center"><span className="block rounded-full" style={{ width: 6, height: 6, background: ink2 }} /></div>
+          <div className="flex items-center justify-center gap-1.5">
+            <FanSymbol color={ink2} />
+            {[0, 1, 2].map(i => <span key={i} className="block rounded-full" style={{ width: 4, height: 4, background: ink2 }} />)}
+          </div>
+          {touchBtn(1)}{fanBtn(false)}
+        </div>
       </div>
     )
   }
