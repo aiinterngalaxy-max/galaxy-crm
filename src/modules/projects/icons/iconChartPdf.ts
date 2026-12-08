@@ -534,10 +534,9 @@ export async function buildIconChartPdf(items: Wizard[], client: string): Promis
       if (y + rowH > PH - M) { doc.addPage(); y = header(); continued = !first; first = true }
       doc.setDrawColor(150); doc.rect(M, y, tableW, rowH)
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
-      if (first) {
-        doc.text(String(sr), x0(0) + cols[0].w / 2, y + rowH / 2 + 3, { align: 'center' })
-        doc.text(`${grp.area.toUpperCase()}${continued ? ' (CONTD.)' : ''}`, x0(1) + cols[1].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[1].w - 8 })
-      }
+      // the serial number marks the start of a room; the room name is repeated on every row of it
+      if (first) doc.text(String(sr), x0(0) + cols[0].w / 2, y + rowH / 2 + 3, { align: 'center' })
+      doc.text(`${grp.area.toUpperCase()}${first && continued ? ' (CONTD.)' : ''}`, x0(1) + cols[1].w / 2, y + rowH / 2 + 3, { align: 'center', maxWidth: cols[1].w - 8 })
       first = false
       const extraLines = Math.max(0, labelLines.length - 1) * 11
       const panelY = y + rowH / 2 - (extraH + extraLines) / 2
