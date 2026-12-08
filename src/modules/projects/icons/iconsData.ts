@@ -107,18 +107,19 @@ const WIDE_BASE: Record<string, WideLayout> = {
 }
 /** 6M names, and the 8M names for the products the sheet lists for both ("6M / 8M"): 8M has no 10 GANG, 12 GANG, 9 GANG ones */
 const WIDE_6M = ['12 GANG', '1HP + 11 GANG', '9 GANG + 1 FAN', '1HP + 9 GANG + 1 FAN', '9 GANG + 1 DIMM', '6 GANG + 1 DIMM + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG']
-// 12 Module: keys in columns 1-5 of 7; a socket in column 0 and one in column 6, under the key rows
-const f12 = (items: WideItem[]): WideLayout => ({ cols: 7, sockets2: true, items })
-const mid4 = (k0: number): WideItem[] => [{ kind: 'key', col: 2, row: 2, key: k0 }, { kind: 'key', col: 4, row: 2, key: k0 + 1 }, { kind: 'key', col: 2, row: 3, key: k0 + 2 }, { kind: 'key', col: 4, row: 3, key: k0 + 3 }]
+// 12 Module: five key columns; a socket under column 0 and one under column 4, and (for some) four keys between them
+const f12 = (items: WideItem[]): WideLayout => ({ cols: 5, sockets2: true, items })
+const mid4 = (k0: number): WideItem[] => [{ kind: 'key', col: 1.5, row: 2, key: k0 }, { kind: 'key', col: 2.5, row: 2, key: k0 + 1 }, { kind: 'key', col: 1.5, row: 3, key: k0 + 2 }, { kind: 'key', col: 2.5, row: 3, key: k0 + 3 }]
+/** fan up / fan symbol / fan down in three squares of one row */
+const fanTriple = (row: 0 | 1): WideItem[] => [{ kind: 'fanUp', col: 2, row }, { kind: 'fanSym', col: 3, row }, { kind: 'fanDown', col: 4, row }]
 const WIDE_12: Record<string, WideLayout> = {
-  '10 GANG + 2 SOCKET': f12([...wkeys(0, 1, 5, 0), ...wkeys(1, 1, 5, 5)]),
-  '11 GANG + 1 FAN + 2 SOCKET': f12([...wkeys(0, 1, 4, 0), { kind: 'fanUp', col: 5, row: 0 }, ...wkeys(1, 1, 4, 4), { kind: 'fanDown', col: 5, row: 1 },
-    { kind: 'key', col: 2, row: 2, key: 8 }, { kind: 'key', col: 4, row: 2, key: 9 }, { kind: 'key', col: 3, row: 3, key: 10 }]),
-  '14 GANG + 2 SOCKET': f12([...wkeys(0, 1, 5, 0), ...wkeys(1, 1, 5, 5), ...mid4(10)]),
-  '7 GANG + 1 FAN + 2 SOCKET': f12([...wkeys(0, 1, 4, 0), { kind: 'fanUp', col: 5, row: 0 }, ...wkeys(1, 1, 3, 4), { kind: 'fanSym', col: 4, row: 1 }, { kind: 'fanDown', col: 5, row: 1 }]),
-  '8 GANG + 1 CURTAIN + 2 SOCKET': f12([...wkeys(0, 1, 4, 0), { kind: 'curtainOpen', col: 5, row: 0 }, ...wkeys(1, 1, 4, 4), { kind: 'curtainClose', col: 5, row: 1 }]),
-  '12 GANG + 1 CURTAIN + 2 SOCKET': f12([...wkeys(0, 1, 4, 0), { kind: 'curtainOpen', col: 5, row: 0 }, ...wkeys(1, 1, 4, 4), { kind: 'curtainClose', col: 5, row: 1 }, ...mid4(8)]),
-  '4 GANG + 2 FAN + 2 SOCKET': f12([...wkeys(0, 1, 2, 0), ...wkeys(1, 1, 2, 2), { kind: 'fanUp', col: 4, row: 0 }, { kind: 'fanDown', col: 4, row: 1 }, { kind: 'fanUp', col: 5, row: 0 }, { kind: 'fanDown', col: 5, row: 1 }]),
+  '10 GANG + 2 SOCKET': f12([...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5)]),
+  '11 GANG + 1 FAN + 2 SOCKET': f12([...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 1, 5), ...fanTriple(1), ...mid4(7)]),
+  '14 GANG + 2 SOCKET': f12([...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5), ...mid4(10)]),
+  '7 GANG + 1 FAN + 2 SOCKET': f12([...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 1, 5), ...fanTriple(1)]),
+  '8 GANG + 1 CURTAIN + 2 SOCKET': f12([...wkeys(0, 0, 3, 0), { kind: 'curtainOpen', col: 4, row: 0 }, ...wkeys(1, 0, 3, 4), { kind: 'curtainClose', col: 4, row: 1 }]),
+  '12 GANG + 1 CURTAIN + 2 SOCKET': f12([...wkeys(0, 0, 3, 0), { kind: 'curtainOpen', col: 4, row: 0 }, ...wkeys(1, 0, 3, 4), { kind: 'curtainClose', col: 4, row: 1 }, ...mid4(8)]),
+  '4 GANG + 2 FAN + 2 SOCKET': f12([...wkeys(0, 0, 1, 0), ...fanTriple(0), ...wkeys(1, 0, 1, 2), ...fanTriple(1)]),
 }
 export const PRODUCTS_12M = Object.keys(WIDE_12).map(n => '12M ' + n)
 const WIDE_8M = ['1HP + 11 GANG', '1HP + 9 GANG + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG + SOCKET', '6 GANG + 1 DIMM + 1 FAN + SOCKET', '7 GANG + 1 FAN + SOCKET']
