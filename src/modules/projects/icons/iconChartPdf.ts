@@ -77,7 +77,7 @@ const SOCKET_ROW_H = 118
 const isFan2m = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === FAN_2M
 /** top of a wide-plate row: rows 2-3 are the band between two sockets, set a little lower */
 const wideY = (row: number) => (row < 2 ? row * CELL : CELL * 2 + 14 + (row - 2) * CELL)
-const wideMargin = (w: Wizard) => (wideOf(w)?.sockets2 ? 10 : 0)
+const wideMargin = (w: Wizard) => (wideOf(w)?.sockets2 ? 20 : 0)
 const wideOf = (w: Wizard) => (w.panel !== 'Elysia' ? wideLayout(w.sizeVariant) : null)
 const is4m = (w: Wizard) => w.panel !== 'Elysia' && isProduct4M(w.sizeVariant)
 /** 4M products: where the keys sit, the fan squares (x centre, up / down), and the right-hand socket face */
@@ -91,7 +91,7 @@ function layout4m(variant: string) {
   const fanX = variant === '4M 8 GANG' ? [] : variant === '4M 6 GANG + 1 FAN' ? [CELL * 3.5] : !right ? [CELL / 2, CELL * 3.5] : fans ? [CELL * 1.5] : []
   const markX = fanX.length ? fanX : right ? [CELL / 2] : []
   const faceX = CELL * 2 + GAP_4M
-  return { right, fans, faceW, keys, fanX, markX, faceX, width: right ? faceX + faceW : CELL * 4 }
+  return { right, fans, faceW, keys, fanX, markX, faceX, width: right ? faceX + faceW + 22 : CELL * 4 } // 22: room between the socket and the plate edge
 }
 const is2mSocket = (w: Wizard) => w.panel !== 'Elysia' && w.sizeVariant === SOCKET_2M
 const HORIZ_MARGIN = 130
@@ -185,7 +185,7 @@ export async function chartImage(w: Wizard, mode: 'icons' | 'loads' | 'numbers')
   const exCols = ex ? [ex.dimm && 'dimm', ex.fan > 0 && 'fan', ex.curtain && 'curtain'].filter(Boolean) as string[] : []
   const minX = Math.min(...boxes.map(b => b.x))
   const exStart = minX + (ex ? extrasKeyCols(keyIds(w).length) * CELL : 0)
-  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL + (wideOf(w)!.socket ? 14 + 100 : 0) + wideMargin(w) * 2 : 0) + (horiz ? HORIZ_MARGIN : 0)
+  const width = Math.max(Math.max(...boxes.map(b => b.x + b.w), ex ? exStart + exCols.length * EXTRA_COL_W : 0) + (sides.right ? SOCKET_W : 0), horiz ? SOCKET_W * 2 + 40 : 0, is2mSocket(w) ? SOCKET_W : 0, isFan2m(w) ? CELL * 2 : 0, is4m(w) ? layout4m(w.sizeVariant).width : 0, wideOf(w) ? wideOf(w)!.cols * CELL + (wideOf(w)!.socket ? 14 + 100 + 22 : 0) + wideMargin(w) * 2 : 0) + (horiz ? HORIZ_MARGIN : 0)
   const keysH = Math.max(...boxes.map(b => b.y + b.h)) + (sides.left || sides.right ? Math.max(0, (SOCKET_MIN_H - Math.max(...keyLayout(w).map(b => b.y + b.h))) / 2) : 0)
   const height = Math.max(keysH, wideOf(w)?.sockets2 ? CELL * 4 + 14 : 0, ex && (ex.dimm || ex.curtain) ? CELL * 2 : 0) + (horiz || is2mSocket(w) ? SOCKET_ROW_H : 0)
   const c = document.createElement('canvas')
