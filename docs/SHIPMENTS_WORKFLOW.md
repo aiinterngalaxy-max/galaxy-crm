@@ -22,6 +22,13 @@ recipient name and company, broker option, account number. The file names no cur
 they are charged in India, so the number is shown in rupees (₹). Product appears only if FedEx tracking
 sends package contents, and only in the details panel and the download, not as a table column.
 
+## The one column picked in the CRM: Customer
+Who the shipment is for. Pick Stock (our warehouse), one customer, several customers (a clubbed
+shipment), or Stock and customers together. Each tick saves at once; "Add new customer" creates the
+customer in the Customers list. The table shows a short summary ("Stock + 2 customers"); the details
+panel, the download and search use the full names. Stored on the shipment as `allocations`; shipments
+saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
+
 ## Routine
 1. Daily: nothing. Mail numbers are added and tracking updates by itself.
 2. Weekly (and whenever invoice or duty details are needed): in FiT click All shipments, Download,

@@ -17,9 +17,48 @@ export interface Shipment {
   removed?: boolean
   /** What the FedEx Import Tool download says about this shipment. */
   fit?: FitInfo
-  /** Galaxy customer this shipment is for, picked by hand. The name is kept so the list needs no lookup. */
+  /**
+   * Who the shipment is for, picked by hand: one or more customers, and/or our own stock.
+   * Names are kept so the list needs no lookup. When absent, the older single customer below is used.
+   */
+  allocations?: Allocation[]
+  /** First customer in `allocations`, kept in step with it. Older shipments only have this. */
   customerId?: string
   customerName?: string
+}
+
+/** One shipment can be "clubbed": goods for several customers, our stock, or both. */
+export interface Allocation {
+  kind: 'customer' | 'stock'
+  /** Customer document id; STOCK_ID for stock. */
+  id: string
+  name: string
+}
+
+export const STOCK_ID = 'stock'
+export const STOCK: Allocation = { kind: 'stock', id: STOCK_ID, name: 'Stock' }
+
+/** Picks for a shipment, stock first. Reads the older single-customer fields when there is no list yet. */
+export function allocationsOf(s: Pick<Shipment, 'allocations' | 'customerId' | 'customerName'>): Allocation[] {
+  const list = s.allocations ?? (s.customerId ? [{ kind: 'customer' as const, id: s.customerId, name: s.customerName || 'Removed customer' }] : [])
+  return [...list.filter(a => a.kind === 'stock'), ...list.filter(a => a.kind === 'customer')]
+}
+
+/** Short text for the table: "Not assigned", "Stock", "Acme Homes", "Acme Homes +1", "Stock + 2 customers". */
+export function allocationSummary(list: Allocation[]): string {
+  const stock = list.some(a => a.kind === 'stock')
+  const customers = list.filter(a => a.kind === 'customer')
+  if (!stock && !customers.length) return 'Not assigned'
+  if (stock && !customers.length) return 'Stock'
+  if (stock) return `Stock + ${customers.length} customer${customers.length === 1 ? '' : 's'}`
+  return customers.length === 1 ? customers[0].name : `${customers[0].name} +${customers.length - 1}`
+}
+
+/** The fields saved for a new set of picks; customerId/customerName follow the first customer. */
+export function allocationUpdate(list: Allocation[]) {
+  const ordered = allocationsOf({ allocations: list })
+  const first = ordered.find(a => a.kind === 'customer')
+  return { allocations: ordered, customerId: first?.id ?? '', customerName: first?.name ?? '' }
 }
 
 export const REFRESH_AFTER_MS = 3 * 60 * 60 * 1000
@@ -187,7 +226,8 @@ const col = (label: string, value: (s: Shipment) => string | undefined): Column 
 /** Table, details panel and downloaded file. Live tracking wins over the Import Tool file. */
 export const COLUMNS: Column[] = [
   col('Tracking number', s => s.trackingNumber),
-  col(CUSTOMER_COLUMN, s => s.customerName),
+  // Every pick in full, for the details panel, the download and search. The table shows a summary.
+  col(CUSTOMER_COLUMN, s => allocationsOf(s).map(a => a.name).join(', ')),
   col('Status', s => s.tracking?.status || s.fit?.status),
   col('Ship date', s => trackDate(shipDay(s))),
   col('ETA', s => (s.tracking?.delivered ? '' : trackDate(s.tracking?.estimatedDelivery ?? ''))),
