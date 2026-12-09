@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
-  allocationsOf, allocationSummary, allocationUpdate, STOCK, type Allocation, shipperCompanies,
+  allocationsOf, allocationSummary, allocationUpdate, STOCK, type Allocation, shipperCompanies, CI_COLUMN, cleanCiItems, ciItemsText,
   COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, isLabelCreated, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
@@ -260,5 +260,35 @@ describe('shipment helpers', () => {
 
   it('reads pasted tracking numbers', () => {
     expect(parseTrackingNumbers('7712 3456 7890, 771234567890\nhello')).toEqual({ valid: ['771234567890'], invalid: ['hello'] })
+  })
+})
+
+describe('commercial invoice items', () => {
+  it('keeps named rows, tidies names and reads quantities', () => {
+    expect(cleanCiItems([
+      { name: '  Motion   sensor ', qty: '4' },
+      { name: '', qty: '' },
+      { name: 'Hub', qty: '1.5' },
+    ])).toEqual({ items: [{ name: 'Motion sensor', qty: 4 }, { name: 'Hub', qty: 1.5 }] })
+  })
+
+  it('refuses a named row without a quantity above 0', () => {
+    for (const qty of ['', '0', '-2', 'abc']) {
+      const r = cleanCiItems([{ name: 'Hub', qty: '1' }, { name: 'Switch', qty }])
+      expect(r.items).toEqual([])
+      expect(r.error).toMatch(/Row 2 \(Switch\)/)
+    }
+  })
+
+  it('clears to an empty list when every row is blank', () => {
+    expect(cleanCiItems([{ name: ' ', qty: '3' }])).toEqual({ items: [] })
+  })
+
+  it('shows in the details, download and search, but not as a table column', () => {
+    const s: Shipment = { id: 'ci', trackingNumber: '1', createdAtMs: 0, ciItems: [{ name: 'Motion sensor', qty: 4 }, { name: 'Hub', qty: 1 }] }
+    expect(ciItemsText(s.ciItems)).toBe('Motion sensor × 4, Hub × 1')
+    expect(COLUMNS.find(([l]) => l === CI_COLUMN)?.[1](s)).toBe('Motion sensor × 4, Hub × 1')
+    expect(TABLE_COLUMNS.some(([l]) => l === CI_COLUMN)).toBe(false)
+    expect(filterShipments([s], 'motion sensor', 'all').map(x => x.id)).toEqual([s.id])
   })
 })

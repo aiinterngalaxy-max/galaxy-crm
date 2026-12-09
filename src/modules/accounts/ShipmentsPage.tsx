@@ -11,8 +11,8 @@ import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  allocationsOf, allocationSummary, allocationUpdate, BOXES, COLUMNS, CUSTOMER_COLUMN, SHIPPER_COLUMN, shipperCompanies, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
-  type Allocation, type Shipment, type ShipperOption, type ShipmentBox, type TrackResult,
+  allocationsOf, allocationSummary, CI_COLUMN, cleanCiItems, allocationUpdate, BOXES, COLUMNS, CUSTOMER_COLUMN, SHIPPER_COLUMN, shipperCompanies, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
+  type Allocation, type CiDraftRow, type CiItem, type Shipment, type ShipperOption, type ShipmentBox, type TrackResult,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
@@ -722,6 +722,77 @@ export function ShipmentsPage() {
   )
 }
 
+const toDraft = (items: CiItem[] | undefined): CiDraftRow[] =>
+  items?.length ? items.map(it => ({ name: it.name, qty: String(it.qty) })) : [{ name: '', qty: '' }]
+
+/** Products and quantities from the supplier's commercial invoice, typed in by hand. */
+function CommercialInvoice({ shipment: s }: { shipment: Shipment }) {
+  const saved = s.ciItems ?? []
+  const [rows, setRows] = useState<CiDraftRow[]>(() => toDraft(saved))
+  const [saving, setSaving] = useState(false)
+  const dirty = JSON.stringify(cleanCiItems(rows).items) !== JSON.stringify(saved) ||
+    rows.some(r => r.name.trim() && !(Number(r.qty) > 0))
+
+  const setRow = (i: number, patch: Partial<CiDraftRow>) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  const removeRow = (i: number) => setRows(rs => (rs.length > 1 ? rs.filter((_, j) => j !== i) : [{ name: '', qty: '' }]))
+
+  const save = async () => {
+    const { items, error } = cleanCiItems(rows)
+    if (error) { toast.error(error); return }
+    setSaving(true)
+    try {
+      await updateDoc(doc(db, COLLECTION, s.id), { ciItems: items })
+      setRows(toDraft(items))
+      toast.success(items.length ? 'Commercial invoice items saved' : 'Commercial invoice items cleared')
+    } catch (err) {
+      console.error('[shipments] saving CI items failed', err)
+      toast.error('Could not save the commercial invoice items')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const field = 'h-8 rounded-lg bg-gray-900 border border-gray-700 px-2.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-gold-500'
+  return (
+    <section className="rounded-xl border border-gray-800 p-3 space-y-2">
+      <h3 className="text-[10px] uppercase tracking-wider text-gray-600">Commercial invoice (CI) items</h3>
+      <div className="space-y-1.5">
+        <div className="flex gap-2 text-[10px] text-gray-600">
+          <span className="flex-1">Product name</span><span className="w-24">Quantity</span><span className="w-7" />
+        </div>
+        {rows.map((r, i) => (
+          <div key={i} className="flex gap-2 items-center">
+            <input aria-label={`Product name ${i + 1}`} value={r.name} placeholder="e.g. Motion sensor"
+              onChange={e => setRow(i, { name: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Enter' && dirty) void save() }}
+              className={cn(field, 'flex-1 min-w-0')} />
+            <input aria-label={`Quantity ${i + 1}`} value={r.qty} placeholder="0" inputMode="decimal"
+              onChange={e => setRow(i, { qty: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Enter' && dirty) void save() }}
+              className={cn(field, 'w-24')} />
+            <button type="button" onClick={() => removeRow(i)} aria-label={`Remove row ${i + 1}`}
+              className="w-7 h-8 flex items-center justify-center text-gray-500 hover:text-red-400">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" onClick={() => setRows(rs => [...rs, { name: '', qty: '' }])}
+          className="flex items-center gap-1 text-xs text-gold-400 hover:text-gold-300">
+          <Plus className="w-3.5 h-3.5" /> Add product
+        </button>
+        {dirty && (
+          <span className="flex gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setRows(toDraft(saved))} disabled={saving}>Cancel</Button>
+            <Button size="sm" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          </span>
+        )}
+      </div>
+    </section>
+  )
+}
+
 function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
   shipment: Shipment; customers: CustomerOption[]; onCustomerAdded: (c: CustomerOption) => void
 }) {
@@ -739,7 +810,7 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
   return (
     <div className="border-t border-gray-800 mt-3 pt-4 space-y-4">
       <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-3">
-        {COLUMNS.map(([label, value]) => (
+        {COLUMNS.filter(([label]) => label !== CI_COLUMN).map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-[10px] uppercase tracking-wider text-gray-600">{label}</dt>
             <dd className="text-sm text-gray-200 break-words">
@@ -748,6 +819,8 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
           </div>
         ))}
       </dl>
+
+      <CommercialInvoice shipment={s} />
 
       {!!s.tracking?.events?.length && (
         <ul className="space-y-1">

@@ -29,6 +29,13 @@ customer in the Customers list. The table shows a short summary ("Stock + 2 cust
 panel, the download and search use the full names. Stored on the shipment as `allocations`; shipments
 saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
 
+## Typed in by hand: Commercial invoice (CI) items
+FedEx's tracking API and the FiT file don't carry the supplier's commercial invoice, so its products are
+typed in from the CI, in the shipment's details panel: one row per product, with its name and quantity.
+"Add product" adds a row, × removes one, Save stores them (Enter saves too); a named product needs a
+quantity above 0. Stored on the shipment as `ciItems: [{ name, qty }]`. Shown in the details panel, the
+download ("Commercial invoice items") and search, not as a table column. No PDF is stored.
+
 ## Finding shipments
 Search looks in every column; the × in the search box (or Esc) clears it. Click the Shipper company
 column header to show one company's shipments: each company is listed once (names that differ only in

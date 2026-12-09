@@ -25,7 +25,43 @@ export interface Shipment {
   /** First customer in `allocations`, kept in step with it. Older shipments only have this. */
   customerId?: string
   customerName?: string
+  /** Products on the supplier's commercial invoice (CI), typed in by hand. */
+  ciItems?: CiItem[]
 }
+
+/** One line of a commercial invoice: just the product and how many. */
+export interface CiItem {
+  name: string
+  qty: number
+}
+
+/** A line as it is being typed: quantity is still text. */
+export interface CiDraftRow {
+  name: string
+  qty: string
+}
+
+/**
+ * Turns typed rows into what is saved. Rows with no product name are dropped;
+ * a named row needs a quantity above 0, otherwise `error` says which row is wrong.
+ */
+export function cleanCiItems(rows: CiDraftRow[]): { items: CiItem[]; error?: string } {
+  const items: CiItem[] = []
+  for (const [i, row] of rows.entries()) {
+    const name = row.name.trim().replace(/\s+/g, ' ')
+    if (!name) continue
+    const qty = Number(row.qty.trim())
+    if (!row.qty.trim() || !Number.isFinite(qty) || qty <= 0) {
+      return { items: [], error: `Row ${i + 1} (${name}): enter a quantity above 0` }
+    }
+    items.push({ name, qty })
+  }
+  return { items }
+}
+
+/** "Hub × 2, Motion sensor × 4" for the details panel, download and search. */
+export const ciItemsText = (items: CiItem[] | undefined) =>
+  (items ?? []).map(it => `${it.name} × ${it.qty}`).join(', ')
 
 /** One shipment can be "clubbed": goods for several customers, our stock, or both. */
 export interface Allocation {
@@ -235,6 +271,7 @@ export function trackDate(value: string): string {
 
 /** Shown when FedEx did not give a value. Nothing is typed, estimated or defaulted. */
 export const NONE = '-'
+export const CI_COLUMN = 'Commercial invoice items'
 
 export const SHIPPER_COLUMN = 'Shipper company'
 
@@ -269,6 +306,7 @@ export const COLUMNS: Column[] = [
   col('Duties and taxes charges', s => formatRupees(s.fit?.dutiesCharges)),
   col('Duties and taxes status', s => s.fit?.dutiesStatus),
   col('Product', s => s.tracking?.contents),
+  col(CI_COLUMN, s => ciItemsText(s.ciItems)),
   col(SHIPPER_COLUMN, s => s.fit?.supplierCompany),
   col('Shipper name', s => s.fit?.supplierContact),
   col('Delivered', s => trackDate(s.tracking?.actualDelivery ?? '')),
@@ -283,5 +321,5 @@ export const COLUMNS: Column[] = [
 ]
 
 /** Shown in the details panel and the download, but not as a table column. */
-const NOT_IN_TABLE = ['Product']
+const NOT_IN_TABLE = ['Product', CI_COLUMN]
 export const TABLE_COLUMNS: Column[] = COLUMNS.filter(([label]) => !NOT_IN_TABLE.includes(label))
