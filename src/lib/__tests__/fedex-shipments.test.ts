@@ -4,6 +4,7 @@ import { generateKeyPairSync } from 'crypto'
 import handler, { isOurShipment, parseTrackReply } from '../../../api/fedex-track'
 import {
   allocationsOf, allocationSummary, allocationUpdate, STOCK, type Allocation, shipperCompanies,
+  cleanProducts, dropUnpickedProducts, openQty, productsText, PRODUCTS_COLUMN, type ProductDraft,
   COLUMNS, NONE, filterShipments, formatInvoiceValue, formatRupees, inBox, isLabelCreated, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate, type Shipment,
 } from '../../modules/accounts/shipments'
 
@@ -260,5 +261,57 @@ describe('shipment helpers', () => {
 
   it('reads pasted tracking numbers', () => {
     expect(parseTrackingNumbers('7712 3456 7890, 771234567890\nhello')).toEqual({ valid: ['771234567890'], invalid: ['hello'] })
+  })
+})
+
+describe('products in a shipment', () => {
+  const acme: Allocation = { kind: 'customer', id: 'c1', name: 'Acme Homes' }
+  const line = { projectId: 'p1', projectTitle: 'Villa', orderItemId: 'o1' }
+  const draft = (over: Partial<ProductDraft>): ProductDraft => ({ forId: 'c1', name: 'Hub', qty: '1', checked: true, ...over })
+
+  it('counts what is still to come on an order line', () => {
+    expect(openQty({ ordered: 10, delivered: 4 })).toBe(6)
+    expect(openQty({ ordered: 3, delivered: 5 })).toBe(0)
+  })
+
+  it('keeps ticked, named rows for picked customers, with the order link when there is one', () => {
+    const { items, error } = cleanProducts([
+      draft({ name: '  Motion   sensor ', qty: '4', ...line }),
+      draft({ name: 'Unticked', checked: false, ...line, orderItemId: 'o2' }),
+      draft({ name: '' }),
+      draft({ forId: 'gone', name: 'Old pick' }),
+      draft({ forId: 'stock', name: 'Cable', qty: '10' }),
+    ], ['c1', 'stock'])
+    expect(error).toBeUndefined()
+    expect(items).toEqual([
+      { forId: 'c1', name: 'Motion sensor', qty: 4, projectId: 'p1', projectTitle: 'Villa', orderItemId: 'o1' },
+      { forId: 'stock', name: 'Cable', qty: 10 },
+    ])
+  })
+
+  it('refuses a ticked row without a quantity above 0', () => {
+    for (const qty of ['', '0', '-1', 'x']) {
+      const r = cleanProducts([draft({ name: 'Switch', qty })], ['c1'])
+      expect(r.items).toEqual([])
+      expect(r.error).toMatch(/Switch: enter a quantity above 0/)
+    }
+  })
+
+  it('reads as one line per pick, and appears in the download and search but not the table', () => {
+    const s: Shipment = {
+      id: 's', trackingNumber: '1', createdAtMs: 0, allocations: [STOCK, acme],
+      products: [{ forId: 'c1', name: 'Motion sensor', qty: 4 }, { forId: 'c1', name: 'Hub', qty: 1 }, { forId: 'stock', name: 'Cable', qty: 10 }],
+    }
+    expect(productsText(s)).toBe('Acme Homes: Motion sensor × 4, Hub × 1 · Stock: Cable × 10')
+    expect(COLUMNS.find(([l]) => l === PRODUCTS_COLUMN)?.[1](s)).toBe(productsText(s))
+    expect(TABLE_COLUMNS.some(([l]) => l === PRODUCTS_COLUMN)).toBe(false)
+    expect(filterShipments([s], 'motion sensor', 'all').map(x => x.id)).toEqual(['s'])
+  })
+
+  it('drops the products of a customer who is unticked, and nothing otherwise', () => {
+    const s = { products: [{ forId: 'c1', name: 'Hub', qty: 1 }, { forId: 'stock', name: 'Cable', qty: 2 }] }
+    expect(dropUnpickedProducts(s, [STOCK])).toEqual({ products: [{ forId: 'stock', name: 'Cable', qty: 2 }] })
+    expect(dropUnpickedProducts(s, [STOCK, acme])).toEqual({})
+    expect(dropUnpickedProducts({}, [])).toEqual({})
   })
 })

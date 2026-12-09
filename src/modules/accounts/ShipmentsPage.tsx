@@ -5,13 +5,14 @@ import { ArrowLeft, Check, ChevronDown, ChevronRight, Download, FileSpreadsheet,
 import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
+import { ShipmentProducts } from './ShipmentProducts'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
-  allocationsOf, allocationSummary, allocationUpdate, BOXES, COLUMNS, CUSTOMER_COLUMN, SHIPPER_COLUMN, shipperCompanies, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
+  allocationsOf, allocationSummary, allocationUpdate, dropUnpickedProducts, PRODUCTS_COLUMN, BOXES, COLUMNS, CUSTOMER_COLUMN, SHIPPER_COLUMN, shipperCompanies, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
   type Allocation, type Shipment, type ShipperOption, type ShipmentBox, type TrackResult,
 } from './shipments'
 
@@ -193,7 +194,7 @@ function CustomerPicker({ shipment: s, customers, onAdded }: {
   const save = async (next: Allocation[]) => {
     setSaving(true)
     try {
-      await updateDoc(doc(db, COLLECTION, s.id), allocationUpdate(next))
+      await updateDoc(doc(db, COLLECTION, s.id), { ...allocationUpdate(next), ...dropUnpickedProducts(s, next) })
       return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save who this shipment is for')
@@ -739,7 +740,7 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
   return (
     <div className="border-t border-gray-800 mt-3 pt-4 space-y-4">
       <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-3">
-        {COLUMNS.map(([label, value]) => (
+        {COLUMNS.filter(([label]) => label !== PRODUCTS_COLUMN).map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-[10px] uppercase tracking-wider text-gray-600">{label}</dt>
             <dd className="text-sm text-gray-200 break-words">
@@ -748,6 +749,8 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
           </div>
         ))}
       </dl>
+
+      <ShipmentProducts shipment={s} />
 
       {!!s.tracking?.events?.length && (
         <ul className="space-y-1">
