@@ -29,6 +29,22 @@ customer in the Customers list. The table shows a short summary ("Stock + 2 cust
 panel, the download and search use the full names. Stored on the shipment as `allocations`; shipments
 saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
 
+## Products in this shipment (linked to the customer's project orders)
+Neither FedEx's tracking API nor the FiT file says which of our customers' products are in a box, so this
+comes from the CRM's own orders instead of the supplier's commercial invoice. In the details panel, under
+each pick from the Customer box:
+- a customer lists the product lines still to come on their open projects (Materials tab; completed and
+  cancelled projects are left out), each with its project and "X of Y still to come". Tick what is in the
+  box and set how many (it starts at the number still to come). "Add product not on an order" types one in.
+- Stock has typed rows only.
+Save stores them on the shipment as `products: [{ forId, name, qty, projectId?, projectTitle?, orderItemId? }]`
+(`forId` is the customer id, or `stock`). Unticking a customer in the Customer box drops their products.
+Shown in the download ("Products in shipment") and found by search; not a table column.
+
+Reads: a customer's projects (one query on `customerId`) and each open project's `orderItems`, only when a
+shipment for that customer is opened, kept for 5 minutes. Nothing here changes the project yet: delivered
+quantities in Materials are not updated from Shipments.
+
 ## Finding shipments
 Search looks in every column; the × in the search box (or Esc) clears it. Click the Shipper company
 column header to show one company's shipments: each company is listed once (names that differ only in

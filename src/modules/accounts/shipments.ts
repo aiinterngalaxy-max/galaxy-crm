@@ -25,6 +25,85 @@ export interface Shipment {
   /** First customer in `allocations`, kept in step with it. Older shipments only have this. */
   customerId?: string
   customerName?: string
+  /** What is in this shipment, per pick: lines ticked from the customer's project orders, or typed in. */
+  products?: ShipmentProduct[]
+}
+
+/**
+ * One product in a shipment, for one pick in `allocations` (a customer, or stock).
+ * When it was ticked from a project's material order, the project and order line are kept with it.
+ */
+export interface ShipmentProduct {
+  /** Customer id, or STOCK_ID. */
+  forId: string
+  name: string
+  qty: number
+  projectId?: string
+  projectTitle?: string
+  orderItemId?: string
+}
+
+/** A product line of a customer's project order, as the Shipments page offers it. */
+export interface OrderLine {
+  projectId: string
+  projectTitle: string
+  orderItemId: string
+  name: string
+  ordered: number
+  delivered: number
+}
+
+/** Units of an order line not delivered yet. */
+export const openQty = (l: Pick<OrderLine, 'ordered' | 'delivered'>) => Math.max(0, l.ordered - l.delivered)
+
+/** A product row as it is being edited: ticked or not, and quantity still text. */
+export interface ProductDraft {
+  forId: string
+  name: string
+  qty: string
+  checked: boolean
+  projectId?: string
+  projectTitle?: string
+  orderItemId?: string
+}
+
+/**
+ * Turns the edited rows into what is saved. Unticked and unnamed rows are dropped, and so are rows
+ * for a customer no longer picked. A kept row needs a quantity above 0, else `error` names it.
+ */
+export function cleanProducts(drafts: ProductDraft[], pickedIds: string[]): { items: ShipmentProduct[]; error?: string } {
+  const items: ShipmentProduct[] = []
+  for (const d of drafts) {
+    const name = d.name.trim().replace(/\s+/g, ' ')
+    if (!d.checked || !name || !pickedIds.includes(d.forId)) continue
+    const qty = Number(d.qty.trim())
+    if (!d.qty.trim() || !Number.isFinite(qty) || qty <= 0) return { items: [], error: `${name}: enter a quantity above 0` }
+    items.push({
+      forId: d.forId, name, qty,
+      ...(d.orderItemId ? { projectId: d.projectId, projectTitle: d.projectTitle, orderItemId: d.orderItemId } : {}),
+    })
+  }
+  return { items }
+}
+
+/** When picks change, products of a customer (or stock) no longer picked go too. Empty when nothing to drop. */
+export function dropUnpickedProducts(s: Pick<Shipment, 'products'>, next: Allocation[]): { products?: ShipmentProduct[] } {
+  const ids = next.map(a => a.id)
+  const kept = (s.products ?? []).filter(p => ids.includes(p.forId))
+  return kept.length === (s.products ?? []).length ? {} : { products: kept }
+}
+
+/** "Acme Homes: Motion sensor × 4, Hub × 1 · Stock: Cable × 10", for the details panel, download and search. */
+export function productsText(s: Pick<Shipment, 'products' | 'allocations' | 'customerId' | 'customerName'>): string {
+  const products = s.products ?? []
+  if (!products.length) return ''
+  const names = new Map(allocationsOf(s).map(a => [a.id, a.name]))
+  const groups = new Map<string, string[]>()
+  for (const p of products) {
+    const who = names.get(p.forId) ?? (p.forId === STOCK_ID ? 'Stock' : 'Removed customer')
+    groups.set(who, [...(groups.get(who) ?? []), `${p.name} × ${p.qty}`])
+  }
+  return [...groups].map(([who, list]) => `${who}: ${list.join(', ')}`).join(' · ')
 }
 
 /** One shipment can be "clubbed": goods for several customers, our stock, or both. */
@@ -235,6 +314,7 @@ export function trackDate(value: string): string {
 
 /** Shown when FedEx did not give a value. Nothing is typed, estimated or defaulted. */
 export const NONE = '-'
+export const PRODUCTS_COLUMN = 'Products in shipment'
 
 export const SHIPPER_COLUMN = 'Shipper company'
 
@@ -269,6 +349,7 @@ export const COLUMNS: Column[] = [
   col('Duties and taxes charges', s => formatRupees(s.fit?.dutiesCharges)),
   col('Duties and taxes status', s => s.fit?.dutiesStatus),
   col('Product', s => s.tracking?.contents),
+  col(PRODUCTS_COLUMN, s => productsText(s)),
   col(SHIPPER_COLUMN, s => s.fit?.supplierCompany),
   col('Shipper name', s => s.fit?.supplierContact),
   col('Delivered', s => trackDate(s.tracking?.actualDelivery ?? '')),
@@ -283,5 +364,5 @@ export const COLUMNS: Column[] = [
 ]
 
 /** Shown in the details panel and the download, but not as a table column. */
-const NOT_IN_TABLE = ['Product']
+const NOT_IN_TABLE = ['Product', PRODUCTS_COLUMN]
 export const TABLE_COLUMNS: Column[] = COLUMNS.filter(([label]) => !NOT_IN_TABLE.includes(label))
