@@ -25,11 +25,11 @@ const monthLabel = (key: string) => { const [y, m] = key.split('-'); return new 
 
 const hasDate = (iso: string) => !!iso && !isNaN(new Date(iso).getTime())
 
-/** Groups by the day the quote was given (Quoted on / createdAt), oldest month first — matches how the source ledger reads. */
+/** Groups by the day the quote was given (Quoted on / createdAt), newest month first (December, November, October…). */
 function groupByMonth<T extends { createdAt: string }>(items: T[]): { key: string; label: string; items: T[] }[] {
   const dated = items.filter(i => hasDate(i.createdAt))
   const undated = items.filter(i => !hasDate(i.createdAt))
-  const sorted = [...dated].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const sorted = [...dated].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const map = new Map<string, T[]>()
   for (const item of sorted) {
     const k = monthKey(item.createdAt)
@@ -213,12 +213,12 @@ export function QuotationHistory() {
     .filter(q => monthFilter === 'all' || (hasDate(q.createdAt) && monthKey(q.createdAt) === monthFilter))
   const groups = groupByMonth(filtered)
 
-  // Every month that actually has a quoted-on date, oldest first — independent
+  // Every month that actually has a quoted-on date, newest first — independent
   // of the other filters, so the dropdown itself doesn't shrink as you pick
   // a status/type.
   const monthOptions = Array.from(
     new Set(quotes.filter(q => hasDate(q.createdAt)).map(q => monthKey(q.createdAt))),
-  ).sort()
+  ).sort().reverse()
 
   const fullCount = quotes.filter(q => !isQuick(q)).length
   const quickCount = quotes.filter(isQuick).length
