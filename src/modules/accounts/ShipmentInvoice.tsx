@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { db, doc, updateDoc, uploadFile } from '../../lib/firebase'
+import { describeUploadError } from '../../lib/uploadDiagnostics'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
 import { parseCiPdf } from './ciPdf'
 import { loadOrderLines } from './orderLines'
@@ -141,11 +142,26 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
         invoice = { ...existing, lines }
       } else {
         const safe = review.fileName.replace(/[^\w.-]+/g, '_')
-        const fileUrl = await uploadFile(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, review.file as File)
+        let fileUrl: string
+        try {
+          fileUrl = await uploadFile(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, review.file as File)
+        } catch (uploadErr) {
+          // Say which step failed: a network block on file storage looks very
+          // different from a Firestore permission problem.
+          console.error('[shipments] uploading the invoice file failed', uploadErr)
+          toast.error(`The invoice file could not be uploaded, so nothing was saved. ${describeUploadError(uploadErr)}`)
+          return
+        }
         invoice = { id: review.invoiceId, fileName: review.fileName, fileUrl, uploadedAt: Date.now(), uploadedBy: user?.name ?? '', lines }
       }
       const next = existing ? invoices.map(i => (i.id === invoice.id ? invoice : i)) : [...invoices, invoice]
-      await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
+      try {
+        await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
+      } catch (saveErr) {
+        console.error('[shipments] saving the invoice lines failed', saveErr)
+        toast.error(`The file uploaded but the lines could not be saved to the shipment: ${saveErr instanceof Error ? saveErr.message : 'unknown error'}`)
+        return
+      }
       toast.success(existing ? 'Invoice lines updated' : 'Invoice saved')
       setReview(null)
       setGrid(null)
