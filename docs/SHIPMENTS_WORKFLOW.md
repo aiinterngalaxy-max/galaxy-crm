@@ -2,7 +2,8 @@
 
 ## The rule
 Every value on the page comes from FedEx. If FedEx did not give it, the page shows `-`.
-Nothing is hardcoded, typed in, estimated, read from supplier documents or guessed by AI.
+Nothing is hardcoded, typed in, estimated or guessed by AI. The two exceptions are picked or confirmed by a
+person: the Customer column, and the lines of the supplier invoice (see "Supplier invoice" below).
 
 ## Sources
 | Source | How it arrives | How fresh |
@@ -28,6 +29,19 @@ shipment), or Stock and customers together. Each tick saves at once; "Add new cu
 customer in the Customers list. The table shows a short summary ("Stock + 2 customers"); the details
 panel, the download and search use the full names. Stored on the shipment as `allocations`; shipments
 saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
+
+## Supplier invoice (CI)
+In the details panel, "Supplier invoice (CI)" takes the supplier's commercial invoice as an Excel (.xlsx, .xls)
+or CSV file. PDF invoices are not read yet. Only the invoice is read; packing lists are ignored (a file with
+several sheets uses the sheet named like an invoice, and a file with only a packing list is refused).
+- The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
+  suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
+- The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
+  Fix, delete or add lines, and fill in "Our name" for each (the picked customers' order lines are offered as
+  suggestions; any text is allowed). Nothing is saved until "Confirm and save"; the file is then kept in Storage.
+- Stored on the shipment as `invoices: [{ id, fileName, fileUrl, uploadedAt, uploadedBy, lines: [{ id,
+  supplierText, ourName, qty }] }]`. "Edit lines" reopens the saved lines. Removing an invoice does not delete the file.
+- Nothing is matched automatically. Linking invoice lines to a customer's order lines comes next.
 
 ## Products in this shipment (linked to the customer's project orders)
 Neither FedEx's tracking API nor the FiT file says which of our customers' products are in a box, so this

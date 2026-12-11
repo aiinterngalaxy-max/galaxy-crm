@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
 import { parseCiFile, parseCiColumns, readCiGrid } from '../../modules/accounts/ciParse'
+import { ciDraftsFromRead, ciDraftsFromSaved, ciLabel, cleanCiDrafts, type CiDraft } from '../../modules/accounts/shipments'
 
 // Made-up invoices in the five layouts suppliers have sent so far. Names, quantities and layout
 // follow the real files; supplier details, addresses and prices are invented or left out.
@@ -104,5 +105,40 @@ describe('CI parsing', () => {
     const csv = new TextEncoder().encode('Description,Qty\nSocket,5\nTotal,5\n')
     const r = await parseCiFile(csv.buffer as ArrayBuffer)
     expect(texts(r)).toEqual([['Socket', 5]])
+  })
+})
+
+describe('CI review rows', () => {
+  const row = (patch: Partial<CiDraft>): CiDraft => ({ id: 'a', supplierText: 'Supplier text', ourName: '', qty: '3', manual: false, ...patch })
+
+  it('keeps the supplier text and our name apart, and trims both', () => {
+    expect(cleanCiDrafts([row({ supplierText: '  4T   alloy  ', ourName: ' Zero fire 4 key  switch ' })]).lines)
+      .toEqual([{ id: 'a', supplierText: '4T alloy', ourName: 'Zero fire 4 key switch', qty: 3 }])
+  })
+
+  it('drops completely empty rows, and keeps a blank "our name"', () => {
+    const r = cleanCiDrafts([row({ id: 'b', supplierText: '', qty: '' }), row({ id: 'c' })])
+    expect(r.error).toBeUndefined()
+    expect(r.lines.map(l => [l.id, l.ourName])).toEqual([['c', '']])
+  })
+
+  it('refuses a line without a quantity above 0, naming it', () => {
+    for (const qty of ['', '0', '-2', 'abc']) {
+      expect(cleanCiDrafts([row({ ourName: 'Knob', qty })]).error).toBe('Knob: enter a quantity above 0')
+    }
+    expect(cleanCiDrafts([row({ supplierText: '', ourName: '', qty: '5' })]).error).toMatch(/no product name/)
+  })
+
+  it('reads a quantity written with a thousands comma, and a decimal', () => {
+    expect(cleanCiDrafts([row({ qty: '1,200' }), row({ id: 'b', qty: '2.5' })]).lines.map(l => l.qty)).toEqual([1200, 2.5])
+  })
+
+  it('starts from the read lines with our name blank, and from saved lines with it kept', () => {
+    const read = ciDraftsFromRead([{ id: 'x', supplierText: 'KNOB – gold', qty: 1 }])
+    expect(read).toEqual([{ id: 'x', supplierText: 'KNOB – gold', ourName: '', qty: '1', manual: false }])
+    const saved = ciDraftsFromSaved([{ id: 'x', supplierText: 'KNOB – gold', ourName: 'Knob dimmer', qty: 1 }])
+    expect(saved[0].ourName).toBe('Knob dimmer')
+    expect(ciLabel({ supplierText: 'KNOB – gold', ourName: 'Knob dimmer' })).toBe('Knob dimmer')
+    expect(ciLabel({ supplierText: 'KNOB – gold', ourName: '' })).toBe('KNOB – gold')
   })
 })

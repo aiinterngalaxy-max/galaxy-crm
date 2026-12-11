@@ -1,4 +1,5 @@
 import type { TrackResult } from '../../../api/fedex-track'
+import type { CiLine } from './ciParse'
 
 export type { TrackResult }
 
@@ -27,6 +28,65 @@ export interface Shipment {
   customerName?: string
   /** What is in this shipment, per pick: lines ticked from the customer's project orders, or typed in. */
   products?: ShipmentProduct[]
+  /** Supplier commercial invoices uploaded for this shipment, with the product lines a person confirmed. */
+  invoices?: CiInvoice[]
+}
+
+/** One product line of a supplier invoice, as confirmed by a person. */
+export interface CiSavedLine {
+  id: string
+  /** The supplier's own text, as read from the file (or typed for a row added by hand). */
+  supplierText: string
+  /** What we call it; blank until someone fills it in. */
+  ourName: string
+  qty: number
+}
+
+/** An uploaded supplier invoice (Excel/CSV) and its confirmed lines. */
+export interface CiInvoice {
+  id: string
+  fileName: string
+  fileUrl: string
+  uploadedAt: number
+  uploadedBy: string
+  lines: CiSavedLine[]
+}
+
+/** A CI line as it is being edited: quantity still text. `manual` rows were added by hand, so their supplier text is typed. */
+export interface CiDraft {
+  id: string
+  supplierText: string
+  ourName: string
+  qty: string
+  manual: boolean
+}
+
+export const ciDraftsFromRead = (lines: CiLine[]): CiDraft[] =>
+  lines.map(l => ({ id: l.id, supplierText: l.supplierText, ourName: '', qty: String(l.qty), manual: false }))
+
+export const ciDraftsFromSaved = (lines: CiSavedLine[]): CiDraft[] =>
+  lines.map(l => ({ id: l.id, supplierText: l.supplierText, ourName: l.ourName, qty: String(l.qty), manual: false }))
+
+/** What to show for a line: our name when filled in, else the supplier's text. */
+export const ciLabel = (l: Pick<CiSavedLine, 'supplierText' | 'ourName'>) => l.ourName || l.supplierText
+
+/**
+ * Turns the edited rows into the lines that are saved. Empty rows are dropped. A row with a name needs a
+ * quantity above 0, else `error` names it; a row with a quantity but no name is an error too.
+ */
+export function cleanCiDrafts(drafts: CiDraft[]): { lines: CiSavedLine[]; error?: string } {
+  const lines: CiSavedLine[] = []
+  for (const d of drafts) {
+    const supplierText = d.supplierText.trim().replace(/\s+/g, ' ')
+    const ourName = d.ourName.trim().replace(/\s+/g, ' ')
+    const qtyText = d.qty.trim()
+    if (!supplierText && !ourName && !qtyText) continue
+    if (!supplierText && !ourName) return { lines: [], error: `A row with quantity ${qtyText} has no product name` }
+    const qty = Number(qtyText.replace(/,/g, ''))
+    if (!qtyText || !Number.isFinite(qty) || qty <= 0) return { lines: [], error: `${ourName || supplierText}: enter a quantity above 0` }
+    lines.push({ id: d.id, supplierText, ourName, qty })
+  }
+  return { lines }
 }
 
 /**
