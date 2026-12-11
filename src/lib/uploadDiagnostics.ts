@@ -85,8 +85,19 @@ export function describeUploadError(err: unknown): string {
     case 'storage/object-not-found':
     case 'storage/bucket-not-found':
       return 'The storage bucket is misconfigured. Check VITE_FIREBASE_STORAGE_BUCKET matches the bucket in the Firebase console.'
-    case 'storage/unknown':
-      return 'Storage rejected the upload without a reason, which usually means CORS is not configured on the bucket. See STORAGE_SETUP.md.'
+    case 'storage/unknown': {
+      // Firebase puts whatever the server (or a firewall in between) sent back
+      // in serverResponse. A block page from a network firewall shows up there.
+      const raw = typeof err === 'object' && err !== null && 'serverResponse' in err
+        ? String((err as { serverResponse: unknown }).serverResponse ?? '')
+        : ''
+      const seen = raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+      return (
+        'Storage did not accept the upload and gave no reason. Either a network firewall or security software is ' +
+        'blocking firebasestorage.googleapis.com on this connection, or CORS is not configured on the bucket ' +
+        '(see STORAGE_SETUP.md).' + (seen ? ` Server reply: "${seen}"` : '')
+      )
+    }
   }
 
   if (err instanceof Error) return err.message
