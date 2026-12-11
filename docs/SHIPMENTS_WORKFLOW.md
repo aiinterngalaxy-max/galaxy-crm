@@ -2,7 +2,8 @@
 
 ## The rule
 Every value on the page comes from FedEx. If FedEx did not give it, the page shows `-`.
-Nothing is hardcoded, typed in, estimated, read from supplier documents or guessed by AI.
+Nothing is hardcoded, typed in, estimated or guessed by AI. The two exceptions are picked or confirmed by a
+person: the Customer column, and the lines of the supplier invoice (see "Supplier invoice" below).
 
 ## Sources
 | Source | How it arrives | How fresh |
@@ -28,6 +29,35 @@ shipment), or Stock and customers together. Each tick saves at once; "Add new cu
 customer in the Customers list. The table shows a short summary ("Stock + 2 customers"); the details
 panel, the download and search use the full names. Stored on the shipment as `allocations`; shipments
 saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
+
+## Supplier invoice (CI)
+In the details panel, "Supplier invoice (CI)" takes the supplier's commercial invoice as an Excel (.xlsx, .xls),
+CSV or PDF file. Only the invoice is read; packing lists are ignored (an Excel file with several sheets uses the
+sheet named like an invoice, a PDF skips pages headed "Packing list", and a file with only a packing list is refused).
+- A PDF must have selectable text (one exported from Excel or Word). Its table is rebuilt from where each piece of
+  text sits on the page: the Qty heading and the product name / model / colour headings give the columns, and each
+  row is anchored on its quantity. The PDF is shown beside the review table. A scanned PDF has no text to read, so
+  the lines are added by hand from the picture; there is no OCR or AI reading yet.
+- The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
+  suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
+- The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
+  Fix, delete or add lines, and fill in "Our name" for each (the picked customers' order lines are offered as
+  suggestions; any text is allowed). Nothing is saved until "Confirm and save"; the file is then kept in Storage.
+- Stored on the shipment as `invoices: [{ id, fileName, fileUrl, uploadedAt, uploadedBy, lines: [{ id,
+  supplierText, ourName, qty }] }]`. "Edit lines" reopens the saved lines. Removing an invoice does not delete the file.
+- Nothing is matched automatically; a person links lines (next section).
+
+### Giving the invoice's lines to customers and Stock
+Once an invoice is saved, "Products in this shipment" starts with "On the invoice": every invoice line with how many
+are given out and how many are left. On each ticked order line (and each typed product, and each Stock row) a
+"From invoice line" box lists the invoice lines with how many are free; picking one also sets the quantity to what
+the row wants or what is free, whichever is smaller (it can still be changed). "Rest to Stock" gives what is left of
+a line to Stock (shown when Stock is picked). One invoice line can be split across several customers and Stock.
+- Giving out more of a line than the invoice has is blocked on Save and shown in red.
+- Giving a customer more than their order still needs only shows a warning (suppliers do over-ship).
+- Saved on each product as `ciLineId` (`<invoice id>:<line id>`). The counts are worked out on the page from the
+  invoice lines and the products; nothing extra is read. If an invoice line is later removed, rows that pointed at it
+  say "line no longer on the invoice".
 
 ## Products in this shipment (linked to the customer's project orders)
 Neither FedEx's tracking API nor the FiT file says which of our customers' products are in a box, so this

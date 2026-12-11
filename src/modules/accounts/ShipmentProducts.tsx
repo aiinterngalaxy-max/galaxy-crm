@@ -3,50 +3,18 @@ import { Loader2, Plus, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
-import { db, collection, doc, getDocs, query, updateDoc, where } from '../../lib/firebase'
+import { db, doc, updateDoc } from '../../lib/firebase'
+import { loadOrderLines } from './orderLines'
 import {
-  allocationsOf, cleanProducts, openQty, STOCK_ID,
+  allocationsOf, ciAllocated, ciLabel, ciLeft, ciOverAllocated, ciRefLines, cleanProducts, openQty, STOCK_ID,
   type Allocation, type OrderLine, type ProductDraft, type Shipment, type ShipmentProduct,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
-/** Projects that are finished or dropped have nothing left to ship. */
-const CLOSED = ['completed', 'cancelled']
-const CACHE_MS = 5 * 60 * 1000
-
-// One customer's open order lines, kept for a few minutes so reopening shipments costs no reads.
-const cache = new Map<string, { at: number; lines: Promise<OrderLine[]> }>()
-
-async function fetchOrderLines(customerId: string): Promise<OrderLine[]> {
-  const projects = await getDocs(query(collection(db, 'projects'), where('customerId', '==', customerId)))
-  const live = projects.docs.filter(p => !CLOSED.includes(p.data().status))
-  const lists = await Promise.all(live.map(async p => {
-    const title = String(p.data().title || p.data().projectCode || 'Project')
-    const items = await getDocs(collection(db, 'projects', p.id, 'orderItems'))
-    return items.docs.map(o => ({
-      projectId: p.id,
-      projectTitle: title,
-      orderItemId: o.id,
-      name: String(o.data().itemName || o.data().itemCode || 'Item'),
-      ordered: Number(o.data().orderedQty) || 0,
-      delivered: Number(o.data().deliveredQty) || 0,
-    }))
-  }))
-  return lists.flat()
-}
-
-function loadOrderLines(customerId: string, fresh = false): Promise<OrderLine[]> {
-  const hit = cache.get(customerId)
-  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.lines
-  const lines = fetchOrderLines(customerId)
-  cache.set(customerId, { at: Date.now(), lines })
-  lines.catch(() => cache.delete(customerId))
-  return lines
-}
 
 const fromSaved = (p: ShipmentProduct): ProductDraft => ({
   forId: p.forId, name: p.name, qty: String(p.qty), checked: true,
-  projectId: p.projectId, projectTitle: p.projectTitle, orderItemId: p.orderItemId,
+  projectId: p.projectId, projectTitle: p.projectTitle, orderItemId: p.orderItemId, ciLineId: p.ciLineId,
 })
 const blank = (forId: string): ProductDraft => ({ forId, name: '', qty: '', checked: true })
 
@@ -83,7 +51,11 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerKey])
 
-  const { items, error } = cleanProducts(drafts, pickedIds)
+  const { items, error: rowError } = cleanProducts(drafts, pickedIds)
+  // Lines of the invoice(s) uploaded for this shipment, and how much of each the rows below take.
+  const ciLines = ciRefLines(s)
+  const taken = ciAllocated(items)
+  const error = rowError ?? ciOverAllocated(items, ciLines)
   const dirty = !!error || JSON.stringify(items) !== JSON.stringify(cleanProducts(saved.map(fromSaved), pickedIds).items)
 
   const draftFor = (forId: string, line: OrderLine) => drafts.find(d => d.forId === forId && d.orderItemId === line.orderItemId)
@@ -96,6 +68,31 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
     }]
   })
   const setTyped = (d: ProductDraft, patch: Partial<ProductDraft>) => setDrafts(ds => ds.map(x => (x === d ? { ...x, ...patch } : x)))
+
+  /** Pieces of an invoice line still free, not counting what `d` itself already takes from it. */
+  const freeOn = (ref: string, d?: ProductDraft) => {
+    const l = ciLines.find(x => x.ref === ref)
+    if (!l) return 0
+    const own = d && d.ciLineId === ref && d.checked ? Number(d.qty) || 0 : 0
+    return ciLeft(l.line.qty, (taken.get(ref) ?? 0) - own)
+  }
+  /** Linking a row to an invoice line also sets how many: what it wants, but no more than the line has free. */
+  const linkPatch = (d: ProductDraft | undefined, ref: string, wanted: number): Partial<ProductDraft> => {
+    if (!ref) return { ciLineId: undefined }
+    const free = freeOn(ref, d)
+    const want = Number(d?.qty) || wanted
+    return { ciLineId: ref, ...(free > 0 && want > 0 ? { qty: String(Math.min(want, free)) } : {}) }
+  }
+  const restToStock = (ref: string) => {
+    const l = ciLines.find(x => x.ref === ref)
+    const left = l ? freeOn(ref) : 0
+    if (!l || left <= 0) return
+    setDrafts(ds => {
+      const at = ds.findIndex(d => d.forId === STOCK_ID && !d.orderItemId && d.ciLineId === ref)
+      if (at >= 0) return ds.map((d, i) => (i === at ? { ...d, qty: String((Number(d.qty) || 0) + left), checked: true } : d))
+      return [...ds, { forId: STOCK_ID, name: ciLabel(l.line), qty: String(left), checked: true, ciLineId: ref }]
+    })
+  }
 
   const save = async () => {
     if (error) { toast.error(error); return }
@@ -115,12 +112,32 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
   const field = 'h-8 rounded-lg bg-gray-900 border border-gray-700 px-2.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-gold-500 disabled:opacity-40'
   const onEnter = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && dirty) void save() }
 
+  /** "From invoice line": which line of the supplier invoice this row comes from. Only when an invoice was uploaded. */
+  const ciSelect = (d: ProductDraft | undefined, wanted: number, onPick: (patch: Partial<ProductDraft>) => void, who: string) => {
+    if (!ciLines.length || !d) return null
+    const gone = !!d.ciLineId && !ciLines.some(l => l.ref === d.ciLineId)
+    return (
+      <label className="flex items-center gap-1.5 text-[11px] text-gray-500 pl-6">
+        From invoice line
+        <select aria-label={`Invoice line for ${d.name || 'product'}, ${who}`} value={d.ciLineId ?? ''} className={cn(field, 'h-7 text-xs flex-1 min-w-0 max-w-[22rem]')}
+          onChange={e => onPick(linkPatch(d, e.target.value, wanted))}>
+          <option value="">Not linked</option>
+          {gone && <option value={d.ciLineId}>(line no longer on the invoice)</option>}
+          {ciLines.map(l => (
+            <option key={l.ref} value={l.ref}>{ciLabel(l.line)} · {freeOn(l.ref, d)} left</option>
+          ))}
+        </select>
+      </label>
+    )
+  }
+
   const typedRows = (a: Allocation) => drafts.filter(d => d.forId === a.id && !d.orderItemId)
 
   const typedEditor = (a: Allocation, label: string) => (
     <>
       {typedRows(a).map((d, i) => (
-        <div key={i} className="flex gap-2 items-center">
+        <div key={i} className="space-y-1">
+        <div className="flex gap-2 items-center">
           <input aria-label={`Product name, ${a.name}`} value={d.name} placeholder="Product name" onKeyDown={onEnter}
             onChange={e => setTyped(d, { name: e.target.value })} className={cn(field, 'flex-1 min-w-0')} />
           <input aria-label={`Quantity of ${d.name || 'product'}, ${a.name}`} value={d.qty} placeholder="Qty" inputMode="decimal" onKeyDown={onEnter}
@@ -129,6 +146,8 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
             className="w-7 h-8 flex items-center justify-center text-gray-500 hover:text-red-400">
             <X className="w-4 h-4" />
           </button>
+        </div>
+        {ciSelect(d, Number(d.qty) || 0, patch => setTyped(d, patch), a.name)}
         </div>
       ))}
       <button type="button" onClick={() => setDrafts(ds => [...ds, blank(a.id)])}
@@ -162,7 +181,8 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
           const d = draftFor(a.id, line)
           const checked = !!d?.checked
           return (
-            <li key={line.orderItemId} className="flex gap-2 items-center">
+            <li key={line.orderItemId} className="space-y-1">
+              <div className="flex gap-2 items-center">
               <label className="flex-1 min-w-0 flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={checked} onChange={e => setLine(a.id, line, { checked: e.target.checked })}
                   className="accent-gold-500 w-4 h-4 shrink-0" />
@@ -177,6 +197,11 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
                 disabled={!checked} onKeyDown={onEnter}
                 onChange={e => setLine(a.id, line, { qty: e.target.value })} className={cn(field, 'w-20')} />
               <span className="w-7" />
+              </div>
+              {checked && Number(d?.qty) > openQty(line) && (
+                <p className="pl-6 text-[11px] text-amber-400">More than this order still needs ({openQty(line)}).</p>
+              )}
+              {checked && ciSelect(d, openQty(line), patch => setLine(a.id, line, patch), a.name)}
             </li>
           )
         })}
@@ -203,6 +228,33 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
     <section aria-label="Products in this shipment" className="rounded-xl border border-gray-800 p-3 space-y-3">
       <h3 className="text-[10px] uppercase tracking-wider text-gray-600">Products in this shipment</h3>
       {!picks.length && <p className="text-xs text-gray-500">Pick a customer or Stock in the Customer box above to list products.</p>}
+      {!!ciLines.length && (
+        <div className="rounded-lg border border-gray-800 p-2.5 space-y-1">
+          <h4 className="text-xs font-medium text-gray-300">On the invoice</h4>
+          <ul className="space-y-0.5">
+            {ciLines.map(l => {
+              const got = taken.get(l.ref) ?? 0
+              const left = ciLeft(l.line.qty, got)
+              const over = got > l.line.qty + 1e-9
+              return (
+                <li key={l.ref} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0 truncate text-gray-300">{ciLabel(l.line)}</span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span className={cn(over ? 'text-red-400' : left === 0 ? 'text-green-400' : got > 0 ? 'text-amber-400' : 'text-gray-500')}>
+                      {over ? `${got} given out, only ${l.line.qty}` : `${got} of ${l.line.qty} given out${left ? ` · ${left} left` : ' ✓'}`}
+                    </span>
+                    {left > 0 && picks.some(a => a.id === STOCK_ID) && (
+                      <button type="button" onClick={() => restToStock(l.ref)} className="text-gold-400 hover:text-gold-300 underline">
+                        Rest to Stock
+                      </button>
+                    )}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
       {picks.map(a => (
         <div key={a.id} className="space-y-1.5">
           <h4 className="text-xs font-medium text-gray-300">{a.kind === 'stock' ? 'Stock (warehouse)' : a.name}</h4>

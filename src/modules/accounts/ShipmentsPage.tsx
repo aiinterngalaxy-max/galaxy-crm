@@ -6,6 +6,7 @@ import Papa from 'papaparse'
 import toast from 'react-hot-toast'
 import { Card } from '../../components/ui/Card'
 import { ShipmentProducts } from './ShipmentProducts'
+import { ShipmentInvoice } from './ShipmentInvoice'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
@@ -749,6 +750,8 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
           </div>
         ))}
       </dl>
+
+      <ShipmentInvoice shipment={s} />
 
       <ShipmentProducts shipment={s} />
 
