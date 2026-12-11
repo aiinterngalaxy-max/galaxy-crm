@@ -101,6 +101,8 @@ export interface ShipmentProduct {
   projectId?: string
   projectTitle?: string
   orderItemId?: string
+  /** The invoice line this came from (see `ciRef`), when it was linked to one. */
+  ciLineId?: string
 }
 
 /** A product line of a customer's project order, as the Shipments page offers it. */
@@ -125,6 +127,7 @@ export interface ProductDraft {
   projectId?: string
   projectTitle?: string
   orderItemId?: string
+  ciLineId?: string
 }
 
 /**
@@ -141,9 +144,44 @@ export function cleanProducts(drafts: ProductDraft[], pickedIds: string[]): { it
     items.push({
       forId: d.forId, name, qty,
       ...(d.orderItemId ? { projectId: d.projectId, projectTitle: d.projectTitle, orderItemId: d.orderItemId } : {}),
+      ...(d.ciLineId ? { ciLineId: d.ciLineId } : {}),
     })
   }
   return { items }
+}
+
+/** Key of one invoice line, unique across all the invoices of a shipment (line ids repeat from file to file). */
+export const ciRef = (invoiceId: string, lineId: string) => `${invoiceId}:${lineId}`
+
+/** An invoice line with the key products use to point at it. */
+export interface CiRefLine {
+  ref: string
+  fileName: string
+  line: CiSavedLine
+}
+
+export function ciRefLines(s: Pick<Shipment, 'invoices'>): CiRefLine[] {
+  return (s.invoices ?? []).flatMap(inv => inv.lines.map(line => ({ ref: ciRef(inv.id, line.id), fileName: inv.fileName, line })))
+}
+
+/** How many of each invoice line the given products take, by `ciRef`. Products not linked to a line are not counted. */
+export function ciAllocated(items: { ciLineId?: string; qty: number }[]): Map<string, number> {
+  const taken = new Map<string, number>()
+  for (const p of items) if (p.ciLineId) taken.set(p.ciLineId, (taken.get(p.ciLineId) ?? 0) + p.qty)
+  return taken
+}
+
+/** Pieces of an invoice line not given to anyone yet. Never below 0. */
+export const ciLeft = (qty: number, taken: number) => Math.max(0, Math.round((qty - taken) * 1e6) / 1e6)
+
+/** The first invoice line given out more than it has, as a message; undefined when none is. */
+export function ciOverAllocated(items: ShipmentProduct[], lines: CiRefLine[]): string | undefined {
+  const taken = ciAllocated(items)
+  for (const l of lines) {
+    const t = taken.get(l.ref) ?? 0
+    if (t > l.line.qty + 1e-9) return `${ciLabel(l.line)}: ${t} given out, but the invoice has only ${l.line.qty}`
+  }
+  return undefined
 }
 
 /** When picks change, products of a customer (or stock) no longer picked go too. Empty when nothing to drop. */

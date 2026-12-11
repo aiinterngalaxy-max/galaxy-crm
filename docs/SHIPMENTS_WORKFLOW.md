@@ -45,7 +45,19 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   suggestions; any text is allowed). Nothing is saved until "Confirm and save"; the file is then kept in Storage.
 - Stored on the shipment as `invoices: [{ id, fileName, fileUrl, uploadedAt, uploadedBy, lines: [{ id,
   supplierText, ourName, qty }] }]`. "Edit lines" reopens the saved lines. Removing an invoice does not delete the file.
-- Nothing is matched automatically. Linking invoice lines to a customer's order lines comes next.
+- Nothing is matched automatically; a person links lines (next section).
+
+### Giving the invoice's lines to customers and Stock
+Once an invoice is saved, "Products in this shipment" starts with "On the invoice": every invoice line with how many
+are given out and how many are left. On each ticked order line (and each typed product, and each Stock row) a
+"From invoice line" box lists the invoice lines with how many are free; picking one also sets the quantity to what
+the row wants or what is free, whichever is smaller (it can still be changed). "Rest to Stock" gives what is left of
+a line to Stock (shown when Stock is picked). One invoice line can be split across several customers and Stock.
+- Giving out more of a line than the invoice has is blocked on Save and shown in red.
+- Giving a customer more than their order still needs only shows a warning (suppliers do over-ship).
+- Saved on each product as `ciLineId` (`<invoice id>:<line id>`). The counts are worked out on the page from the
+  invoice lines and the products; nothing extra is read. If an invoice line is later removed, rows that pointed at it
+  say "line no longer on the invoice".
 
 ## Products in this shipment (linked to the customer's project orders)
 Neither FedEx's tracking API nor the FiT file says which of our customers' products are in a box, so this
