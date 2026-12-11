@@ -1,6 +1,7 @@
 /**
- * Reads a supplier's commercial invoice (CI) or packing list from an Excel / CSV file into
- * product lines: what the supplier calls it, and how many.
+ * Reads a supplier's commercial invoice (CI) from an Excel / CSV file into product lines:
+ * what the supplier calls it, and how many. Only the invoice is read; packing lists are
+ * ignored for now (a file with several sheets uses its invoice sheet).
  *
  * No AI and no matching against our own products. Suppliers name things their own way, so
  * the lines are only shown to a person, who confirms them (see docs/SHIPMENTS_WORKFLOW.md).
@@ -19,17 +20,13 @@ export interface CiLine {
   qty: number
 }
 
-export interface CiSheet {
-  name: string
-  lines: CiLine[]
-  /** False when no header row with a quantity and a product column was found on this sheet. */
-  headerFound: boolean
-}
-
 export interface CiParse {
-  sheets: CiSheet[]
-  /** Index in `sheets` to show first: the invoice sheet when it has lines. */
-  defaultSheet: number
+  /** The invoice sheet the lines came from. */
+  sheetName: string
+  sheetIndex: number
+  lines: CiLine[]
+  /** False when no header row with a quantity and a product column was found on the invoice sheet. */
+  headerFound: boolean
 }
 
 /** A sheet as plain text, for picking the name and quantity columns by hand. */
@@ -117,8 +114,13 @@ function linesOf(rows: Cell[][], sheetIndex: number): { lines: CiLine[]; headerF
 }
 
 const INVOICE_SHEET = /inv|comm|\bci\b/i
+/** Sheets that list cartons or contents, not the invoice. Not read for now. */
+const PACKING_SHEET = /pack|\bpl\b|carton/i
 
-/** Every sheet of the file with the lines found on it. Throws when the file cannot be read. */
+/**
+ * The invoice sheet's lines. With several sheets, a sheet named like an invoice is used, else the
+ * first one that is not a packing list. Throws when the file cannot be read or holds only packing lists.
+ */
 export async function parseCiFile(buf: ArrayBuffer): Promise<CiParse> {
   const XLSX = await import('xlsx')
   let wb: import('xlsx').WorkBook
@@ -127,13 +129,16 @@ export async function parseCiFile(buf: ArrayBuffer): Promise<CiParse> {
   } catch {
     throw new Error('Could not read this file. Upload the invoice as an Excel (.xlsx, .xls) or CSV file.')
   }
-  const sheets: CiSheet[] = wb.SheetNames.map((name, i) => ({ name, ...linesOf(readRows(XLSX, wb.Sheets[name]), i) }))
-  const withLines = sheets.map((s, i) => ({ s, i })).filter(x => x.s.lines.length)
-  const invoice = withLines.find(x => INVOICE_SHEET.test(x.s.name))
-  return { sheets, defaultSheet: (invoice ?? withLines[0])?.i ?? 0 }
+  const candidates = wb.SheetNames
+    .map((name, i) => ({ name, i, ...linesOf(readRows(XLSX, wb.Sheets[name]), i) }))
+    .filter(s => !PACKING_SHEET.test(s.name))
+  if (!candidates.length) throw new Error('This file only has a packing list. Upload the commercial invoice; packing lists are not read yet.')
+  const withLines = candidates.filter(s => s.lines.length)
+  const pick = withLines.find(s => INVOICE_SHEET.test(s.name)) ?? withLines[0] ?? candidates[0]
+  return { sheetName: pick.name, sheetIndex: pick.i, lines: pick.lines, headerFound: pick.headerFound }
 }
 
-/** First rows of one sheet as text, so the person can say which column is the name and which the quantity. */
+/** First rows of the invoice sheet as text, so the person can say which column is the name and which the quantity. */
 export async function readCiGrid(buf: ArrayBuffer, sheetIndex: number, maxRows = 60): Promise<CiGrid> {
   const XLSX = await import('xlsx')
   const wb = XLSX.read(buf, { type: 'array' })
