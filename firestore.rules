@@ -375,6 +375,17 @@ service cloud.firestore {
       allow delete: if isAuth() && isManagement();
     }
 
+    // Digital Twin question queue: anyone signed in (and approved) can add a
+    // question the twin couldn't answer; only management can answer or remove.
+    match /dtQuestions/{qId} {
+      allow read: if isAuth() && isNotPending();
+      allow create: if isAuth() && isNotPending()
+        && request.resource.data.status == 'open'
+        && request.resource.data.question is string
+        && request.resource.data.question.size() < 1000;
+      allow update, delete: if isAuth() && isManagement();
+    }
+
     // Recycle bin — soft-deleted items from across the app. Anyone who can
     // delete something records a trash entry; only management can view, restore,
     // or permanently remove them.

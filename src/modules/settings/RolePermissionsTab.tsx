@@ -18,6 +18,7 @@ const MODULES = [
   { id: 'projects',       label: 'Projects' },
   { id: 'daily-reports',  label: 'Daily Reports' },
   { id: 'demo-log',       label: 'Demo Log' },
+  { id: 'digital-twin',   label: 'Digital Twin' },
   { id: 'content-studio', label: 'Content Studio' },
   { id: 'inventory',      label: 'Inventory' },
   { id: 'accounts',       label: 'Accounts' },
@@ -53,13 +54,13 @@ export function RolePermissionsTab() {
         // seed from current hardcoded defaults
         const defaults: RolePermissionsMap = {
           management:      MODULES.map(m => m.id),
-          dept_head:       ['dashboard','leads','follow-ups','b2b-campaign','partners','customers','quotations','projects','daily-reports','demo-log','inventory','notifications'],
-          bd_exec:         ['dashboard','leads','follow-ups','b2b-campaign','partners','customers','daily-reports','demo-log','notifications'],
-          project_manager: ['dashboard','customers','quotations','projects','daily-reports','demo-log','inventory','notifications'],
-          marketing:       ['dashboard','content-studio','daily-reports','demo-log','notifications'],
+          dept_head:       ['dashboard','leads','follow-ups','b2b-campaign','partners','customers','quotations','projects','daily-reports','demo-log','inventory','notifications','digital-twin'],
+          bd_exec:         ['dashboard','leads','follow-ups','b2b-campaign','partners','customers','daily-reports','demo-log','notifications','digital-twin'],
+          project_manager: ['dashboard','customers','quotations','projects','daily-reports','demo-log','inventory','notifications','digital-twin'],
+          marketing:       ['dashboard','content-studio','daily-reports','demo-log','notifications','digital-twin'],
           ai_team:         MODULES.map(m => m.id),
-          hr:              ['dashboard','hr','daily-reports','notifications'],
-          accounts:        ['dashboard','accounts','customers','quotations','projects','daily-reports','notifications'],
+          hr:              ['dashboard','hr','daily-reports','notifications','digital-twin'],
+          accounts:        ['dashboard','accounts','customers','quotations','projects','daily-reports','notifications','digital-twin'],
           galaxy:          MODULES.map(m => m.id),
           topz:            ['dashboard'],
         }

@@ -176,6 +176,8 @@ export function canAccess(role: UserRole, module: string): boolean {
     // Everyone
     'daily-reports': ['bd_exec', 'project_manager', 'marketing', 'dept_head'],
     'demo-log':      ['bd_exec', 'project_manager', 'marketing', 'dept_head'],
+    // Krish's digital twin: sales know-how for every working role.
+    'digital-twin':  ['bd_exec', 'project_manager', 'marketing', 'dept_head', 'hr', 'accounts'],
     notifications:   ['bd_exec', 'project_manager', 'marketing', 'dept_head'],
     // Role-specific
     'content-studio':['marketing'],

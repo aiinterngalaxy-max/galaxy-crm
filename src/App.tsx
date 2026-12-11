@@ -30,6 +30,7 @@ const SuppliersPage = lazy(() => import('./modules/projects/SuppliersPage').then
 const EmployeesPage = lazy(() => import('./modules/projects/EmployeesPage').then(m => ({ default: m.EmployeesPage })))
 const TeamMapPage = lazy(() => import('./modules/projects/TeamMapPage').then(m => ({ default: m.TeamMapPage })))
 const DailyReportsPage = lazy(() => import('./modules/daily-reports/DailyReportsPage').then(m => ({ default: m.DailyReportsPage })))
+const DigitalTwinPage = lazy(() => import('./modules/digital-twin/DigitalTwinPage').then(m => ({ default: m.DigitalTwinPage })))
 const DemoLogPage = lazy(() => import('./modules/demo-log/DemoLogPage').then(m => ({ default: m.DemoLogPage })))
 const ContentStudioLayout = lazy(() => import('./components/content-studio/ContentStudioLayout').then(m => ({ default: m.ContentStudioLayout })))
 const OverviewPage = lazy(() => import('./pages/content-studio/OverviewPage').then(m => ({ default: m.OverviewPage })))
@@ -229,6 +230,7 @@ function AppRoutes() {
           <Route path="daily-reports" element={<RequireRole module="daily-reports"><DailyReportsPage /></RequireRole>} />
 
           {/* Demo Log */}
+          <Route path="digital-twin" element={<RequireRole module="digital-twin"><DigitalTwinPage /></RequireRole>} />
           <Route path="demo-log" element={<RequireRole module="demo-log"><DemoLogPage /></RequireRole>} />
 
           {/* Content Studio */}
