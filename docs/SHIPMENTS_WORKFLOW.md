@@ -34,10 +34,15 @@ saved before clubbing keep their single `customerId`/`customerName`, which is re
 In the details panel, "Supplier invoice (CI)" takes the supplier's commercial invoice as an Excel (.xlsx, .xls),
 CSV or PDF file. Only the invoice is read; packing lists are ignored (an Excel file with several sheets uses the
 sheet named like an invoice, a PDF skips pages headed "Packing list", and a file with only a packing list is refused).
-- A PDF must have selectable text (one exported from Excel or Word). Its table is rebuilt from where each piece of
+- A PDF with selectable text (one exported from Excel or Word) is read directly. Its table is rebuilt from where each piece of
   text sits on the page: the Qty heading and the product name / model / colour headings give the columns, and each
-  row is anchored on its quantity. The PDF is shown beside the review table. A scanned PDF has no text to read, so
-  the lines are added by hand from the picture; there is no OCR or AI reading yet.
+  row is anchored on its quantity. The PDF is shown beside the review table. A scanned PDF has no text, so it is read by OCR in
+  the browser (first 6 pages, slower, and it downloads the OCR files from the internet the first time). OCR can
+  misread digits and names, so the table says "Read by OCR" and every line must be checked against the PDF. When
+  the headings can't be read, lines are picked out by quantity followed by PCS/PC/SET; names are rough and a row
+  can appear twice. Nothing is saved until a person confirms.
+- If the invoice file cannot be uploaded to Storage (for example a network firewall blocks it), the lines are still
+  saved on the shipment and the invoice shows "(file not stored)". The toast gives the reason.
 - The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.

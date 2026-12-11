@@ -46,7 +46,8 @@ export interface CiSavedLine {
 export interface CiInvoice {
   id: string
   fileName: string
-  fileUrl: string
+  /** Missing when the file could not be uploaded and only the lines were kept. */
+  fileUrl?: string
   uploadedAt: number
   uploadedBy: string
   lines: CiSavedLine[]

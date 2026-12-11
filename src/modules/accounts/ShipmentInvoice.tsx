@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { db, doc, updateDoc, uploadFile } from '../../lib/firebase'
+import { describeUploadError } from '../../lib/uploadDiagnostics'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
 import { parseCiPdf } from './ciPdf'
 import { loadOrderLines } from './orderLines'
@@ -46,6 +47,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const invoices = s.invoices ?? []
   const [review, setReview] = useState<Review | null>(null)
   const [reading, setReading] = useState(false)
+  const [readingMsg, setReadingMsg] = useState('')
   const [saving, setSaving] = useState(false)
   const [grid, setGrid] = useState<CiGrid | null>(null)
   const [cols, setCols] = useState({ name: -1, qty: -1 })
@@ -88,7 +90,10 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
     try {
       const buf = await file.arrayBuffer()
       if (isPdf(file.name)) {
-        const read = await parseCiPdf(buf)
+        const read = await parseCiPdf(buf, {
+          allowOcr: true,
+          onProgress: (n, of) => setReadingMsg(`Scanned PDF: reading page ${n} of ${of}…`),
+        })
         setReview({
           file, invoiceId: newId(), fileName: file.name, note: read.note, headerFound: read.headerFound,
           previewUrl: URL.createObjectURL(file), drafts: ciDraftsFromRead(read.lines),
@@ -106,6 +111,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       toast.error(err instanceof Error ? err.message : 'Could not read the invoice')
     } finally {
       setReading(false)
+      setReadingMsg('')
     }
   }
 
@@ -137,16 +143,35 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
     try {
       const existing = invoices.find(i => i.id === review.invoiceId)
       let invoice: CiInvoice
+      let fileUploadError = ''
       if (existing) {
         invoice = { ...existing, lines }
       } else {
         const safe = review.fileName.replace(/[^\w.-]+/g, '_')
-        const fileUrl = await uploadFile(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, review.file as File)
+        let fileUrl: string | undefined
+        try {
+          fileUrl = await uploadFile(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, review.file as File)
+        } catch (uploadErr) {
+          // The lines are what the allocation needs, so a blocked file upload must not lose them.
+          // Keep them without the file, and say so.
+          console.error('[shipments] uploading the invoice file failed', uploadErr)
+          fileUploadError = describeUploadError(uploadErr)
+        }
         invoice = { id: review.invoiceId, fileName: review.fileName, fileUrl, uploadedAt: Date.now(), uploadedBy: user?.name ?? '', lines }
       }
       const next = existing ? invoices.map(i => (i.id === invoice.id ? invoice : i)) : [...invoices, invoice]
-      await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
-      toast.success(existing ? 'Invoice lines updated' : 'Invoice saved')
+      try {
+        await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
+      } catch (saveErr) {
+        console.error('[shipments] saving the invoice lines failed', saveErr)
+        toast.error(`The file uploaded but the lines could not be saved to the shipment: ${saveErr instanceof Error ? saveErr.message : 'unknown error'}`)
+        return
+      }
+      if (fileUploadError) {
+        toast(`Invoice lines saved, but the file could not be uploaded: ${fileUploadError}`, { icon: '⚠️', duration: 10000 })
+      } else {
+        toast.success(existing ? 'Invoice lines updated' : 'Invoice saved')
+      }
       setReview(null)
       setGrid(null)
     } catch (err) {
@@ -179,7 +204,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
           <>
             <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()} disabled={reading}
               icon={reading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />}>
-              {reading ? 'Reading…' : 'Upload invoice'}
+              {reading ? (readingMsg || 'Reading…') : 'Upload invoice'}
             </Button>
             <input ref={fileInput} type="file" accept={ACCEPT} className="hidden" aria-label="Upload supplier invoice"
               onChange={e => void pickFile(e.target.files?.[0])} />
@@ -194,9 +219,15 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       {!review && invoices.map(inv => (
         <div key={inv.id} className="rounded-lg border border-gray-800 p-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <a href={inv.fileUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-sm text-gold-400 hover:text-gold-300 min-w-0">
-              <span className="truncate">{inv.fileName}</span><ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            </a>
+            {inv.fileUrl ? (
+              <a href={inv.fileUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-sm text-gold-400 hover:text-gold-300 min-w-0">
+                <span className="truncate">{inv.fileName}</span><ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+            ) : (
+              <span className="text-sm text-gray-300 min-w-0 truncate" title="The file could not be uploaded, so only the lines are saved">
+                {inv.fileName} <span className="text-[11px] text-amber-400">(file not stored)</span>
+              </span>
+            )}
             <span className="flex items-center gap-2 shrink-0">
               <span className="text-[11px] text-gray-500">{inv.lines.length} lines · {inv.lines.reduce((n, l) => n + l.qty, 0)} pieces</span>
               <Button variant="ghost" size="sm" onClick={() => setReview({ invoiceId: inv.id, fileName: inv.fileName, drafts: ciDraftsFromSaved(inv.lines) })}>Edit lines</Button>

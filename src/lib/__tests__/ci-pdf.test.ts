@@ -86,3 +86,30 @@ describe('CI PDF reading', () => {
     expect(r).toMatchObject({ headerFound: false, lines: [] })
   })
 })
+
+describe('OCR words to a page', () => {
+  it('scales pixel boxes back to page points and drops blanks', async () => {
+    const { ocrWordsToPage } = await import('../../modules/accounts/ciPdf')
+    const page = ocrWordsToPage([
+      { text: 'Qty', bbox: { x0: 250, y0: 90, x1: 300, y1: 110 } },
+      { text: '  ', bbox: { x0: 0, y0: 0, x1: 5, y1: 5 } },
+    ], 2.5)
+    expect(page.text).toEqual([{ s: 'Qty', x: 100, y: 44, w: 20 }])
+  })
+})
+
+describe('quantity-and-unit fallback for OCR text', () => {
+  it('finds a quantity before PCS and ignores numbers, prices and headings', async () => {
+    const { readUnitAnchoredLines } = await import('../../modules/accounts/ciPdf')
+    const row = (y: number, ...cells: string[]) => cells.map((s, i) => ({ s, x: 20 + i * 60, y, w: 40 }))
+    const lines = readUnitAnchoredLines([{ text: [
+      ...row(100, '1', 'GD-WB4', 'sensor', '85365000', '|white|', '25', '|', 'PCS', 'US$5.30'),
+      ...row(160, 'Total', 'US$273.00'),
+      ...row(200, '3', 'GD-WB11 (Tuya)', '85365000', 'white', '1', 'PC'),
+    ] }])
+    expect(lines.map(l => [l.supplierText, l.qty])).toEqual([
+      ['GD-WB4 sensor white', 25],
+      ['GD-WB11 (Tuya) white', 1],
+    ])
+  })
+})
