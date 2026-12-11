@@ -77,19 +77,26 @@ function detectHeader(row: Cell[]): Cols | null {
 }
 
 /**
- * The supplier's text for a line. With a description/name column, a model column is a code that
- * goes after it; with only a model column (e.g. "WALL SOCKET 86"), the model is the name. Parts
- * already inside another part are not repeated.
+ * Joins the parts of a line's text (name, model, colour) with " – ". A part already inside another
+ * part is not repeated.
  */
-function lineText(row: Cell[], cols: Cols): string {
-  const pick = (idx: number[]) => idx.map(i => clean(row[i])).filter(Boolean)
+export function joinParts(all: string[]): string {
   const parts: string[] = []
-  for (const p of [...pick(cols.names), ...pick(cols.codes), ...pick(cols.colours)]) {
+  for (const p of all.map(clean).filter(Boolean)) {
     const low = p.toLowerCase()
     if (parts.some(x => x.toLowerCase().includes(low))) continue
     parts.push(p)
   }
   return parts.join(' – ')
+}
+
+/**
+ * The supplier's text for a line. With a description/name column, a model column is a code that
+ * goes after it; with only a model column (e.g. "WALL SOCKET 86"), the model is the name.
+ */
+function lineText(row: Cell[], cols: Cols): string {
+  const pick = (idx: number[]) => idx.map(i => clean(row[i])).filter(Boolean)
+  return joinParts([...pick(cols.names), ...pick(cols.codes), ...pick(cols.colours)])
 }
 
 function readRows(XLSX: typeof import('xlsx'), sheet: import('xlsx').WorkSheet): Cell[][] {

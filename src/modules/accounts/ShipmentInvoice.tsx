@@ -6,6 +6,7 @@ import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
 import { db, doc, updateDoc, uploadFile } from '../../lib/firebase'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
+import { parseCiPdf } from './ciPdf'
 import { loadOrderLines } from './orderLines'
 import {
   allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, cleanCiDrafts, ciLabel,
@@ -13,7 +14,8 @@ import {
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
-const ACCEPT = '.xlsx,.xls,.csv'
+const ACCEPT = '.xlsx,.xls,.csv,.pdf'
+const isPdf = (name: string) => /\.pdf$/i.test(name)
 
 /** What is being reviewed: a freshly read file, or the lines of an invoice already saved. */
 interface Review {
@@ -25,6 +27,10 @@ interface Review {
   sheetName?: string
   headerFound?: boolean
   sheetIndex?: number
+  /** Something to tell the person, e.g. a packing list page that was left out. */
+  note?: string
+  /** The PDF shown beside the table so each line can be checked against it. */
+  previewUrl?: string
   drafts: CiDraft[]
 }
 
@@ -65,23 +71,30 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [review ? 'open' : '', customerKey])
 
+  const previewUrl = review?.previewUrl
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
+
   const listId = `ci-our-names-${s.id}`
 
   const pickFile = async (file: File | undefined) => {
     if (fileInput.current) fileInput.current.value = ''
     if (!file) return
-    if (/\.pdf$/i.test(file.name)) {
-      toast.error('PDF invoices cannot be read yet. Upload the Excel or CSV version of the invoice.')
-      return
-    }
-    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
-      toast.error('Upload the invoice as an Excel (.xlsx, .xls) or CSV file.')
+    if (!/\.(xlsx|xls|csv|pdf)$/i.test(file.name)) {
+      toast.error('Upload the invoice as an Excel (.xlsx, .xls), CSV or PDF file.')
       return
     }
     setReading(true)
     setGrid(null)
     try {
       const buf = await file.arrayBuffer()
+      if (isPdf(file.name)) {
+        const read = await parseCiPdf(buf)
+        setReview({
+          file, invoiceId: newId(), fileName: file.name, note: read.note, headerFound: read.headerFound,
+          previewUrl: URL.createObjectURL(file), drafts: ciDraftsFromRead(read.lines),
+        })
+        return
+      }
       const read = await parseCiFile(buf)
       setReview({
         file, buf, invoiceId: newId(), fileName: file.name, sheetName: read.sheetName,
@@ -175,7 +188,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       </div>
 
       {!review && !invoices.length && (
-        <p className="text-xs text-gray-500">Upload the supplier's invoice (Excel or CSV) to list the products and quantities that came in this shipment.</p>
+        <p className="text-xs text-gray-500">Upload the supplier's invoice (Excel, CSV or PDF) to list the products and quantities that came in this shipment.</p>
       )}
 
       {!review && invoices.map(inv => (
@@ -217,6 +230,13 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
               ? <>Read from <span className="text-gray-200">{review.fileName}</span>{review.sheetName ? <> (sheet “{review.sheetName}”)</> : null}. Check every line against the invoice before confirming.</>
               : <>Editing the lines of <span className="text-gray-200">{review.fileName}</span>.</>}
           </p>
+          {review.note && <p className="text-xs text-amber-400">{review.note}</p>}
+          {review.previewUrl && !review.drafts.length && (
+            <p className="text-xs text-amber-400">
+              {review.headerFound === false ? 'Could not find the table in this PDF. ' : 'No product lines were found. '}
+              Add the lines by hand from the PDF shown beside the table.
+            </p>
+          )}
 
           {grid && (
             <div className="rounded-lg border border-amber-700/50 bg-amber-900/10 p-2.5 space-y-2">
@@ -255,7 +275,11 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
           {suggestError && <p className="text-xs text-amber-400">{suggestError}</p>}
           <datalist id={listId}>{suggestions.map(n => <option key={n} value={n} />)}</datalist>
 
-          <div className="overflow-x-auto">
+          <div className={cn(review.previewUrl && 'grid gap-3 lg:grid-cols-2 items-start')}>
+          {review.previewUrl && (
+            <iframe src={review.previewUrl} title="Supplier invoice PDF" className="order-last lg:order-none lg:col-start-2 lg:row-start-1 w-full h-[32rem] rounded-lg border border-gray-800 bg-white" />
+          )}
+          <div className="overflow-x-auto lg:col-start-1 lg:row-start-1">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-gray-600">
@@ -295,6 +319,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
                 )}
               </tbody>
             </table>
+          </div>
           </div>
 
           <div className="flex items-center justify-between gap-2">

@@ -31,9 +31,13 @@ panel, the download and search use the full names. Stored on the shipment as `al
 saved before clubbing keep their single `customerId`/`customerName`, which is read as a one-item list.
 
 ## Supplier invoice (CI)
-In the details panel, "Supplier invoice (CI)" takes the supplier's commercial invoice as an Excel (.xlsx, .xls)
-or CSV file. PDF invoices are not read yet. Only the invoice is read; packing lists are ignored (a file with
-several sheets uses the sheet named like an invoice, and a file with only a packing list is refused).
+In the details panel, "Supplier invoice (CI)" takes the supplier's commercial invoice as an Excel (.xlsx, .xls),
+CSV or PDF file. Only the invoice is read; packing lists are ignored (an Excel file with several sheets uses the
+sheet named like an invoice, a PDF skips pages headed "Packing list", and a file with only a packing list is refused).
+- A PDF must have selectable text (one exported from Excel or Word). Its table is rebuilt from where each piece of
+  text sits on the page: the Qty heading and the product name / model / colour headings give the columns, and each
+  row is anchored on its quantity. The PDF is shown beside the review table. A scanned PDF has no text to read, so
+  the lines are added by hand from the picture; there is no OCR or AI reading yet.
 - The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
