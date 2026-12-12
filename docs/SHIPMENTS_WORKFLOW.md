@@ -41,8 +41,10 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   misread digits and names, so the table says "Read by OCR" and every line must be checked against the PDF. When
   the headings can't be read, lines are picked out by quantity followed by PCS/PC/SET; names are rough and a row
   can appear twice. Nothing is saved until a person confirms.
-- If the invoice file cannot be uploaded to Storage (for example a network firewall blocks it), the lines are still
-  saved on the shipment and the invoice shows "(file not stored)". The toast gives the reason.
+- Confirm saves the lines on the shipment first; the file is then uploaded to Storage in the background (the invoice
+  shows "(uploading file…)"). If the upload fails (for example a network firewall blocks it), the lines stay saved,
+  the invoice shows "(file not stored)" and a toast gives the reason.
+- An invoice file can be dropped onto the Supplier invoice box as well as picked with the button (one at a time).
 - The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
