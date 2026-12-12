@@ -124,7 +124,7 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
           <option value="">Not linked</option>
           {gone && <option value={d.ciLineId}>(line no longer on the invoice)</option>}
           {ciLines.map(l => (
-            <option key={l.ref} value={l.ref}>{ciLabel(l.line)} · {freeOn(l.ref, d)} left</option>
+            <option key={l.ref} value={l.ref}>{ciLabel(l.line)}{l.line.englishText ? ` (${l.line.englishText})` : ''} · {freeOn(l.ref, d)} left</option>
           ))}
         </select>
       </label>
