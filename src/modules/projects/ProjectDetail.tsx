@@ -427,6 +427,36 @@ export function ProjectDetail() {
   const soLinkUrl: string = (project as any)?.soLink || ''
   const projRef = useRef(project)
   projRef.current = project
+  const stagesRef = useRef(workflowStages)
+  stagesRef.current = workflowStages
+  // Sheet "Payment Details" → project.paymentEntries (amount + date per payment), and the first payment ticks the
+  // Advance Received stage's "Advance payment received" task. Only managers write; writes happen only on a real change.
+  async function syncPaymentLog(t: { entries?: { label: string; amount: number; date: string }[]; received?: number | null }) {
+    if (!id || !canManage) return
+    const entries = (t.entries || []).map(e => ({ label: e.label, amount: e.amount, date: e.date }))
+    const cur = projRef.current as any
+    if (entries.length && JSON.stringify(entries) !== JSON.stringify(cur?.paymentEntries || [])) {
+      setProject(prev => prev ? { ...prev, paymentEntries: entries } as any : prev)
+      await updateDoc(doc(db, 'projects', id), { paymentEntries: entries, updatedAt: serverTimestamp() }).catch(() => { /* retried next refresh */ })
+    }
+    const received = t.received ?? entries.reduce((a, e) => a + e.amount, 0)
+    const stages = stagesRef.current
+    const adv = stages.find(st => /advance received/i.test(st.title))
+    const task = adv?.tasks.find(tk => /advance payment received/i.test(tk.label))
+    if (received > 0 && adv && task && !task.completed) {
+      const tasks = adv.tasks.map(tk => tk.id === task.id ? { ...tk, completed: true } : tk)
+      const status: WorkflowStage['status'] = tasks.every(tk => tk.completed) ? 'completed' : 'in_progress'
+      const updated = stages.map(st => st.id === adv.id ? { ...st, tasks, status } : st)
+      setWorkflowStages(updated)
+      try {
+        await updateDoc(doc(db, 'projects', id, 'workflow', adv.id), { tasks, status, updatedAt: serverTimestamp() })
+        await updateDoc(doc(db, 'projects', id), {
+          workflowDone: updated.filter(st => st.status === 'completed').length,
+          stagesPaidAmount: stagesPaidAmount(updated),
+        })
+      } catch { /* retried next refresh */ }
+    }
+  }
   async function refreshFromSheet() {
     if (!id || !soLinkUrl || sheetSyncBusy.current) return
     sheetSyncBusy.current = true
@@ -436,6 +466,7 @@ export function ProjectDetail() {
       setLastSheetSync(new Date())
       lastSheetSyncMs.current = Date.now()
       setSheetSyncError('')
+      await syncPaymentLog(t)
       const cur = projRef.current as any
       if (t.total > 0 && (cur?.totalValue !== t.total || (cur?.soPendingAmount ?? null) !== t.pending || (cur?.soReceivedAmount ?? null) !== t.received)) {
         setProject(prev => prev ? { ...prev, totalValue: t.total, soPendingAmount: t.pending, soReceivedAmount: t.received } as any : prev)
@@ -1150,6 +1181,18 @@ export function ProjectDetail() {
               <div className={`h-full rounded-full transition-all duration-500 ${paymentBehind ? 'bg-red-500' : 'bg-green-500'}`}
                 style={{ width: `${paidPercent}%` }} />
             </div>
+          </div>
+        )}
+
+        {((project as any)?.paymentEntries?.length ?? 0) > 0 && (
+          <div className="mt-2 rounded-lg border border-gray-800 bg-gray-900/40 p-2 text-xs">
+            <p className="text-gray-400 mb-1">Payments received (from SO sheet)</p>
+            {((project as any).paymentEntries as { label: string; amount: number; date: string }[]).map((e, i) => (
+              <div key={i} className="flex items-center justify-between text-gray-300">
+                <span>{e.date ? new Date(e.date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}{' · '}<span className="text-gray-500">{e.label}</span></span>
+                <span className="text-green-400 font-medium">{formatCurrency(e.amount)}</span>
+              </div>
+            ))}
           </div>
         )}
 
@@ -1892,6 +1935,7 @@ export function ProjectDetail() {
             userName={user.name}
             soLink={(project as any).soLink || undefined}
             onSoTotals={t => {
+              void syncPaymentLog(t)
               lastSheetSyncMs.current = Date.now()
               setLastSheetSync(new Date())
               setSheetSyncError('')
