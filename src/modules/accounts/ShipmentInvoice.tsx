@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
-import { db, doc, updateDoc, uploadFile } from '../../lib/firebase'
+import { db, doc, runTransaction, updateDoc, uploadFileResumable } from '../../lib/firebase'
 import { describeUploadError } from '../../lib/uploadDiagnostics'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
 import { parseCiPdf } from './ciPdf'
@@ -52,6 +52,8 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const [grid, setGrid] = useState<CiGrid | null>(null)
   const [cols, setCols] = useState({ name: -1, qty: -1 })
   const [removing, setRemoving] = useState<string | null>(null)
+  const [uploading, setUploading] = useState<string[]>([])
+  const [dragging, setDragging] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [suggestError, setSuggestError] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
@@ -134,50 +136,51 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const setDraft = (id: string, patch: Partial<CiDraft>) =>
     setReview(r => r && { ...r, drafts: r.drafts.map(d => (d.id === id ? { ...d, ...patch } : d)) })
 
+  /** Puts the uploaded file's link on its invoice. Reads the latest list first so a concurrent edit is not lost. */
+  const attachFile = (invoiceId: string, fileUrl: string) =>
+    runTransaction(db, async tx => {
+      const ref = doc(db, COLLECTION, s.id)
+      const current = ((await tx.get(ref)).data()?.invoices ?? []) as CiInvoice[]
+      tx.update(ref, { invoices: current.map(i => (i.id === invoiceId ? { ...i, fileUrl } : i)) })
+    })
+
+  /** The file goes up after the lines are saved, so a blocked or slow upload can never hold the lines back. */
+  const uploadInBackground = (invoiceId: string, file: File, fileName: string) => {
+    const safe = fileName.replace(/[^\w.-]+/g, '_')
+    setUploading(u => [...u, invoiceId])
+    uploadFileResumable(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, file)
+      .then(url => attachFile(invoiceId, url))
+      .catch(err => {
+        console.error('[shipments] uploading the invoice file failed', err)
+        toast(`Invoice lines are saved, but the file could not be uploaded: ${describeUploadError(err)}`, { icon: '⚠️', duration: 12000 })
+      })
+      .finally(() => setUploading(u => u.filter(x => x !== invoiceId)))
+  }
+
   const confirm = async () => {
     if (!review) return
     const { lines, error } = cleanCiDrafts(review.drafts)
     if (error) { toast.error(error); return }
     if (!lines.length) { toast.error('There are no product lines to save'); return }
     setSaving(true)
+    // A write the database cannot reach is held without an error, so say so instead of looking frozen.
+    const slow = setTimeout(() => toast('Still saving. The connection to the database looks slow or blocked.', { icon: '⏳', duration: 8000 }), 15000)
     try {
       const existing = invoices.find(i => i.id === review.invoiceId)
-      let invoice: CiInvoice
-      let fileUploadError = ''
-      if (existing) {
-        invoice = { ...existing, lines }
-      } else {
-        const safe = review.fileName.replace(/[^\w.-]+/g, '_')
-        let fileUrl: string | undefined
-        try {
-          fileUrl = await uploadFile(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, review.file as File)
-        } catch (uploadErr) {
-          // The lines are what the allocation needs, so a blocked file upload must not lose them.
-          // Keep them without the file, and say so.
-          console.error('[shipments] uploading the invoice file failed', uploadErr)
-          fileUploadError = describeUploadError(uploadErr)
-        }
-        invoice = { id: review.invoiceId, fileName: review.fileName, fileUrl, uploadedAt: Date.now(), uploadedBy: user?.name ?? '', lines }
-      }
+      const invoice: CiInvoice = existing
+        ? { ...existing, lines }
+        : { id: review.invoiceId, fileName: review.fileName, uploadedAt: Date.now(), uploadedBy: user?.name ?? '', lines }
       const next = existing ? invoices.map(i => (i.id === invoice.id ? invoice : i)) : [...invoices, invoice]
-      try {
-        await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
-      } catch (saveErr) {
-        console.error('[shipments] saving the invoice lines failed', saveErr)
-        toast.error(`The file uploaded but the lines could not be saved to the shipment: ${saveErr instanceof Error ? saveErr.message : 'unknown error'}`)
-        return
-      }
-      if (fileUploadError) {
-        toast(`Invoice lines saved, but the file could not be uploaded: ${fileUploadError}`, { icon: '⚠️', duration: 10000 })
-      } else {
-        toast.success(existing ? 'Invoice lines updated' : 'Invoice saved')
-      }
+      await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
+      toast.success(existing ? 'Invoice lines updated' : 'Invoice lines saved')
+      if (!existing && review.file) uploadInBackground(invoice.id, review.file, review.fileName)
       setReview(null)
       setGrid(null)
     } catch (err) {
       console.error('[shipments] saving the invoice failed', err)
       toast.error(err instanceof Error ? `Could not save the invoice: ${err.message}` : 'Could not save the invoice')
     } finally {
+      clearTimeout(slow)
       setSaving(false)
     }
   }
@@ -197,7 +200,20 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const field = 'h-8 rounded-lg bg-gray-900 border border-gray-700 px-2.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-gold-500 disabled:opacity-40'
 
   return (
-    <section aria-label="Supplier invoice" className="rounded-xl border border-gray-800 p-3 space-y-3">
+    <section
+      aria-label="Supplier invoice"
+      className={cn('rounded-xl border p-3 space-y-3 transition-colors', dragging ? 'border-gold-500 bg-gold-500/5' : 'border-gray-800')}
+      onDragOver={e => { if (!review && !reading) { e.preventDefault(); setDragging(true) } }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false) }}
+      onDrop={e => {
+        e.preventDefault()
+        setDragging(false)
+        if (review || reading) return
+        const files = [...e.dataTransfer.files]
+        if (files.length > 1) toast('Reading the first file. Drop the others one at a time.', { icon: 'ℹ️' })
+        void pickFile(files[0])
+      }}
+    >
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-[10px] uppercase tracking-wider text-gray-600">Supplier invoice (CI)</h3>
         {!review && (
@@ -213,7 +229,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       </div>
 
       {!review && !invoices.length && (
-        <p className="text-xs text-gray-500">Upload the supplier's invoice (Excel, CSV or PDF) to list the products and quantities that came in this shipment.</p>
+        <p className="text-xs text-gray-500">Upload or drop the supplier's invoice (Excel, CSV or PDF) to list the products and quantities that came in this shipment.</p>
       )}
 
       {!review && invoices.map(inv => (
@@ -225,7 +241,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
               </a>
             ) : (
               <span className="text-sm text-gray-300 min-w-0 truncate" title="The file could not be uploaded, so only the lines are saved">
-                {inv.fileName} <span className="text-[11px] text-amber-400">(file not stored)</span>
+                {inv.fileName} <span className="text-[11px] text-amber-400">{uploading.includes(inv.id) ? '(uploading file…)' : '(file not stored)'}</span>
               </span>
             )}
             <span className="flex items-center gap-2 shrink-0">
