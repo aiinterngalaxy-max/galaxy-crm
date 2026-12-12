@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, FileUp, Languages, Loader2, Plus, Trash2, X } from 'lucide-react'
+import { ExternalLink, FileUp, Languages, Loader2, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
@@ -325,7 +325,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
           {review.previewUrl && !review.drafts.length && (
             <p className="text-xs text-amber-400">
               {review.headerFound === false ? 'Could not find the table in this PDF. ' : 'No product lines were found. '}
-              Add the lines by hand from the PDF shown beside the table.
+              Cancel and upload the Excel version of the invoice if you have it.
             </p>
           )}
 
@@ -334,7 +334,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
               <p className="text-xs text-amber-400">
                 {review.headerFound
                   ? 'No product lines were found under the headings.'
-                  : 'Could not find the Quantity and product headings.'} Pick the columns, or add the lines by hand below.
+                  : 'Could not find the Quantity and product headings.'} Pick the columns below, or cancel and upload another file.
               </p>
               <div className="overflow-x-auto max-h-40 overflow-y-auto">
                 <table className="text-[11px] text-gray-400">
@@ -408,11 +408,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
           </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <button type="button" className="flex items-center gap-1 text-xs text-gold-400 hover:text-gold-300"
-              onClick={() => setReview(r => r && { ...r, drafts: [...r.drafts, { id: newId(), supplierText: '', ourName: '', qty: '', manual: true }] })}>
-              <Plus className="w-3.5 h-3.5" /> Add line
-            </button>
+          <div className="flex items-center justify-end gap-2">
             <span className="text-xs text-gray-500">{review.drafts.length} lines · {totalQty(review.drafts)} pieces</span>
           </div>
 
