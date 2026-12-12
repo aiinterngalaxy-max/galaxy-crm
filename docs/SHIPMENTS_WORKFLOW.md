@@ -45,6 +45,13 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   shows "(uploading file…)"). If the upload fails (for example a network firewall blocks it), the lines stay saved,
   the invoice shows "(file not stored)" and a toast gives the reason.
 - An invoice file can be dropped onto the Supplier invoice box as well as picked with the button (one at a time).
+- **Chinese lines:** only when a line's text contains Chinese, the AI translates it to English (one request for all such
+  lines). Only the product text is sent, never quantities, prices or addresses. The English shows under the supplier's
+  text in grey ("AI translation") and is saved with the line; the supplier's text is never replaced. A translation is
+  dropped if a model code from the original is missing from it. Invoices already in English never call the AI. The
+  English also shows as a hint in the "From invoice line" picker. "Our name" and its suggestions are not affected.
+- The review shows where the lines came from (Excel, CSV, PDF text, or OCR from a scanned PDF) and, when the invoice has a
+  TOTAL row, whether the lines add up to it.
 - The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.

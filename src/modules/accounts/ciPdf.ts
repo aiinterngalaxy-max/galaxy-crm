@@ -30,6 +30,8 @@ export interface PdfPage {
 export interface CiPdfParse extends CiParse {
   /** Something the person should know, e.g. a packing list page that was left out. '' when nothing. */
   note: string
+  /** How the text was obtained: read straight from the PDF, or by OCR from a scan. */
+  via?: 'text' | 'ocr'
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -268,7 +270,7 @@ export async function parseCiPdf(
         : [])),
     })
   }
-  if (pages.some(p => p.text.length > 20)) return readCiPdfPages(pages)
+  if (pages.some(p => p.text.length > 20)) return { ...readCiPdfPages(pages), via: 'text' }
 
   if (!opts.allowOcr) {
     return {
@@ -288,5 +290,5 @@ export async function parseCiPdf(
   }
   const extra = doc.numPages > OCR_MAX_PAGES ? ` Only the first ${OCR_MAX_PAGES} pages were read.` : ''
   const none = read.lines.length ? '' : ' No invoice lines could be found, so add them by hand from the PDF shown beside the table.'
-  return { ...read, note: `${OCR_NOTE}${rough}${extra}${none}${read.note ? ' ' + read.note : ''}` }
+  return { ...read, via: 'ocr', note: `${OCR_NOTE}${rough}${extra}${none}${read.note ? ' ' + read.note : ''}` }
 }

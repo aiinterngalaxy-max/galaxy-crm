@@ -27,6 +27,8 @@ export interface CiParse {
   lines: CiLine[]
   /** False when no header row with a quantity and a product column was found on the invoice sheet. */
   headerFound: boolean
+  /** The total quantity the invoice itself states (its TOTAL row), when there is one. For checking the lines against. */
+  statedTotal?: number
 }
 
 /** A sheet as plain text, for picking the name and quantity columns by hand. */
@@ -103,10 +105,13 @@ function readRows(XLSX: typeof import('xlsx'), sheet: import('xlsx').WorkSheet):
   return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, defval: '', blankrows: false })
 }
 
-function linesOf(rows: Cell[][], sheetIndex: number): { lines: CiLine[]; headerFound: boolean } {
+const TOTAL_CELL = /^(grand )?total\b|^sub ?total\b/i
+
+function linesOf(rows: Cell[][], sheetIndex: number): { lines: CiLine[]; headerFound: boolean; statedTotal?: number } {
   const lines: CiLine[] = []
   let cols: Cols | null = null
   let headerFound = false
+  let statedTotal: number | undefined
   rows.forEach((row, r) => {
     // A sheet can hold more than one table, so the header is looked for on every row.
     const header = detectHeader(row)
@@ -114,10 +119,12 @@ function linesOf(rows: Cell[][], sheetIndex: number): { lines: CiLine[]; headerF
     if (!cols) return
     const qty = qtyOf(row[cols.qty])
     const text = lineText(row, cols)
+    // A TOTAL row (labelled, or just a bare number under the quantity column) is what the invoice says it adds up to.
+    if (qty && lines.length && (row.some(c => TOTAL_CELL.test(clean(c))) || !text)) statedTotal = qty
     if (!qty || !text || NOT_A_PRODUCT.test(text)) return
     lines.push({ id: `ci-${sheetIndex}-${r}`, supplierText: text, qty })
   })
-  return { lines, headerFound }
+  return { lines, headerFound, statedTotal }
 }
 
 const INVOICE_SHEET = /inv|comm|\bci\b/i
@@ -142,7 +149,7 @@ export async function parseCiFile(buf: ArrayBuffer): Promise<CiParse> {
   if (!candidates.length) throw new Error('This file only has a packing list. Upload the commercial invoice; packing lists are not read yet.')
   const withLines = candidates.filter(s => s.lines.length)
   const pick = withLines.find(s => INVOICE_SHEET.test(s.name)) ?? withLines[0] ?? candidates[0]
-  return { sheetName: pick.name, sheetIndex: pick.i, lines: pick.lines, headerFound: pick.headerFound }
+  return { sheetName: pick.name, sheetIndex: pick.i, lines: pick.lines, headerFound: pick.headerFound, statedTotal: pick.statedTotal }
 }
 
 /** First rows of the invoice sheet as text, so the person can say which column is the name and which the quantity. */

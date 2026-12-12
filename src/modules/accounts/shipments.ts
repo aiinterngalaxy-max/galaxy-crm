@@ -40,6 +40,8 @@ export interface CiSavedLine {
   /** What we call it; blank until someone fills it in. */
   ourName: string
   qty: number
+  /** English for a supplier text written in Chinese, from the AI. A hint only; the supplier's text is kept. */
+  englishText?: string
 }
 
 /** An uploaded supplier invoice (Excel/CSV) and its confirmed lines. */
@@ -60,13 +62,14 @@ export interface CiDraft {
   ourName: string
   qty: string
   manual: boolean
+  englishText?: string
 }
 
 export const ciDraftsFromRead = (lines: CiLine[]): CiDraft[] =>
   lines.map(l => ({ id: l.id, supplierText: l.supplierText, ourName: '', qty: String(l.qty), manual: false }))
 
 export const ciDraftsFromSaved = (lines: CiSavedLine[]): CiDraft[] =>
-  lines.map(l => ({ id: l.id, supplierText: l.supplierText, ourName: l.ourName, qty: String(l.qty), manual: false }))
+  lines.map(l => ({ id: l.id, supplierText: l.supplierText, ourName: l.ourName, qty: String(l.qty), manual: false, ...(l.englishText ? { englishText: l.englishText } : {}) }))
 
 /** What to show for a line: our name when filled in, else the supplier's text. */
 export const ciLabel = (l: Pick<CiSavedLine, 'supplierText' | 'ourName'>) => l.ourName || l.supplierText
@@ -85,7 +88,8 @@ export function cleanCiDrafts(drafts: CiDraft[]): { lines: CiSavedLine[]; error?
     if (!supplierText && !ourName) return { lines: [], error: `A row with quantity ${qtyText} has no product name` }
     const qty = Number(qtyText.replace(/,/g, ''))
     if (!qtyText || !Number.isFinite(qty) || qty <= 0) return { lines: [], error: `${ourName || supplierText}: enter a quantity above 0` }
-    lines.push({ id: d.id, supplierText, ourName, qty })
+    const englishText = d.englishText?.trim()
+    lines.push({ id: d.id, supplierText, ourName, qty, ...(englishText ? { englishText } : {}) })
   }
   return { lines }
 }

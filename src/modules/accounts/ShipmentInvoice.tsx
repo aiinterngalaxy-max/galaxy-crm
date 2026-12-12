@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, FileUp, Loader2, Plus, Trash2, X } from 'lucide-react'
+import { ExternalLink, FileUp, Languages, Loader2, Plus, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
@@ -8,6 +8,7 @@ import { db, doc, runTransaction, updateDoc, uploadFileResumable } from '../../l
 import { describeUploadError } from '../../lib/uploadDiagnostics'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
 import { parseCiPdf } from './ciPdf'
+import { hasChinese, translateToEnglish } from './ciTranslate'
 import { loadOrderLines } from './orderLines'
 import {
   allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, cleanCiDrafts, ciLabel,
@@ -32,6 +33,10 @@ interface Review {
   note?: string
   /** The PDF shown beside the table so each line can be checked against it. */
   previewUrl?: string
+  /** Where the lines came from, so the person knows how far to trust them. */
+  source?: string
+  /** The total quantity the invoice itself states, to check the lines against. */
+  statedTotal?: number
   drafts: CiDraft[]
 }
 
@@ -54,6 +59,9 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const [removing, setRemoving] = useState<string | null>(null)
   const [uploading, setUploading] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
+  const [translating, setTranslating] = useState(false)
+  const [translateNote, setTranslateNote] = useState('')
+  const [showEnglish, setShowEnglish] = useState(true)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [suggestError, setSuggestError] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
@@ -80,6 +88,28 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
 
   const listId = `ci-our-names-${s.id}`
 
+  /**
+   * English for the lines written in Chinese, only when there are any. The supplier's text is kept as it
+   * is and the English shows under it as a hint; if the AI cannot be reached the lines stay as read.
+   */
+  const translateDrafts = async (invoiceId: string, drafts: CiDraft[]) => {
+    const items = drafts.filter(d => !d.englishText && hasChinese(d.supplierText)).map(d => ({ id: d.id, text: d.supplierText }))
+    if (!items.length) return
+    setTranslating(true)
+    setTranslateNote('')
+    try {
+      const { found, error } = await translateToEnglish(items)
+      setReview(r => (r && r.invoiceId === invoiceId
+        ? { ...r, drafts: r.drafts.map(d => (found[d.id] ? { ...d, englishText: found[d.id] } : d)) }
+        : r))
+      const missed = items.filter(i => !found[i.id]).length
+      if (error) setTranslateNote(`Could not translate: ${error}`)
+      else if (missed) setTranslateNote(`${missed} line${missed === 1 ? '' : 's'} could not be translated reliably and keep the supplier's text only.`)
+    } finally {
+      setTranslating(false)
+    }
+  }
+
   const pickFile = async (file: File | undefined) => {
     if (fileInput.current) fileInput.current.value = ''
     if (!file) return
@@ -96,17 +126,24 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
           allowOcr: true,
           onProgress: (n, of) => setReadingMsg(`Scanned PDF: reading page ${n} of ${of}…`),
         })
+        const drafts = ciDraftsFromRead(read.lines)
+        const invoiceId = newId()
         setReview({
-          file, invoiceId: newId(), fileName: file.name, note: read.note, headerFound: read.headerFound,
-          previewUrl: URL.createObjectURL(file), drafts: ciDraftsFromRead(read.lines),
+          file, invoiceId, fileName: file.name, note: read.note, headerFound: read.headerFound,
+          source: read.via === 'ocr' ? 'OCR from a scanned PDF' : 'PDF text',
+          previewUrl: URL.createObjectURL(file), drafts,
         })
+        void translateDrafts(invoiceId, drafts)
         return
       }
       const read = await parseCiFile(buf)
+      const drafts = ciDraftsFromRead(read.lines)
+      const invoiceId = newId()
       setReview({
-        file, buf, invoiceId: newId(), fileName: file.name, sheetName: read.sheetName,
-        sheetIndex: read.sheetIndex, headerFound: read.headerFound, drafts: ciDraftsFromRead(read.lines),
+        file, buf, invoiceId, fileName: file.name, sheetName: read.sheetName, source: /\.csv$/i.test(file.name) ? 'CSV' : 'Excel',
+        sheetIndex: read.sheetIndex, headerFound: read.headerFound, statedTotal: read.statedTotal, drafts,
       })
+      void translateDrafts(invoiceId, drafts)
       if (!read.lines.length) setGrid(await readCiGrid(buf, read.sheetIndex))
     } catch (err) {
       console.error('[shipments] reading the invoice failed', err)
@@ -125,8 +162,10 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
     try {
       const lines = await parseCiColumns(review.buf, review.sheetIndex, cols.name, cols.qty)
       if (!lines.length) { toast.error('No rows with a quantity above 0 in those columns'); return }
-      setReview({ ...review, drafts: ciDraftsFromRead(lines) })
+      const drafts = ciDraftsFromRead(lines)
+      setReview({ ...review, drafts })
       setGrid(null)
+      void translateDrafts(review.invoiceId, drafts)
     } catch (err) {
       console.error('[shipments] reading chosen columns failed', err)
       toast.error('Could not read those columns')
@@ -262,7 +301,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
           <ul className="text-xs text-gray-400 space-y-0.5">
             {inv.lines.map(l => (
               <li key={l.id} className="flex justify-between gap-3">
-                <span className="min-w-0 truncate">{ciLabel(l)}{l.ourName && l.supplierText ? <span className="text-gray-600"> · {l.supplierText}</span> : null}</span>
+                <span className="min-w-0 truncate">{ciLabel(l)}{l.ourName && l.supplierText ? <span className="text-gray-600"> · {l.supplierText}</span> : null}{l.englishText ? <span className="text-gray-600"> · {l.englishText}</span> : null}</span>
                 <span className="shrink-0 text-gray-300">× {l.qty}</span>
               </li>
             ))}
@@ -278,6 +317,44 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
               : <>Editing the lines of <span className="text-gray-200">{review.fileName}</span>.</>}
           </p>
           {review.note && <p className="text-xs text-amber-400">{review.note}</p>}
+          {review.file && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+              {review.source && (
+                <span className={cn('rounded-full border px-2 py-0.5',
+                  review.source.startsWith('OCR') ? 'border-amber-700/60 text-amber-400' : 'border-gray-700 text-gray-400')}>
+                  Read from: {review.source}
+                </span>
+              )}
+              {review.statedTotal !== undefined && (() => {
+                const sum = totalQty(review.drafts)
+                const ok = Math.abs(sum - review.statedTotal) < 1e-9
+                return (
+                  <span className={ok ? 'text-green-400' : 'text-amber-400'}>
+                    {ok
+                      ? `Lines add up to ${sum} pieces, matching the invoice's total ✓`
+                      : `Lines add up to ${sum} pieces, but the invoice says ${review.statedTotal}. Check for a missing or wrong line.`}
+                  </span>
+                )
+              })()}
+            </div>
+          )}
+          {(translating || translateNote || review.drafts.some(d => d.englishText) || review.drafts.some(d => !d.englishText && hasChinese(d.supplierText))) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+              {translating && <span className="flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Translating the Chinese lines…</span>}
+              {!translating && translateNote && <span className="text-amber-400">{translateNote}</span>}
+              {!translating && review.drafts.some(d => !d.englishText && hasChinese(d.supplierText)) && (
+                <button type="button" className="flex items-center gap-1 text-gold-400 hover:text-gold-300"
+                  onClick={() => void translateDrafts(review.invoiceId, review.drafts)}>
+                  <Languages className="w-3.5 h-3.5" /> Translate to English
+                </button>
+              )}
+              {review.drafts.some(d => d.englishText) && (
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" checked={showEnglish} onChange={e => setShowEnglish(e.target.checked)} /> Show English
+                </label>
+              )}
+            </div>
+          )}
           {review.previewUrl && !review.drafts.length && (
             <p className="text-xs text-amber-400">
               {review.headerFound === false ? 'Could not find the table in this PDF. ' : 'No product lines were found. '}
@@ -344,6 +421,9 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
                         ? <input aria-label="Supplier's text" value={d.supplierText} placeholder="Product as on the invoice" className={cn(field, 'w-full min-w-[12rem]')}
                             onChange={e => setDraft(d.id, { supplierText: e.target.value })} />
                         : <span className="block text-gray-300 min-w-[12rem]">{d.supplierText}</span>}
+                      {showEnglish && d.englishText && (
+                        <span className="block text-[11px] text-gray-500">{d.englishText} <span className="text-gray-600">· AI translation</span></span>
+                      )}
                     </td>
                     <td className="pr-2 py-0.5">
                       <input aria-label={`Our name for ${d.supplierText || 'new row'}`} list={listId} value={d.ourName} placeholder="Our product name"
