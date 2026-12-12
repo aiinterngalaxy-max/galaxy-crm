@@ -56,7 +56,7 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The saved invoice shows only its file name, line count and total pieces; its lines are listed once, under "On the invoice" in Products in this shipment (with how many are given out). "Edit lines" reopens them.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
-  Fix quantities or delete lines (there is no "Add line"; a file with no readable lines is cancelled and replaced by a better one). There is no "Our name" column to fill in: when an order line is linked to an
+  Fix quantities, delete or add lines. There is no "Our name" column to fill in: when an order line is linked to an
   invoice line, the invoice line's name is filled from it. Nothing is saved until "Confirm and save" (or the one Save
   under the products when a customer or Stock is picked).
 - Stored on the shipment as `invoices: [{ id, fileName, fileUrl, uploadedAt, uploadedBy, lines: [{ id,
