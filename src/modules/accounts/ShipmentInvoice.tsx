@@ -10,8 +10,8 @@ import { parseCiPdf } from './ciPdf'
 import { hasChinese, translateToEnglish } from './ciTranslate'
 import { loadOrderLines } from './orderLines'
 import {
-  allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, cleanCiDrafts,
-  type CiDraft, type CiInvoice, type Shipment,
+  allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, ciPendingInvoice, cleanCiDrafts,
+  type CiDraft, type CiInvoice, type PendingCi, type Shipment,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
@@ -46,7 +46,11 @@ const totalQty = (drafts: CiDraft[]) => drafts.reduce((n, d) => n + (Number(d.qt
  * The supplier invoice for this shipment: upload the Excel/CSV, check the product lines that were read,
  * add what we call each one, and confirm. Nothing is saved until Confirm.
  */
-export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
+export function ShipmentInvoice({ shipment: s, onPending }: {
+  shipment: Shipment
+  /** Told about a freshly read invoice while it is under review, so the products below can link to its lines before it is saved. */
+  onPending?: (pending: PendingCi | null) => void
+}) {
   const { user } = useAuth()
   const invoices = s.invoices ?? []
   const [review, setReview] = useState<Review | null>(null)
@@ -65,6 +69,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const fileInput = useRef<HTMLInputElement>(null)
 
   // "Our name" can be typed freely; the picked customers' order lines are offered as suggestions.
+  const hasPicks = allocationsOf(s).length > 0
   const customerKey = allocationsOf(s).filter(a => a.kind === 'customer').map(a => a.id).join(',')
   useEffect(() => {
     if (!review) return
@@ -80,6 +85,22 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [review ? 'open' : '', customerKey])
+
+  // While a new file is under review, its valid lines are offered to the products section below.
+  const reviewIsNew = !!review?.file
+  const reviewId = review?.invoiceId ?? ''
+  const reviewName = review?.fileName ?? ''
+  const reviewDrafts = review?.drafts
+  const uploader = user?.name ?? ''
+  useEffect(() => {
+    onPending?.(reviewIsNew && reviewDrafts ? ciPendingInvoice({ id: reviewId, fileName: reviewName, uploadedBy: uploader }, reviewDrafts) : null)
+  }, [reviewIsNew, reviewId, reviewName, reviewDrafts, uploader, onPending])
+  useEffect(() => () => onPending?.(null), [onPending])
+
+  // Saving the products below saves this invoice with them, so close its review once it shows up as saved.
+  useEffect(() => {
+    if (reviewIsNew && s.invoices?.some(i => i.id === reviewId)) { setReview(null); setGrid(null) }
+  }, [reviewIsNew, reviewId, s.invoices])
 
   const previewUrl = review?.previewUrl
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
@@ -424,9 +445,17 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
             <span className="text-xs text-gray-500">{review.drafts.length} lines · {totalQty(review.drafts)} pieces</span>
           </div>
 
+          {review.file && hasPicks && (
+            <p className="text-xs text-gray-500">
+              The lines above can already be linked in “Products in this shipment” below. Press Save there to store the invoice and the products together, or save just the invoice here.
+            </p>
+          )}
+
           <div className="flex justify-end gap-2">
             <Button variant="secondary" size="sm" disabled={saving} onClick={() => { setReview(null); setGrid(null) }}>Cancel</Button>
-            <Button size="sm" disabled={saving} onClick={() => void confirm()}>{saving ? 'Saving…' : review.file ? 'Confirm and save' : 'Save'}</Button>
+            <Button size="sm" variant={review.file && hasPicks ? 'secondary' : undefined} disabled={saving} onClick={() => void confirm()}>
+              {saving ? 'Saving…' : review.file ? (hasPicks ? 'Save invoice only' : 'Confirm and save') : 'Save'}
+            </Button>
           </div>
         </div>
       )}

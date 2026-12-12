@@ -94,6 +94,40 @@ export function cleanCiDrafts(drafts: CiDraft[]): { lines: CiSavedLine[]; error?
   return { lines }
 }
 
+/** An invoice still under review: its lines can already be linked to products, before it is saved. */
+export interface PendingCi {
+  invoice: CiInvoice
+  /** Why the review table cannot be saved yet (e.g. a row without a quantity), if so. */
+  error?: string
+}
+
+/**
+ * The invoice being reviewed, as the products section sees it. Rows that are not valid yet (no quantity,
+ * no name) are left out instead of blocking, so the valid lines can be linked while the rest is fixed;
+ * `error` says what still has to be fixed before saving. Null when no line is valid yet.
+ */
+export function ciPendingInvoice(meta: { id: string; fileName: string; uploadedBy: string }, drafts: CiDraft[]): PendingCi | null {
+  const lines = drafts.flatMap(d => cleanCiDrafts([d]).lines)
+  if (!lines.length) return null
+  const { error } = cleanCiDrafts(drafts)
+  return { invoice: { ...meta, uploadedAt: 0, lines }, ...(error ? { error } : {}) }
+}
+
+/**
+ * Fills "our name" of an invoice line from the order line it was linked to, so it is entered once.
+ * Only a blank name is filled, from a product that came from a customer's order line; the first such
+ * product wins. Names a person typed are never changed.
+ */
+export function fillOurNames(invoices: CiInvoice[], items: Pick<ShipmentProduct, 'name' | 'ciLineId' | 'orderItemId'>[]): CiInvoice[] {
+  const named = new Map<string, string>()
+  for (const p of items) if (p.ciLineId && p.orderItemId && p.name.trim() && !named.has(p.ciLineId)) named.set(p.ciLineId, p.name.trim())
+  if (!named.size) return invoices
+  return invoices.map(inv => ({
+    ...inv,
+    lines: inv.lines.map(l => (l.ourName ? l : { ...l, ourName: named.get(ciRef(inv.id, l.id)) ?? l.ourName })),
+  }))
+}
+
 /**
  * One product in a shipment, for one pick in `allocations` (a customer, or stock).
  * When it was ticked from a project's material order, the project and order line are kept with it.

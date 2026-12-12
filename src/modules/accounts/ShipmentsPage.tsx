@@ -14,7 +14,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { auth, db, addDoc, collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, onSnapshot } from '../../lib/firebase'
 import {
   allocationsOf, allocationSummary, allocationUpdate, dropUnpickedProducts, PRODUCTS_COLUMN, BOXES, COLUMNS, CUSTOMER_COLUMN, SHIPPER_COLUMN, shipperCompanies, STOCK, STOCK_ID, filterShipments, inBox, LABEL_REFRESH_AFTER_MS, needsRefresh, parseTrackingNumbers, readFitRows, TABLE_COLUMNS, trackDate,
-  type Allocation, type Shipment, type ShipperOption, type ShipmentBox, type TrackResult,
+  type Allocation, type PendingCi, type Shipment, type ShipperOption, type ShipmentBox, type TrackResult,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
@@ -728,6 +728,8 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
   shipment: Shipment; customers: CustomerOption[]; onCustomerAdded: (c: CustomerOption) => void
 }) {
   const [confirming, setConfirming] = useState(false)
+  // An invoice still under review, whose lines the products section can already link to.
+  const [pendingInvoice, setPendingInvoice] = useState<PendingCi | null>(null)
 
   const remove = async () => {
     try {
@@ -751,9 +753,9 @@ function ShipmentDetail({ shipment: s, customers, onCustomerAdded }: {
         ))}
       </dl>
 
-      <ShipmentInvoice shipment={s} />
+      <ShipmentInvoice shipment={s} onPending={setPendingInvoice} />
 
-      <ShipmentProducts shipment={s} />
+      <ShipmentProducts shipment={s} pending={pendingInvoice} />
 
       {!!s.tracking?.events?.length && (
         <ul className="space-y-1">

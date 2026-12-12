@@ -63,7 +63,14 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
 - Nothing is matched automatically; a person links lines (next section).
 
 ### Giving the invoice's lines to customers and Stock
-Once an invoice is saved, "Products in this shipment" starts with "On the invoice": every invoice line with how many
+One Save for both: while a freshly read invoice is still under review, its valid lines already appear in "Products in
+this shipment" and can be linked right away. "Save invoice and products" there stores the invoice lines and the products
+in one write; the review's own "Save invoice only" button saves just the invoice. Nothing is saved before one of them is
+pressed, and a review row that is not valid yet (no quantity) must be fixed before the combined Save. When a product from
+a customer's order line is linked to an invoice line whose "Our name" is still blank, that name is filled in from the
+order line (a typed name is never changed).
+
+Once an invoice is saved or under review, "Products in this shipment" starts with "On the invoice": every invoice line with how many
 are given out and how many are left. On each ticked order line (and each typed product, and each Stock row) a
 "From invoice line" box lists the invoice lines with how many are free; picking one also sets the quantity to what
 the row wants or what is free, whichever is smaller (it can still be changed). "Rest to Stock" gives what is left of
