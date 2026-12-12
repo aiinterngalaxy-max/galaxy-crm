@@ -367,7 +367,8 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
           {review.previewUrl && (
             <iframe src={review.previewUrl} title="Supplier invoice PDF" className="order-last lg:order-none lg:col-start-2 lg:row-start-1 w-full h-64 lg:h-72 rounded-lg border border-gray-800 bg-white" />
           )}
-          <div className="overflow-x-auto lg:col-start-1 lg:row-start-1">
+          <div className="lg:col-start-1 lg:row-start-1">
+          <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-gray-600">
@@ -406,13 +407,15 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
               </tbody>
             </table>
           </div>
+          {/* Right under the last line, not under the PDF shown beside the table. */}
+          <button type="button" className="mt-1 flex items-center gap-1 text-xs text-gold-400 hover:text-gold-300"
+            onClick={() => setReview(r => r && { ...r, drafts: [...r.drafts, { id: newId(), supplierText: '', ourName: '', qty: '', manual: true }] })}>
+            <Plus className="w-3.5 h-3.5" /> Add line
+          </button>
+          </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <button type="button" className="flex items-center gap-1 text-xs text-gold-400 hover:text-gold-300"
-              onClick={() => setReview(r => r && { ...r, drafts: [...r.drafts, { id: newId(), supplierText: '', ourName: '', qty: '', manual: true }] })}>
-              <Plus className="w-3.5 h-3.5" /> Add line
-            </button>
+          <div className="flex items-center justify-end gap-2">
             <span className="text-xs text-gray-500">{review.drafts.length} lines · {totalQty(review.drafts)} pieces</span>
           </div>
 
