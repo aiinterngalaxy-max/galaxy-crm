@@ -131,6 +131,24 @@ export function quotedExtras(pages: Array<Array<{ str: string }>>): { curtain: n
 }
 
 /**
+ * The "Proposed Quote Value" row of the cover/summary page ("GALAXY - VITRUM QUOTE": Automation, Lights ... then Sub Total,
+ * GST, Proposed Quote Value). Its rightmost figure is the quotation's real total across all divisions. Null when absent.
+ */
+export function summaryQuoteTotal(pages: Array<Array<{ str: string; x: number; y: number }>>): number | null {
+  for (const items of pages) {
+    const label = items.find(i => /^proposed\s*quote\s*value$/i.test(i.str.trim()))
+    if (!label) continue
+    const vals = items
+      .filter(i => i !== label && Math.abs(i.y - label.y) <= 4 && i.x > label.x && /\d/.test(i.str))
+      .sort((a, b) => b.x - a.x)
+    const m = vals[0]?.str.match(/\d[\d,]*(?:\.\d+)?/)
+    const v = m ? Number(m[0].replace(/,/g, '')) : NaN
+    if (isFinite(v) && v > 0) return v
+  }
+  return null
+}
+
+/**
  * Reads the quotation's room-allocation table (Living / Bed 1 / Bed 2 ... columns) and the extra items quoted on other
  * pages (curtain motor, main-door lock). Text only, so it is fast and needs no AI.
  */
@@ -216,6 +234,8 @@ export async function readQuotationMatrix(file: Blob, lib?: typeof import('pdfjs
       const terms = pages.slice(first).flatMap(p => parseTerms(p) || [])
       if (terms.length) matrix.terms = terms
     }
+    const st = summaryQuoteTotal(pages)
+    if (st) matrix.summaryTotal = st
     matrix.date = allText.match(/\b\d{2}\/\d{2}\/\d{4}\b/)?.[0]
     const line = allText.match(/galaxy\s+([a-z]+)\s+automation\s+setup/i)
     if (line) matrix.title = `GALAXY ${line[1].toUpperCase()} AUTOMATION SETUP`
