@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, FileUp, Languages, Loader2, Trash2, X } from 'lucide-react'
+import { ExternalLink, FileUp, Languages, Loader2, Plus, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
@@ -325,7 +325,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
           {review.previewUrl && !review.drafts.length && (
             <p className="text-xs text-amber-400">
               {review.headerFound === false ? 'Could not find the table in this PDF. ' : 'No product lines were found. '}
-              Cancel and upload the Excel version of the invoice if you have it.
+              Add the lines by hand from the PDF shown beside the table.
             </p>
           )}
 
@@ -334,7 +334,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
               <p className="text-xs text-amber-400">
                 {review.headerFound
                   ? 'No product lines were found under the headings.'
-                  : 'Could not find the Quantity and product headings.'} Pick the columns below, or cancel and upload another file.
+                  : 'Could not find the Quantity and product headings.'} Pick the columns, or add the lines by hand below.
               </p>
               <div className="overflow-x-auto max-h-40 overflow-y-auto">
                 <table className="text-[11px] text-gray-400">
@@ -365,7 +365,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
 
           <div className={cn(review.previewUrl && 'grid gap-3 lg:grid-cols-2 items-start')}>
           {review.previewUrl && (
-            <iframe src={review.previewUrl} title="Supplier invoice PDF" className="order-last lg:order-none lg:col-start-2 lg:row-start-1 w-full h-[32rem] rounded-lg border border-gray-800 bg-white" />
+            <iframe src={review.previewUrl} title="Supplier invoice PDF" className="order-last lg:order-none lg:col-start-2 lg:row-start-1 w-full h-64 lg:h-72 rounded-lg border border-gray-800 bg-white" />
           )}
           <div className="overflow-x-auto lg:col-start-1 lg:row-start-1">
             <table className="w-full text-sm">
@@ -408,7 +408,11 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
           </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" className="flex items-center gap-1 text-xs text-gold-400 hover:text-gold-300"
+              onClick={() => setReview(r => r && { ...r, drafts: [...r.drafts, { id: newId(), supplierText: '', ourName: '', qty: '', manual: true }] })}>
+              <Plus className="w-3.5 h-3.5" /> Add line
+            </button>
             <span className="text-xs text-gray-500">{review.drafts.length} lines · {totalQty(review.drafts)} pieces</span>
           </div>
 
