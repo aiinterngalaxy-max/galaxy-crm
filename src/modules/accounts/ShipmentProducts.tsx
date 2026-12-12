@@ -238,7 +238,8 @@ export function ShipmentProducts({ shipment: s, pending }: {
     <section aria-label="Products in this shipment" className="rounded-xl border border-gray-800 p-3 space-y-3">
       <h3 className="text-[10px] uppercase tracking-wider text-gray-600">Products in this shipment</h3>
       {!picks.length && <p className="text-xs text-gray-500">Pick a customer or Stock in the Customer box above to list products.</p>}
-      {!!ciLines.length && (
+      {/* While an invoice is under review its lines are already listed above, and the pickers show how many are left. */}
+      {!!ciLines.length && !pendingNew && (
         <div className="rounded-lg border border-gray-800 p-2.5 space-y-1">
           <h4 className="text-xs font-medium text-gray-300">On the invoice</h4>
           <ul className="space-y-0.5">

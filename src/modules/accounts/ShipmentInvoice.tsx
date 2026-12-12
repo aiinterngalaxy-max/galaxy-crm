@@ -8,7 +8,6 @@ import { db, doc, updateDoc } from '../../lib/firebase'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
 import { parseCiPdf } from './ciPdf'
 import { hasChinese, translateToEnglish } from './ciTranslate'
-import { loadOrderLines } from './orderLines'
 import {
   allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, ciPendingInvoice, cleanCiDrafts,
   type CiDraft, type CiInvoice, type PendingCi, type Shipment,
@@ -64,27 +63,9 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
   const [translating, setTranslating] = useState(false)
   const [translateNote, setTranslateNote] = useState('')
   const [showEnglish, setShowEnglish] = useState(true)
-  const [suggestions, setSuggestions] = useState<string[]>([])
-  const [suggestError, setSuggestError] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
 
-  // "Our name" can be typed freely; the picked customers' order lines are offered as suggestions.
   const hasPicks = allocationsOf(s).length > 0
-  const customerKey = allocationsOf(s).filter(a => a.kind === 'customer').map(a => a.id).join(',')
-  useEffect(() => {
-    if (!review) return
-    let cancelled = false
-    setSuggestError('')
-    Promise.all(customerKey.split(',').filter(Boolean).map(id => loadOrderLines(id))).then(
-      lists => { if (!cancelled) setSuggestions([...new Set(lists.flat().map(l => l.name))].sort((a, b) => a.localeCompare(b))) },
-      err => {
-        console.error('[shipments] loading order lines for CI suggestions failed', err)
-        if (!cancelled) setSuggestError('Could not load the customer\'s order lines for suggestions. You can still type a name.')
-      },
-    )
-    return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [review ? 'open' : '', customerKey])
 
   // While a new file is under review, its valid lines are offered to the products section below.
   const reviewIsNew = !!review?.file
@@ -104,8 +85,6 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
 
   const previewUrl = review?.previewUrl
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
-
-  const listId = `ci-our-names-${s.id}`
 
   /**
    * English for the lines written in Chinese, only when there are any. The supplier's text is kept as it
@@ -384,9 +363,6 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
             </div>
           )}
 
-          {suggestError && <p className="text-xs text-amber-400">{suggestError}</p>}
-          <datalist id={listId}>{suggestions.map(n => <option key={n} value={n} />)}</datalist>
-
           <div className={cn(review.previewUrl && 'grid gap-3 lg:grid-cols-2 items-start')}>
           {review.previewUrl && (
             <iframe src={review.previewUrl} title="Supplier invoice PDF" className="order-last lg:order-none lg:col-start-2 lg:row-start-1 w-full h-[32rem] rounded-lg border border-gray-800 bg-white" />
@@ -396,7 +372,6 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-gray-600">
                   <th className="pr-2 pb-1 font-normal">Supplier's text</th>
-                  <th className="pr-2 pb-1 font-normal">Our name</th>
                   <th className="pr-2 pb-1 font-normal w-20">Qty</th>
                   <th className="w-7" />
                 </tr>
@@ -414,11 +389,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
                       )}
                     </td>
                     <td className="pr-2 py-0.5">
-                      <input aria-label={`Our name for ${d.supplierText || 'new row'}`} list={listId} value={d.ourName} placeholder="Our product name"
-                        className={cn(field, 'w-full min-w-[12rem]')} onChange={e => setDraft(d.id, { ourName: e.target.value })} />
-                    </td>
-                    <td className="pr-2 py-0.5">
-                      <input aria-label={`Quantity of ${d.supplierText || d.ourName || 'new row'}`} value={d.qty} inputMode="decimal" className={cn(field, 'w-20')}
+                      <input aria-label={`Quantity of ${d.supplierText || 'new row'}`} value={d.qty} inputMode="decimal" className={cn(field, 'w-20')}
                         onChange={e => setDraft(d.id, { qty: e.target.value })} />
                     </td>
                     <td>
@@ -430,7 +401,7 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
                   </tr>
                 ))}
                 {!review.drafts.length && (
-                  <tr><td colSpan={4} className="py-2 text-xs text-gray-500">No lines yet.</td></tr>
+                  <tr><td colSpan={3} className="py-2 text-xs text-gray-500">No lines yet.</td></tr>
                 )}
               </tbody>
             </table>
@@ -447,15 +418,18 @@ export function ShipmentInvoice({ shipment: s, onPending }: {
 
           {review.file && hasPicks && (
             <p className="text-xs text-gray-500">
-              The lines above can already be linked in “Products in this shipment” below. Press Save there to store the invoice and the products together, or save just the invoice here.
+              The lines above can already be linked in “Products in this shipment” below. Press Save there to store the invoice and the products together.
             </p>
           )}
 
           <div className="flex justify-end gap-2">
             <Button variant="secondary" size="sm" disabled={saving} onClick={() => { setReview(null); setGrid(null) }}>Cancel</Button>
-            <Button size="sm" variant={review.file && hasPicks ? 'secondary' : undefined} disabled={saving} onClick={() => void confirm()}>
-              {saving ? 'Saving…' : review.file ? (hasPicks ? 'Save invoice only' : 'Confirm and save') : 'Save'}
-            </Button>
+            {/* With a customer or Stock picked, the one Save under the products stores the invoice too. */}
+            {!(review.file && hasPicks) && (
+              <Button size="sm" disabled={saving} onClick={() => void confirm()}>
+                {saving ? 'Saving…' : review.file ? 'Confirm and save' : 'Save'}
+              </Button>
+            )}
           </div>
         </div>
       )}

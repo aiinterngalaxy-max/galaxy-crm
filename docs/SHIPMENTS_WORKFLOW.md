@@ -49,15 +49,16 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   lines). Only the product text is sent, never quantities, prices or addresses. The English shows under the supplier's
   text in grey ("AI translation") and is saved with the line; the supplier's text is never replaced. A translation is
   dropped if a model code from the original is missing from it. Invoices already in English never call the AI. The
-  English also shows as a hint in the "From invoice line" picker. "Our name" and its suggestions are not affected.
+  English also shows as a hint in the "From invoice line" picker.
 - The review shows where the lines came from (Excel, CSV, PDF text, or OCR from a scanned PDF) and, when the invoice has a
   TOTAL row, whether the lines add up to it.
 - The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The saved invoice shows only its file name, line count and total pieces; its lines are listed once, under "On the invoice" in Products in this shipment (with how many are given out). "Edit lines" reopens them.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
-  Fix, delete or add lines, and fill in "Our name" for each (the picked customers' order lines are offered as
-  suggestions; any text is allowed). Nothing is saved until "Confirm and save".
+  Fix quantities, delete or add lines. There is no "Our name" column to fill in: when an order line is linked to an
+  invoice line, the invoice line's name is filled from it. Nothing is saved until "Confirm and save" (or the one Save
+  under the products when a customer or Stock is picked).
 - Stored on the shipment as `invoices: [{ id, fileName, fileUrl, uploadedAt, uploadedBy, lines: [{ id,
   supplierText, ourName, qty }] }]`. "Edit lines" reopens the saved lines. Removing an invoice does not delete the file.
 - Nothing is matched automatically; a person links lines (next section).
@@ -65,8 +66,8 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
 ### Giving the invoice's lines to customers and Stock
 One Save for both: while a freshly read invoice is still under review, its valid lines already appear in "Products in
 this shipment" and can be linked right away. "Save invoice and products" there stores the invoice lines and the products
-in one write; the review's own "Save invoice only" button saves just the invoice. Nothing is saved before one of them is
-pressed, and a review row that is not valid yet (no quantity) must be fixed before the combined Save. When a product from
+in one write. The review's own button is only shown when no customer or Stock is picked yet. Nothing is saved before a
+Save is pressed, "On the invoice" is hidden while the invoice is under review (the pickers show how many are left), and a review row that is not valid yet (no quantity) must be fixed before the combined Save. When a product from
 a customer's order line is linked to an invoice line whose "Our name" is still blank, that name is filled in from the
 order line (a typed name is never changed).
 
