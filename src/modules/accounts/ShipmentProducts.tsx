@@ -238,7 +238,7 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
               const over = got > l.line.qty + 1e-9
               return (
                 <li key={l.ref} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="min-w-0 truncate text-gray-300">{ciLabel(l.line)}</span>
+                  <span className="min-w-0 truncate text-gray-300">{ciLabel(l.line)}{l.line.ourName && l.line.supplierText ? <span className="text-gray-600"> · {l.line.supplierText}</span> : null}{l.line.englishText ? <span className="text-gray-600"> · {l.line.englishText}</span> : null}</span>
                   <span className="flex items-center gap-2 shrink-0">
                     <span className={cn(over ? 'text-red-400' : left === 0 ? 'text-green-400' : got > 0 ? 'text-amber-400' : 'text-gray-500')}>
                       {over ? `${got} given out, only ${l.line.qty}` : `${got} of ${l.line.qty} given out${left ? ` · ${left} left` : ' ✓'}`}

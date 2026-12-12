@@ -54,6 +54,7 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   TOTAL row, whether the lines add up to it.
 - The header row is found by its column names (Qty / Quantity; Description / Name / Model / Model No.), so
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
+- The saved invoice shows only its file name, line count and total pieces; its lines are listed once, under "On the invoice" in Products in this shipment (with how many are given out). "Edit lines" reopens them.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
   Fix, delete or add lines, and fill in "Our name" for each (the picked customers' order lines are offered as
   suggestions; any text is allowed). Nothing is saved until "Confirm and save".
