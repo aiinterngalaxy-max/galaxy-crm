@@ -6,8 +6,8 @@ import { cn } from '../../lib/utils'
 import { db, doc, updateDoc } from '../../lib/firebase'
 import { loadOrderLines } from './orderLines'
 import {
-  allocationsOf, ciAllocated, ciLabel, ciLeft, ciOverAllocated, ciRefLines, cleanProducts, openQty, STOCK_ID,
-  type Allocation, type OrderLine, type ProductDraft, type Shipment, type ShipmentProduct,
+  allocationsOf, ciAllocated, ciLabel, ciLeft, ciOverAllocated, ciRefLines, cleanProducts, fillOurNames, openQty, STOCK_ID,
+  type Allocation, type OrderLine, type PendingCi, type ProductDraft, type Shipment, type ShipmentProduct,
 } from './shipments'
 
 const COLLECTION = 'fedexShipments'
@@ -24,7 +24,11 @@ type Lines = { state: 'loading' } | { state: 'error'; message: string } | { stat
  * What is in this shipment, per pick. For a customer: their open project order lines to tick, with how
  * many came. For anything not on an order, and for stock: rows typed in by hand.
  */
-export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
+export function ShipmentProducts({ shipment: s, pending }: {
+  shipment: Shipment
+  /** An invoice still under review: its lines can be linked now and are saved together with the products. */
+  pending?: PendingCi | null
+}) {
   const picks = allocationsOf(s)
   const pickedIds = picks.map(a => a.id)
   const saved = (s.products ?? []).filter(p => pickedIds.includes(p.forId))
@@ -53,10 +57,11 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
 
   const { items, error: rowError } = cleanProducts(drafts, pickedIds)
   // Lines of the invoice(s) uploaded for this shipment, and how much of each the rows below take.
-  const ciLines = ciRefLines(s)
+  const pendingNew = pending && !(s.invoices ?? []).some(i => i.id === pending.invoice.id) ? pending : null
+  const ciLines = ciRefLines({ invoices: [...(s.invoices ?? []), ...(pendingNew ? [pendingNew.invoice] : [])] })
   const taken = ciAllocated(items)
-  const error = rowError ?? ciOverAllocated(items, ciLines)
-  const dirty = !!error || JSON.stringify(items) !== JSON.stringify(cleanProducts(saved.map(fromSaved), pickedIds).items)
+  const error = rowError ?? ciOverAllocated(items, ciLines) ?? (pendingNew?.error ? `Invoice: ${pendingNew.error}` : undefined)
+  const dirty = !!error || !!pendingNew || JSON.stringify(items) !== JSON.stringify(cleanProducts(saved.map(fromSaved), pickedIds).items)
 
   const draftFor = (forId: string, line: OrderLine) => drafts.find(d => d.forId === forId && d.orderItemId === line.orderItemId)
   const setLine = (forId: string, line: OrderLine, patch: Partial<ProductDraft>) => setDrafts(ds => {
@@ -98,9 +103,14 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
     if (error) { toast.error(error); return }
     setSaving(true)
     try {
-      await updateDoc(doc(db, COLLECTION, s.id), { products: items })
+      // A name picked from an order line is also written onto the invoice line it was linked to, if that is still blank.
+      const saved = s.invoices ?? []
+      const all = fillOurNames([...saved, ...(pendingNew ? [{ ...pendingNew.invoice, uploadedAt: Date.now() }] : [])], items)
+      const patch: { products: ShipmentProduct[]; invoices?: typeof all } = { products: items }
+      if (pendingNew || JSON.stringify(all) !== JSON.stringify(saved)) patch.invoices = all
+      await updateDoc(doc(db, COLLECTION, s.id), patch)
       setDrafts(items.map(fromSaved))
-      toast.success(items.length ? 'Products saved' : 'Products cleared')
+      toast.success(pendingNew ? 'Invoice and products saved' : items.length ? 'Products saved' : 'Products cleared')
     } catch (err) {
       console.error('[shipments] saving products failed', err)
       toast.error('Could not save the products')
@@ -265,7 +275,7 @@ export function ShipmentProducts({ shipment: s }: { shipment: Shipment }) {
       {dirty && (
         <div className="flex justify-end gap-2">
           <Button variant="secondary" size="sm" onClick={() => setDrafts(saved.map(fromSaved))} disabled={saving}>Cancel</Button>
-          <Button size="sm" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          <Button size="sm" onClick={save} disabled={saving}>{saving ? 'Saving…' : pendingNew ? 'Save invoice and products' : 'Save'}</Button>
         </div>
       )}
     </section>

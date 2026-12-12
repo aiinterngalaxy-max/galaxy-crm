@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  ciAllocated, ciLeft, ciOverAllocated, ciRef, ciRefLines, cleanProducts,
-  type CiInvoice, type ProductDraft, type ShipmentProduct,
+  ciAllocated, ciLeft, ciOverAllocated, ciPendingInvoice, ciRef, ciRefLines, cleanProducts, fillOurNames,
+  type CiDraft, type CiInvoice, type ProductDraft, type ShipmentProduct,
 } from '../../modules/accounts/shipments'
 
 const invoice = (id: string, lines: [string, number][]): CiInvoice => ({
@@ -51,5 +51,51 @@ describe('linking products to invoice lines', () => {
       { forId: 'c1', name: 'Switch', qty: 2, ciLineId: 'inv1:ci-0-5' },
       { forId: 'c1', name: 'Hub', qty: 2 },
     ])
+  })
+})
+
+describe('invoice under review (one save)', () => {
+  const draft = (id: string, supplierText: string, qty: string, ourName = ''): CiDraft => ({ id, supplierText, ourName, qty, manual: false })
+  const meta = { id: 'inv1', fileName: 'a.xlsx', uploadedBy: 'Asha' }
+
+  it('offers the valid lines and reports what still blocks saving', () => {
+    const p = ciPendingInvoice(meta, [draft('a', 'Switch', '10'), draft('b', 'Dimmer', ''), draft('c', '', '')])
+    expect(p?.invoice.lines.map(l => l.id)).toEqual(['a'])
+    expect(p?.error).toMatch(/Dimmer/)
+  })
+
+  it('has no error when every row is valid, and is null when none is', () => {
+    expect(ciPendingInvoice(meta, [draft('a', 'Switch', '10')])?.error).toBeUndefined()
+    expect(ciPendingInvoice(meta, [draft('a', 'Switch', '')])).toBeNull()
+    expect(ciPendingInvoice(meta, [])).toBeNull()
+  })
+
+  const inv = (): CiInvoice => ({
+    id: 'inv1', fileName: 'a.xlsx', uploadedAt: 1, uploadedBy: 'x',
+    lines: [{ id: 'a', supplierText: 'GD-WB4', ourName: '', qty: 25 }, { id: 'b', supplierText: 'GD-WB11', ourName: 'Presence sensor', qty: 25 }],
+  })
+
+  it('fills a blank our-name from the order line it was linked to', () => {
+    const out = fillOurNames([inv()], [{ name: 'Presence switch', ciLineId: 'inv1:a', orderItemId: 'o1' }])
+    expect(out[0].lines[0].ourName).toBe('Presence switch')
+  })
+
+  it('never overwrites a typed name, and ignores rows not from an order line', () => {
+    const out = fillOurNames([inv()], [
+      { name: 'Other', ciLineId: 'inv1:b', orderItemId: 'o2' },
+      { name: 'Typed row', ciLineId: 'inv1:a' },
+    ])
+    expect(out[0].lines[0].ourName).toBe('')
+    expect(out[0].lines[1].ourName).toBe('Presence sensor')
+  })
+
+  it('keeps the first product when several link to one line, and leaves the input untouched', () => {
+    const before = inv()
+    const out = fillOurNames([before], [
+      { name: 'First', ciLineId: 'inv1:a', orderItemId: 'o1' },
+      { name: 'Second', ciLineId: 'inv1:a', orderItemId: 'o2' },
+    ])
+    expect(out[0].lines[0].ourName).toBe('First')
+    expect(before.lines[0].ourName).toBe('')
   })
 })
