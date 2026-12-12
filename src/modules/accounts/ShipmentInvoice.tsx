@@ -4,8 +4,7 @@ import toast from 'react-hot-toast'
 import { Button } from '../../components/ui/Button'
 import { cn } from '../../lib/utils'
 import { useAuth } from '../../contexts/AuthContext'
-import { db, doc, runTransaction, updateDoc, uploadFileResumable } from '../../lib/firebase'
-import { describeUploadError } from '../../lib/uploadDiagnostics'
+import { db, doc, updateDoc } from '../../lib/firebase'
 import { parseCiFile, parseCiColumns, readCiGrid, type CiGrid } from './ciParse'
 import { parseCiPdf } from './ciPdf'
 import { hasChinese, translateToEnglish } from './ciTranslate'
@@ -57,7 +56,6 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const [grid, setGrid] = useState<CiGrid | null>(null)
   const [cols, setCols] = useState({ name: -1, qty: -1 })
   const [removing, setRemoving] = useState<string | null>(null)
-  const [uploading, setUploading] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [translateNote, setTranslateNote] = useState('')
@@ -175,27 +173,6 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
   const setDraft = (id: string, patch: Partial<CiDraft>) =>
     setReview(r => r && { ...r, drafts: r.drafts.map(d => (d.id === id ? { ...d, ...patch } : d)) })
 
-  /** Puts the uploaded file's link on its invoice. Reads the latest list first so a concurrent edit is not lost. */
-  const attachFile = (invoiceId: string, fileUrl: string) =>
-    runTransaction(db, async tx => {
-      const ref = doc(db, COLLECTION, s.id)
-      const current = ((await tx.get(ref)).data()?.invoices ?? []) as CiInvoice[]
-      tx.update(ref, { invoices: current.map(i => (i.id === invoiceId ? { ...i, fileUrl } : i)) })
-    })
-
-  /** The file goes up after the lines are saved, so a blocked or slow upload can never hold the lines back. */
-  const uploadInBackground = (invoiceId: string, file: File, fileName: string) => {
-    const safe = fileName.replace(/[^\w.-]+/g, '_')
-    setUploading(u => [...u, invoiceId])
-    uploadFileResumable(`fedexShipments/${s.id}/invoices/${Date.now()}-${safe}`, file)
-      .then(url => attachFile(invoiceId, url))
-      .catch(err => {
-        console.error('[shipments] uploading the invoice file failed', err)
-        toast(`Invoice lines are saved, but the file could not be uploaded: ${describeUploadError(err)}`, { icon: '⚠️', duration: 12000 })
-      })
-      .finally(() => setUploading(u => u.filter(x => x !== invoiceId)))
-  }
-
   const confirm = async () => {
     if (!review) return
     const { lines, error } = cleanCiDrafts(review.drafts)
@@ -212,7 +189,6 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       const next = existing ? invoices.map(i => (i.id === invoice.id ? invoice : i)) : [...invoices, invoice]
       await updateDoc(doc(db, COLLECTION, s.id), { invoices: next })
       toast.success(existing ? 'Invoice lines updated' : 'Invoice lines saved')
-      if (!existing && review.file) uploadInBackground(invoice.id, review.file, review.fileName)
       setReview(null)
       setGrid(null)
     } catch (err) {
@@ -268,20 +244,19 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       </div>
 
       {!review && !invoices.length && (
-        <p className="text-xs text-gray-500">Upload or drop the supplier's invoice (Excel, CSV or PDF) to list the products and quantities that came in this shipment.</p>
+        <p className="text-xs text-gray-500">Upload or drop the supplier's invoice (Excel, CSV or PDF) to list the products and quantities that came in this shipment. Only the products and quantities are saved, not the file.</p>
       )}
 
       {!review && invoices.map(inv => (
         <div key={inv.id} className="rounded-lg border border-gray-800 p-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             {inv.fileUrl ? (
+              // Older invoices saved before the file was dropped still link to it.
               <a href={inv.fileUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-sm text-gold-400 hover:text-gold-300 min-w-0">
                 <span className="truncate">{inv.fileName}</span><ExternalLink className="w-3.5 h-3.5 shrink-0" />
               </a>
             ) : (
-              <span className="text-sm text-gray-300 min-w-0 truncate" title="The file could not be uploaded, so only the lines are saved">
-                {inv.fileName} <span className="text-[11px] text-amber-400">{uploading.includes(inv.id) ? '(uploading file…)' : '(file not stored)'}</span>
-              </span>
+              <span className="text-sm text-gray-300 min-w-0 truncate">{inv.fileName}</span>
             )}
             <span className="flex items-center gap-2 shrink-0">
               <span className="text-[11px] text-gray-500">{inv.lines.length} lines · {inv.lines.reduce((n, l) => n + l.qty, 0)} pieces</span>

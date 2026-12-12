@@ -41,9 +41,9 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   misread digits and names, so the table says "Read by OCR" and every line must be checked against the PDF. When
   the headings can't be read, lines are picked out by quantity followed by PCS/PC/SET; names are rough and a row
   can appear twice. Nothing is saved until a person confirms.
-- Confirm saves the lines on the shipment first; the file is then uploaded to Storage in the background (the invoice
-  shows "(uploading file…)"). If the upload fails (for example a network firewall blocks it), the lines stay saved,
-  the invoice shows "(file not stored)" and a toast gives the reason.
+- Confirm saves only the product lines (the supplier's text, English hint, our name and quantity) and the file's name
+  on the shipment. The invoice file itself is not stored; the original stays in the FedEx dashboard. Invoices saved
+  earlier with a file keep their link.
 - An invoice file can be dropped onto the Supplier invoice box as well as picked with the button (one at a time).
 - **Chinese lines:** only when a line's text contains Chinese, the AI translates it to English (one request for all such
   lines). Only the product text is sent, never quantities, prices or addresses. The English shows under the supplier's
@@ -56,7 +56,7 @@ sheet named like an invoice, a PDF skips pages headed "Packing list", and a file
   suppliers' different layouts all work. If no heading is found, you pick the product and quantity columns.
 - The lines read (the supplier's own text, with model and colour, and the quantity) appear in an editable table.
   Fix, delete or add lines, and fill in "Our name" for each (the picked customers' order lines are offered as
-  suggestions; any text is allowed). Nothing is saved until "Confirm and save"; the file is then kept in Storage.
+  suggestions; any text is allowed). Nothing is saved until "Confirm and save".
 - Stored on the shipment as `invoices: [{ id, fileName, fileUrl, uploadedAt, uploadedBy, lines: [{ id,
   supplierText, ourName, qty }] }]`. "Edit lines" reopens the saved lines. Removing an invoice does not delete the file.
 - Nothing is matched automatically; a person links lines (next section).
