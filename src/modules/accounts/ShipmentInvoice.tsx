@@ -10,7 +10,7 @@ import { parseCiPdf } from './ciPdf'
 import { hasChinese, translateToEnglish } from './ciTranslate'
 import { loadOrderLines } from './orderLines'
 import {
-  allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, cleanCiDrafts, ciLabel,
+  allocationsOf, ciDraftsFromRead, ciDraftsFromSaved, cleanCiDrafts,
   type CiDraft, type CiInvoice, type Shipment,
 } from './shipments'
 
@@ -248,7 +248,7 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
       )}
 
       {!review && invoices.map(inv => (
-        <div key={inv.id} className="rounded-lg border border-gray-800 p-2.5 space-y-1.5">
+        <div key={inv.id} className="rounded-lg border border-gray-800 p-2.5">
           <div className="flex items-center justify-between gap-2">
             {inv.fileUrl ? (
               // Older invoices saved before the file was dropped still link to it.
@@ -273,14 +273,6 @@ export function ShipmentInvoice({ shipment: s }: { shipment: Shipment }) {
               )}
             </span>
           </div>
-          <ul className="text-xs text-gray-400 space-y-0.5">
-            {inv.lines.map(l => (
-              <li key={l.id} className="flex justify-between gap-3">
-                <span className="min-w-0 truncate">{ciLabel(l)}{l.ourName && l.supplierText ? <span className="text-gray-600"> · {l.supplierText}</span> : null}{l.englishText ? <span className="text-gray-600"> · {l.englishText}</span> : null}</span>
-                <span className="shrink-0 text-gray-300">× {l.qty}</span>
-              </li>
-            ))}
-          </ul>
         </div>
       ))}
 
