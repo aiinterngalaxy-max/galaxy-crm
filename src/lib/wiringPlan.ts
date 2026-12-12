@@ -26,6 +26,8 @@ export interface AllocationMatrix {
   /** product line named on the quotation, e.g. GALAXY ELYSIA AUTOMATION SETUP */ title?: string
   /** the quotation's own price tables (Sr / picture / description / qty / rate / disc / amount + totals), as printed */
   priceTables?: PriceTable[]
+  /** the all-divisions "Proposed Quote Value" Total printed on the summary page (Automation + Lights + ... incl. GST), when the PDF has one */
+  summaryTotal?: number
   /** the quotation's Terms & Conditions page, section by section, as printed */
   terms?: TermsSection[]
   /** floor bands printed above the room headings ("GROUND FLR", "FIRST FLOOR"): how many of `columns` each covers, left to right */
@@ -1082,6 +1084,9 @@ export function quotationTotals(matrix: AllocationMatrix | null | undefined): { 
     subtotal += s; installation += i
     total += value ? lineAmount(value.cells) ?? s + i : s + i
   }
+  // The summary page's own total covers every division (incl. Lights, which has no price table of its own here) and GST,
+  // so it wins over the sum of the tables we managed to read.
+  if (matrix?.summaryTotal && matrix.summaryTotal > 0) total = matrix.summaryTotal
   return { subtotal, installation, total }
 }
 

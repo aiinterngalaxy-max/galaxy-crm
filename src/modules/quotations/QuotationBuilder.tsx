@@ -860,7 +860,9 @@ function SummaryStep({ quote, pricing, saving, onSave, onPdfChange, customers, p
 
       {/* Grand total */}
       <div className="flex items-center justify-between p-4 rounded-xl bg-yellow-900/10 border border-yellow-800/30">
-        <span className="text-base font-semibold text-gray-200">Grand Total (excl. GST)</span>
+        <span className="text-base font-semibold text-gray-200">
+          {!pricing.lineItems.length && quote.wiring?.matrix?.summaryTotal ? 'Grand Total (incl. Lights & GST, as per quotation)' : 'Grand Total (excl. GST)'}
+        </span>
         <span className="text-2xl font-bold text-yellow-400">{formatCurrency(grandTotal)}</span>
       </div>
 
