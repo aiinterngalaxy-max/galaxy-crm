@@ -109,7 +109,17 @@ export function parseSoWorkbook(buf: ArrayBuffer): SheetQuotationItem[] {
   return out
 }
 
+/** One line of the sheet's "Payment Details" block, e.g. "Rec In LLP 18-11-2026 Advance | 208,325". */
+export interface SoPaymentEntry {
+  label: string
+  amount: number
+  /** yyyy-mm-dd, or '' when the label carries no date */
+  date: string
+}
+
 export interface SoTotals {
+  /** Every payment received, in sheet order, from the "Payment Details" block (empty when the sheet has none). */
+  entries?: SoPaymentEntry[]
   /** Grand total of the quotation. */
   total: number
   /** Balance / pending / due amount if the sheet states one (0 when fully paid), else null. */
@@ -118,10 +128,12 @@ export interface SoTotals {
   received: number | null
 }
 
-const RECEIVED_LABEL = /(total received|amount received|received amt|received amount|total paid|amount paid|payments? received)/
+const RECEIVED_LABEL = /(total received|amount received|received amt|received amount|total paid|amount paid|payments? received|total payment rec)/
 const ZEROISH = (c: unknown) => c === 0 || (typeof c === 'string' && /^[\s\-–—₹0.,]*$/.test(c) && /[-–—0]/.test(c))
 
 const TOTAL_RANK: [RegExp, number][] = [
+  // Galaxy quote summary: its right-most figure is the all-division total incl. GST (Lights included)
+  [/^proposed quote value$/, 6],
   [/total receivable/, 5],
   [/grand total/, 4],
   [/(total payable|net payable|net total|total amount|total with gst|total incl|total inc)/, 3],
@@ -129,14 +141,45 @@ const TOTAL_RANK: [RegExp, number][] = [
   [/^sub ?total$/, 1],
 ]
 
+/** dd-mm-yyyy / dd/mm/yyyy / dd.mm.yyyy inside a label → yyyy-mm-dd ('' if none). */
+function dateInLabel(label: string): string {
+  const m = label.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b/)
+  if (!m) return ''
+  const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])
+  const mo = Number(m[2]), d = Number(m[1])
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return ''
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
+/** The lines under a "Payment Details" heading: a text label plus the right-most amount, until the block ends. */
+function parsePaymentEntries(rows: unknown[][]): SoPaymentEntry[] {
+  const r = rows.findIndex(row => row.some(cell => norm(cell) === 'payment details'))
+  if (r < 0) return []
+  const entries: SoPaymentEntry[] = []
+  for (let k = r + 1; k < Math.min(rows.length, r + 40); k++) {
+    const row = rows[k]
+    const label = row.map(c => String(c ?? '').trim()).find(c => c && num(c) == null) || ''
+    if (/^(kindly|terms|note|welcome)/i.test(label)) break
+    let amount: number | null = null
+    for (let c = row.length - 1; c >= 0; c--) { const n = num(row[c]); if (n != null) { amount = n; break } }
+    if (!label && amount == null) continue
+    if (amount == null || amount <= 0) { if (entries.length) break; continue }
+    entries.push({ label, amount, date: dateInLabel(label) })
+  }
+  return entries
+}
+
 /** Finds the grand total and balance/pending rows anywhere in the workbook. */
 export function parseSoTotals(buf: ArrayBuffer, items: SheetQuotationItem[]): SoTotals {
   const wb = XLSX.read(buf, { type: 'array' })
   let total = 0, totalRank = 0
   let pending: number | null = null
   let received: number | null = null
+  let entries: SoPaymentEntry[] = []
   for (const name of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '', blankrows: false })
+    const found = parsePaymentEntries(rows)
+    if (found.length) entries = found
     for (const row of rows) {
       const labelIdx = row.findIndex(c => typeof c === 'string' && /[a-z]/i.test(c) && norm(c).length < 40)
       if (labelIdx < 0) continue
@@ -163,6 +206,7 @@ export function parseSoTotals(buf: ArrayBuffer, items: SheetQuotationItem[]): So
     total: Math.round(total),
     pending: pending == null ? null : Math.round(pending),
     received: received == null ? null : Math.round(received),
+    entries,
   }
 }
 
