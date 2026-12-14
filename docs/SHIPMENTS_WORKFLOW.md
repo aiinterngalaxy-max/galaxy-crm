@@ -141,6 +141,10 @@ The Billing tab shows the account balance, what is past due, and the invoices, i
 - **Only money and size are kept:** sender and recipient names and addresses in the download are
   never read or stored. A shipment with several packages has one row per package, with the money on
   the first row only; the other rows are merged into it.
+- **Invoice first:** the Billing tab lists invoices, newest first, and each invoice opens to show its
+  tracking numbers; a tracking number opens to FedEx's charge lines. The search box takes an invoice
+  number (dashes optional) or a tracking number. A tracking-number search opens the invoice that holds
+  it. An invoice whose saved tracking numbers do not add up to its amount says so.
 - **Stored in** the Firestore collection `fedexCharges`, one record per tracking number (same roles).
   Saving a newer download updates the same tracking numbers. This also needs `firestore.rules`
   deployed before the table can read or save anything.
