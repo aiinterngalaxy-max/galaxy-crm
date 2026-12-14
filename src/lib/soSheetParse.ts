@@ -217,7 +217,7 @@ const downloading = new Map<string, Promise<ArrayBuffer>>()
  * for it from several places at once, so requests in flight are shared.
  * Cache-busted so a fresh copy is read every time.
  */
-function downloadSheet(link: string): Promise<ArrayBuffer> {
+export function downloadSheet(link: string): Promise<ArrayBuffer> {
   let pending = downloading.get(link)
   if (!pending) {
     pending = (async () => {
