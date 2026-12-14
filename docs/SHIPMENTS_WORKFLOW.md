@@ -130,5 +130,21 @@ The Billing tab shows the account balance, what is past due, and the invoices, i
   paid and a due date already gone is past due. A credit note counts as negative and is never past due.
 - **Stored in** the Firestore collection `fedexInvoices` (same roles as `fedexShipments`). This needs
   `firestore.rules` deployed (see CLAUDE.md) before the tab can read or save anything.
-- **Not here yet:** the mailbox script is unchanged, so nothing arrives by email, and the duties and
-  charges per shipment are not shown on the tracking page.
+- **Charges per tracking number:** the second kind of download (tick invoices, Download, the detailed
+  Excel with one row per air waybill) is recognised automatically when dropped on the page. It is
+  read by column names too: Air Waybill Number, FedEx Invoice Number, Invoice Date, Due Date,
+  Original Amount Due, Air Waybill Total Amount and the repeated Charge Label / Charge Amount pairs
+  (transport, discount, fuel, taxes). No AI.
+- **Checked before saving:** each invoice's tracking numbers are added up and compared with the
+  invoice amount FedEx printed on the rows. A mismatch usually means rows are missing from the
+  download, and is shown before anything is saved.
+- **Only money and size are kept:** sender and recipient names and addresses in the download are
+  never read or stored. A shipment with several packages has one row per package, with the money on
+  the first row only; the other rows are merged into it.
+- **Stored in** the Firestore collection `fedexCharges`, one record per tracking number (same roles).
+  Saving a newer download updates the same tracking numbers. This also needs `firestore.rules`
+  deployed before the table can read or save anything.
+- **This file has no balance or payment status,** so it never changes the Account balance or Past
+  due cards. Those need the invoice list download or FedEx's own figures.
+- **Not here yet:** the mailbox script is unchanged, so nothing arrives by email, and the charges
+  per shipment are not shown on the tracking page.
