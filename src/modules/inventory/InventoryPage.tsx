@@ -1330,6 +1330,7 @@ export function InventoryPage() {
   const [elysiaView, setElysiaView] = useState<'report' | 'so'>('report')
   const [vitrumView, setVitrumView] = useState<'report' | 'so'>('report')
   const [lightsView, setLightsView] = useState<'report' | 'so'>('report')
+  const [generalView, setGeneralView] = useState<'report' | 'so'>('report')
   const [elysiaOldTable, setElysiaOldTable] = useState(() => {
     try { return localStorage.getItem('elysiaOldTable') === '1' } catch { return false }
   })
@@ -2009,7 +2010,15 @@ export function InventoryPage() {
         </Card>
       ) : line === 'general' && tab === 'stock' && !generalOldTable ? (
         <Card padding="none">
-          <ElysiaStockReport line="general" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseGeneralTable(true)} />
+          <div className="flex gap-1 px-4 pt-3">
+            {([['report', 'Stock report (old data)'], ['so', 'SO sheet (live)']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setGeneralView(k)}
+                className={`text-xs px-3 py-1.5 rounded-lg border ${generalView === k ? 'border-amber-500 text-amber-300 bg-amber-900/20' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>{label}</button>
+            ))}
+          </div>
+          {generalView === 'so'
+            ? <ElysiaSoTable line="general" canEdit={canManage} userName={user?.name ?? 'Unknown'} />
+            : <ElysiaStockReport line="general" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseGeneralTable(true)} />}
         </Card>
       ) : line === 'vitrum' && tab === 'stock' && !vitrumOldTable ? (
         <Card padding="none">

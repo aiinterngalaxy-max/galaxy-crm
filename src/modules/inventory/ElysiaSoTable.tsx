@@ -34,7 +34,7 @@ const cellText = (v: unknown): string => {
 }
 
 /** line decides which document holds the link and synced tabs (settings/<line>SoSheet) — each product line has its own */
-export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit: boolean; userName: string; line?: 'elysia' | 'vitrum' | 'lights' }) {
+export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit: boolean; userName: string; line?: 'elysia' | 'vitrum' | 'lights' | 'general' }) {
   const DOC_PATH = ['settings', `${line}SoSheet`] as const
   const [link, setLink] = useState('')
   const [sheets, setSheets] = useState<SheetTab[]>([])

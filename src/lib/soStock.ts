@@ -9,7 +9,7 @@ import { downloadSheet } from './soSheetParse'
  *
  * Any tab with an Item Code column and a stock column (Closing Stock / In Stock / Balance …) counts.
  */
-const LINES = ['elysia', 'vitrum', 'lights'] as const
+const LINES = ['elysia', 'vitrum', 'lights', 'general'] as const
 
 interface SheetTab { name: string; rows: { c: string[] }[] }
 
