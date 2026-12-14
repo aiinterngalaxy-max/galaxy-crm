@@ -37,10 +37,10 @@ const SECTIONS: Section[] = [
     path: '/accounts/generated',
   },
   {
-    label: 'Shipments',
-    description: 'FedEx tracking, ETA, origin, product and duty for incoming goods.',
+    label: 'FedEx',
+    description: 'Shipment tracking, ETA, origin, product and duty for incoming goods, plus FedEx billing.',
     icon: <Truck className="w-5 h-5" />,
-    path: '/accounts/shipments',
+    path: '/accounts/fedex',
   },
   {
     label: 'Tally',
