@@ -47,6 +47,34 @@ describe('FedEx invoice list reading', () => {
     expect(r.skipped).toBe(1)
   })
 
+  it('reads the Billing Online screen\'s own columns and "₹1,000.00 INR" amounts, with the currency in a header too', () => {
+    for (const head of [
+      ['Account number', 'Invoice number', 'Due date', 'Invoice date', 'Invoice status', 'PDF status', 'Invoice type', 'Original amount', 'Current balance', 'Payment status', 'Adjusted'],
+      ['Account number', 'Invoice number', 'Due date', 'Invoice date', 'Invoice status', 'PDF status', 'Invoice type', 'Original amount (INR)', 'Current balance (INR)', 'Payment status', 'Adjusted'],
+    ]) {
+      const r = readInvoiceRows([
+        head,
+        ['1111-2222-3', '2-737-10001', '12/29/2026', '12/14/2026', 'Open', 'Pending', 'Transportation', '₹1,000.00 INR', '₹1,000.00 INR', 'Unpaid', ''],
+        ['1111-2222-3', '2-737-10002', '11/17/2026', '11/02/2026', 'Past Due', 'Available', 'Transportation', '₹2,000.00 INR', '₹0.00 INR', 'Paid', ''],
+      ])
+      expect(r.invoices.map(i => [i.id, i.dueDate, i.amount, i.balance])).toEqual([
+        ['273710001', '2026-12-29', 1000, 1000],
+        ['273710002', '2026-11-17', 2000, 0],
+      ])
+    }
+  })
+
+  it('does not count an invoice FedEx still labels "Past Due" once it has been paid', () => {
+    const r = readInvoiceRows([
+      ['Invoice number', 'Due date', 'Invoice status', 'Original amount', 'Current balance', 'Payment status'],
+      ['2-737-10002', '11/17/2026', 'Past Due', '2,000.00', '0.00', 'Paid'],
+      ['2-737-10003', '11/24/2026', 'Past Due', '3,000.00', '500.00', 'Partially paid'],
+      ['2-737-10001', '12/29/2026', 'Open', '1,000.00', '1,000.00', 'Unpaid'],
+    ])
+    const t = billingTotals(r.invoices as unknown as FedexInvoice[], '2026-12-14')
+    expect(t).toEqual({ balance: 1500, pastDue: 500, openCount: 2, pastDueCount: 1 })
+  })
+
   it('keeps one row when an invoice appears twice in a file', () => {
     const r = readInvoiceRows([HEADER, ['2-737-1', '', '', 'Open', '', 'Invoice', 10, 10, ''], ['2-737-1', '', '', 'Paid', '', 'Invoice', 10, 0, '']])
     expect(r.invoices).toHaveLength(1)

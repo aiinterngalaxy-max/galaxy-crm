@@ -41,7 +41,8 @@ function detectHeader(row: Cell[]): Cols | null {
   const cols: Cols = { number: -1, invoiceDate: -1, dueDate: -1, amount: -1, balance: -1, status: -1, payment: -1, type: -1 }
   row.forEach((cell, c) => {
     if (typeof cell !== 'string') return
-    const h = norm(cell)
+    // "Original amount (INR)" is the same column as "Original amount".
+    const h = norm(cell).replace(/\binr\b/g, '').replace(/\s+/g, ' ').trim()
     if (!h) return
     for (const key of Object.keys(H) as (keyof typeof H)[]) {
       if (cols[key] < 0 && H[key].test(h)) { cols[key] = c; break }
