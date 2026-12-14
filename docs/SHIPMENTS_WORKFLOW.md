@@ -114,3 +114,21 @@ shows all companies again.
 ## Not automatic, and why
 No FedEx API or scheduled export for FiT was found (checked 5 Dec 2026). Ask FedEx India whether
 they can send the FiT export on a schedule.
+
+## FedEx billing (Accounts > FedEx > Billing)
+
+The Billing tab shows the account balance, what is past due, and the invoices, in rupees.
+
+- **Where invoices come from:** a Billing Online download (Invoices > Download, as Excel or CSV)
+  dropped on the page. Columns are found by name (Invoice number, Invoice date, Due date, Status,
+  Type, Original amount, Current balance, Payment status), so their order does not matter. No AI.
+- **Checked before saving:** the invoices read are shown first and nothing is saved until you click
+  Save. Saving a newer download updates the same invoices; it never adds them twice, because each
+  invoice is stored under its number without dashes (`2-737-54920` and `273754920` are one invoice).
+- **Dates** are read month first (11/16/2026), as Billing Online shows them.
+- **Paid, past due, open:** FedEx's own wording wins when it is clear; otherwise a zero balance is
+  paid and a due date already gone is past due. A credit note counts as negative and is never past due.
+- **Stored in** the Firestore collection `fedexInvoices` (same roles as `fedexShipments`). This needs
+  `firestore.rules` deployed (see CLAUDE.md) before the tab can read or save anything.
+- **Not here yet:** the mailbox script is unchanged, so nothing arrives by email, and the duties and
+  charges per shipment are not shown on the tracking page.
