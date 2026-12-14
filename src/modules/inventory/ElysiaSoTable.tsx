@@ -17,7 +17,15 @@ import { downloadSheet } from '../../lib/soSheetParse'
 const DOC_PATH = ['settings', 'elysiaSoSheet'] as const
 const SYNC_INTERVAL_MS = 60_000
 
-interface SoDoc { link?: string; headers?: string[]; rows?: string[][]; syncedAt?: unknown }
+/** one tab of the Google Sheet, exactly as named there. Rows are wrapped ({c}) because Firestore can't store nested arrays. */
+interface SheetTab { name: string; rows: { c: string[] }[] }
+interface SoDoc { link?: string; sheets?: SheetTab[]; syncedAt?: unknown }
+
+/** the header row = first row (of the top 10) with at least two filled cells; rows above it are titles */
+const headerIndex = (rows: string[][]) => {
+  const i = rows.slice(0, 10).findIndex(r => r.filter(v => v !== '').length >= 2)
+  return i < 0 ? 0 : i
+}
 
 const cellText = (v: unknown): string => {
   if (v == null) return ''
@@ -27,8 +35,8 @@ const cellText = (v: unknown): string => {
 
 export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userName: string }) {
   const [link, setLink] = useState('')
-  const [headers, setHeaders] = useState<string[]>([])
-  const [rows, setRows] = useState<string[][]>([])
+  const [sheets, setSheets] = useState<SheetTab[]>([])
+  const [active, setActive] = useState(0)
   const [loaded, setLoaded] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
   const [linkInput, setLinkInput] = useState('')
@@ -36,16 +44,14 @@ export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userNam
   const [syncError, setSyncError] = useState('')
   const [search, setSearch] = useState('')
   const syncingRef = useRef(false)
-  const stateRef = useRef({ headers, rows, link })
-  stateRef.current = { headers, rows, link }
+  const stateRef = useRef({ sheets, link })
+  stateRef.current = { sheets, link }
 
   useEffect(() => onSnapshot(
     doc(db, ...DOC_PATH),
     snap => {
       const d = snap.data() as SoDoc | undefined
-      setLink(d?.link ?? ''); setHeaders(d?.headers ?? [])
-      // Firestore can't store nested arrays, rows are saved as { c: [...] }
-      setRows(((d?.rows ?? []) as unknown as { c: string[] }[]).map(r => r.c ?? []))
+      setLink(d?.link ?? ''); setSheets(d?.sheets ?? [])
       setLoaded(true)
     },
     err => { console.error(err); setLoaded(true) },
@@ -58,22 +64,19 @@ export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userNam
     try {
       const XLSX = await import('xlsx')
       const wb = XLSX.read(await downloadSheet(url), { cellDates: true })
-      const table = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' })
-        .filter(r => r.some(v => cellText(v) !== ''))
-      if (table.length < 1) throw new Error('The sheet is empty')
-      const width = Math.max(...table.map(r => r.length))
-      const pad = (r: unknown[]) => Array.from({ length: width }, (_, i) => cellText(r[i]))
-      const newHeaders = pad(table[0])
-      const newRows = table.slice(1).map(pad)
-      const cur = stateRef.current
-      const same = JSON.stringify(newHeaders) === JSON.stringify(cur.headers) && JSON.stringify(newRows) === JSON.stringify(cur.rows)
+      const fresh: SheetTab[] = wb.SheetNames.map(name => {
+        const table = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: '' })
+          .filter(r => r.some(v => cellText(v) !== ''))
+        const width = Math.max(1, ...table.map(r => r.length))
+        return { name, rows: table.map(r => ({ c: Array.from({ length: width }, (_, i) => cellText(r[i])) })) }
+      })
+      if (!fresh.length) throw new Error('The sheet is empty')
+      const same = JSON.stringify(fresh) === JSON.stringify(stateRef.current.sheets)
       if (!same) {
         if (canEdit) {
-          await setDoc(doc(db, ...DOC_PATH), {
-            link: url, headers: newHeaders, rows: newRows.map(c => ({ c })), syncedAt: serverTimestamp(), updatedBy: userName,
-          })
-        } else { setHeaders(newHeaders); setRows(newRows) }
-        toast.success(`Synced from sheet — ${newRows.length} rows`)
+          await setDoc(doc(db, ...DOC_PATH), { link: url, sheets: fresh, syncedAt: serverTimestamp(), updatedBy: userName })
+        } else setSheets(fresh)
+        toast.success(`Synced from sheet — ${fresh.length} tabs`)
       } else if (manual) toast.success('Already up to date')
       setSyncError('')
     } catch (err) {
@@ -101,7 +104,7 @@ export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userNam
     if (url) { try { new URL(url) } catch { toast.error('Enter a valid link'); return } }
     try {
       await setDoc(doc(db, ...DOC_PATH), {
-        link: url, headers: url === link ? headers : [], rows: url === link ? rows.map(c => ({ c })) : [], updatedBy: userName, updatedAt: serverTimestamp(),
+        link: url, sheets: url === link ? sheets : [], updatedBy: userName, updatedAt: serverTimestamp(),
       })
       setLinkOpen(false)
       toast.success(url ? 'SO link saved — syncing…' : 'SO link removed')
@@ -110,15 +113,20 @@ export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userNam
     }
   }
 
+  const tab = sheets[Math.min(active, sheets.length - 1)]
+  const allRows = (tab?.rows ?? []).map(r => r.c)
+  const hIdx = headerIndex(allRows)
+  const titleRows = allRows.slice(0, hIdx)
+  const headers = allRows[hIdx] ?? []
   const q = search.trim().toLowerCase()
-  const shown = rows.filter(r => !q || r.some(v => v.toLowerCase().includes(q)))
+  const shown = allRows.slice(hIdx + 1).filter(r => !q || r.some(v => v.toLowerCase().includes(q)))
 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-gray-800">
         <Table2 className="w-4 h-4 text-indigo-400" />
         <span className="text-sm font-semibold text-gray-100">SO sheet</span>
-        <span className="text-xs text-gray-500">{rows.length} rows · live from Google Sheet</span>
+        <span className="text-xs text-gray-500">{tab ? `${Math.max(allRows.length - hIdx - 1, 0)} rows` : '0 rows'} · live from Google Sheet</span>
         <input className="form-input ml-2 max-w-[220px]" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
         <div className="ml-auto flex flex-wrap gap-2">
           {canEdit && (
@@ -135,11 +143,20 @@ export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userNam
         </div>
       </div>
       {syncError && <p className="px-4 py-2 text-xs text-red-300">{syncError}</p>}
+      {sheets.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-4 py-2 border-b border-gray-800">
+          {sheets.map((t, i) => (
+            <button key={t.name} onClick={() => setActive(i)}
+              className={`text-xs px-3 py-1.5 rounded-lg border ${tab === t ? 'border-amber-500 text-amber-300 bg-amber-900/20' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>{t.name}</button>
+          ))}
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
           {headers.length > 0 && (
             <thead>
+              {titleRows.map((r, i) => <tr key={`t${i}`}><td colSpan={headers.length} className="px-2 py-2 text-sm font-semibold text-gray-300">{r.filter(Boolean).join('  ')}</td></tr>)}
               <tr className="border-b border-gray-800 text-[11px] uppercase tracking-wide text-gray-400">
                 {headers.map((h, i) => <th key={i} className="px-2 py-2.5 font-medium whitespace-nowrap">{h}</th>)}
               </tr>
