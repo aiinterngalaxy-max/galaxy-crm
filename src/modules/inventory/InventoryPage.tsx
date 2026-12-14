@@ -1329,6 +1329,7 @@ export function InventoryPage() {
   // and its data, which are never touched; the choice is remembered in this browser.
   const [elysiaView, setElysiaView] = useState<'report' | 'so'>('report')
   const [vitrumView, setVitrumView] = useState<'report' | 'so'>('report')
+  const [lightsView, setLightsView] = useState<'report' | 'so'>('report')
   const [elysiaOldTable, setElysiaOldTable] = useState(() => {
     try { return localStorage.getItem('elysiaOldTable') === '1' } catch { return false }
   })
@@ -2042,8 +2043,26 @@ export function InventoryPage() {
             ? <ElysiaSoTable canEdit={canManage} userName={user?.name ?? 'Unknown'} />
             : <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />}
         </Card>
+      ) : line === 'lights' && tab === 'stock' && lightsView === 'so' ? (
+        <Card padding="none">
+          <div className="flex gap-1 px-4 pt-3">
+            {([['report', 'Stock table (old data)'], ['so', 'SO sheet (live)']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setLightsView(k)}
+                className={`text-xs px-3 py-1.5 rounded-lg border ${lightsView === k ? 'border-amber-500 text-amber-300 bg-amber-900/20' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>{label}</button>
+            ))}
+          </div>
+          <ElysiaSoTable line="lights" canEdit={canManage} userName={user?.name ?? 'Unknown'} />
+        </Card>
       ) : (
         <>
+          {line === 'lights' && tab === 'stock' && (
+            <Card padding="none"><div className="flex gap-1 px-4 pt-3">
+            {([['report', 'Stock table (old data)'], ['so', 'SO sheet (live)']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setLightsView(k)}
+                className={`text-xs px-3 py-1.5 rounded-lg border ${lightsView === k ? 'border-amber-500 text-amber-300 bg-amber-900/20' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>{label}</button>
+            ))}
+          </div></Card>
+          )}
           {(line ?? 'elysia') === 'elysia' && tab === 'stock' && (
             <div className="flex items-center justify-between rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2 text-xs text-amber-200">
               <span>You are looking at the original stock table.</span>
