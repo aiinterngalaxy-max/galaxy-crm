@@ -15,6 +15,7 @@ import { closingOf, movementStamp } from '../../lib/stock'
 import { extractQuotationPdf, dimensionToFeet, type Dimension, type QuotationExtractionResult, type QuotationItem } from '../../lib/quotationPdfExtraction'
 import { QuotationReviewModal } from './QuotationReviewModal'
 import { fetchSoSheet } from '../../lib/soSheetParse'
+import { useSoStock } from '../../lib/soStock'
 
 // ─── Types ───────────────────────────────────────────────────────────────────────
 
@@ -322,6 +323,18 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     colorSelections.vitrumGlass.length > 0 || colorSelections.icons || colorSelections.noIcons
 
   const invById = useMemo(() => new Map(inventory.map(i => [i.id, i])), [inventory])
+  // Stock comes from the SO Google Sheets (Elysia / Vitrum / Lights inventory pages). An item the sheets don't
+  // list falls back to the old inventory record, so a missing row never blocks a delivery.
+  const soStock = useSoStock()
+  const stockOf = (o: { itemId: string; itemCode: string; itemName: string }): number => {
+    const inv = invById.get(o.itemId)
+    return soStock.lookup(o.itemCode, o.itemName, inv?.itemCode, inv?.itemName) ?? inv?.closingStock ?? 0
+  }
+  /** true when this item's stock is read from the sheets: the old inventory record is then left untouched */
+  const fromSheet = (o: { itemId: string; itemCode: string; itemName: string }): boolean => {
+    const inv = invById.get(o.itemId)
+    return soStock.lookup(o.itemCode, o.itemName, inv?.itemCode, inv?.itemName) !== undefined
+  }
 
   // ── PDF upload → full-document fetch, then resolve to mapping rows ───────────
   // Stage 1 (extractQuotationPdf, src/lib/quotationPdfExtraction.ts): reads
@@ -553,6 +566,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     // already happened in reality: the number just needs recording, even if that
     // pushes closing stock negative and flags for reconciliation.
     const applyDeliveredStock = async (itemId: string, itemCode: string, itemName: string, qty: number) => {
+      if (fromSheet({ itemId, itemCode, itemName })) return // stock lives in the SO sheet, which is updated there
       await runTransaction(db, async (tx) => {
         const invRef = doc(db, 'inventory', itemId)
         const invSnap = await tx.get(invRef)
@@ -701,6 +715,14 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
   const doDispatch = async (order: OrderItem, qty: number) => {
     if (!Number.isInteger(qty) || qty <= 0) { toast.error('Enter a quantity of 1 or more'); return }
     try {
+      if (fromSheet(order)) {
+        const have = stockOf(order)
+        if (qty > have) throw new Error(`Only ${have} in stock (SO sheet)`)
+        await updateDoc(doc(db, 'projects', projectId, 'orderItems', order.id), dispatchPatch(order, order.deliveredQty + qty))
+        toast.success(`Dispatched ${qty} × ${order.itemCode}`)
+        setDispatchTarget(null)
+        return
+      }
       await runTransaction(db, async (tx) => {
         const invRef = doc(db, 'inventory', order.itemId)
         const orderRef = doc(db, 'projects', projectId, 'orderItems', order.id)
@@ -756,7 +778,11 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
     }
     const orderRef = doc(db, 'projects', projectId, 'orderItems', order.id)
     try {
-      if (note.trim() === 'Not needed') {
+      if (note.trim() === 'Not needed' && fromSheet(order)) {
+        // stock is kept in the SO sheet: only the project's delivered count changes
+        await updateDoc(orderRef, orderPatch)
+        toast.success(`${qty} × ${order.itemName} returned — update the stock in the SO sheet`)
+      } else if (note.trim() === 'Not needed') {
         // Perfectly good item coming back: put it back into stock (In Stock goes up), not into Non-Working Inventory.
         await runTransaction(db, async (tx) => {
           const invRef = doc(db, 'inventory', order.itemId)
@@ -806,9 +832,21 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
 
   // ── Add-on: client wants more of an item after the original order ───────────
   // ── Bulk dispatch ─────────────────────────────────────────────────────────────
-  const doBulkDispatch = async (rows: { order: OrderItem; qty: number }[]) => {
+  const doBulkDispatch = async (allRows: { order: OrderItem; qty: number }[]) => {
+    let rows = allRows
     try {
-      await runTransaction(db, async (tx) => {
+      const sheetRows = rows.filter(r => fromSheet(r.order))
+      for (const { order, qty } of sheetRows) {
+        const have = stockOf(order)
+        if (qty > have) throw new Error(`Only ${have} of ${order.itemCode} in stock (SO sheet)`)
+      }
+      rows = rows.filter(r => !fromSheet(r.order))
+      if (sheetRows.length) {
+        const batch = writeBatch(db)
+        for (const { order, qty } of sheetRows) batch.update(doc(db, 'projects', projectId, 'orderItems', order.id), dispatchPatch(order, order.deliveredQty + qty))
+        await batch.commit()
+      }
+      if (rows.length) await runTransaction(db, async (tx) => {
         const invSnaps = await Promise.all(rows.map(r => tx.get(doc(db, 'inventory', r.order.itemId))))
         for (let i = 0; i < rows.length; i++) {
           const { order, qty } = rows[i]
@@ -834,7 +872,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
           })
         }
       })
-      toast.success(`Dispatched ${rows.length} item type(s)`)
+      toast.success(`Dispatched ${allRows.length} item type(s)`)
       setBulkDispatchOpen(false)
       setSelectedIds(new Set())
     } catch (err) {
@@ -1166,7 +1204,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
               <tbody className="divide-y divide-gray-800/50">
                 {orderItems.map(o => {
                   const pending = o.orderedQty - o.deliveredQty
-                  const stock = invById.get(o.itemId)?.closingStock ?? 0
+                  const stock = stockOf(o)
                   const done = pending <= 0
                   return (
                     <tr key={o.id} className="hover:bg-gray-800/30">
@@ -1265,7 +1303,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       {bulkDispatchOpen && (
         <BulkDispatchModal
           orders={orderItems.filter(o => selectedIds.has(o.id))}
-          invById={invById}
+          stockOf={stockOf}
           onConfirm={doBulkDispatch}
           onClose={() => setBulkDispatchOpen(false)}
         />
@@ -1286,7 +1324,7 @@ export function ProjectMaterials({ projectId, projectCode, canManage, userId, us
       {dispatchTarget && (
         <DispatchModal
           order={dispatchTarget}
-          stock={invById.get(dispatchTarget.itemId)?.closingStock ?? 0}
+          stock={stockOf(dispatchTarget)}
           onConfirm={qty => doDispatch(dispatchTarget, qty)}
           onClose={() => setDispatchTarget(null)}
         />
@@ -1719,9 +1757,9 @@ function MappingModal({ mapping, importing, onChange, onConfirm, onClose }: {
 
 // ─── Bulk dispatch modal ───────────────────────────────────────────────────────
 
-function BulkDispatchModal({ orders, invById, onConfirm, onClose }: {
+function BulkDispatchModal({ orders, stockOf, onConfirm, onClose }: {
   orders: OrderItem[]
-  invById: Map<string, InventoryItem>
+  stockOf: (o: OrderItem) => number
   onConfirm: (rows: { order: OrderItem; qty: number }[]) => Promise<void>
   onClose: () => void
 }) {
@@ -1729,7 +1767,7 @@ function BulkDispatchModal({ orders, invById, onConfirm, onClose }: {
     const init: Record<string, string> = {}
     for (const o of orders) {
       const pending = o.orderedQty - o.deliveredQty
-      const stock = invById.get(o.itemId)?.closingStock ?? 0
+      const stock = stockOf(o)
       init[o.id] = String(Math.min(pending, stock) || '')
     }
     return init
@@ -1757,7 +1795,7 @@ function BulkDispatchModal({ orders, invById, onConfirm, onClose }: {
         <form onSubmit={submit} className="space-y-2">
           {orders.map(o => {
             const pending = o.orderedQty - o.deliveredQty
-            const stock = invById.get(o.itemId)?.closingStock ?? 0
+            const stock = stockOf(o)
             return (
               <div key={o.id} className="bg-gray-800/50 rounded-xl p-3 flex items-center gap-3">
                 <div className="flex-1 min-w-0">
