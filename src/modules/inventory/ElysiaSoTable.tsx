@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { doc, onSnapshot, setDoc, serverTimestamp, db } from '../../lib/firebase'
 import { Link2, RefreshCw, Table2 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { cn } from '../../lib/utils'
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
@@ -120,7 +121,20 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
   const titleRows = allRows.slice(0, hIdx)
   const headers = allRows[hIdx] ?? []
   const q = search.trim().toLowerCase()
-  const shown = allRows.slice(hIdx + 1).filter(r => !q || r.some(v => v.toLowerCase().includes(q)))
+  const body = allRows.slice(hIdx + 1)
+  const shown = body.filter(r => !q || r.some(v => v.toLowerCase().includes(q)))
+  // columns that have a heading or any value (empty spacer columns are dropped)
+  const cols = headers.map((_, c) => c).filter(c => headers[c] !== '' || body.some(r => r[c] !== ''))
+  // number columns (right-aligned): most filled cells look like numbers
+  const numeric: Record<number, boolean> = {}
+  for (const c of cols) {
+    const vals = body.map(r => r[c]).filter(v => v !== '')
+    numeric[c] = vals.length > 0 && vals.filter(v => /^-?[\d,.]+%?$/.test(v)).length / vals.length > 0.8
+  }
+  // a Date column that is only filled on the first row of a group: show the group's date (dimmed) on the rows below
+  const dateCol = cols.find(c => /^date$/i.test(headers[c]))
+  const filled: string[] = []
+  { let last = ''; shown.forEach((r, i) => { if (dateCol !== undefined && r[dateCol]) last = r[dateCol]; filled[i] = last }) }
 
   return (
     <div>
@@ -153,13 +167,18 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
         </div>
       )}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
+      <div className="overflow-auto max-h-[68vh]">
+        <table className="w-full text-left border-separate border-spacing-0 text-sm">
           {headers.length > 0 && (
-            <thead>
-              {titleRows.map((r, i) => <tr key={`t${i}`}><td colSpan={headers.length} className="px-2 py-2 text-sm font-semibold text-gray-300">{r.filter(Boolean).join('  ')}</td></tr>)}
-              <tr className="border-b border-gray-800 text-[11px] uppercase tracking-wide text-gray-400">
-                {headers.map((h, i) => <th key={i} className="px-2 py-2.5 font-medium whitespace-nowrap">{h}</th>)}
+            <thead className="sticky top-0 z-10">
+              {titleRows.map((r, i) => (
+                <tr key={`t${i}`}><td colSpan={cols.length + 1} className="px-3 py-2 text-sm font-semibold text-amber-300 bg-gray-900 border-b border-gray-800">{r.filter(Boolean).join('   ·   ')}</td></tr>
+              ))}
+              <tr>
+                <th className="px-3 py-2.5 w-10 text-right text-[11px] font-semibold text-gray-500 bg-gray-800 border-b border-r border-gray-700">#</th>
+                {cols.map(c => (
+                  <th key={c} className={cn('px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-200 bg-gray-800 border-b border-r border-gray-700 whitespace-nowrap', numeric[c] && 'text-right')}>{headers[c] || ' '}</th>
+                ))}
               </tr>
             </thead>
           )}
@@ -168,8 +187,21 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
               <tr><td className="p-10 text-center text-sm text-gray-600">{link ? (q ? 'No rows match the search.' : 'Nothing synced yet.') : 'No SO link yet — press Upload SO Link and paste your Google Sheet link.'}</td></tr>
             )}
             {shown.map((r, i) => (
-              <tr key={i} className="border-b border-gray-800/70 hover:bg-gray-900/40">
-                {r.map((v, j) => <td key={j} className="px-2 py-2 text-sm text-gray-100 whitespace-nowrap">{v}</td>)}
+              <tr key={i} className={cn('hover:bg-amber-900/10', i % 2 === 1 && 'bg-white/[0.025]')}>
+                <td className="px-3 py-2 text-right text-xs text-gray-600 border-b border-r border-gray-800">{i + 1}</td>
+                {cols.map(c => {
+                  const v = r[c]
+                  const carried = dateCol === c && v === '' && filled[i]
+                  const text = carried ? filled[i] : v
+                  const low = /^(low stock|out of stock)$/i.test(text), ok = /^(stock|in stock)$/i.test(text)
+                  return (
+                    <td key={c} className={cn('px-3 py-2 border-b border-r border-gray-800 whitespace-nowrap', numeric[c] ? 'text-right tabular-nums text-gray-100' : 'text-gray-100', carried && 'text-gray-600')}>
+                      {low || ok
+                        ? <span className={cn('px-2 py-0.5 rounded-full text-xs font-medium', low ? 'bg-red-900/40 text-red-300' : 'bg-green-900/30 text-green-300')}>{text}</span>
+                        : text}
+                    </td>
+                  )
+                })}
               </tr>
             ))}
           </tbody>
