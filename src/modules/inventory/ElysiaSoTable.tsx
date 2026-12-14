@@ -6,7 +6,7 @@ import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { describeFirestoreError } from '../../lib/errorMessage'
-import { fetchSheetBuffer } from '../../lib/soSheetParse'
+import { downloadSheet } from '../../lib/soSheetParse'
 
 /**
  * Elysia "SO sheet" table: a live mirror of a Google Sheet.
@@ -57,7 +57,7 @@ export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userNam
     setSyncing(true)
     try {
       const XLSX = await import('xlsx')
-      const wb = XLSX.read(await fetchSheetBuffer(url), { cellDates: true })
+      const wb = XLSX.read(await downloadSheet(url), { cellDates: true })
       const table = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' })
         .filter(r => r.some(v => cellText(v) !== ''))
       if (table.length < 1) throw new Error('The sheet is empty')
