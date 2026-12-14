@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { doc, onSnapshot, db } from './firebase'
+import { downloadSheet } from './soSheetParse'
 
 /**
  * Live stock from the SO Google Sheets linked on the Elysia / Vitrum / Lights inventory pages
@@ -40,19 +41,57 @@ function readTab(tab: SheetTab, into: Map<string, number>) {
   }
 }
 
+const POLL_MS = 15_000
+
 export function useSoStock() {
   const [docs, setDocs] = useState<Record<string, SheetTab[]>>({})
+  const [links, setLinks] = useState<Record<string, string>>({})
+  // tabs read straight from the Google Sheet by this page, newer than the saved copy in Firestore
+  const [live, setLive] = useState<Record<string, SheetTab[]>>({})
   useEffect(() => {
     const unsubs = LINES.map(line => onSnapshot(
       doc(db, 'settings', `${line}SoSheet`),
-      snap => setDocs(prev => ({ ...prev, [line]: (snap.data() as { sheets?: SheetTab[] } | undefined)?.sheets ?? [] })),
+      snap => {
+        const d = snap.data() as { sheets?: SheetTab[]; link?: string } | undefined
+        setDocs(prev => ({ ...prev, [line]: d?.sheets ?? [] }))
+        setLinks(prev => (prev[line] === (d?.link ?? '') ? prev : { ...prev, [line]: d?.link ?? '' }))
+      },
       err => console.error(err),
     ))
     return () => unsubs.forEach(u => u())
   }, [])
+  // Re-read every linked sheet every 15 s while the page is open, so stock follows the sheet even when nobody
+  // has the SO sheet page open (the saved copy is only refreshed from that page).
+  const linkKey = LINES.map(l => links[l] ?? '').join('|')
+  useEffect(() => {
+    let stop = false
+    const pull = async () => {
+      if (document.visibilityState !== 'visible') return
+      const XLSX = await import('xlsx')
+      for (const line of LINES) {
+        const url = links[line]
+        if (!url) continue
+        try {
+          const wb = XLSX.read(await downloadSheet(url), { cellDates: true })
+          const tabs: SheetTab[] = wb.SheetNames.map(name => ({
+            name,
+            rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: '' })
+              .filter(r => r.some(v => String(v ?? '').trim() !== ''))
+              .map(r => ({ c: r.map(v => String(v ?? '').trim()) })),
+          }))
+          if (!stop) setLive(prev => ({ ...prev, [line]: tabs }))
+        } catch (err) { console.error(`SO sheet (${line}) refresh failed`, err) }
+      }
+    }
+    pull()
+    const t = setInterval(pull, POLL_MS)
+    document.addEventListener('visibilitychange', pull)
+    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', pull) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkKey])
   return useMemo(() => {
     const map = new Map<string, number>()
-    for (const tabs of Object.values(docs)) for (const t of tabs) readTab(t, map)
+    for (const line of LINES) for (const t of ((links[line] ? live[line] : undefined) ?? docs[line] ?? [])) readTab(t, map)
     /** true once at least one SO sheet with a stock column has been synced */
     const active = map.size > 0
     /** stock for an item by any of its codes / names; undefined when the sheets don't list it */
@@ -61,5 +100,5 @@ export function useSoStock() {
       return undefined
     }
     return { active, lookup }
-  }, [docs])
+  }, [docs, live, links])
 }
