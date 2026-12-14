@@ -16,6 +16,7 @@ import {
 import type { InventoryItem, StockTransaction, StockStatus } from '../../types'
 import { ElysiaSpreadsheet } from './ElysiaSpreadsheet'
 import { ElysiaStockReport } from './ElysiaStockReport'
+import { ElysiaSoTable } from './ElysiaSoTable'
 import { closingOf, rollLedgerForToday, txnKindOf, isOutwardKind, TXN_LABEL, type TxnKind, movementStamp, STOCK_DATE_HEADERS, stockDatesOf } from '../../lib/stock'
 import { parseCsv } from '../../lib/csv'
 import { SheetImportModal } from './SheetImportModal'
@@ -1326,6 +1327,7 @@ export function InventoryPage() {
   const [tab, setTab] = useState<'stock' | 'log' | 'sheet'>('stock')
   // Elysia's Stock Table is shown in the owner's Excel format (ElysiaStockReport). "Old table" brings back the original table
   // and its data, which are never touched; the choice is remembered in this browser.
+  const [elysiaView, setElysiaView] = useState<'report' | 'so'>('report')
   const [elysiaOldTable, setElysiaOldTable] = useState(() => {
     try { return localStorage.getItem('elysiaOldTable') === '1' } catch { return false }
   })
@@ -2021,7 +2023,15 @@ export function InventoryPage() {
         </Card>
       ) : (line ?? 'elysia') === 'elysia' && tab === 'stock' && !elysiaOldTable ? (
         <Card padding="none">
-          <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />
+          <div className="flex gap-1 px-4 pt-3">
+            {([['report', 'Stock report (old data)'], ['so', 'SO sheet (live)']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setElysiaView(k)}
+                className={`text-xs px-3 py-1.5 rounded-lg border ${elysiaView === k ? 'border-amber-500 text-amber-300 bg-amber-900/20' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>{label}</button>
+            ))}
+          </div>
+          {elysiaView === 'so'
+            ? <ElysiaSoTable canEdit={canManage} userName={user?.name ?? 'Unknown'} />
+            : <ElysiaStockReport canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseElysiaTable(true)} />}
         </Card>
       ) : (
         <>
