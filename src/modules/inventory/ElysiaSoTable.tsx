@@ -13,9 +13,9 @@ import { downloadSheet } from '../../lib/soSheetParse'
  * Elysia "SO sheet" table: a live mirror of a Google Sheet.
  * Kept completely apart from the stock report — its own document (settings/<line>SoSheet) — so the
  * old data is never changed by linking a sheet. The sheet is the source of truth and is re-read
- * every minute; the table is read-only.
+ * every 15 seconds while this page is open (for everyone, not just editors); the table is read-only.
  */
-const SYNC_INTERVAL_MS = 60_000
+const SYNC_INTERVAL_MS = 15_000
 
 /** one tab of the Google Sheet, exactly as named there. Rows are wrapped ({c}) because Firestore can't store nested arrays. */
 interface SheetTab { name: string; rows: { c: string[] }[] }
@@ -44,6 +44,7 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
   const [linkInput, setLinkInput] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState('')
+  const [lastSynced, setLastSynced] = useState<Date | null>(null)
   const [search, setSearch] = useState('')
   const syncingRef = useRef(false)
   const stateRef = useRef({ sheets, link })
@@ -62,7 +63,7 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
   const sync = async (manual = false, url = stateRef.current.link) => {
     if (!url || syncingRef.current) return
     syncingRef.current = true
-    setSyncing(true)
+    if (manual) setSyncing(true)
     try {
       const XLSX = await import('xlsx')
       const wb = XLSX.read(await downloadSheet(url), { cellDates: true })
@@ -78,9 +79,10 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
         if (canEdit) {
           await setDoc(doc(db, ...DOC_PATH), { link: url, sheets: fresh, syncedAt: serverTimestamp(), updatedBy: userName })
         } else setSheets(fresh)
-        toast.success(`Synced from sheet — ${fresh.length} tabs`)
+        if (manual) toast.success(`Synced from sheet — ${fresh.length} tabs`)
       } else if (manual) toast.success('Already up to date')
       setSyncError('')
+      setLastSynced(new Date())
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sync failed'
       setSyncError(msg)
@@ -94,11 +96,14 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
   const syncRef = useRef(sync)
   syncRef.current = sync
   useEffect(() => {
-    if (!link || !canEdit || !loaded) return
-    syncRef.current()
-    const t = setInterval(() => { if (document.visibilityState === 'visible') syncRef.current() }, SYNC_INTERVAL_MS)
-    return () => clearInterval(t)
-  }, [link, canEdit, loaded])
+    if (!link || !loaded) return
+    const run = () => { if (document.visibilityState === 'visible') syncRef.current() }
+    run()
+    const t = setInterval(run, SYNC_INTERVAL_MS)
+    document.addEventListener('visibilitychange', run)
+    window.addEventListener('focus', run)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', run); window.removeEventListener('focus', run) }
+  }, [link, loaded])
 
   const saveLink = async () => {
     let url = linkInput.trim()
@@ -141,7 +146,7 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-gray-800">
         <Table2 className="w-4 h-4 text-indigo-400" />
         <span className="text-sm font-semibold text-gray-100">SO sheet</span>
-        <span className="text-xs text-gray-500">{tab ? `${Math.max(allRows.length - hIdx - 1, 0)} rows` : '0 rows'} · live from Google Sheet</span>
+        <span className="text-xs text-gray-500">{tab ? `${Math.max(allRows.length - hIdx - 1, 0)} rows` : '0 rows'} · live from Google Sheet{lastSynced ? ` · checked ${lastSynced.toLocaleTimeString()}` : ''}</span>
         <input className="form-input ml-2 max-w-[220px]" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
         <div className="ml-auto flex flex-wrap gap-2">
           {canEdit && (
@@ -212,7 +217,7 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
         footer={<><Button variant="secondary" onClick={() => setLinkOpen(false)}>Cancel</Button><Button onClick={saveLink}>Save Link</Button></>}
       >
         <Input label="Google Sheet link" placeholder="https://docs.google.com/spreadsheets/…" value={linkInput} onChange={e => setLinkInput(e.target.value)} />
-        <p className="text-xs text-gray-500 mt-2">The sheet must be shared so anyone with the link can view. Changes in the sheet appear here every minute. Your existing stock report is not changed. Clear the field and save to stop syncing.</p>
+        <p className="text-xs text-gray-500 mt-2">The sheet must be shared so anyone with the link can view. Changes in the sheet appear here automatically within about 15 seconds. Your existing stock report is not changed. Clear the field and save to stop syncing.</p>
       </Modal>
     </div>
   )
