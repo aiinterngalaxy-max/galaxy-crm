@@ -1328,6 +1328,7 @@ export function InventoryPage() {
   // Elysia's Stock Table is shown in the owner's Excel format (ElysiaStockReport). "Old table" brings back the original table
   // and its data, which are never touched; the choice is remembered in this browser.
   const [elysiaView, setElysiaView] = useState<'report' | 'so'>('report')
+  const [vitrumView, setVitrumView] = useState<'report' | 'so'>('report')
   const [elysiaOldTable, setElysiaOldTable] = useState(() => {
     try { return localStorage.getItem('elysiaOldTable') === '1' } catch { return false }
   })
@@ -2011,7 +2012,15 @@ export function InventoryPage() {
         </Card>
       ) : line === 'vitrum' && tab === 'stock' && !vitrumOldTable ? (
         <Card padding="none">
-          <ElysiaStockReport line="vitrum" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseVitrumTable(true)} />
+          <div className="flex gap-1 px-4 pt-3">
+            {([['report', 'Stock report (old data)'], ['so', 'SO sheet (live)']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setVitrumView(k)}
+                className={`text-xs px-3 py-1.5 rounded-lg border ${vitrumView === k ? 'border-amber-500 text-amber-300 bg-amber-900/20' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>{label}</button>
+            ))}
+          </div>
+          {vitrumView === 'so'
+            ? <ElysiaSoTable line="vitrum" canEdit={canManage} userName={user?.name ?? 'Unknown'} />
+            : <ElysiaStockReport line="vitrum" canEdit={canManage} userName={user?.name ?? 'Unknown'} onShowOldTable={() => chooseVitrumTable(true)} />}
         </Card>
       ) : line === 'ariss' && tab === 'stock' && !arissOldTable ? (
         <Card padding="none">

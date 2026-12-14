@@ -10,11 +10,10 @@ import { downloadSheet } from '../../lib/soSheetParse'
 
 /**
  * Elysia "SO sheet" table: a live mirror of a Google Sheet.
- * Kept completely apart from the stock report — its own document (settings/elysiaSoSheet) — so the
+ * Kept completely apart from the stock report — its own document (settings/<line>SoSheet) — so the
  * old data is never changed by linking a sheet. The sheet is the source of truth and is re-read
  * every minute; the table is read-only.
  */
-const DOC_PATH = ['settings', 'elysiaSoSheet'] as const
 const SYNC_INTERVAL_MS = 60_000
 
 /** one tab of the Google Sheet, exactly as named there. Rows are wrapped ({c}) because Firestore can't store nested arrays. */
@@ -33,7 +32,9 @@ const cellText = (v: unknown): string => {
   return String(v).trim()
 }
 
-export function ElysiaSoTable({ canEdit, userName }: { canEdit: boolean; userName: string }) {
+/** line decides which document holds the link and synced tabs (settings/<line>SoSheet) — each product line has its own */
+export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit: boolean; userName: string; line?: 'elysia' | 'vitrum' }) {
+  const DOC_PATH = ['settings', `${line}SoSheet`] as const
   const [link, setLink] = useState('')
   const [sheets, setSheets] = useState<SheetTab[]>([])
   const [active, setActive] = useState(0)
