@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Receipt, Upload, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Receipt, Search, Upload, X } from 'lucide-react'
 import { db, collection, doc, limit, onSnapshot, query, writeBatch } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import { cn } from '../../lib/utils'
 import { billingTotals, inr, invoiceState, sortInvoices, type FedexInvoice, type InvoiceState } from './fedexInvoices'
 import { parseInvoiceFile, type InvoiceRead } from './fedexInvoiceParse'
+import { parseChargeFile, type ChargeRead } from './fedexChargeParse'
+import { invoiceChecks, sortCharges, type FedexCharge, type ParsedCharge } from './fedexCharges'
 
 const COLLECTION = 'fedexInvoices'
+const CHARGES = 'fedexCharges'
 
 const STATE_STYLE: Record<InvoiceState, string> = {
   paid: 'bg-green-500/15 text-green-400',
@@ -31,9 +34,10 @@ const todayISO = () => {
 /**
  * FedEx billing: the account balance, what is past due, and the invoices.
  *
- * Invoices come in from a Billing Online download that is dropped on this page, read by column
- * names and checked by a person before saving. Saving again with a newer download updates the
- * same invoices (they are keyed by invoice number), so nothing doubles.
+ * Two kinds of Billing Online download are dropped on this page, read by column names and checked
+ * by a person before saving: the invoice list (invoices, keyed by invoice number) and the charge
+ * download (what FedEx billed per tracking number, keyed by tracking number). Saving again with a
+ * newer download updates the same records, so nothing doubles.
  */
 export function FedexBilling() {
   const { user } = useAuth()
@@ -45,6 +49,11 @@ export function FedexBilling() {
   const [draft, setDraft] = useState<(InvoiceRead & { fileName: string }) | null>(null)
   const [dragging, setDragging] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const [charges, setCharges] = useState<FedexCharge[]>([])
+  const [chargesError, setChargesError] = useState('')
+  const [chargeDraft, setChargeDraft] = useState<(ChargeRead & { fileName: string }) | null>(null)
+  const [savingCharges, setSavingCharges] = useState(false)
+  const [search, setSearch] = useState('')
 
   // Invoices come about one a week, so the whole list is small. The limit is a safety net.
   useEffect(() => onSnapshot(query(collection(db, COLLECTION), limit(500)), snap => {
@@ -59,7 +68,23 @@ export function FedexBilling() {
     setLoading(false)
   }), [])
 
+  // One record per tracking number, about a hundred a year, so the whole list is small.
+  useEffect(() => onSnapshot(query(collection(db, CHARGES), limit(2000)), snap => {
+    setCharges(snap.docs.map(d => ({ ...d.data(), id: d.id }) as FedexCharge))
+    setChargesError('')
+  }, err => {
+    console.error('[fedex billing] charges listener failed', err)
+    setChargesError(err.code === 'permission-denied'
+      ? 'Charges per tracking number are not switched on yet: the database rule for FedEx charges has not been deployed. Ask whoever deploys the Firestore rules to run the deploy.'
+      : err.message)
+  }), [])
+
   const today = todayISO()
+  const shownCharges = useMemo(() => {
+    const q = search.replace(/\s+/g, '').toLowerCase()
+    const all = sortCharges(charges)
+    return q ? all.filter(c => c.trackingNumber.includes(q) || c.invoiceId.toLowerCase().includes(q)) : all
+  }, [charges, search])
   const sorted = useMemo(() => sortInvoices(list), [list])
   const totals = useMemo(() => billingTotals(list, today), [list, today])
 
@@ -73,11 +98,19 @@ export function FedexBilling() {
     }
     setReading(true)
     try {
-      const read = await parseInvoiceFile(await file.arrayBuffer())
+      const buf = await file.arrayBuffer()
+      // The charge download (one row per tracking number) is tried first; anything else is read as the invoice list.
+      const charge = await parseChargeFile(buf)
+      if (charge) {
+        if (!charge.charges.length) toast.error('The file has no tracking numbers with a charge total.')
+        else setChargeDraft({ ...charge, fileName: file.name })
+        return
+      }
+      const read = await parseInvoiceFile(buf)
       if (!read.invoices.length) {
         toast.error(read.headerFound
           ? 'The file has no invoice rows with an amount.'
-          : 'No invoice list found. The file needs columns for the invoice number and an amount or balance.')
+          : 'This is not a FedEx invoice list or charge download. An invoice list needs columns for the invoice number and an amount or balance. A charge download needs the air waybill number, the invoice number and the air waybill total amount.')
         return
       }
       setDraft({ ...read, fileName: file.name })
@@ -112,6 +145,29 @@ export function FedexBilling() {
     }
   }
 
+  const saveCharges = async () => {
+    if (!chargeDraft || savingCharges) return
+    setSavingCharges(true)
+    try {
+      const now = Date.now()
+      for (let i = 0; i < chargeDraft.charges.length; i += 400) {
+        const batch = writeBatch(db)
+        for (const c of chargeDraft.charges.slice(i, i + 400)) {
+          batch.set(doc(db, CHARGES, c.id), {
+            ...c, source: 'upload', updatedAtMs: now, updatedBy: user?.id ?? '', updatedByName: user?.name ?? '',
+          }, { merge: true })
+        }
+        await batch.commit()
+      }
+      toast.success(`Saved charges for ${chargeDraft.charges.length} tracking number${chargeDraft.charges.length === 1 ? '' : 's'}`)
+      setChargeDraft(null)
+    } catch (err) {
+      toast.error(`Could not save the charges: ${err instanceof Error ? err.message : 'unknown error'}`)
+    } finally {
+      setSavingCharges(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -119,7 +175,7 @@ export function FedexBilling() {
         <button type="button" disabled={reading}
           onClick={() => input.current?.click()}
           className="flex items-center gap-2 px-3 py-2 text-sm rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50">
-          <Upload className="w-4 h-4" />{reading ? 'Reading…' : 'Upload invoice list'}
+          <Upload className="w-4 h-4" />{reading ? 'Reading…' : 'Upload FedEx file'}
         </button>
         <input ref={input} type="file" accept=".xlsx,.xls,.csv" className="hidden"
           onChange={e => void readFile(e.target.files)} />
@@ -166,6 +222,9 @@ export function FedexBilling() {
         </div>
       )}
 
+      {chargeDraft && <ChargeReview draft={chargeDraft} saving={savingCharges}
+        onSave={() => void saveCharges()} onCancel={() => setChargeDraft(null)} />}
+
       <div
         onDragOver={e => { e.preventDefault(); setDragging(true) }}
         onDragLeave={() => setDragging(false)}
@@ -179,14 +238,142 @@ export function FedexBilling() {
             <Receipt className="w-5 h-5 mt-0.5 text-gray-500 shrink-0" />
             <p>
               No invoices yet. In FedEx Billing Online, open Invoices, click Download and choose Excel or CSV,
-              then drop the file here or use Upload invoice list.
+              then drop the file here or use Upload FedEx file.
             </p>
           </div>
         ) : (
           <InvoiceTable rows={sorted} today={today} />
         )}
       </div>
+
+      <div className="rounded-xl border border-gray-800 p-3 space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-sm text-white">Charges by tracking number</p>
+          <label className="relative">
+            <Search className="w-4 h-4 text-gray-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Tracking or invoice number"
+              className="pl-8 pr-3 py-1.5 text-sm rounded-lg bg-gray-900 border border-gray-700 text-gray-200 placeholder-gray-600 w-56" />
+          </label>
+        </div>
+        {chargesError && <p className="text-sm text-red-400" role="alert">{chargesError}</p>}
+        {charges.length === 0 && !chargesError ? (
+          <p className="text-sm text-gray-400 p-1">
+            No charges yet. In Billing Online, tick the invoices you want, click Download and choose the detailed
+            Excel with one row per air waybill, then drop it here.
+          </p>
+        ) : (
+          <ChargesTable rows={shownCharges} />
+        )}
+      </div>
     </div>
+  )
+}
+
+function ChargeReview({ draft, saving, onSave, onCancel }: {
+  draft: ChargeRead & { fileName: string }; saving: boolean; onSave: () => void; onCancel: () => void
+}) {
+  const checks = useMemo(() => invoiceChecks(draft.charges), [draft.charges])
+  const bad = checks.filter(c => !c.ok)
+  const n = draft.charges.length
+  return (
+    <div className="rounded-xl border border-indigo-500/40 p-4 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-white">Check these charges before saving</p>
+          <p className="text-xs text-gray-500">
+            {draft.fileName} · {n} tracking number{n === 1 ? '' : 's'} on {checks.length} invoice{checks.length === 1 ? '' : 's'}.
+            Tracking numbers already saved are updated, not added twice.
+          </p>
+        </div>
+        <button type="button" aria-label="Discard this file" title="Discard this file" onClick={onCancel}
+          className="text-gray-500 hover:text-gray-300"><X className="w-4 h-4" /></button>
+      </div>
+      {bad.length === 0 ? (
+        <p className="text-xs text-green-400">Each invoice's tracking numbers add up to its invoice amount.</p>
+      ) : (
+        <div className="text-xs text-amber-400 space-y-0.5" role="alert">
+          <p>{bad.length} invoice{bad.length === 1 ? '' : 's'} do not add up. Rows may be missing from the download:</p>
+          {bad.map(b => (
+            <p key={b.invoiceNumber}>{b.invoiceNumber}: tracking numbers add up to {inr(b.chargesTotal)}, the invoice says {inr(b.invoiceTotal ?? 0)}</p>
+          ))}
+        </div>
+      )}
+      <div className="max-h-80 overflow-y-auto">
+        <ChargesTable rows={sortCharges(draft.charges) as unknown as FedexCharge[]} />
+      </div>
+      <div className="flex gap-2">
+        <button type="button" onClick={onSave} disabled={saving}
+          className="px-3 py-2 text-sm rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50">
+          {saving ? 'Saving…' : `Save ${n} tracking number${n === 1 ? '' : 's'}`}
+        </button>
+        <button type="button" onClick={onCancel} disabled={saving}
+          className="px-3 py-2 text-sm rounded-lg border border-gray-700 text-gray-300 hover:bg-gray-800">Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+function ChargesTable({ rows }: { rows: (FedexCharge | ParsedCharge)[] }) {
+  const [open, setOpen] = useState<string | null>(null)
+  if (rows.length === 0) return <p className="text-sm text-gray-500 p-1">Nothing matches.</p>
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs uppercase tracking-wide text-gray-500">
+            <th className="px-3 py-2 font-medium">Tracking number</th>
+            <th className="px-3 py-2 font-medium">Invoice</th>
+            <th className="px-3 py-2 font-medium">Invoice date</th>
+            <th className="px-3 py-2 font-medium">Service</th>
+            <th className="px-3 py-2 font-medium text-right">Weight</th>
+            <th className="px-3 py-2 font-medium text-right">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(c => (
+            <ChargeRow key={c.id} c={c} open={open === c.id} onToggle={() => setOpen(open === c.id ? null : c.id)} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ChargeRow({ c, open, onToggle }: { c: FedexCharge | ParsedCharge; open: boolean; onToggle: () => void }) {
+  return (
+    <>
+      <tr className="border-t border-gray-800 cursor-pointer hover:bg-gray-900/50" onClick={onToggle}>
+        <td className="px-3 py-2 text-gray-200">
+          <button type="button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} charges for ${c.trackingNumber}`}
+            className="inline-flex items-center gap-1.5" onClick={e => { e.stopPropagation(); onToggle() }}>
+            {open ? <ChevronDown className="w-3.5 h-3.5 text-gray-500" /> : <ChevronRight className="w-3.5 h-3.5 text-gray-500" />}
+            {c.trackingNumber}
+          </button>
+        </td>
+        <td className="px-3 py-2 text-gray-400">{c.invoiceNumber}</td>
+        <td className="px-3 py-2 text-gray-400">{show(c.invoiceDate)}</td>
+        <td className="px-3 py-2 text-gray-400">{c.service ?? '–'}</td>
+        <td className="px-3 py-2 text-right text-gray-400">{c.weight !== undefined ? `${c.weight} ${c.weightUnit ?? ''}`.trim() : '–'}</td>
+        <td className="px-3 py-2 text-right text-gray-200">{inr(c.total)}</td>
+      </tr>
+      {open && (
+        <tr className="bg-gray-900/40">
+          <td colSpan={6} className="px-3 py-2">
+            <div className="max-w-sm ml-6 space-y-0.5">
+              {c.lines.map((l, i) => (
+                <div key={`${l.label}-${i}`} className="flex justify-between gap-6 text-xs">
+                  <span className="text-gray-400">{l.label}</span>
+                  <span className={cn(l.amount < 0 ? 'text-green-400' : 'text-gray-300')}>{inr(l.amount)}</span>
+                </div>
+              ))}
+              <div className="flex justify-between gap-6 text-xs border-t border-gray-800 pt-0.5">
+                <span className="text-gray-300">Total</span><span className="text-gray-100">{inr(c.total)}</span>
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   )
 }
 
