@@ -33,8 +33,18 @@ const cellText = (v: unknown): string => {
   return String(v).trim()
 }
 
-/** line decides which document holds the link and synced tabs (settings/<line>SoSheet) — each product line has its own */
-export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit: boolean; userName: string; line?: 'elysia' | 'vitrum' | 'lights' | 'general' }) {
+type SoLine = 'elysia' | 'vitrum' | 'lights' | 'general'
+
+/**
+ * line decides which document holds the link and synced tabs (settings/<line>SoSheet) — each product line has its own.
+ * Keyed by line: the sidebar pages render this in the same place of the tree, so without the key React reused one
+ * instance across Elysia / Vitrum / Lights / General — it kept showing (and writing back) the previous page's sheet.
+ */
+export function ElysiaSoTable(props: { canEdit: boolean; userName: string; line?: SoLine }) {
+  return <SoTableInner key={props.line ?? 'elysia'} {...props} />
+}
+
+function SoTableInner({ canEdit, userName, line = 'elysia' }: { canEdit: boolean; userName: string; line?: SoLine }) {
   const DOC_PATH = ['settings', `${line}SoSheet`] as const
   const [link, setLink] = useState('')
   const [sheets, setSheets] = useState<SheetTab[]>([])
@@ -58,7 +68,7 @@ export function ElysiaSoTable({ canEdit, userName, line = 'elysia' }: { canEdit:
       setLoaded(true)
     },
     err => { console.error(err); setLoaded(true) },
-  ), [])
+  ), [line])
 
   const sync = async (manual = false, url = stateRef.current.link) => {
     if (!url || syncingRef.current) return
