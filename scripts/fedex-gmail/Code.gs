@@ -110,3 +110,86 @@ function setupBilling() {
   ScriptApp.newTrigger('importFedexBilling').timeBased().everyMinutes(15).create()
   importFedexBilling()
 }
+
+/**
+ * FedEx duty details: "ROD Duty Notification" and "Import charge payment due" mails. Only a few fields are
+ * read out of them here (tracking number, shipper company, product description, amounts) and sent on to
+ * the CRM (api/fedex-duties). No mail text, address or pay link leaves the mailbox.
+ * Nothing above this line is changed by this addition. Run setupDuties() once to start it.
+ */
+var DUTIES_URL = 'https://galaxy-home-automation-crm.vercel.app/api/fedex-duties'
+var DUTIES_SEARCH = 'newer_than:30d ((from:DoNotReply@fedex.com subject:"ROD Duty Notification") OR (from:noreply@fedex.com subject:"Import charge payment due"))'
+var DUTIES_PER_RUN = 30
+
+/** The text after a label such as "Shipper name:", up to the end of its line or table cell; '' if none. */
+function dutiesField(body, label) {
+  var m = new RegExp(label + '\\s*:?[\\s|]*([^\\n|]+)', 'i').exec(body)
+  var v = m ? m[1].replace(/\s+/g, ' ').trim() : ''
+  return /:$/.test(v) ? '' : v
+}
+
+/** One mail -> { kind, trackingNumber, ... } with only the wanted fields, or null when it is not one. */
+function parseDutyMail(subject, body) {
+  var text = String(body || '')
+  var s = String(subject || '')
+  var m
+  if (/ROD Duty Notification/i.test(s)) {
+    m = /AWB#?\s*(\d{12,15})/i.exec(s)
+    if (!m) return null
+    var total = /Total Payable on Delivery\s*:?[\s|]*([\d,]+(?:\.\d+)?)/i.exec(text)
+    return {
+      kind: 'rod', trackingNumber: m[1],
+      shipperCompany: dutiesField(text, 'Shipper name'),
+      description: dutiesField(text, 'Description of commodities'),
+      totalPayable: total ? Number(total[1].replace(/,/g, '')) : null,
+    }
+  }
+  if (/Import charge payment due/i.test(s)) {
+    m = /shipment\s+(\d{12,15})/i.exec(s)
+    var amount = /Payment due\s*INR\s*([\d,]+(?:\.\d+)?)/i.exec(text)
+    if (!m || !amount) return null
+    return { kind: 'due', trackingNumber: m[1], amount: Number(amount[1].replace(/,/g, '')) }
+  }
+  return null
+}
+
+function importFedexDuties() {
+  var store = PropertiesService.getScriptProperties()
+  var done = JSON.parse(store.getProperty('dutiesDone') || '[]')
+  var items = []
+  GmailApp.search(DUTIES_SEARCH, 0, 50).forEach(function (thread) {
+    thread.getMessages().forEach(function (msg) {
+      var id = msg.getId()
+      if (done.indexOf(id) >= 0) return
+      var item = parseDutyMail(msg.getSubject(), msg.getPlainBody())
+      if (item) { item.id = id; items.push(item) }
+      else { done.push(id) }
+    })
+  })
+  console.log('Duty mails waiting: ' + items.length)
+  items = items.slice(0, DUTIES_PER_RUN)
+  if (items.length) {
+    var res = UrlFetchApp.fetch(DUTIES_URL, {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-inbox-secret': SECRET },
+      payload: JSON.stringify({ items: items }),
+    })
+    // Stop here on a server error: nothing is marked done, so the next run tries again.
+    if (res.getResponseCode() !== 200) throw new Error('CRM said ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200))
+    JSON.parse(res.getContentText()).results.forEach(function (r) {
+      // 'missing' means the tracking import has not added that shipment yet: left for the next run.
+      if (r.status !== 'missing') done.push(r.id)
+    })
+    console.log('Duty mails sent: ' + items.length)
+  }
+  store.setProperty('dutiesDone', JSON.stringify(done.slice(-300)))
+}
+
+/** Run once: adds a 15 minute timer for duty details. The tracking and billing timers are left alone. */
+function setupDuties() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'importFedexDuties') ScriptApp.deleteTrigger(t)
+  })
+  ScriptApp.newTrigger('importFedexDuties').timeBased().everyMinutes(15).create()
+  importFedexDuties()
+}
