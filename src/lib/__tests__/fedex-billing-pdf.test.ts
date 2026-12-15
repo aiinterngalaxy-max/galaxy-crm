@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { kindOf, parseInvoice, parseStatement, pieceLines, startingBalance, type PdfPiece } from '../../../api/fedex-billing'
+import { ensurePdfGlobals, kindOf, parseInvoice, parseStatement, pieceLines, startingBalance, type PdfPiece } from '../../../api/fedex-billing'
 
 // Made-up text laid out like FedEx's two PDFs; none of it is real.
 const INVOICE = [
@@ -149,5 +149,35 @@ describe('a new invoice read after a statement', () => {
   it('starts paid when it is older than the last statement (and so was not on it)', () => {
     expect(startingBalance(500, '2026-11-20', '2026-12-01')).toEqual({ balance: 0, balanceAsOf: '2026-12-01' })
     expect(startingBalance(500, '2026-12-01', '2026-12-01')).toEqual({ balance: 0, balanceAsOf: '2026-12-01' })
+  })
+})
+
+// Vercel does not bundle the optional canvas package pdf.js borrows these from, which broke PDF reading
+// with "DOMMatrix is not defined". The stand-ins must exist and do the 2D maths pdf.js asks of them.
+describe('PDF runtime stand-ins', () => {
+  it('provides a working DOMMatrix when the runtime has none, and leaves a real one alone', () => {
+    const g = globalThis as unknown as Record<string, unknown>
+    const saved = { m: g.DOMMatrix, p: g.Path2D, i: g.ImageData }
+    try {
+      delete g.DOMMatrix; delete g.Path2D; delete g.ImageData
+      ensurePdfGlobals()
+      interface Mx { a: number; b: number; c: number; d: number; e: number; f: number; scaleSelf(x: number, y?: number): Mx; translateSelf(x: number, y: number): Mx; multiplySelf(o: Mx): Mx; invertSelf(): Mx }
+      const M = g.DOMMatrix as new (init?: number[]) => Mx
+      // The exact chain pdf.js runs on page load: scale(1/w, -1/h) then translate(0, -h), with w=10 and h=20.
+      const m = new M().scaleSelf(1 / 10, -1 / 20).translateSelf(0, -20)
+      expect([m.a, m.b, m.c, m.d, m.e, m.f].map((v) => v + 0)).toEqual([0.1, 0, 0, -0.05, 0, 1])
+      expect(typeof g.Path2D).toBe('function')
+      expect(typeof g.ImageData).toBe('function')
+      // Multiplying by the inverse gives the identity.
+      const t = new M([2, 0, 0, 4, 10, 20])
+      const inv = new M([2, 0, 0, 4, 10, 20]).invertSelf()
+      const id = t.multiplySelf(inv)
+      expect([id.a, id.b, id.c, id.d, id.e, id.f].map((v) => v + 0)).toEqual([1, 0, 0, 1, 0, 0])
+      const mine = g.DOMMatrix
+      ensurePdfGlobals()
+      expect(g.DOMMatrix).toBe(mine)
+    } finally {
+      g.DOMMatrix = saved.m; g.Path2D = saved.p; g.ImageData = saved.i
+    }
   })
 })
