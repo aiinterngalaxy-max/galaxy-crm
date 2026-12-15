@@ -173,12 +173,14 @@ export const COLORS: Array<{ name: string; hex: string; frame?: string }> = [
   // Vitrum two-tone: a black plate with a frame in the second colour
   { name: 'Black + White', hex: '#000000', frame: '#ffffff' },
   { name: 'Black + Silver', hex: '#000000', frame: '#c0c0c0' },
+  // white plate with a silver frame
+  { name: 'White + Silver', hex: '#ffffff', frame: '#c0c0c0' },
 ]
 
-/** Vitrum Touch Panel colours: the four plain ones and the two black-plate combinations. */
-export const TOUCH_PANEL_COLORS = ['Black', 'White', 'Gold', 'Silver', 'Black + White', 'Black + Silver']
+/** Vitrum Touch Panel colours: the four plain ones, the two black-plate combinations and white plate + silver frame. */
+export const TOUCH_PANEL_COLORS = ['Black', 'White', 'Gold', 'Silver', 'Black + White', 'Black + Silver', 'White + Silver']
 
-/** Colours offered for a panel: Touch Panel has six; Elysia Aluminum does not come in Wooden (nor in the two-tones). */
+/** Colours offered for a panel: Touch Panel has seven; Elysia Aluminum does not come in Wooden (nor in the two-tones). */
 export const colorsFor = (panel: string, material: string) =>
   panel === 'Touch Panel' ? TOUCH_PANEL_COLORS.map(n => COLORS.find(c => c.name === n)!)
     : panel === 'Elysia' && material === 'Aluminum' ? COLORS.filter(c => c.name !== 'Wooden' && !c.frame)
