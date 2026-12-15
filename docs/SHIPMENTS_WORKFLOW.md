@@ -10,9 +10,9 @@ person: the Customer column, and the lines of the supplier invoice (see "Supplie
 |---|---|---|
 | FedEx Track API | Automatically, with the keys in Vercel | Undelivered shipments update when the page is opened and every 15 minutes while it stays open: label created after 15 minutes, others after 3 hours. Refresh updates all undelivered ones now |
 | FedEx Import Tool (FiT) download | A person downloads `shipments.csv` and clicks Upload FedEx file | As fresh as the last upload |
-| FedEx mail in the company mailbox | `scripts/fedex-gmail/Code.gs`, every 15 minutes | Supplies tracking numbers only |
+| FedEx mail in the company mailbox | `scripts/fedex-gmail/Code.gs`, every 15 minutes | Tracking numbers (`importFedexNumbers`) and, from FedEx's duty mails, shipper company, product and duties (`importFedexDuties`, see below) |
 
-Where both have a value (status, from, service, packages, handling) live tracking wins.
+Where both have a value (status, from, service, packages, handling) live tracking wins. For shipper company, duties charges and status the Import Tool file wins over the duty mails, so an upload is never overwritten.
 
 Label created (the supplier printed the label, FedEx has not scanned the package yet) are listed first.
 FedEx has almost no detail for them until the first scan; the tracking part then fills in by itself.
@@ -22,6 +22,20 @@ Actions, assigned to, invoice value, duties and taxes charges and status, shippe
 recipient name and company, broker option, account number. The file names no currency for duties;
 they are charged in India, so the number is shown in rupees (₹). Product appears only if FedEx tracking
 sends package contents, and only in the details panel and the download, not as a table column.
+
+## Duty mails (filled by the mailbox script)
+FedEx emails two notices before delivery: "ROD Duty Notification: AWB# n" (shipper company, product
+description, total payable, rounded) and "Import charge payment due ... n" (the exact amount due).
+`importFedexDuties` reads only those fields, with no mail text, address or pay link, and sends them to
+`api/fedex-duties`, which saves them on the shipment as `emailDuties`. The page shows them in **Shipper company**,
+**Duties and taxes charges**, **Duties and taxes status** and **Product** wherever the Import Tool file has no
+value. The exact amount replaces the rounded one; the status is "Payment pending" until it is marked
+Complete. Nothing in these mails says the duties were paid, so "Complete" only comes from the Import Tool
+file. A mail for a shipment that is not in the CRM yet is tried again on the next run. Run `setupDuties()` once in
+the script to start the 15 minute timer. No `firestore.rules` change.
+
+Still only from the Import Tool file: invoice value, shipper name (the contact), broker option and the
+other columns listed above.
 
 ## The one column picked in the CRM: Customer
 Who the shipment is for. Pick Stock (our warehouse), one customer, several customers (a clubbed
@@ -112,8 +126,9 @@ shows all companies again.
 3. Documents marked missing are uploaded on the FedEx site; the CRM does not send anything to FedEx.
 
 ## Not automatic, and why
-No FedEx API or scheduled export for FiT was found (checked 5 Dec 2026). Ask FedEx India whether
-they can send the FiT export on a schedule.
+No FedEx API or scheduled export for FiT was found (checked 5 Dec 2026). FedEx's Track API does not
+carry invoice value, duties or shipper details either. Ask FedEx India whether they can send the FiT export
+on a schedule.
 
 ## FedEx billing (Accounts > FedEx > Billing)
 

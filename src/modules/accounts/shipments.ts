@@ -19,6 +19,11 @@ export interface Shipment {
   /** What the FedEx Import Tool download says about this shipment. */
   fit?: FitInfo
   /**
+   * What FedEx's duty emails say (shipper company, product, duties amount and whether it is paid), saved by
+   * the mailbox script. Shown only where the Import Tool file has nothing, so an upload always wins.
+   */
+  emailDuties?: EmailDuties
+  /**
    * Who the shipment is for, picked by hand: one or more customers, and/or our own stock.
    * Names are kept so the list needs no lookup. When absent, the older single customer below is used.
    */
@@ -31,6 +36,20 @@ export interface Shipment {
   /** Supplier commercial invoices uploaded for this shipment, with the product lines a person confirmed. */
   invoices?: CiInvoice[]
 }
+
+/** Saved by api/fedex-duties from FedEx's "ROD Duty Notification" and "Import charge payment due" mails. */
+export interface EmailDuties {
+  shipperCompany?: string
+  product?: string
+  dutiesCharges?: number
+  dutiesStatus?: string
+}
+
+/** The Import Tool file's value, else the one from FedEx's duty emails. */
+export const shipperCompanyOf = (s: Shipment) => s.fit?.supplierCompany || s.emailDuties?.shipperCompany
+export const dutiesChargesOf = (s: Shipment) => s.fit?.dutiesCharges ?? s.emailDuties?.dutiesCharges
+export const dutiesStatusOf = (s: Shipment) => s.fit?.dutiesStatus || s.emailDuties?.dutiesStatus
+export const productOf = (s: Shipment) => s.tracking?.contents || s.emailDuties?.product
 
 /** One product line of a supplier invoice, as confirmed by a person. */
 export interface CiSavedLine {
@@ -329,7 +348,7 @@ export function inBox(s: Shipment, box: ShipmentBox): boolean {
   if (isDelivered(s)) return false
   const documents = /document/i.test(s.fit?.status ?? '')
   if (box === 'documents') return documents
-  if (box === 'payment') return /pending/i.test(`${s.fit?.dutiesStatus ?? ''} ${s.fit?.status ?? ''}`)
+  if (box === 'payment') return /pending/i.test(`${dutiesStatusOf(s) ?? ''} ${s.fit?.status ?? ''}`)
   if (box === 'cleared') {
     return /clear/i.test(s.fit?.status ?? '') ||
       !!s.tracking?.events?.some(e => /release\s*-\s*import|clearance completed/i.test(e.description))
@@ -354,7 +373,7 @@ export function shipperCompanies(list: Shipment[]): ShipperOption[] {
   const groups = new Map<string, { count: number; spellings: Map<string, number> }>()
   for (const s of list) {
     if (s.removed) continue
-    const raw = (s.fit?.supplierCompany ?? '').trim().replace(/\s+/g, ' ')
+    const raw = (shipperCompanyOf(s) ?? '').trim().replace(/\s+/g, ' ')
     const key = shipperKey(raw)
     const g = groups.get(key) ?? { count: 0, spellings: new Map<string, number>() }
     g.count++
@@ -374,7 +393,7 @@ export function filterShipments(list: Shipment[], search: string, box: ShipmentB
   const needle = search.trim().toLowerCase()
   return list
     .filter(s => !s.removed && inBox(s, box))
-    .filter(s => shipper === null || shipperKey(s.fit?.supplierCompany) === shipper)
+    .filter(s => shipper === null || shipperKey(shipperCompanyOf(s)) === shipper)
     .filter(s => !needle || COLUMNS.some(([, value]) => value(s).toLowerCase().includes(needle)))
     // Label created first (they have no ship date yet, so would otherwise sink to the bottom), then newest first.
     .sort((a, b) => Number(isLabelCreated(b)) - Number(isLabelCreated(a)) ||
@@ -483,11 +502,11 @@ export const COLUMNS: Column[] = [
   col('Ship date', s => trackDate(shipDay(s))),
   col('ETA', s => (s.tracking?.delivered ? '' : trackDate(s.tracking?.estimatedDelivery ?? ''))),
   col('Invoice value', s => formatInvoiceValue(s.fit?.invoiceValue)),
-  col('Duties and taxes charges', s => formatRupees(s.fit?.dutiesCharges)),
-  col('Duties and taxes status', s => s.fit?.dutiesStatus),
-  col('Product', s => s.tracking?.contents),
+  col('Duties and taxes charges', s => formatRupees(dutiesChargesOf(s))),
+  col('Duties and taxes status', s => dutiesStatusOf(s)),
+  col('Product', s => productOf(s)),
   col(PRODUCTS_COLUMN, s => productsText(s)),
-  col(SHIPPER_COLUMN, s => s.fit?.supplierCompany),
+  col(SHIPPER_COLUMN, s => shipperCompanyOf(s)),
   col('Shipper name', s => s.fit?.supplierContact),
   col('Delivered', s => trackDate(s.tracking?.actualDelivery ?? '')),
   col('Service type', s => s.tracking?.service || s.fit?.serviceType),
