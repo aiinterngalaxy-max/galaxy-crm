@@ -26,6 +26,8 @@ export interface FedexInvoice {
   source: 'upload' | 'email'
   /** The date (YYYY-MM-DD) the balance is true for: a FedEx statement's date, or the invoice date for a new invoice. */
   balanceAsOf?: string
+  /** The date of the FedEx statement or reminder letter that set this balance; absent when only an invoice email or an upload did. */
+  statementAsOf?: string
   /** True when the due date was worked out as invoice date + 15 days because no document gave one. */
   dueDateDerived?: boolean
   updatedAtMs: number

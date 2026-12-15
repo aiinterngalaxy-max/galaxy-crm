@@ -150,18 +150,24 @@ The Billing tab shows the account balance, what is past due, and the invoices, i
   deployed before the table can read or save anything.
 - **This file has no balance or payment status,** so it never changes the Account balance or Past
   due cards. Those need the invoice list download or FedEx's own figures.
-- **By email (endpoint ready, script not yet changed):** `api/fedex-billing.ts` reads FedEx's two
-  billing PDFs when the mailbox script sends them with the same secret as the tracking import.
-  It needs no AI and never reads names or addresses.
+- **By email:** the mailbox script (`scripts/fedex-gmail/Code.gs`) has a second function,
+  `importFedexBilling`, that passes FedEx's billing PDFs from `einvoice_india@fedex.com` on to
+  `api/fedex-billing.ts`, with the same secret as the tracking import. The tracking functions are
+  unchanged. The endpoint reads the PDFs by rule, with no AI, and never reads names or addresses.
   - **"Your FedEx Invoice <no>"** gives the invoice (number, date, due date, amount due) and every
     tracking number's charge lines. They are saved only if the lines add up to each shipment total,
     the shipments to the invoice, and the shipment count to the one printed.
-  - **"Your FedEx account"** (the Statement of Account) gives the Amount Due of each invoice, saved
-    only if they add up to the statement's Account balance. An invoice dated before the statement
-    that it does not list is taken as paid. An older statement never overwrites newer figures.
+  - **"Your FedEx account"** is either the monthly Statement of Account or a "payment outstanding"
+    reminder. Both give the Amount Due of each invoice, saved only if they add up to the Account
+    balance (a payment not yet applied to an invoice counts). An invoice dated on or before the
+    statement that it does not list is taken as paid, whichever email is read first. An older
+    statement never overwrites newer figures.
   - **Between statements,** a new invoice raises the balance at once. A payment lowers it when the
-    next statement arrives. The cards say which date the balances are as of.
+    next statement or reminder arrives. The cards say which date the balances are as of.
   - **Due date:** taken from the invoice. If only a statement is known, invoice date + 15 days.
-  - A PDF that does not add up is reported back and nothing from it is saved.
-- **Not here yet:** the mailbox script is unchanged, so nothing arrives by email until its owner
-  pastes in the new version, and the charges per shipment are not shown on the tracking page.
+  - A PDF that does not add up is not saved. The script leaves it and tries again next run, so a
+    later fix to the reader picks it up. The Apps Script log shows why.
+  - **Setup (once, by whoever owns the script's Google account):** paste the new `Code.gs`, keep the
+    existing `SECRET`, run `setupBilling()`. It adds a 15 minute timer and leaves the tracking timer
+    alone. It looks back 45 days, 8 PDFs per run.
+- **Not here yet:** the charges per shipment are not shown on the tracking page.

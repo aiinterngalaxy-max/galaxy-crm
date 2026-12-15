@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { kindOf, parseInvoice, parseStatement, pieceLines, type PdfPiece } from '../../../api/fedex-billing'
+import { kindOf, parseInvoice, parseStatement, pieceLines, startingBalance, type PdfPiece } from '../../../api/fedex-billing'
 
 // Made-up text laid out like FedEx's two PDFs; none of it is real.
 const INVOICE = [
@@ -104,5 +104,50 @@ describe('other PDFs and text layout', () => {
       { s: '150.00', x: 200, y: 100, w: 30 }, { s: 'Total', x: 10, y: 80, w: 25 },
     ]
     expect(pieceLines(pieces)).toEqual(['Fuel Surcharge  150.00', 'Total'])
+  })
+})
+
+// A made-up "Reminder: payment outstanding" letter, laid out like the real one.
+const REMINDER = [
+  'Date:                                         14/09/2026',
+  'Account Balance:                              1,000.00 INR',
+  'Reminder 2: Payment outstanding on your FedEx account',
+  'Transaction Details (INR)',
+  'Invoice Number                         Invoice Type                              Invoice Date                          Invoice Age                       Original (INR) Amount Due (INR)',
+  'Payment                                                                          21/08/2026                                                                       -100.00                -100.00',
+  '900000001                              EXPF                                      11/06/2026                            95                                          500.00                   -50.00',
+  '900000002                              EXPF                                      10/08/2026                            35                                        1,000.00                1,000.00',
+  '900000003                              EXPF                                      17/08/2026                            28                                          300.00                   150.00',
+]
+
+describe('FedEx payment reminder letter', () => {
+  it('is read like a statement, with an unapplied payment', () => {
+    expect(kindOf(REMINDER)).toBe('statement')
+    const st = parseStatement(REMINDER)!
+    expect(st.date).toBe('2026-09-14')
+    expect(st.unapplied).toBe(-100)
+    expect(st.problems).toEqual([])
+    expect(st.invoices).toEqual([
+      { invoiceNumber: '900000001', invoiceDate: '2026-06-11', amount: 500, amountDue: -50 },
+      { invoiceNumber: '900000002', invoiceDate: '2026-08-10', amount: 1000, amountDue: 1000 },
+      { invoiceNumber: '900000003', invoiceDate: '2026-08-17', amount: 300, amountDue: 150 },
+    ])
+  })
+
+  it('does not trust a reminder that does not add up', () => {
+    const st = parseStatement(REMINDER.map(l => l.replace('1,000.00 INR', '7,000.00 INR')))!
+    expect(st.problems.join(' ')).toMatch(/add to 1000 but the account balance is 7000/)
+  })
+})
+
+describe('a new invoice read after a statement', () => {
+  it('starts open when it is newer than the last statement or none was read', () => {
+    expect(startingBalance(500, '2026-12-07', '2026-12-01')).toEqual({ balance: 500, balanceAsOf: '2026-12-07' })
+    expect(startingBalance(500, '2026-12-07', undefined)).toEqual({ balance: 500, balanceAsOf: '2026-12-07' })
+  })
+
+  it('starts paid when it is older than the last statement (and so was not on it)', () => {
+    expect(startingBalance(500, '2026-11-20', '2026-12-01')).toEqual({ balance: 0, balanceAsOf: '2026-12-01' })
+    expect(startingBalance(500, '2026-12-01', '2026-12-01')).toEqual({ balance: 0, balanceAsOf: '2026-12-01' })
   })
 })
