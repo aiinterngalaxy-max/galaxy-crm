@@ -336,7 +336,46 @@ export async function saveStatement(db: Firestore, st: ParsedStatement, now = Da
 
 // ── The endpoint ──────────────────────────────────────────────────────────────
 
-async function pdfLines(bytes: Uint8Array): Promise<string[]> {
+/**
+ * pdf.js expects a few browser objects. Locally it borrows them from the optional @napi-rs/canvas
+ * package, but that package is not bundled into the Vercel function, so reading fails with
+ * "DOMMatrix is not defined". We only read text (nothing is drawn), so a small 2D matrix and two
+ * empty classes are enough. Anything already provided by the runtime is left alone.
+ */
+export function ensurePdfGlobals() {
+  const g = globalThis as unknown as Record<string, unknown>
+  if (!g.DOMMatrix) {
+    class Matrix2D {
+      a = 1; b = 0; c = 0; d = 1; e = 0; f = 0
+      constructor(init?: ArrayLike<number> | string) {
+        if (init && typeof init !== 'string' && init.length >= 6) {
+          this.a = +init[0]; this.b = +init[1]; this.c = +init[2]; this.d = +init[3]; this.e = +init[4]; this.f = +init[5]
+        }
+      }
+      get m11() { return this.a } get m12() { return this.b } get m21() { return this.c } get m22() { return this.d }
+      get m41() { return this.e } get m42() { return this.f }
+      multiplySelf(o: Matrix2D) { return this.set(this.a * o.a + this.c * o.b, this.b * o.a + this.d * o.b, this.a * o.c + this.c * o.d, this.b * o.c + this.d * o.d, this.a * o.e + this.c * o.f + this.e, this.b * o.e + this.d * o.f + this.f) }
+      preMultiplySelf(o: Matrix2D) { return this.set(o.a * this.a + o.c * this.b, o.b * this.a + o.d * this.b, o.a * this.c + o.c * this.d, o.b * this.c + o.d * this.d, o.a * this.e + o.c * this.f + o.e, o.b * this.e + o.d * this.f + o.f) }
+      translateSelf(tx = 0, ty = 0) { return this.set(this.a, this.b, this.c, this.d, this.a * tx + this.c * ty + this.e, this.b * tx + this.d * ty + this.f) }
+      scaleSelf(sx = 1, sy = sx) { return this.set(this.a * sx, this.b * sx, this.c * sy, this.d * sy, this.e, this.f) }
+      invertSelf() {
+        const det = this.a * this.d - this.b * this.c
+        if (!det) return this.set(NaN, NaN, NaN, NaN, NaN, NaN)
+        return this.set(this.d / det, -this.b / det, -this.c / det, this.a / det, (this.c * this.f - this.d * this.e) / det, (this.b * this.e - this.a * this.f) / det)
+      }
+      private set(a: number, b: number, c: number, d: number, e: number, f: number) {
+        this.a = a; this.b = b; this.c = c; this.d = d; this.e = e; this.f = f
+        return this
+      }
+    }
+    g.DOMMatrix = Matrix2D
+  }
+  if (!g.Path2D) g.Path2D = class Path2D {}
+  if (!g.ImageData) g.ImageData = class ImageData {}
+}
+
+export async function pdfLines(bytes: Uint8Array): Promise<string[]> {
+  ensurePdfGlobals()
   // pdf.js runs its worker in-process on Node; importing the worker here makes sure it is bundled.
   // @ts-expect-error pdf.js ships no type declarations for its worker file
   const worker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs')
