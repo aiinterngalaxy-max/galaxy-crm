@@ -44,9 +44,9 @@ const SECTIONS: Section[] = [
   },
   {
     label: 'Tally',
-    description: 'View-only Tally accounts: day book, outstandings, ledgers, stock and reports.',
+    description: 'View-only copy of Tally: outstanding bills and ledger balances, synced every ~15 minutes.',
     icon: <BookOpen className="w-5 h-5" />,
-    soon: 'Not connected yet',
+    path: '/accounts/tally',
   },
 ]
 

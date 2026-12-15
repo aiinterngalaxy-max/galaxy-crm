@@ -1,0 +1,8 @@
+{
+  "tallyUrl": "http://localhost:9000",
+  "company": "",
+  "crmUrl": "https://YOUR-CRM-DOMAIN",
+  "secret": "same value as TALLY_SYNC_SECRET in Vercel",
+  "intervalMinutes": 15,
+  "ledgerGroups": ["Sundry Debtors", "Sundry Creditors", "Bank Accounts", "Cash-in-Hand"]
+}

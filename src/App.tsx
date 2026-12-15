@@ -63,6 +63,7 @@ const DocumentsUploadPage = lazy(() => import('./modules/accounts/DocumentsUploa
 const DocumentReviewPage = lazy(() => import('./modules/accounts/DocumentReviewPage').then(m => ({ default: m.DocumentReviewPage })))
 const ShipmentsPage = lazy(() => import('./modules/accounts/ShipmentsPage').then(m => ({ default: m.ShipmentsPage })))
 const FedexPage = lazy(() => import('./modules/accounts/FedexPage').then(m => ({ default: m.FedexPage })))
+const TallyPage = lazy(() => import('./modules/accounts/TallyPage').then(m => ({ default: m.TallyPage })))
 const GeneratedDocumentsPage = lazy(() => import('./modules/accounts/GeneratedDocumentsPage').then(m => ({ default: m.GeneratedDocumentsPage })))
 const ResumeMatchPage = lazy(() => import('./modules/hr/ResumeMatchPage').then(m => ({ default: m.ResumeMatchPage })))
 const JDWizard = lazy(() => import('./modules/hr/JDWizard').then(m => ({ default: m.JDWizard })))
@@ -270,6 +271,7 @@ function AppRoutes() {
           <Route path="accounts/documents/:id" element={<RequireRole module="accounts"><DocumentReviewPage /></RequireRole>} />
           <Route path="accounts/shipments" element={<RequireRole module="accounts"><ShipmentsPage /></RequireRole>} />
           <Route path="accounts/fedex" element={<RequireRole module="accounts"><FedexPage /></RequireRole>} />
+          <Route path="accounts/tally" element={<RequireRole module="accounts"><TallyPage /></RequireRole>} />
           <Route path="accounts/generated" element={<RequireRole module="accounts"><GeneratedDocumentsPage /></RequireRole>} />
           <Route path="hr" element={<RequireRole module="hr"><HRPage /></RequireRole>} />
           <Route path="recycle-bin" element={<RequireRole module="recycle-bin"><RecycleBin /></RequireRole>} />
