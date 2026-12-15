@@ -272,3 +272,13 @@ describe('icon chart from the SO', () => {
     expect(v).toContain('12 Module 2 Socket H (6A+6A)') // the old options stay
   })
 })
+
+describe('Touch Panel socket type', () => {
+  it('says Apple socket in the summary only for an Apple socket on a socket panel', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    const base = { ...m.EMPTY_WIZARD, panel: 'Touch Panel', sizeVariant: '8 Module 1 Socket (16A)' }
+    expect(m.socketSummary({ ...base, socketType: 'apple' })).toBe('Apple socket')
+    expect(m.socketSummary({ ...base, socketType: 'universal' })).toBe('')
+    expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'apple' })).toBe('')
+  })
+})
