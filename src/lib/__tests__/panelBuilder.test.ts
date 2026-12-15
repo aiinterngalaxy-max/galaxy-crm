@@ -279,6 +279,8 @@ describe('Touch Panel socket type', () => {
     const base = { ...m.EMPTY_WIZARD, panel: 'Touch Panel', sizeVariant: '8 Module 1 Socket (16A)' }
     expect(m.socketSummary({ ...base, socketType: 'apple' })).toBe('Apple socket')
     expect(m.socketSummary({ ...base, socketType: 'universal' })).toBe('')
-    expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'apple' })).toBe('')
+    expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'apple' })).toBe('Apple socket')
+    expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'universal' })).toBe('Universal socket')
+    expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'none' })).toBe('')
   })
 })
