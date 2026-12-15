@@ -22,7 +22,12 @@ export interface FedexInvoice {
   /** FedEx's own status words (Open, Past Due, Paid ...), kept as written. */
   statusText: string
   currency: 'INR'
-  source: 'upload'
+  /** Where it came from: an uploaded download, or a FedEx billing email read by the mailbox script. */
+  source: 'upload' | 'email'
+  /** The date (YYYY-MM-DD) the balance is true for: a FedEx statement's date, or the invoice date for a new invoice. */
+  balanceAsOf?: string
+  /** True when the due date was worked out as invoice date + 15 days because no document gave one. */
+  dueDateDerived?: boolean
   updatedAtMs: number
   updatedBy: string
   updatedByName: string

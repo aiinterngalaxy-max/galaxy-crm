@@ -39,7 +39,7 @@ export interface FedexCharge {
   total: number
   /** The whole invoice's amount as printed on each row, kept to check the totals against. */
   invoiceTotal?: number
-  source: 'upload'
+  source: 'upload' | 'email'
   updatedAtMs: number
   updatedBy: string
   updatedByName: string
