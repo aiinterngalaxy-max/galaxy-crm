@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { useGoBack } from '../../hooks/useGoBack'
 import { cn } from '../../lib/utils'
 import {
-  STEP_LABELS, stepOrder, stepAfter, stepBefore, stepLabel, stepTitle, ELYSIA_SOCKETS, setSocketQty, socketSummary, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, autoTouches, AUTO_TOUCHES, elysiaSlabs, elysiaTri, elysiaColumns, moduleCount,
+  STEP_LABELS, stepOrder, stepAfter, stepBefore, stepLabel, stepTitle, ELYSIA_SOCKETS, setSocketQty, socketSummary, hasTouchSocket, PANELS, materialsFor, sizesFor, technologiesFor, colorsFor, elysiaTouches, autoTouches, AUTO_TOUCHES, elysiaSlabs, elysiaTri, elysiaColumns, moduleCount,
   EMPTY_WIZARD, accessoriesFor, tabsFor, placeAccessory, removeAccessory, isStepValid, caption, clearStep,
   accessorySummary, computePrice, rupees, type Wizard,
 } from './icons/iconsData'
@@ -377,6 +377,17 @@ function IconsBuilder({ projectId }: { projectId: string }) {
       <div className="text-sm font-bold text-yellow-400">
         {w.size}{w.sizeVariant && w.sizeVariant !== w.size ? <span className="text-gray-100"> · {w.sizeVariant}</span> : null}
       </div>
+      {hasTouchSocket(w) && (
+        <div className="flex items-center gap-2 mt-2">
+          <span className="text-[11px] text-gray-500">Socket type</span>
+          {(['universal', 'apple'] as const).map(t => (
+            <button key={t} type="button" onClick={() => setW(p => ({ ...p, socketType: t }))}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${(w.socketType ?? 'universal') === t ? 'border-yellow-500 text-yellow-400 bg-yellow-500/10' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>
+              {t === 'apple' ? 'Apple socket' : 'Universal socket'}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   ) : null
 
