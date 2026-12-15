@@ -377,13 +377,13 @@ function IconsBuilder({ projectId }: { projectId: string }) {
       <div className="text-sm font-bold text-yellow-400">
         {w.size}{w.sizeVariant && w.sizeVariant !== w.size ? <span className="text-gray-100"> · {w.sizeVariant}</span> : null}
       </div>
-      {hasTouchSocket(w) && (
-        <div className="flex items-center gap-2 mt-2">
-          <span className="text-[11px] text-gray-500">Socket type</span>
-          {(['universal', 'apple'] as const).map(t => (
+      {w.panel !== 'Elysia' && (
+        <div className="flex flex-wrap items-center gap-2 mt-2">
+          <span className="text-[11px] text-gray-500">Socket</span>
+          {(['universal', 'apple', 'none'] as const).map(t => (
             <button key={t} type="button" onClick={() => setW(p => ({ ...p, socketType: t }))}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${(w.socketType ?? 'universal') === t ? 'border-yellow-500 text-yellow-400 bg-yellow-500/10' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>
-              {t === 'apple' ? 'Apple socket' : 'Universal socket'}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${(w.socketType ?? (hasTouchSocket(w) ? 'universal' : 'none')) === t ? 'border-yellow-500 text-yellow-400 bg-yellow-500/10' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>
+              {t === 'apple' ? 'Apple socket' : t === 'universal' ? 'Universal socket' : 'None of the above'}
             </button>
           ))}
         </div>

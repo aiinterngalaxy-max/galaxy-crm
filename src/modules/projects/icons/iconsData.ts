@@ -56,7 +56,11 @@ export const hasTouchSocket = (w: Wizard): boolean => w.panel !== 'Elysia' && /s
 
 /** "Without socket", or the chosen sockets. Blank for a Touch Panel or when not answered. */
 export function socketSummary(w: Wizard): string {
-  if (w.panel !== 'Elysia') return hasTouchSocket(w) && w.socketType === 'apple' ? 'Apple socket' : ''
+  if (w.panel !== 'Elysia') {
+    if (w.socketType === 'apple') return 'Apple socket'
+    // a panel that already has its own socket is universal by default, so only a panel without one needs the words
+    return w.socketType === 'universal' && !hasTouchSocket(w) ? 'Universal socket' : ''
+  }
   if (!w.socket) return ''
   if (w.socket === 'without') return 'Without socket'
   const list = Object.entries(w.sockets ?? {}).map(([name, qty]) => `${name} × ${qty}`)
@@ -297,7 +301,7 @@ export interface Wizard {
   /** Touch Panel with ONE built-in socket: which side it sits on (two sockets are always one left, one right) */
   socketSide?: 'left' | 'right'
   /** Touch Panel with a socket: Universal (default) or Apple. Drawn the same; the PDF says "Apple socket" for Apple. */
-  socketType?: 'universal' | 'apple'
+  socketType?: 'none' | 'universal' | 'apple'
 }
 
 export const EMPTY_WIZARD: Wizard = {
