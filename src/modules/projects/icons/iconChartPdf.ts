@@ -87,7 +87,7 @@ function layout4m(variant: string) {
   const fans = /FAN/i.test(variant)
   const faceW = right === 'usb' ? 150 : right === 'socket' ? 100 : 0
   const rows = (cols: number, n: number): [number, number][] => Array.from({ length: n }, (_, i) => [(i % cols) * CELL, Math.floor(i / cols) * CELL])
-  const keys: [number, number][] = variant === '4M 8 GANG' ? rows(4, 8) : variant === '4M 6 GANG + 1 FAN' ? rows(3, 6) : !right ? [[CELL, 0], [CELL * 2, 0], [CELL, CELL], [CELL * 2, CELL]] : fans ? [[0, 0], [0, CELL]] : [[0, 0], [CELL, 0], [0, CELL], [CELL, CELL]]
+  const keys: [number, number][] = variant === '4M 8 GANG' ? rows(4, 8) : variant === '4M 6 GANG + 1 FAN' ? rows(3, 6) : !right ? [[CELL, 0], [CELL * 2, 0], [CELL, CELL], [CELL * 2, CELL]] : variant === '4M 2 GANG + SOCKET' ? [[0, 0], [0, CELL]] : fans ? [[0, 0], [0, CELL]] : [[0, 0], [CELL, 0], [0, CELL], [CELL, CELL]]
   const fanX = variant === '4M 8 GANG' ? [] : variant === '4M 6 GANG + 1 FAN' ? [CELL * 3.5] : !right ? [CELL / 2, CELL * 3.5] : fans ? [CELL * 1.5] : []
   const markX = fanX.length ? fanX : right ? [CELL / 2] : []
   const faceX = CELL * 2 + GAP_4M

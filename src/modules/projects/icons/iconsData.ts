@@ -77,17 +77,17 @@ export interface SizeOption {
 /** The seven Vitrum 2 Module products: picking 2 Module means picking one of these (and only these). */
 export const SOCKET_2M = '2M SOCKET'
 export const FAN_2M = '2M 2 GANG + 1 FAN'
-export const PRODUCTS_2M = ['2M 1 (30A) 1 GANG', '2M 3 GANG', '2M 4 GANG', '2M 2 GANG + 1 FAN', '2M 1 GANG + 1 DIMM', '2M 2 GANG + 1 CURTAIN', SOCKET_2M]
+export const PRODUCTS_2M = ['2M 1 (30A) 1 GANG', '2M 2 GANG', '2M 3 GANG', '2M 4 GANG', '2M 2 GANG + 1 FAN', '2M 1 GANG + 1 DIMM', '2M 2 GANG + 1 CURTAIN', SOCKET_2M]
 /** touches of each 2 Module product that take an icon (the fan, dimmer and curtain controls are fixed) */
 const KEYS_2M: Record<string, number> = {
-  '2M 1 (30A) 1 GANG': 2, '2M 3 GANG': 3, '2M 4 GANG': 4, '2M 2 GANG + 1 FAN': 2, '2M 1 GANG + 1 DIMM': 1, '2M 2 GANG + 1 CURTAIN': 2, [SOCKET_2M]: 1,
+  '2M 1 (30A) 1 GANG': 2, '2M 2 GANG': 2, '2M 3 GANG': 3, '2M 4 GANG': 4, '2M 2 GANG + 1 FAN': 2, '2M 1 GANG + 1 DIMM': 1, '2M 2 GANG + 1 CURTAIN': 2, [SOCKET_2M]: 1,
 }
 /** products whose touches stack in a single column on the plate */
-export const isStacked = (name: string): boolean => name === '2M 1 (30A) 1 GANG' || name === '2M 3 GANG'
+export const isStacked = (name: string): boolean => name === '2M 1 (30A) 1 GANG' || name === '2M 2 GANG' || name === '2M 3 GANG'
 
 /** 4 Module products: a touch / fan area on the left and, for most, a socket (or USB + C type) on the right. */
-export const PRODUCTS_4M = ['4M 2 GANG + 1 FAN + SOCKET', '4M 2 GANG + 1 FAN + USB + C TYPE', '4M 4 GANG + SOCKET', '4M 4 GANG + USB + C TYPE', '4M 4 GANG + 2 FAN', '4M 6 GANG + 1 FAN', '4M 8 GANG']
-const KEYS_4M: Record<string, number> = { '4M 2 GANG + 1 FAN + SOCKET': 2, '4M 2 GANG + 1 FAN + USB + C TYPE': 2, '4M 4 GANG + SOCKET': 4, '4M 4 GANG + USB + C TYPE': 4, '4M 4 GANG + 2 FAN': 4, '4M 6 GANG + 1 FAN': 6, '4M 8 GANG': 8 }
+export const PRODUCTS_4M = ['4M 2 GANG + SOCKET', '4M 2 GANG + 1 FAN + SOCKET', '4M 2 GANG + 1 FAN + USB + C TYPE', '4M 4 GANG + SOCKET', '4M 4 GANG + USB + C TYPE', '4M 4 GANG + 2 FAN', '4M 6 GANG + 1 FAN', '4M 8 GANG']
+const KEYS_4M: Record<string, number> = { '4M 2 GANG + SOCKET': 2, '4M 2 GANG + 1 FAN + SOCKET': 2, '4M 2 GANG + 1 FAN + USB + C TYPE': 2, '4M 4 GANG + SOCKET': 4, '4M 4 GANG + USB + C TYPE': 4, '4M 4 GANG + 2 FAN': 4, '4M 6 GANG + 1 FAN': 6, '4M 8 GANG': 8 }
 export const isProduct4M = (name: string): boolean => name in KEYS_4M
 /** what sits on the right of a 4M product: a universal socket, USB + C type, or nothing */
 export const rightOf4M = (name: string): 'socket' | 'usb' | null => (/USB/i.test(name) ? 'usb' : /SOCKET/i.test(name) ? 'socket' : null)
@@ -108,13 +108,14 @@ const WIDE_BASE: Record<string, WideLayout> = {
   '9 GANG + 1 DIMM': { cols: 6, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 3, 5), { kind: 'ind', col: 4, row: 1 }, { kind: 'dimm', col: 5, row: 0 }] },
   '6 GANG + 1 DIMM + 1 FAN': { cols: 6, items: [...wkeys(0, 0, 2, 0), ...wkeys(1, 0, 2, 3), { kind: 'fanBar', col: 3, row: 0 }, { kind: 'ind', col: 4, row: 1 }, { kind: 'dimm', col: 5, row: 0 }] },
   '8 GANG + 1 DIMM + 1 FAN': { cols: 6, items: [{ kind: 'fanUp', col: 0, row: 0 }, ...wkeys(0, 1, 4, 0), { kind: 'fanDown', col: 0, row: 1 }, ...wkeys(1, 1, 4, 4), { kind: 'dimm', col: 5, row: 0 }] },
+  '8 GANG + SOCKET': { cols: 4, socket: true, items: [...wkeys(0, 0, 3, 0), ...wkeys(1, 0, 3, 4)] },
   '10 GANG': { cols: 5, round: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5)] },
   '10 GANG + SOCKET': { cols: 5, round: true, socket: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 4, 5)] },
   '6 GANG + 1 DIMM + 1 FAN + SOCKET': { cols: 5, socket: true, items: [...wkeys(0, 0, 2, 0), ...wkeys(1, 0, 2, 3), { kind: 'dimm', col: 3, row: 0 }, { kind: 'fanBar', col: 4, row: 0 }] },
   '7 GANG + 1 FAN + SOCKET': { cols: 5, socket: true, items: [...wkeys(0, 0, 4, 0), ...wkeys(1, 0, 1, 5), { kind: 'fanUp', col: 2, row: 1 }, { kind: 'fanSym', col: 3, row: 1 }, { kind: 'fanDown', col: 4, row: 1 }] },
 }
 /** 6M names, and the 8M names for the products the sheet lists for both ("6M / 8M"): 8M has no 10 GANG, 12 GANG, 9 GANG ones */
-const WIDE_6M = ['12 GANG', '1HP + 11 GANG', '9 GANG + 1 FAN', '1HP + 9 GANG + 1 FAN', '9 GANG + 1 DIMM', '6 GANG + 1 DIMM + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG']
+const WIDE_6M = ['12 GANG', '1HP + 11 GANG', '9 GANG + 1 FAN', '1HP + 9 GANG + 1 FAN', '9 GANG + 1 DIMM', '6 GANG + 1 DIMM + 1 FAN', '8 GANG + 1 DIMM + 1 FAN', '10 GANG', '8 GANG + SOCKET']
 // 12 Module: five key columns; a socket under column 0 and one under column 4, and (for some) four keys between them
 const f12 = (items: WideItem[]): WideLayout => ({ cols: 5, sockets2: true, items })
 const mid4 = (k0: number): WideItem[] => [{ kind: 'key', col: 1.5, row: 2, key: k0 }, { kind: 'key', col: 2.5, row: 2, key: k0 + 1 }, { kind: 'key', col: 1.5, row: 3, key: k0 + 2 }, { kind: 'key', col: 2.5, row: 3, key: k0 + 3 }]
