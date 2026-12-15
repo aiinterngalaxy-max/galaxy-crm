@@ -83,6 +83,8 @@ export function FedexBilling() {
   const today = todayISO()
   const rows = useMemo(() => buildInvoiceRows(list, charges), [list, charges])
   const totals = useMemo(() => billingTotals(list, today), [list, today])
+  // The newest date any balance is true for: a FedEx statement, or the latest invoice email.
+  const asOf = useMemo(() => list.reduce((m, i) => (i.balanceAsOf && i.balanceAsOf > m ? i.balanceAsOf : m), ''), [list])
 
   const readFile = async (files: FileList | File[] | null) => {
     const picked = files ? Array.from(files) : []
@@ -188,7 +190,10 @@ export function FedexBilling() {
         <div className="rounded-xl border border-gray-800 p-4">
           <p className="text-xs uppercase tracking-wide text-gray-500">Past due</p>
           <p className={cn('text-2xl font-semibold mt-1', totals.pastDue > 0 ? 'text-red-400' : 'text-white')}>{inr(totals.pastDue)}</p>
-          <p className="text-xs text-gray-500 mt-1">{totals.pastDueCount} past due invoice{totals.pastDueCount === 1 ? '' : 's'}</p>
+          <p className="text-xs text-gray-500 mt-1">
+            {totals.pastDueCount} past due invoice{totals.pastDueCount === 1 ? '' : 's'}
+            {asOf ? ` · balances as of ${asOf.split('-').reverse().join('/')}` : ''}
+          </p>
         </div>
       </div>
 
