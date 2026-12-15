@@ -74,7 +74,8 @@ export type PdfKind = 'invoice' | 'statement' | 'other'
 
 export function kindOf(lines: string[]): PdfKind {
   const text = lines.join('\n')
-  if (/Statement of Account/i.test(text) && /Account Balance:/i.test(text)) return 'statement'
+  // The monthly Statement of Account, and the "Reminder: payment outstanding" letter that lists the same invoices.
+  if (/Account Balance:/i.test(text) && (/Statement of Account/i.test(text) || /Transaction Details/i.test(text))) return 'statement'
   if (/Freight\/Tax Invoice/i.test(text) && /Invoice Number:/i.test(text)) return 'invoice'
   return 'other'
 }
@@ -178,6 +179,8 @@ export interface StatementInvoice {
 export interface ParsedStatement {
   date?: string
   accountBalance: number
+  /** Payments FedEx has received but not yet applied to an invoice (negative), as listed on a reminder letter. */
+  unapplied: number
   invoices: StatementInvoice[]
   problems: string[]
 }
@@ -186,11 +189,22 @@ export function parseStatement(lines: string[]): ParsedStatement | null {
   let date: string | undefined
   let accountBalance = NaN
   const byNumber = new Map<string, StatementInvoice>()
+  let unapplied = 0
   for (const line of lines) {
     let m: RegExpMatchArray | null
     if (!date && (m = line.match(/\bDate:\s*(\d{2}\/\d{2}\/\d{4})/))) date = isoDate(m[1])
     if (Number.isNaN(accountBalance) && (m = line.match(new RegExp(String.raw`Account Balance:\s*(${AMOUNT})\s*INR`)))) accountBalance = money(m[1])
     const segs = line.trim().split(/\s{2,}/)
+    // Reminder letter: "<invoice>  EXPF  11/06/2026  95  4,685.40  -79.41" (type, date, age, original, due)
+    if (segs.length === 6 && /^\d{9}$/.test(segs[0]) && /^\d{2}\/\d{2}\/\d{4}$/.test(segs[2]) && AMOUNT_ONLY.test(segs[4]) && AMOUNT_ONLY.test(segs[5])) {
+      byNumber.set(segs[0], { invoiceNumber: segs[0], invoiceDate: isoDate(segs[2]), amount: money(segs[4]), amountDue: money(segs[5]) })
+      continue
+    }
+    // Reminder letter: a payment not yet applied to any invoice: "Payment  21/08/2026  -1,737.32  -1,737.32"
+    if (segs.length === 4 && /^payment$/i.test(segs[0]) && /^\d{2}\/\d{2}\/\d{4}$/.test(segs[1]) && AMOUNT_ONLY.test(segs[3])) {
+      unapplied = round2(unapplied + money(segs[3]))
+      continue
+    }
     if (segs.length < 6 || !/^\d{9}$/.test(segs[0]) || !/^\d{2}\/\d{2}\/\d{4}$/.test(segs[1])) continue
     const due = segs[segs.length - 1]
     const act = segs[segs.length - 2]
@@ -205,9 +219,18 @@ export function parseStatement(lines: string[]): ParsedStatement | null {
   const problems: string[] = []
   if (!date) problems.push('the statement date was not found')
   if (invoices.length === 0) problems.push('no invoices were found on the statement')
-  const sum = round2(invoices.reduce((t, i) => t + i.amountDue, 0))
+  const sum = round2(invoices.reduce((t, i) => t + i.amountDue, 0) + unapplied)
   if (Math.abs(sum - accountBalance) > 0.05) problems.push(`invoices add to ${sum} but the account balance is ${accountBalance}`)
-  return { date, accountBalance, invoices, problems }
+  return { date, accountBalance, unapplied, invoices, problems }
+}
+
+/**
+ * What a new invoice document starts with. An invoice dated on or before the newest statement already applied,
+ * and not on it, was paid in full: starting it as open would make an old invoice, read late, look unpaid.
+ */
+export function startingBalance(amountDue: number, invoiceDate: string | undefined, lastStatement: string | undefined): { balance: number; balanceAsOf?: string } {
+  if (invoiceDate && lastStatement && invoiceDate <= lastStatement) return { balance: 0, balanceAsOf: lastStatement }
+  return { balance: amountDue, ...(invoiceDate ? { balanceAsOf: invoiceDate } : {}) }
 }
 
 // ── Saving ────────────────────────────────────────────────────────────────────
@@ -230,6 +253,8 @@ const WHO = { updatedBy: 'mailbox', updatedByName: 'FedEx email' }
 export async function saveInvoice(db: Firestore, inv: ParsedInvoice, now = Date.now()) {
   const id = inv.invoiceNumber.replace(/[^A-Za-z0-9]/g, '')
   const ref = db.collection('fedexInvoices').doc(id)
+  const newest = await db.collection('fedexInvoices').orderBy('statementAsOf', 'desc').limit(1).get()
+  const lastStatement = newest.docs[0]?.get('statementAsOf') as string | undefined
   await db.runTransaction(async tx => {
     const snap = await tx.get(ref)
     const base = {
@@ -240,7 +265,7 @@ export async function saveInvoice(db: Firestore, inv: ParsedInvoice, now = Date.
     }
     // A balance already set by a statement or an upload is newer than this email's face value.
     if (snap.exists) tx.set(ref, base, { merge: true })
-    else tx.set(ref, { ...base, source: 'email', balance: inv.amountDue, statusText: '', ...(inv.invoiceDate ? { balanceAsOf: inv.invoiceDate } : {}) })
+    else tx.set(ref, { ...base, source: 'email', statusText: '', ...startingBalance(inv.amountDue, inv.invoiceDate, lastStatement) })
   })
   let charges = 0
   if (inv.problems.length === 0) {
@@ -286,7 +311,7 @@ export async function saveStatement(db: Firestore, st: ParsedStatement, now = Da
       tx.set(ref, {
         invoiceNumber: (old.invoiceNumber as string | undefined) ?? inv.invoiceNumber,
         amount: (old.amount as number | undefined) ?? inv.amount ?? inv.amountDue,
-        balance: inv.amountDue, balanceAsOf: asOf, kind: 'invoice', currency: 'INR',
+        balance: inv.amountDue, balanceAsOf: asOf, statementAsOf: asOf, kind: 'invoice', currency: 'INR',
         statusText: (old.statusText as string | undefined) ?? '',
         ...(invoiceDate ? { invoiceDate } : {}),
         ...(dueDate ? { dueDate, ...(old.dueDate ? {} : { dueDateDerived: true }) } : {}),
@@ -303,7 +328,7 @@ export async function saveStatement(db: Firestore, st: ParsedStatement, now = Da
     if (listed.has(d.id)) continue
     if (typeof x.invoiceDate !== 'string' || x.invoiceDate > asOf) continue
     if (typeof x.balanceAsOf === 'string' && x.balanceAsOf > asOf) continue
-    await d.ref.set({ balance: 0, balanceAsOf: asOf, updatedAtMs: now, ...WHO }, { merge: true })
+    await d.ref.set({ balance: 0, balanceAsOf: asOf, statementAsOf: asOf, updatedAtMs: now, ...WHO }, { merge: true })
     settled++
   }
   return { applied, settled, skipped, problems: [] as string[] }
