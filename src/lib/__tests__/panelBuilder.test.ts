@@ -210,9 +210,9 @@ describe('icon chart from the SO', () => {
     expect(w.loads?.['touch:2']).toBe('CHANDELIER')
   })
 
-  it('2 Module offers the plain 2 Module first, then the seven products, each with its own key count', () => {
+  it('2 Module offers the plain 2 Module first, then the eight products, each with its own key count', () => {
     expect(SIZES.find(s => s.value === '2 Module')).toBeTruthy()
-    expect(SIZES.find(s => s.value === '2 Module')?.variants).toHaveLength(8)
+    expect(SIZES.find(s => s.value === '2 Module')?.variants).toHaveLength(9)
     expect(SIZES.find(s => s.value === '2 Module')?.variants[0]).toBe('2 Module')
     expect(autoTouches('2 Module', '2M 3 GANG')[0].keys).toBe(3)
     expect(autoTouches('2 Module', '2M 2 GANG + 1 FAN')[0].keys).toBe(2)
@@ -282,5 +282,19 @@ describe('Touch Panel socket type', () => {
     expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'apple' })).toBe('Apple socket')
     expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'universal' })).toBe('Universal socket')
     expect(m.socketSummary({ ...base, sizeVariant: '8 Module', socketType: 'none' })).toBe('')
+  })
+})
+
+describe('2 GANG / 8 GANG + SOCKET products', () => {
+  it('adds 2M 2 GANG, 4M 2 GANG + SOCKET and 6M 8 GANG + SOCKET with the right touches', async () => {
+    const m = await import('../../modules/projects/icons/iconsData')
+    const v = (s: string) => m.SIZES.find(x => x.value === s)!.variants
+    expect(v('2 Module')).toContain('2M 2 GANG')
+    expect(v('4 Module')).toContain('4M 2 GANG + SOCKET')
+    expect(v('6 Module')).toContain('6M 8 GANG + SOCKET')
+    expect(m.autoTouches('2 Module', '2M 2 GANG')[0].keys).toBe(2)
+    expect(m.autoTouches('4 Module', '4M 2 GANG + SOCKET')[0].keys).toBe(2)
+    expect(m.autoTouches('6 Module', '6M 8 GANG + SOCKET')[0].keys).toBe(8)
+    expect(m.rightOf4M('4M 2 GANG + SOCKET')).toBe('socket')
   })
 })

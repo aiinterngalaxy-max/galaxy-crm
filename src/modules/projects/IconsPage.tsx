@@ -464,7 +464,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                         }}
                       >
                         {s.variants.map(v => <option key={v} value={v}>{v}</option>)}
-                        <option value={MANUAL}>Type manually…</option>
+                        <option value={MANUAL}>Type manually...</option>
                       </select>
                       {manual && (
                         <input

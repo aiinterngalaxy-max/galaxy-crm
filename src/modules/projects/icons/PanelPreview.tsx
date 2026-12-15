@@ -659,11 +659,15 @@ export function PanelPreview({ size, variant, placed, icons, color, onKey, onRem
             </div>
           ) : (
             <>
+              {variant === '4M 2 GANG + SOCKET' ? (
+                <div className="grid grid-cols-1 gap-y-3 items-center" style={{ width: 54 }}>{touchBtn(0)}{touchBtn(1)}</div>
+              ) : (
               <div className="grid grid-cols-2 gap-x-3 gap-y-3 items-center" style={{ width: 112 }}>
                 {touchBtn(0)}{isFanProduct ? fanBtn(true) : touchBtn(1)}
                 {isFanProduct ? <div className="col-span-2 flex justify-center">{fanMid}</div> : <>{dot}<div /></>}
                 {isFanProduct ? touchBtn(1) : touchBtn(2)}{isFanProduct ? fanBtn(false) : touchBtn(3)}
               </div>
+              )}
               <SocketFace4M usb={right === 'usb'} light={light} />
             </>
           )}
