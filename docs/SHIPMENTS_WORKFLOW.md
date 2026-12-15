@@ -165,6 +165,11 @@ The Billing tab shows the account balance, what is past due, and the invoices, i
   - **Between statements,** a new invoice raises the balance at once. A payment lowers it when the
     next statement or reminder arrives. The cards say which date the balances are as of.
   - **Due date:** taken from the invoice. If only a statement is known, invoice date + 15 days.
+  - **Invoices known only from the charge Excel** (no email or statement has named them) have no
+    stored balance. The Billing tab works one out from the newest statement: dated on or before it and
+    not listed means paid, dated after it means open for its full amount. These are marked with `*`
+    and counted in the cards, and FedEx's own figure replaces them when the invoice email or the next
+    statement arrives. Nothing is written to the database for this; it is worked out on screen.
   - A PDF that does not add up is not saved. The script leaves it and tries again next run, so a
     later fix to the reader picks it up. The Apps Script log shows why.
   - **Setup (once, by whoever owns the script's Google account):** paste the new `Code.gs`, keep the

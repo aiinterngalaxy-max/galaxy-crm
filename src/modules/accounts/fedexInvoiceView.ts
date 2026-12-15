@@ -1,5 +1,5 @@
 import type { FedexInvoice } from './fedexInvoices'
-import { invoiceKey } from './fedexInvoices'
+import { inferBalance, invoiceKey, latestStatementDate } from './fedexInvoices'
 import type { FedexCharge, ParsedCharge } from './fedexCharges'
 
 /**
@@ -26,6 +26,10 @@ export interface InvoiceRow {
   list?: FedexInvoice
   /** False when the saved tracking numbers do not add up to the invoice amount, i.e. some are missing. */
   complete: boolean
+  /** For an invoice known only from the charge download: what it owes, worked out from the newest statement (see inferBalance). */
+  inferredBalance?: number
+  /** The date of the statement that worked it out. */
+  inferredFrom?: string
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -53,8 +57,13 @@ export function buildInvoiceRows(invoices: FedexInvoice[], charges: ChargeLike[]
     r.invoiceDate = inv.invoiceDate ?? r.invoiceDate
     r.dueDate = inv.dueDate ?? r.dueDate
   }
+  const statement = latestStatementDate(invoices)
   for (const r of rows.values()) {
     r.amount = r.list?.amount ?? printed.get(r.id) ?? (r.shipments.length ? r.chargesTotal : undefined)
+    if (!r.list) {
+      const owed = inferBalance({ invoiceDate: r.invoiceDate, amount: r.amount }, statement)
+      if (owed !== undefined) { r.inferredBalance = owed; r.inferredFrom = statement }
+    }
     r.shipments.sort((a, b) => a.trackingNumber.localeCompare(b.trackingNumber))
     const total = printed.get(r.id)
     r.complete = total === undefined || Math.abs(r.chargesTotal - total) <= 0.05
@@ -79,6 +88,15 @@ export function searchInvoices(rows: InvoiceRow[], query: string): InvoiceMatch[
     const byInvoice = (key !== '' && row.id.toLowerCase().includes(key)) || row.invoiceNumber.toLowerCase().includes(text)
     const byTracking = row.shipments.some(s => s.trackingNumber.includes(text))
     if (byInvoice || byTracking) out.push({ row, byTracking: byTracking && !byInvoice })
+  }
+  return out
+}
+
+/** The worked-out invoices in the shape `billingTotals` takes, so they count towards the balance and what is past due. */
+export function inferredForTotals(rows: InvoiceRow[]): Array<{ balance: number; dueDate?: string; statusText: string; kind: 'invoice' }> {
+  const out: Array<{ balance: number; dueDate?: string; statusText: string; kind: 'invoice' }> = []
+  for (const r of rows) {
+    if (r.inferredBalance !== undefined) out.push({ balance: r.inferredBalance, dueDate: r.dueDate, statusText: '', kind: 'invoice' })
   }
   return out
 }

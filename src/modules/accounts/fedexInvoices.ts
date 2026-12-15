@@ -68,7 +68,7 @@ export interface BillingTotals {
   pastDueCount: number
 }
 
-export function billingTotals(list: FedexInvoice[], today: string): BillingTotals {
+export function billingTotals(list: Array<Pick<FedexInvoice, 'balance' | 'dueDate' | 'statusText' | 'kind'>>, today: string): BillingTotals {
   let balance = 0
   let pastDue = 0
   let openCount = 0
@@ -82,6 +82,22 @@ export function billingTotals(list: FedexInvoice[], today: string): BillingTotal
     if (state === 'past_due') { pastDue += inv.balance; pastDueCount++ }
   }
   return { balance: round2(balance), pastDue: round2(pastDue), openCount, pastDueCount }
+}
+
+/** The date (YYYY-MM-DD) of the newest FedEx statement or reminder letter read so far; empty when there is none. */
+export function latestStatementDate(list: Array<Pick<FedexInvoice, 'statementAsOf'>>): string {
+  return list.reduce((m, i) => (i.statementAsOf && i.statementAsOf > m ? i.statementAsOf : m), '')
+}
+
+/**
+ * What an invoice known only from the charge download still owes, worked out from the newest statement.
+ * A statement lists every invoice that is still open, so an invoice dated on or before it that is not
+ * listed has been paid (0), and one dated after it is still open for its full amount. Undefined when
+ * there is no statement yet, or the invoice has no date or amount to go on.
+ */
+export function inferBalance(inv: { invoiceDate?: string; amount?: number }, statementDate: string): number | undefined {
+  if (!statementDate || !inv.invoiceDate || inv.amount === undefined) return undefined
+  return inv.invoiceDate <= statementDate ? 0 : inv.amount
 }
 
 /** Newest invoice first; ones without a date last. */

@@ -8,7 +8,7 @@ import { billingTotals, inr, invoiceState, type FedexInvoice, type InvoiceState 
 import { parseInvoiceFile, type InvoiceRead } from './fedexInvoiceParse'
 import { parseChargeFile, type ChargeRead } from './fedexChargeParse'
 import { invoiceChecks, type FedexCharge } from './fedexCharges'
-import { buildInvoiceRows, searchInvoices, type ChargeLike, type InvoiceRow } from './fedexInvoiceView'
+import { buildInvoiceRows, inferredForTotals, searchInvoices, type ChargeLike, type InvoiceRow } from './fedexInvoiceView'
 
 const COLLECTION = 'fedexInvoices'
 const CHARGES = 'fedexCharges'
@@ -82,7 +82,7 @@ export function FedexBilling() {
 
   const today = todayISO()
   const rows = useMemo(() => buildInvoiceRows(list, charges), [list, charges])
-  const totals = useMemo(() => billingTotals(list, today), [list, today])
+  const totals = useMemo(() => billingTotals([...list, ...inferredForTotals(rows)], today), [list, rows, today])
   // The newest date any balance is true for: a FedEx statement, or the latest invoice email.
   const asOf = useMemo(() => list.reduce((m, i) => (i.balanceAsOf && i.balanceAsOf > m ? i.balanceAsOf : m), ''), [list])
 
@@ -321,7 +321,8 @@ function InvoiceList({ rows, query, today }: { rows: InvoiceRow[]; query: string
     return next
   })
   if (matches.length === 0) return <p className="text-sm text-gray-500 p-1">No invoice or tracking number matches “{query.trim()}”.</p>
-  const anyList = matches.some(m => m.row.list)
+  const anyList = matches.some(m => m.row.list || m.row.inferredBalance !== undefined)
+  const inferredFrom = matches.find(m => m.row.inferredBalance !== undefined)?.row.inferredFrom
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -339,7 +340,12 @@ function InvoiceList({ rows, query, today }: { rows: InvoiceRow[]; query: string
         <tbody>
           {matches.map(({ row, byTracking }) => {
             const open = openInvoices.has(row.id) || (byTracking && query.trim() !== '')
-            const state = row.list && today ? invoiceState(row.list, today) : null
+            const worked = !row.list && row.inferredBalance !== undefined
+            const balance = row.list ? row.list.balance : row.inferredBalance
+            const state = !today ? null
+              : row.list ? invoiceState(row.list, today)
+              : worked ? invoiceState({ balance: row.inferredBalance as number, dueDate: row.dueDate, statusText: '', kind: 'invoice' }, today)
+              : null
             const cols = 5 + (anyList ? 2 : 0)
             return (
               <Fragment key={row.id}>
@@ -358,10 +364,10 @@ function InvoiceList({ rows, query, today }: { rows: InvoiceRow[]; query: string
                   <td className="px-3 py-2 text-right text-gray-200">{row.amount !== undefined ? inr(row.amount) : '–'}</td>
                   {anyList && (
                     <td className="px-3 py-2">
-                      {state ? <span className={cn('px-2 py-0.5 rounded-full text-xs', STATE_STYLE[state])}>{STATE_LABEL[state]}</span> : <span className="text-gray-600">–</span>}
+                      {state ? <span className={cn('px-2 py-0.5 rounded-full text-xs', STATE_STYLE[state])}>{STATE_LABEL[state]}{worked ? '*' : ''}</span> : <span className="text-gray-600">–</span>}
                     </td>
                   )}
-                  {anyList && <td className="px-3 py-2 text-right text-gray-200">{row.list ? inr(row.list.balance) : '–'}</td>}
+                  {anyList && <td className="px-3 py-2 text-right text-gray-200">{balance !== undefined ? <>{inr(balance)}{worked ? '*' : ''}</> : '–'}</td>}
                 </tr>
                 {open && (
                   <tr className="bg-gray-900/40">
@@ -403,6 +409,12 @@ function InvoiceList({ rows, query, today }: { rows: InvoiceRow[]; query: string
           })}
         </tbody>
       </table>
+      {inferredFrom && (
+        <p className="text-xs text-gray-500 mt-2 px-3">
+          * Worked out from the FedEx statement of {show(inferredFrom)}: an invoice that is not on it has been paid, and one newer than it is still open.
+          FedEx's own figure replaces it when the invoice email or the next statement arrives.
+        </p>
+      )}
     </div>
   )
 }
