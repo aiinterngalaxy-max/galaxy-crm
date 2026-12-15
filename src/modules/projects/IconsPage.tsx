@@ -196,6 +196,8 @@ function Stepper({ step, reached, w, onGo }: { step: number; reached: number; w:
 
 // ─── page ──────────────────────────────────────────────────────────────────────
 
+const MANUAL = '__manual__'
+
 export function IconsPage() {
   const projectId = useSearchParams()[0].get('project') ?? ''
   // remount per project so nothing typed for one client carries over to the next
@@ -209,6 +211,8 @@ function IconsBuilder({ projectId }: { projectId: string }) {
   const [w, setW] = useState<Wizard>(EMPTY_WIZARD)
   useEffect(() => { setReached(r => Math.max(r, stepOrder(w.panel).indexOf(step))) }, [step]) // eslint-disable-line react-hooks/exhaustive-deps
   const [autoNext, setAutoNext] = useState(false)
+  // size whose variant is typed by hand instead of picked from the list
+  const [manualSize, setManualSize] = useState<string | null>(null)
   const [cart, setCart] = useState<CartItem[]>(() => loadCart(projectId))
   const saveCart = (next: CartItem[]) => {
     setCart(next)
@@ -274,6 +278,7 @@ function IconsBuilder({ projectId }: { projectId: string }) {
 
   const pickSize = (value: string, variants: string[]) => {
     if (w.size === value) return
+    setManualSize(null)
     // a different size has a different number of slots, so what was placed no longer applies
     setW(p => ({ ...p, size: value, sizeVariant: variants[0] ?? value, accessories: p.panel === 'Elysia' ? elysiaTouches(value) : [], icons: {} }))
     setAccTab(null)
@@ -444,15 +449,35 @@ function IconsBuilder({ projectId }: { projectId: string }) {
                   </div>
                   {w.panel === 'Elysia' && elysiaColumns(moduleCount(s.value)) ? <MiniColumns cols={elysiaColumns(moduleCount(s.value))} /> : w.panel === 'Elysia' && elysiaTri(moduleCount(s.value)) ? <MiniTri n={moduleCount(s.value)} /> : w.panel === 'Elysia' && elysiaSlabs(moduleCount(s.value)) ? <MiniSlabs slabs={elysiaSlabs(moduleCount(s.value))} /> : <MiniLayout cols={s.layout[0]} rows={s.layout[1]} />}
                 </button>
-                {s.variants.length > 0 && (
-                  <select
-                    className="form-input text-sm w-full"
-                    value={w.size === s.value ? w.sizeVariant : s.variants[0]}
-                    onChange={e => { if (w.size !== s.value) pickSize(s.value, s.variants); setW(p => ({ ...p, sizeVariant: e.target.value })) }}
-                  >
-                    {s.variants.map(v => <option key={v} value={v}>{v}</option>)}
-                  </select>
-                )}
+                {s.variants.length > 0 && (() => {
+                  const manual = w.size === s.value && (manualSize === s.value || (!!w.sizeVariant && !s.variants.includes(w.sizeVariant)))
+                  return (
+                    <>
+                      <select
+                        className="form-input text-sm w-full"
+                        value={manual ? MANUAL : w.size === s.value ? w.sizeVariant : s.variants[0]}
+                        onChange={e => {
+                          if (w.size !== s.value) pickSize(s.value, s.variants)
+                          if (e.target.value === MANUAL) { setManualSize(s.value); setW(p => ({ ...p, sizeVariant: '' })); return }
+                          setManualSize(null)
+                          setW(p => ({ ...p, sizeVariant: e.target.value }))
+                        }}
+                      >
+                        {s.variants.map(v => <option key={v} value={v}>{v}</option>)}
+                        <option value={MANUAL}>Type manually�</option>
+                      </select>
+                      {manual && (
+                        <input
+                          className="form-input text-sm w-full"
+                          placeholder={`Type the ${s.value} product name`}
+                          value={w.sizeVariant}
+                          onChange={e => setW(p => ({ ...p, sizeVariant: e.target.value }))}
+                          autoFocus
+                        />
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             ))}
           </div>
