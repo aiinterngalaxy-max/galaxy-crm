@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   billsRequest, ledgersRequest, companiesRequest, invoicesRequest, parseBills, parseLedgers, parseCompanies,
-  parseInvoices, alterIds, monthRanges, vouchersBasicRequest, dayBookRequest, tallyError, diff, diffWindow,
+  parseInvoices, alterIds, monthRanges, invoicesAllFieldsRequest, voucherReport, tallyError, diff, diffWindow,
 } from './lib.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -89,34 +89,29 @@ async function probe() {
   const lines = []
   const out = (...a) => { const t = a.join(' '); console.log(t); lines.push(t) }
   const tryRequest = async (label, file, xml) => {
-    out(`\n=== ${label} (${from} → ${to}) ===`)
+    out(`\n=== ${label} ===`)
     try {
-      const raw = await fetch(cfg.tallyUrl, { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body: xml, signal: AbortSignal.timeout(120_000) }).then(r => r.text())
+      const raw = await fetch(cfg.tallyUrl, { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body: xml, signal: AbortSignal.timeout(180_000) }).then(r => r.text())
       writeFileSync(join(here, file), raw)
       const parsed = parseInvoices(raw)
-      const types = {}
-      for (const m of raw.matchAll(/(?:VOUCHERTYPENAME>|VCHTYPE=")([^<"]+)/g)) types[m[1]] = (types[m[1]] ?? 0) + 1
-      out(`reply: ${raw.length} characters, saved to ${file}`)
-      out(`<VOUCHER tags: ${(raw.match(/<VOUCHER\b/g) ?? []).length}, invoices parsed: ${parsed.length}, AlterIDs seen: ${alterIds(raw).length}`)
-      out(`voucher types seen: ${JSON.stringify(types)}`)
-      const dates = parsed.map(p => p.date).sort()
-      if (dates.length) out(`dates returned: ${dates[0]} … ${dates[dates.length - 1]}`)
-      if (parsed.length) out('first parsed invoice: ' + JSON.stringify(parsed[0]))
-      out('first 1500 characters of the reply:\n' + raw.slice(0, 1500))
-      return { raw, parsed }
+      out(`reply: ${raw.length} characters (saved to ${file}); invoices read by the CRM reader: ${parsed.length}; AlterIDs seen: ${alterIds(raw).length}`)
+      if (parsed.length) out('first invoice as the CRM would store it: ' + JSON.stringify(parsed[0]))
+      out(voucherReport(raw))
+      return raw
     } catch (e) { out('FAILED: ' + e.message); return null }
   }
-  const a = await tryRequest('A. collection with stock lines', 'probe-A.xml', invoicesRequest({ company: cfg.company, from, to }))
-  await tryRequest('B. plain voucher list (no stock lines)', 'probe-B.xml', vouchersBasicRequest({ company: cfg.company, from, to }))
-  await tryRequest('C. Day Book report', 'probe-C.xml', dayBookRequest({ company: cfg.company, from, to }))
-  const ids = a ? alterIds(a.raw) : []
+  const a = await tryRequest(`A. collection with stock lines (${from} → ${to})`, 'probe-A.xml', invoicesRequest({ company: cfg.company, from, to }))
+  await tryRequest(`D. every field of the last 3 days' sales vouchers (${daysAgo(3)} → ${to})`, 'probe-D.xml', invoicesAllFieldsRequest({ company: cfg.company, from: daysAgo(3), to }))
+  const ids = a ? alterIds(a) : []
   if (ids.length >= 2) {
     const sorted = [...ids].sort((x, y) => x - y), pivot = sorted[Math.floor(sorted.length / 2)]
-    const f = alterIds(await tally(invoicesRequest({ company: cfg.company, from, to, alterAbove: pivot })))
-    out(`\nAlterID filter (> ${pivot}): ${f.length} of ${ids.length} returned`)
+    try {
+      const f = alterIds(await tally(invoicesRequest({ company: cfg.company, from, to, alterAbove: pivot })))
+      out(`\nAlterID filter (> ${pivot}): ${f.length} of ${ids.length} returned`)
+    } catch (e) { out('\nAlterID filter test failed: ' + e.message) }
   }
   writeFileSync(join(here, 'probe-output.txt'), lines.join('\n'))
-  console.log('\nSaved everything to probe-output.txt — send me that file (or paste its contents).')
+  console.log('\nSaved a copy to probe-output.txt — send me this text (or that file).')
 }
 
 async function collect() {

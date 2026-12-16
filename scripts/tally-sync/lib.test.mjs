@@ -151,3 +151,22 @@ describe('diffWindow (rolling window)', () => {
     expect(again.removed).toEqual([])
   })
 })
+
+describe('voucher fallbacks and probe report', () => {
+  const noGuidTag = `<ENVELOPE><COLLECTION><VOUCHER REMOTEID="abc-0000001" VCHTYPE="Sales" ACTION="Create"><DATE TYPE="Date">20261204</DATE><VOUCHERNUMBER TYPE="String">378</VOUCHERNUMBER><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME TYPE="String">Ashish Diwan</PARTYLEDGERNAME><ALTERID TYPE="Number"> 900</ALTERID>` +
+    `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Switch</STOCKITEMNAME><BILLEDQTY> 15.00 Nos</BILLEDQTY></ALLINVENTORYENTRIES.LIST></VOUCHER></COLLECTION></ENVELOPE>`
+  it('uses the REMOTEID attribute when there is no GUID tag, and reads tags that carry TYPE attributes', () => {
+    const [r] = parseInvoices(noGuidTag)
+    expect(r).toMatchObject({ voucherNo: '378', party: 'Ashish Diwan', date: '2026-12-04', items: [{ name: 'Switch', qty: 15, unit: 'Nos' }] })
+    expect(alterIds(noGuidTag)).toEqual([900])
+  })
+  it('report lists tag names and the key values', async () => {
+    const { voucherReport } = await import('./lib.mjs')
+    const rep = voucherReport(noGuidTag)
+    expect(rep).toContain('tag names')
+    expect(rep).toContain('ALLINVENTORYENTRIES.LIST')
+    expect(rep).toContain('PARTYLEDGERNAME=Ashish Diwan')
+    expect(rep).toContain('first stock line: name=Switch qty=15.00 Nos')
+    expect(voucherReport('<ENVELOPE/>')).toMatch(/no Sales voucher/)
+  })
+})

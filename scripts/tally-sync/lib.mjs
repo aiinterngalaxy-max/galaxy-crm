@@ -77,6 +77,18 @@ export function dayBookRequest({ company, from, to }) {
   }, company)
 }
 
+/** Diagnostic only: every field of each voucher (big replies — keep the date range short). */
+export function invoicesAllFieldsRequest({ company, from, to }) {
+  const name = 'GalaxyInvoicesAll'
+  return envelope({
+    header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
+    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
+    desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
+      `<NATIVEMETHOD>*</NATIVEMETHOD><FILTERS>GalaxyIsSales</FILTERS></COLLECTION>` +
+      `<SYSTEM TYPE="Formulae" NAME="GalaxyIsSales">$$IsSales:$VoucherTypeName</SYSTEM></TDLMESSAGE></TDL>`,
+  }, company)
+}
+
 /** Lists the open companies; used to tell "Tally is up" from "the company isn't loaded". */
 export function companiesRequest() {
   return envelope({
@@ -197,10 +209,10 @@ export function quantity(s) {
  */
 export function parseInvoices(xml) {
   const out = []
-  for (const m of clean(xml).matchAll(/<VOUCHER\b[^>]*>([\s\S]*?)<\/VOUCHER>/g)) {
-    const v = m[1]
+  for (const m of clean(xml).matchAll(/<VOUCHER\b([^>]*)>([\s\S]*?)<\/VOUCHER>/g)) {
+    const v = m[2]
     if (/^yes$/i.test(tag(v, 'ISCANCELLED')) || /^yes$/i.test(tag(v, 'ISOPTIONAL'))) continue
-    const guid = tag(v, 'GUID')
+    const guid = tag(v, 'GUID') || (m[1].match(/REMOTEID="([^"]+)"/) ?? [])[1] || ''
     const date = isoDate(tag(v, 'DATE'))
     const party = tag(v, 'PARTYLEDGERNAME')
     const items = []
@@ -227,8 +239,33 @@ export function parseInvoices(xml) {
   return out
 }
 
+/**
+ * Text report for --probe about the first Sales voucher in a reply: which tag names Tally used (names only, no
+ * data) and the values of the few fields we keep. Lets us see exactly where client / dispatch / stock lines live.
+ */
+export function voucherReport(xml) {
+  for (const m of clean(xml).matchAll(/<VOUCHER\b([^>]*)>([\s\S]*?)<\/VOUCHER>/g)) {
+    const [, attrs, v] = m
+    if (!/VCHTYPE="Sales"/.test(attrs) && tag(v, 'VOUCHERTYPENAME') !== 'Sales') continue
+    const names = [...new Set([...v.matchAll(/<([A-Z][A-Z0-9]*(?:\.[A-Z0-9]+)*)\b/g)].map(x => x[1]))]
+    const lists = {}
+    for (const e of v.matchAll(/<((?:ALL)?INVENTORYENTRIES\.LIST)\b/g)) lists[e[1]] = (lists[e[1]] ?? 0) + 1
+    const first = v.match(/<((?:ALL)?INVENTORYENTRIES\.LIST)\b[^>]*>([\s\S]*?)<\/\1>/)
+    const val = k => tag(v, k) || '(not present)'
+    return [
+      `voucher attributes: ${attrs.trim()}`,
+      `tag names (${names.length}): ${names.slice(0, 250).join(', ')}`,
+      `stock-line containers: ${JSON.stringify(lists)}`,
+      `GUID=${val('GUID')}  ALTERID=${val('ALTERID')}  DATE=${val('DATE')}  VOUCHERNUMBER=${val('VOUCHERNUMBER')}`,
+      `PARTYLEDGERNAME=${val('PARTYLEDGERNAME')}  BASICSHIPPEDBY=${val('BASICSHIPPEDBY')}  BASICSHIPDOCUMENTNO=${val('BASICSHIPDOCUMENTNO')}`,
+      first ? `first stock line: name=${tag(first[2], 'STOCKITEMNAME') || '(none)'} qty=${tag(first[2], 'BILLEDQTY') || tag(first[2], 'ACTUALQTY') || '(none)'} description=${tag(first[2], 'BASICUSERDESCRIPTION') || '(none)'}` : 'first stock line: NONE FOUND in this voucher',
+    ].join('\n')
+  }
+  return 'no Sales voucher found in this reply'
+}
+
 /** AlterIDs found in a voucher export (for --probe). */
-export const alterIds = xml => [...clean(xml).matchAll(/<ALTERID>\s*(\d+)\s*<\/ALTERID>/gi)].map(m => Number(m[1]))
+export const alterIds = xml => [...clean(xml).matchAll(/<ALTERID(?:\s[^>]*)?>\s*(\d+)\s*<\/ALTERID>/gi)].map(m => Number(m[1]))
 
 /** Calendar-month chunks covering from..to (YYYY-MM-DD, inclusive), so a first load never asks Tally for a year at once. */
 export function monthRanges(from, to) {
