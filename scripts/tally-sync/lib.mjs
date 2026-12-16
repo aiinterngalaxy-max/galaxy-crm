@@ -12,7 +12,7 @@ export const sha1 = s => createHash('sha1').update(s).digest('hex')
 function envelope(inner, company) {
   return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST>${inner.header}</HEADER>` +
     `<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>` +
-    (company ? `<SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY>` : '') +
+    (company ? `<SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY>` : '') + (inner.vars ?? '') +
     `</STATICVARIABLES>${inner.desc ?? ''}</DESC></BODY></ENVELOPE>`
 }
 
@@ -30,6 +30,31 @@ export function ledgersRequest(group, company) {
     desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Ledger</TYPE>` +
       `<CHILDOF>${esc(group)}</CHILDOF><BELONGSTO>Yes</BELONGSTO>` +
       `<FETCH>Name, Parent, ClosingBalance</FETCH></COLLECTION></TDLMESSAGE></TDL>`,
+  }, company)
+}
+
+const tallyDate = iso => iso.replace(/-/g, '')
+
+/**
+ * Sales vouchers (invoices) dated from..to (YYYY-MM-DD), with the fields the CRM keeps: client, date, number,
+ * "Dispatched through" / dispatch doc no, and each stock line (item, its description line, quantity).
+ * Amounts, addresses and tax/round-off ledger lines are deliberately not requested. `alterAbove` (optional) adds
+ * an AlterID filter — used only by --probe until it has been verified on this Tally.
+ */
+export function invoicesRequest({ company, from, to, alterAbove }) {
+  const name = 'GalaxyInvoices'
+  const filters = ['GalaxyIsSales', ...(alterAbove != null ? ['GalaxyNewer'] : [])].join(', ')
+  return envelope({
+    header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
+    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
+    desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
+      `<FETCH>GUID, AlterID, Date, VoucherNumber, VoucherTypeName, PartyLedgerName, IsCancelled, IsOptional, ` +
+      `BasicShippedBy, BasicShipDocumentNo, ` +
+      `AllInventoryEntries.StockItemName, AllInventoryEntries.BilledQty, AllInventoryEntries.BasicUserDescription</FETCH>` +
+      `<FILTERS>${filters}</FILTERS></COLLECTION>` +
+      `<SYSTEM TYPE="Formulae" NAME="GalaxyIsSales">$$IsSales:$VoucherTypeName</SYSTEM>` +
+      (alterAbove != null ? `<SYSTEM TYPE="Formulae" NAME="GalaxyNewer">$AlterID &gt; ${Number(alterAbove)}</SYSTEM>` : '') +
+      `</TDLMESSAGE></TDL>`,
   }, company)
 }
 
@@ -135,6 +160,73 @@ export function tallyError(xml) {
   return e ? decode(e[1]).trim() : ''
 }
 
+/** "15.00 Nos", "6.00 Nos.", "1,200 Pcs" → { qty: 15, unit: 'Nos' }; anything without a leading number → undefined. */
+export function quantity(s) {
+  const m = String(s ?? '').trim().match(/^(-?[\d,]*\.?\d+)\s*(.*)$/)
+  if (!m) return undefined
+  const qty = parseFloat(m[1].replace(/,/g, ''))
+  if (!Number.isFinite(qty)) return undefined
+  return { qty, unit: m[2].replace(/\s*=.*$/, '').replace(/\.+$/, '').trim() }
+}
+
+/**
+ * Voucher export → one record per live sales invoice: { id, voucherNo, date, party, dispatchedThrough?,
+ * dispatchDocNo?, items: [{ name, description?, qty, unit? }] }. Only stock lines become items, so tax ledgers
+ * ("GST Apply") and round-off never appear. Cancelled / optional vouchers are skipped; so is anything without a
+ * GUID, a date, a client or at least one stock line. The variant of a product ("Rose Gold", "Plate 2 Module")
+ * is Tally's item description line, kept as `description`.
+ */
+export function parseInvoices(xml) {
+  const out = []
+  for (const m of clean(xml).matchAll(/<VOUCHER\b[^>]*>([\s\S]*?)<\/VOUCHER>/g)) {
+    const v = m[1]
+    if (/^yes$/i.test(tag(v, 'ISCANCELLED')) || /^yes$/i.test(tag(v, 'ISOPTIONAL'))) continue
+    const guid = tag(v, 'GUID')
+    const date = isoDate(tag(v, 'DATE'))
+    const party = tag(v, 'PARTYLEDGERNAME')
+    const items = []
+    for (const e of v.matchAll(/<((?:ALL)?INVENTORYENTRIES\.LIST)\b[^>]*>([\s\S]*?)<\/\1>/g)) {
+      const name = tag(e[2], 'STOCKITEMNAME')
+      const q = quantity(tag(e[2], 'BILLEDQTY') || tag(e[2], 'ACTUALQTY'))
+      if (!name || !q || q.qty <= 0) continue
+      const description = [...e[2].matchAll(/<BASICUSERDESCRIPTION>([^<]*)<\/BASICUSERDESCRIPTION>/g)]
+        .map(d => decode(d[1]).trim()).filter(Boolean).join(' ')
+      const it = { name, qty: q.qty }
+      if (description) it.description = description
+      if (q.unit) it.unit = q.unit
+      items.push(it)
+    }
+    if (!guid || !date || !party || items.length === 0) continue
+    const rec = { id: sha1(['invoice', guid].join('|')), voucherNo: tag(v, 'VOUCHERNUMBER'), date, party }
+    const via = tag(v, 'BASICSHIPPEDBY')
+    const doc = tag(v, 'BASICSHIPDOCUMENTNO')
+    if (via) rec.dispatchedThrough = via
+    if (doc) rec.dispatchDocNo = doc
+    rec.items = items
+    out.push(rec)
+  }
+  return out
+}
+
+/** AlterIDs found in a voucher export (for --probe). */
+export const alterIds = xml => [...clean(xml).matchAll(/<ALTERID>\s*(\d+)\s*<\/ALTERID>/gi)].map(m => Number(m[1]))
+
+/** Calendar-month chunks covering from..to (YYYY-MM-DD, inclusive), so a first load never asks Tally for a year at once. */
+export function monthRanges(from, to) {
+  const out = []
+  let [y, m, d] = from.split('-').map(Number)
+  const pad = n => String(n).padStart(2, '0')
+  for (;;) {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
+    const start = `${y}-${pad(m)}-${pad(d)}`
+    const end = `${y}-${pad(m)}-${pad(last)}`
+    if (end >= to) { out.push({ from: start, to }); return out }
+    out.push({ from: start, to: end })
+    m++; d = 1
+    if (m > 12) { m = 1; y++ }
+  }
+}
+
 // ── Change detection ──────────────────────────────────────────────────────────────────────────────────
 
 const fingerprint = rec => sha1(JSON.stringify(Object.keys(rec).sort().map(k => [k, rec[k]])))
@@ -153,4 +245,20 @@ export function diff(records, prev) {
   }
   const removed = Object.keys(prev).filter(id => !(id in next))
   return { upserts, removed, next, allIds: Object.keys(next) }
+}
+
+/**
+ * Like diff(), for a rolling window: only records dated on/after `from` can be reported as removed, because
+ * older ones were simply not asked for this time. `dates` maps id → date for everything already sent.
+ */
+export function diffWindow(records, prev, dates, from) {
+  const d = diff(records, prev)
+  const removed = d.removed.filter(id => (dates[id] ?? '') >= from)
+  const gone = new Set(removed)
+  const keep = {}
+  const nextDates = {}
+  for (const id of Object.keys(prev)) if (!(id in d.next) && !gone.has(id)) keep[id] = prev[id]
+  for (const id of Object.keys(dates)) if (!gone.has(id)) nextDates[id] = dates[id]
+  for (const r of records) nextDates[r.id] = r.date
+  return { upserts: d.upserts, removed, next: { ...keep, ...d.next }, nextDates, allIds: d.allIds }
 }

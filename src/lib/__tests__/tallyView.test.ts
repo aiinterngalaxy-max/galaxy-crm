@@ -27,3 +27,29 @@ describe('tallyView', () => {
     expect(searchRows([{ n: 'Acme' }, { n: 'Zed' }], 'ac', r => [r.n])).toEqual([{ n: 'Acme' }])
   })
 })
+
+import { invoiceSearchFields, viaOf, qtyLabel, totalQty, NOT_RECORDED, type TallyInvoice } from '../../modules/accounts/tallyView'
+
+describe('tallyView invoices', () => {
+  const inv: TallyInvoice = { id: 'a', voucherNo: '379', date: '2026-12-05', party: 'Naad Saiyed', dispatchedThrough: 'Self',
+    items: [{ name: 'Plastic Frame', description: 'Rose Gold', qty: 21, unit: 'Nos' }, { name: 'Back Box', qty: 3.5 }] }
+  it('how it was sent, with a label for blank', () => {
+    expect(viaOf(inv)).toBe('Self')
+    expect(viaOf({ ...inv, dispatchedThrough: undefined })).toBe(NOT_RECORDED)
+    expect(viaOf({ ...inv, dispatchedThrough: '  ' })).toBe(NOT_RECORDED)
+  })
+  it('search covers client, number, product, variant and dispatch', () => {
+    const hit = (q: string) => searchRows([inv], q, invoiceSearchFields).length === 1
+    expect(hit('naad')).toBe(true)
+    expect(hit('rose gold')).toBe(true)
+    expect(hit('back box')).toBe(true)
+    expect(hit('379')).toBe(true)
+    expect(hit('self')).toBe(true)
+    expect(hit('courier')).toBe(false)
+  })
+  it('quantities', () => {
+    expect(qtyLabel(inv.items[0])).toBe('21 Nos')
+    expect(qtyLabel(inv.items[1])).toBe('3.5')
+    expect(totalQty(inv)).toBe(24.5)
+  })
+})

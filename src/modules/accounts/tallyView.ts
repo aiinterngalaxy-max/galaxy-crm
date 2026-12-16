@@ -10,6 +10,23 @@ export interface TallyOutstanding {
   dueDate?: string
 }
 
+export interface TallyInvoiceItem {
+  name: string
+  description?: string
+  qty: number
+  unit?: string
+}
+
+export interface TallyInvoice {
+  id: string
+  voucherNo: string
+  date: string
+  party: string
+  dispatchedThrough?: string
+  dispatchDocNo?: string
+  items: TallyInvoiceItem[]
+}
+
 export interface TallyLedger {
   id: string
   name: string
@@ -70,3 +87,20 @@ export function ago(ms: number | undefined, now: number): string {
   const h = Math.round(m / 60)
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`
 }
+
+/** "How it was sent", as typed into Tally's Dispatched through; blank on many invoices. */
+export const NOT_RECORDED = 'Not recorded'
+export const viaOf = (inv: TallyInvoice): string => inv.dispatchedThrough?.trim() || NOT_RECORDED
+
+/** Every piece of text on an invoice that the search box should match. */
+export function invoiceSearchFields(inv: TallyInvoice): string[] {
+  return [inv.party, inv.voucherNo, viaOf(inv), inv.dispatchDocNo ?? '', ...inv.items.flatMap(i => [i.name, i.description ?? ''])]
+}
+
+/** "15 Nos", "6 Nos" — whole numbers without a trailing .00. */
+export function qtyLabel(i: TallyInvoiceItem): string {
+  const n = Number.isInteger(i.qty) ? String(i.qty) : String(Math.round(i.qty * 100) / 100)
+  return i.unit ? `${n} ${i.unit}` : n
+}
+
+export const totalQty = (inv: TallyInvoice): number => Math.round(inv.items.reduce((a, i) => a + i.qty, 0) * 100) / 100

@@ -1,12 +1,14 @@
 /**
  * Tally → CRM ingest (Accounts > Tally, read-only in the CRM).
  *
- * The sync agent (scripts/tally-sync) runs on the PC that has Tally Prime open, reads outstanding bills and
- * ledger balances, and POSTs only what changed here with header x-tally-secret. This endpoint is the only
- * writer of `tallyOutstandings`, `tallyLedgers` and `tallySync/status`; firestore.rules lets the CRM read them
- * and nothing else.
+ * The sync agent (scripts/tally-sync) runs on the PC that has Tally Prime open, reads outstanding bills, ledger
+ * balances and sales invoices, and POSTs only what changed here with header x-tally-secret. This endpoint is the
+ * only writer of `tallyOutstandings`, `tallyLedgers`, `tallyInvoices` and `tallySync/status`; firestore.rules lets
+ * the CRM read them and nothing else.
  *
- * Only a fixed list of fields per record is kept — anything else the agent sends is dropped.
+ * Only a fixed list of fields per record is kept — anything else the agent sends is dropped. An invoice is just
+ * client, date, number, "dispatched through", dispatch doc no and its stock lines (item, description line,
+ * quantity, unit): no amounts, addresses or tax lines.
  *
  * Needs TALLY_SYNC_SECRET and FIREBASE_SERVICE_ACCOUNT_JSON (Vercel → Environment Variables).
  * Self-contained on purpose: files under api/ are bundled one by one.
@@ -17,10 +19,11 @@ import { initializeApp, getApps, cert, type App } from 'firebase-admin/app'
 import { getFirestore, type Firestore } from 'firebase-admin/firestore'
 
 type Obj = Record<string, unknown>
-type Kind = 'outstandings' | 'ledgers'
+type Kind = 'outstandings' | 'ledgers' | 'invoices'
 
-const COLLECTION: Record<Kind, string> = { outstandings: 'tallyOutstandings', ledgers: 'tallyLedgers' }
+const COLLECTION: Record<Kind, string> = { outstandings: 'tallyOutstandings', ledgers: 'tallyLedgers', invoices: 'tallyInvoices' }
 const MAX_UPSERTS = 2000
+const MAX_ITEMS = 200
 const MAX_IDS = 50_000
 
 const ID = /^[a-f0-9]{40}$/
@@ -55,6 +58,33 @@ export function cleanLedger(r: Obj): Obj | null {
   return { id, name, group, balance, side }
 }
 
+/** Keeps the whitelisted fields of one invoice (client, date, dispatch, stock lines), or null if invalid. */
+export function cleanInvoice(r: Obj): Obj | null {
+  const id = typeof r.id === 'string' && ID.test(r.id) ? r.id : undefined
+  const party = str(r.party, 200)
+  const date = typeof r.date === 'string' && DATE.test(r.date) ? r.date : undefined
+  const voucherNo = typeof r.voucherNo === 'string' && r.voucherNo.length <= 50 ? r.voucherNo.trim() : undefined
+  if (!id || !party || !date || voucherNo === undefined || !Array.isArray(r.items) || r.items.length === 0 || r.items.length > MAX_ITEMS) return null
+  const items: Obj[] = []
+  for (const raw of r.items as Obj[]) {
+    const name = str(raw?.name, 200)
+    const qty = num(raw?.qty)
+    if (!name || qty === undefined || qty <= 0) return null
+    const it: Obj = { name, qty }
+    const description = str(raw.description, 300)
+    const unit = str(raw.unit, 20)
+    if (description) it.description = description
+    if (unit) it.unit = unit
+    items.push(it)
+  }
+  const out: Obj = { id, voucherNo, date, party, items }
+  const via = str(r.dispatchedThrough, 100)
+  const doc = str(r.dispatchDocNo, 100)
+  if (via) out.dispatchedThrough = via
+  if (doc) out.dispatchDocNo = doc
+  return out
+}
+
 export function secretMatches(given: unknown, expected: string | undefined): boolean {
   if (!expected || typeof given !== 'string') return false
   const a = Buffer.from(given)
@@ -87,7 +117,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   const body = (req.body ?? {}) as Obj
   const kind = body.kind
-  if (kind !== 'heartbeat' && kind !== 'outstandings' && kind !== 'ledgers') return res.status(400).json({ error: 'Unknown kind' })
+  if (kind !== 'heartbeat' && kind !== 'outstandings' && kind !== 'ledgers' && kind !== 'invoices') return res.status(400).json({ error: 'Unknown kind' })
 
   try {
     const db = getDb()
@@ -97,7 +127,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (kind !== 'heartbeat') {
       const col = db.collection(COLLECTION[kind])
-      const clean = kind === 'outstandings' ? cleanOutstanding : cleanLedger
+      const clean = kind === 'outstandings' ? cleanOutstanding : kind === 'ledgers' ? cleanLedger : cleanInvoice
       const upserts = Array.isArray(body.upserts) ? (body.upserts as Obj[]) : []
       if (upserts.length > MAX_UPSERTS) return res.status(413).json({ error: `At most ${MAX_UPSERTS} records per request` })
       const good = upserts.map(u => clean(u ?? {})).filter((u): u is Obj => u !== null)
@@ -119,7 +149,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (all.length === 0) return res.status(400).json({ error: 'Refusing to reconcile against an empty list' })
         if (all.length > MAX_IDS || all.some(id => typeof id !== 'string' || !ID.test(id))) return res.status(400).json({ error: 'Invalid allIds' })
         const keep = new Set(all as string[])
-        const existing = await col.select().get()
+        // Invoices are synced as a rolling window, so only those dated on/after reconcileFrom can be stale.
+        let scope: FirebaseFirestore.Query = col
+        if (kind === 'invoices') {
+          if (typeof body.reconcileFrom !== 'string' || !DATE.test(body.reconcileFrom)) return res.status(400).json({ error: 'reconcileFrom (YYYY-MM-DD) required for invoices' })
+          scope = col.where('date', '>=', body.reconcileFrom)
+        }
+        const existing = await scope.select().get()
         for (const d of existing.docs) if (!keep.has(d.id)) { ops.push(b => b.delete(d.ref)); deleted++ }
       }
       await commit(db, ops)

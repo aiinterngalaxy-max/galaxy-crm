@@ -359,6 +359,10 @@ service cloud.firestore {
       allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
       allow write: if false;
     }
+    match /tallyInvoices/{id} {
+      allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+      allow write: if false;
+    }
     match /tallySync/{id} {
       allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
       allow write: if false;
