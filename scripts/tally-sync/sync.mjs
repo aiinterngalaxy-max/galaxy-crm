@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   billsRequest, ledgersRequest, companiesRequest, invoicesRequest, parseBills, parseLedgers, parseCompanies,
-  parseInvoices, alterIds, monthRanges, tallyError, diff, diffWindow,
+  parseInvoices, alterIds, monthRanges, vouchersBasicRequest, dayBookRequest, tallyError, diff, diffWindow,
 } from './lib.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -83,26 +83,40 @@ async function fetchInvoices(from, to) {
   return [...new Map(out.map(r => [r.id, r])).values()] // one row per voucher, whatever Tally returned
 }
 
-/** Read-only checks to run once on the Tally PC. Sends nothing to the CRM. */
+/** Read-only checks to run once on the Tally PC. Sends nothing to the CRM; writes everything to probe-output.txt. */
 async function probe() {
   const to = today(), from = daysAgo(14)
-  const xml = await tally(invoicesRequest({ company: cfg.company, from, to }))
-  const parsed = parseInvoices(xml)
-  const ids = alterIds(xml)
-  console.log(`\n1) Sales invoices ${from} → ${to}: ${parsed.length} read, ${ids.length} AlterID value(s) seen`)
-  console.log(JSON.stringify(parsed.slice(0, 3), null, 2))
-  const dates = parsed.map(p => p.date).sort()
-  if (dates.length) console.log(`   Dates returned: ${dates[0]} … ${dates[dates.length - 1]} (asked for ${from} … ${to}) ${dates[0] < from || dates[dates.length - 1] > to ? '→ OUTSIDE the range: Tally ignored the date filter, tell me' : '→ date filter respected'}`)
-  if (parsed.length === 0) console.log('   Nothing parsed. Check the raw XML below: the tag names may differ on this Tally version.')
-  const block = xml.match(/<VOUCHER\b[\s\S]*?<\/VOUCHER>/)
-  console.log('\n2) Raw XML of the first voucher (send this if anything above looks wrong):\n' + (block ? block[0].slice(0, 4000) : xml.slice(0, 2000)))
+  const lines = []
+  const out = (...a) => { const t = a.join(' '); console.log(t); lines.push(t) }
+  const tryRequest = async (label, file, xml) => {
+    out(`\n=== ${label} (${from} → ${to}) ===`)
+    try {
+      const raw = await fetch(cfg.tallyUrl, { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body: xml, signal: AbortSignal.timeout(120_000) }).then(r => r.text())
+      writeFileSync(join(here, file), raw)
+      const parsed = parseInvoices(raw)
+      const types = {}
+      for (const m of raw.matchAll(/(?:VOUCHERTYPENAME>|VCHTYPE=")([^<"]+)/g)) types[m[1]] = (types[m[1]] ?? 0) + 1
+      out(`reply: ${raw.length} characters, saved to ${file}`)
+      out(`<VOUCHER tags: ${(raw.match(/<VOUCHER\b/g) ?? []).length}, invoices parsed: ${parsed.length}, AlterIDs seen: ${alterIds(raw).length}`)
+      out(`voucher types seen: ${JSON.stringify(types)}`)
+      const dates = parsed.map(p => p.date).sort()
+      if (dates.length) out(`dates returned: ${dates[0]} … ${dates[dates.length - 1]}`)
+      if (parsed.length) out('first parsed invoice: ' + JSON.stringify(parsed[0]))
+      out('first 1500 characters of the reply:\n' + raw.slice(0, 1500))
+      return { raw, parsed }
+    } catch (e) { out('FAILED: ' + e.message); return null }
+  }
+  const a = await tryRequest('A. collection with stock lines', 'probe-A.xml', invoicesRequest({ company: cfg.company, from, to }))
+  await tryRequest('B. plain voucher list (no stock lines)', 'probe-B.xml', vouchersBasicRequest({ company: cfg.company, from, to }))
+  await tryRequest('C. Day Book report', 'probe-C.xml', dayBookRequest({ company: cfg.company, from, to }))
+  const ids = a ? alterIds(a.raw) : []
   if (ids.length >= 2) {
-    const sorted = [...ids].sort((a, b) => a - b)
-    const pivot = sorted[Math.floor(sorted.length / 2)]
-    const filtered = alterIds(await tally(invoicesRequest({ company: cfg.company, from, to, alterAbove: pivot })))
-    const ok = filtered.length > 0 && filtered.length < ids.length && filtered.every(n => n > pivot)
-    console.log(`\n3) AlterID filter (> ${pivot}): ${filtered.length} of ${ids.length} returned → ${ok ? 'WORKS on this Tally' : 'NOT confirmed — the agent keeps using the date window instead'}`)
-  } else console.log('\n3) AlterID filter: not enough vouchers/AlterIDs in the last 14 days to test.')
+    const sorted = [...ids].sort((x, y) => x - y), pivot = sorted[Math.floor(sorted.length / 2)]
+    const f = alterIds(await tally(invoicesRequest({ company: cfg.company, from, to, alterAbove: pivot })))
+    out(`\nAlterID filter (> ${pivot}): ${f.length} of ${ids.length} returned`)
+  }
+  writeFileSync(join(here, 'probe-output.txt'), lines.join('\n'))
+  console.log('\nSaved everything to probe-output.txt — send me that file (or paste its contents).')
 }
 
 async function collect() {

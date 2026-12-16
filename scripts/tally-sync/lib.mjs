@@ -58,6 +58,25 @@ export function invoicesRequest({ company, from, to, alterAbove }) {
   }, company)
 }
 
+/** Plainest possible voucher list (no stock lines): tells us whether a basic Voucher collection works at all. */
+export function vouchersBasicRequest({ company, from, to }) {
+  const name = 'GalaxyVouchersBasic'
+  return envelope({
+    header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
+    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
+    desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
+      `<FETCH>GUID, AlterID, Date, VoucherNumber, VoucherTypeName, PartyLedgerName</FETCH></COLLECTION></TDLMESSAGE></TDL>`,
+  }, company)
+}
+
+/** Tally's own Day Book report, exploded so each voucher comes with its stock lines. */
+export function dayBookRequest({ company, from, to }) {
+  return envelope({
+    header: `<TYPE>Data</TYPE><ID>Day Book</ID>`,
+    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE><EXPLODEFLAG>Yes</EXPLODEFLAG>`,
+  }, company)
+}
+
 /** Lists the open companies; used to tell "Tally is up" from "the company isn't loaded". */
 export function companiesRequest() {
   return envelope({
