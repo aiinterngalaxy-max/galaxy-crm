@@ -883,7 +883,7 @@ useEffect(() => {
 | PDF export for BOQ/Quotation | `pdfUrl` field exists | Generator not implemented |
 | Push notifications | Not implemented | Only in-app Firestore notifications |
 | Audio transcription for site reports | `audioUrl`/`transcription` fields exist | UI not built |
-| Tally integration for invoices | `tallyReference` field exists | Not implemented |
+| Tally integration | Read-only mirror of outstandings + ledger balances (Accounts → Tally), agent in `scripts/tally-sync`, ingest `api/tally-sync.ts` | Built — `tallyReference` on invoices still unused |
 
 ---
 

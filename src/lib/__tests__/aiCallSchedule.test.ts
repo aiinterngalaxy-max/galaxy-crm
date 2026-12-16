@@ -9,12 +9,12 @@ const root = resolve(__dirname, '../../..')
 const read = (f: string) => readFileSync(resolve(root, f), 'utf8')
 
 describe('automatic AI calls: 9:30 PM daily call only', () => {
-  it('Vercel runs only the daily-calls crons: queue in the 8:30 PM hour, fallback in the 9:30 PM hour (IST)', () => {
-    const crons = JSON.parse(read('vercel.json')).crons
-    expect(crons).toEqual([
-      { path: '/api/vapi/daily-calls?run=queue', schedule: '0 15 * * *' }, // fires 8:30–9:29 PM IST
-      { path: '/api/vapi/daily-calls', schedule: '0 16 * * *' },           // fires 9:30–10:29 PM IST
-    ])
+  it('Vercel runs no crons: the calls are triggered by pinging the API (GitHub workflows), never by a Vercel cron', () => {
+    // Vercel's Hobby-plan cron can fire anywhere in its hour or be skipped, so the daily call moved to
+    // .github/workflows/daily-call.yml (and the call-back campaign to callback-retry.yml). A cron here would
+    // double-trigger the handler outside the workflows' control.
+    expect(JSON.parse(read('vercel.json')).crons).toBeUndefined()
+    expect(read('.github/workflows/daily-call.yml')).toContain('/api/vapi/daily-calls')
   })
 
   it('daily calls are due at exactly 9:30 PM IST, and never dialed early', () => {
@@ -26,16 +26,23 @@ describe('automatic AI calls: 9:30 PM daily call only', () => {
     // before its time, only queue when the voice server will hold the call until notBefore
     expect(api).toMatch(/istMinutes < slot && !canHoldCalls/)
     const main = read('voice-server/main.py')
-    expect(main).toMatch(/VERSION = "1\.1\.0"/)
+    // the voice server must be at least 1.1.0 (the first version that honours notBefore); it has moved on since
+    const [maj, min] = (main.match(/^VERSION = "(\d+)\.(\d+)\.\d+"/m) ?? []).slice(1).map(Number)
+    expect(maj > 1 || (maj === 1 && min >= 1)).toBe(true)
     expect(main).toContain('loop.call_later(wait, jobs.put_nowait, call_id)')
   })
 
-  it('per-employee call times: Dheeraj 6:00+6:30 PM, Shahid 10:00 PM, Sufiyan 10:30 PM, Majid 10:30+11:00 PM; retry only if unanswered', () => {
+  it('per-employee first-call times: Dheeraj 6:00 PM, Darshan 8:30 PM, Shahid 10:00 PM, Sufiyan and Majid 10:30 PM; one retry an hour later, only if unanswered', () => {
     const api = read('api/vapi/[action].ts')
-    expect(api).toContain('slots: [18 * 60, 18 * 60 + 30]')
-    expect(api).toMatch(/shah\[ie\]\+d\/, slots: \[22 \* 60\] \}/)
-    expect(api).toMatch(/\^suf\/, slots: \[22 \* 60 \+ 30\] \}/)
-    expect(api).toContain('slots: [22 * 60 + 30, 23 * 60]')
+    expect(api).toContain('{ name: /^dh[ie]+raj/, slots: [18 * 60] }')
+    expect(api).toContain('{ name: /^darsh?an/, slots: [20 * 60 + 30] }')
+    expect(api).toContain('{ name: /^shah[ie]+d/, slots: [22 * 60] }')
+    expect(api).toContain('{ name: /^suf/, slots: [22 * 60 + 30] }')
+    expect(api).toContain('{ name: /^maj[ie]+d/, slots: [22 * 60 + 30] }')
+    // the retry is not a second fixed time: it is exactly one hour after the last attempt
+    expect(api).toContain('const CALLBACK_RETRY_MS = 60 * 60 * 1000')
+    expect(api).toContain('notBefore: new Date(dueMs + CALLBACK_RETRY_MS).toISOString()')
+    // and in the daily-calls handler a retry slot is only used when the previous call went unanswered
     expect(api).toContain("prev.status !== 'ended'")
     expect(api).toContain('prev.answered === true')
     expect(api).toContain("'skipped-answered-no-retry'")

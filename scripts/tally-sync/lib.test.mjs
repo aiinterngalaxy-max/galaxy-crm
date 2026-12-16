@@ -1,0 +1,153 @@
+import { describe, it, expect } from 'vitest'
+import { parseBills, parseLedgers, parseCompanies, isoDate, amount, diff, tallyError, billsRequest, ledgersRequest } from './lib.mjs'
+
+const BILLS = `<ENVELOPE>
+<BILLFIXED><BILLDATE>1-Apr-2026</BILLDATE><BILLREF>INV/001</BILLREF><BILLPARTY>Acme &amp; Co</BILLPARTY></BILLFIXED>
+<BILLCL>-12,345.50</BILLCL><BILLDUE>30-Apr-2026</BILLDUE><BILLOVERDUE>20</BILLOVERDUE>
+<BILLFIXED><BILLDATE>5-May-26</BILLDATE><BILLREF>INV/002</BILLREF><BILLPARTY>Zed</BILLPARTY></BILLFIXED>
+<BILLCL>800.00</BILLCL>
+<BILLFIXED><BILLDATE>5-May-26</BILLDATE><BILLREF>PAID</BILLREF><BILLPARTY>Zed</BILLPARTY></BILLFIXED>
+<BILLCL>0.00</BILLCL>
+</ENVELOPE>`
+
+describe('tally parsing', () => {
+  it('reads pending bills, keeps magnitude, decodes names, skips zero balances', () => {
+    const r = parseBills(BILLS, 'receivable')
+    expect(r).toHaveLength(2)
+    expect(r[0]).toMatchObject({ party: 'Acme & Co', billRef: 'INV/001', pending: 12345.5, billDate: '2026-04-01', dueDate: '2026-04-30', kind: 'receivable' })
+    expect(r[1].dueDate).toBeUndefined()
+    expect(r[1].billDate).toBe('2026-05-05')
+    expect(r[0].id).toMatch(/^[a-f0-9]{40}$/)
+  })
+  it('keeps only whitelisted fields', () => {
+    expect(Object.keys(parseBills(BILLS, 'payable')[0]).sort()).toEqual(['billDate', 'billRef', 'dueDate', 'id', 'kind', 'party', 'pending'])
+  })
+  it('reads ledgers; negative = Dr', () => {
+    const xml = `<ENVELOPE><LEDGER NAME="Cash"><PARENT>Cash-in-Hand</PARENT><CLOSINGBALANCE>-5,000.00</CLOSINGBALANCE></LEDGER>
+      <LEDGER NAME="Vendor X"><CLOSINGBALANCE>250.25</CLOSINGBALANCE></LEDGER></ENVELOPE>`
+    const l = parseLedgers(xml, 'Bank Accounts')
+    expect(l.map(x => [x.name, x.balance, x.side, x.group])).toEqual([['Cash', 5000, 'Dr', 'Bank Accounts'], ['Vendor X', 250.25, 'Cr', 'Bank Accounts']])
+    expect(Object.keys(l[0]).sort()).toEqual(['balance', 'group', 'id', 'name', 'side'])
+  })
+  it('strips illegal control chars Tally emits', () => {
+    expect(parseBills(BILLS.replace('Zed', 'Z&#4;ed'), 'receivable')[1].party).toBe('Zed')
+  })
+  it('dates and amounts', () => {
+    expect(isoDate('20260401')).toBe('2026-04-01')
+    expect(isoDate('31-Feb-2026')).toBeUndefined()
+    expect(isoDate('')).toBeUndefined()
+    expect(amount('1,200.00 Cr')).toBe(1200)
+    expect(amount('')).toBeUndefined()
+  })
+  it('companies and errors', () => {
+    expect(parseCompanies('<COMPANY NAME="x"><NAME>Galaxy Home</NAME></COMPANY>')).toEqual(['Galaxy Home'])
+    expect(tallyError('<RESPONSE><LINEERROR>Could not set SVCurrentCompany</LINEERROR></RESPONSE>')).toContain('SVCurrentCompany')
+  })
+  it('requests are export-only and escape input', () => {
+    expect(billsRequest('receivable', 'A & B')).toContain('<TALLYREQUEST>Export</TALLYREQUEST>')
+    expect(billsRequest('receivable', 'A & B')).toContain('A &amp; B')
+    expect(ledgersRequest('Sundry Debtors')).not.toMatch(/Import/i)
+  })
+})
+
+describe('diff', () => {
+  const a = { id: 'a', party: 'P', pending: 1 }
+  const b = { id: 'b', party: 'Q', pending: 2 }
+  it('first run sends everything', () => expect(diff([a, b], {}).upserts).toHaveLength(2))
+  it('second run sends only changes and removals', () => {
+    const first = diff([a, b], {})
+    const second = diff([{ ...a, pending: 9 }], first.next)
+    expect(second.upserts).toEqual([{ ...a, pending: 9 }])
+    expect(second.removed).toEqual(['b'])
+    expect(diff([a, b], first.next).upserts).toEqual([])
+  })
+})
+
+// ── Invoices ─────────────────────────────────────────────────────────────────────────────────────────────
+// Modelled on real invoices 378 (Courier, 8 stock lines + "GST Apply" + round-off ledger lines), 360/374 (no
+// dispatch) and 379 (Self). The XML tag names are the documented Tally ones; confirm them with `--probe`.
+import { parseInvoices, alterIds, quantity, monthRanges, diffWindow, invoicesRequest } from './lib.mjs'
+
+const line = (name, qty, desc) => `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${name}</STOCKITEMNAME>` +
+  (desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${desc}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : '') +
+  `<BILLEDQTY>${qty}</BILLEDQTY><AMOUNT>-1.00</AMOUNT><ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>Sales</LEDGERNAME></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`
+const voucher = (o, lines) => `<VOUCHER VCHTYPE="Sales" ACTION="Create"><GUID>${o.guid}</GUID><ALTERID>${o.alter}</ALTERID>` +
+  `<DATE>${o.date}</DATE><VOUCHERNUMBER>${o.no}</VOUCHERNUMBER><PARTYLEDGERNAME>${o.party}</PARTYLEDGERNAME>` +
+  `${o.via ? `<BASICSHIPPEDBY>${o.via}</BASICSHIPPEDBY>` : ''}${o.cancelled ? '<ISCANCELLED>Yes</ISCANCELLED>' : ''}` +
+  `${lines}<LEDGERENTRIES.LIST><LEDGERNAME>GST Apply</LEDGERNAME><AMOUNT>2478.00</AMOUNT></LEDGERENTRIES.LIST></VOUCHER>`
+
+const INV378 = voucher({ guid: 'g-378', alter: 900, date: '20261204', no: '378', party: 'Ashish Diwan', via: 'Courier' },
+  line('Switch', '15.00 Nos', '6A') + line('Switch', '10.00 Nos', '16A') + line('6A Socket - Norisys', '10.00 Nos') +
+  line('Plates', '6.00 Nos', 'Plate 2 Module'))
+const INV379 = voucher({ guid: 'g-379', alter: 905, date: '20261205', no: '379', party: 'Naad Saiyed', via: 'Self' },
+  line('Plastic Frame', '21.00 Nos.', 'Rose Gold') + line('Back Box', '3.00 Nos.'))
+const INV360 = voucher({ guid: 'g-360', alter: 880, date: '20261204', no: '360', party: 'Naad Saiyed' }, line('Back Box', '3.00 Nos.', 'Back Box'))
+
+describe('invoice parsing', () => {
+  const r = parseInvoices(`<ENVELOPE>${INV378}${INV379}${INV360}</ENVELOPE>`)
+  it('reads client, date, number and how it was sent', () => {
+    expect(r.map(x => [x.voucherNo, x.party, x.date, x.dispatchedThrough])).toEqual([
+      ['378', 'Ashish Diwan', '2026-12-04', 'Courier'], ['379', 'Naad Saiyed', '2026-12-05', 'Self'], ['360', 'Naad Saiyed', '2026-12-04', undefined]])
+  })
+  it('keeps stock lines only: product, its description line, quantity, unit (GST/round-off ledgers never appear)', () => {
+    expect(r[0].items).toEqual([
+      { name: 'Switch', description: '6A', qty: 15, unit: 'Nos' },
+      { name: 'Switch', description: '16A', qty: 10, unit: 'Nos' },
+      { name: '6A Socket - Norisys', qty: 10, unit: 'Nos' },
+      { name: 'Plates', description: 'Plate 2 Module', qty: 6, unit: 'Nos' },
+    ])
+    expect(JSON.stringify(r)).not.toMatch(/GST|2478|AMOUNT|Sales/)
+    expect(r[1].items[0].unit).toBe('Nos') // "Nos." and "Nos" are the same unit
+  })
+  it('whitelist: nothing but the agreed fields', () => {
+    expect(Object.keys(r[0]).sort()).toEqual(['date', 'dispatchedThrough', 'id', 'items', 'party', 'voucherNo'])
+    expect(Object.keys(r[2]).sort()).toEqual(['date', 'id', 'items', 'party', 'voucherNo'])
+  })
+  it('skips cancelled vouchers, vouchers with no stock lines, and ones with no GUID', () => {
+    const cancelled = voucher({ guid: 'g-x', alter: 1, date: '20261201', no: '1', party: 'P', cancelled: true }, line('A', '1 Nos'))
+    const noStock = voucher({ guid: 'g-y', alter: 2, date: '20261201', no: '2', party: 'P' }, '')
+    const noGuid = INV360.replace('<GUID>g-360</GUID>', '')
+    expect(parseInvoices(cancelled + noStock + noGuid)).toEqual([])
+  })
+  it('ids are stable per voucher (GUID), not per invoice number', () => {
+    expect(parseInvoices(INV360)[0].id).toBe(r[2].id)
+    expect(new Set(r.map(x => x.id)).size).toBe(3)
+  })
+  it('alter ids, quantities, month chunks', () => {
+    expect(alterIds(INV378 + INV379)).toEqual([900, 905])
+    expect(quantity('6.00 Nos.')).toEqual({ qty: 6, unit: 'Nos' })
+    expect(quantity('abc')).toBeUndefined()
+    expect(monthRanges('2026-10-15', '2026-12-16')).toEqual([
+      { from: '2026-10-15', to: '2026-10-31' }, { from: '2026-11-01', to: '2026-11-30' }, { from: '2026-12-01', to: '2026-12-16' }])
+  })
+  it('request asks for dispatch + stock lines but never amounts or addresses', () => {
+    const x = invoicesRequest({ from: '2026-12-01', to: '2026-12-16' })
+    expect(x).toContain('BasicShippedBy')
+    expect(x).toContain('AllInventoryEntries.StockItemName')
+    expect(x).not.toMatch(/Amount|Address|Rate/i)
+    expect(x).toContain('<TALLYREQUEST>Export</TALLYREQUEST>')
+    expect(invoicesRequest({ from: '2026-12-01', to: '2026-12-16', alterAbove: 7 })).toContain('$AlterID &gt; 7')
+  })
+})
+
+describe('diffWindow (rolling window)', () => {
+  const a = { id: 'a', date: '2026-12-01', party: 'A' }
+  const b = { id: 'b', date: '2026-12-10', party: 'B' }
+  const old = { id: 'old', date: '2026-01-05', party: 'Old' }
+  const prev = { a: 'fa', b: 'fb', old: 'fo' }
+  const dates = { a: '2026-12-01', b: '2026-12-10', old: '2026-01-05' }
+  it('removes only invoices inside the window; older ones (not asked for) are left alone', () => {
+    const w = diffWindow([a], prev, dates, '2026-11-01')
+    expect(w.removed).toEqual(['b'])
+    expect(Object.keys(w.next).sort()).toEqual(['a', 'old'])
+    expect(w.nextDates.old).toBe('2026-01-05')
+    expect(w.nextDates.b).toBeUndefined()
+  })
+  it('sends only what changed', () => {
+    const first = diffWindow([a, b], {}, {}, '2026-11-01')
+    expect(first.upserts).toHaveLength(2)
+    const again = diffWindow([a, { ...b, party: 'B2' }], first.next, first.nextDates, '2026-11-01')
+    expect(again.upserts).toEqual([{ ...b, party: 'B2' }])
+    expect(again.removed).toEqual([])
+  })
+})

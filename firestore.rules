@@ -348,6 +348,25 @@ service cloud.firestore {
     match /fedexCharges/{trackingNumber} {
       allow read, write: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
     }
+    // Tally Prime mirror (Accounts > Tally): outstanding bills, ledger balances and the sync heartbeat.
+    // READ-ONLY for every user — only api/tally-sync.ts (admin SDK, bypasses rules) writes. Same roles as the
+    // rest of Accounts, so a page visible in the nav is never denied its data.
+    match /tallyOutstandings/{id} {
+      allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+      allow write: if false;
+    }
+    match /tallyLedgers/{id} {
+      allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+      allow write: if false;
+    }
+    match /tallyInvoices/{id} {
+      allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+      allow write: if false;
+    }
+    match /tallySync/{id} {
+      allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+      allow write: if false;
+    }
     match /accountDocuments/{docId} {
       allow read, write: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
     }

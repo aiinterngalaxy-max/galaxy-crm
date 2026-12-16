@@ -58,3 +58,8 @@ render-server/test-*.mp4
 
 # Loose secret scratch file found sitting untracked at repo root — never commit it
 .cron_secret.tmp
+
+# Tally sync agent: secret + local state
+scripts/tally-sync/config.json
+scripts/tally-sync/state.json
+scripts/tally-sync/*.log
