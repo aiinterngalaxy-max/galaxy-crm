@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseBills, parseLedgers, parseCompanies, isoDate, amount, diff, tallyError, billsRequest, ledgersRequest } from './lib.mjs'
+import { readBills, readLedgers, crossCheck, parseBills, parseLedgers, parseCompanies, isoDate, amount, diff, tallyError, billsRequest, ledgersRequest } from './lib.mjs'
 
 const BILLS = `<ENVELOPE>
 <BILLFIXED><BILLDATE>1-Apr-2026</BILLDATE><BILLREF>INV/001</BILLREF><BILLPARTY>Acme &amp; Co</BILLPARTY></BILLFIXED>
@@ -66,7 +66,7 @@ describe('diff', () => {
 // ── Invoices ─────────────────────────────────────────────────────────────────────────────────────────────
 // Modelled on real invoices 378 (Courier, 8 stock lines + "GST Apply" + round-off ledger lines), 360/374 (no
 // dispatch) and 379 (Self). The XML tag names are the documented Tally ones; confirm them with `--probe`.
-import { parseInvoices, alterIds, quantity, monthRanges, diffWindow, invoicesRequest } from './lib.mjs'
+import { parseInvoices, alterIds, maxAlterId, quantity, invoicesRequest } from './lib.mjs'
 
 const line = (name, qty, desc) => `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${name}</STOCKITEMNAME>` +
   (desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${desc}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : '') +
@@ -113,41 +113,62 @@ describe('invoice parsing', () => {
     expect(parseInvoices(INV360)[0].id).toBe(r[2].id)
     expect(new Set(r.map(x => x.id)).size).toBe(3)
   })
-  it('alter ids, quantities, month chunks', () => {
+  it('alter ids and quantities', () => {
     expect(alterIds(INV378 + INV379)).toEqual([900, 905])
+    expect(maxAlterId(INV378 + INV379)).toBe(905)
+    expect(maxAlterId('<ENVELOPE/>')).toBe(0)
     expect(quantity('6.00 Nos.')).toEqual({ qty: 6, unit: 'Nos' })
     expect(quantity('abc')).toBeUndefined()
-    expect(monthRanges('2026-10-15', '2026-12-16')).toEqual([
-      { from: '2026-10-15', to: '2026-10-31' }, { from: '2026-11-01', to: '2026-11-30' }, { from: '2026-12-01', to: '2026-12-16' }])
   })
   it('request asks for dispatch + stock lines but never amounts or addresses', () => {
-    const x = invoicesRequest({ from: '2026-12-01', to: '2026-12-16' })
+    const x = invoicesRequest({})
     expect(x).toContain('BasicShippedBy')
     expect(x).toContain('AllInventoryEntries.StockItemName')
     expect(x).not.toMatch(/Amount|Address|Rate/i)
     expect(x).toContain('<TALLYREQUEST>Export</TALLYREQUEST>')
-    expect(invoicesRequest({ from: '2026-12-01', to: '2026-12-16', alterAbove: 7 })).toContain('$AlterID &gt; 7')
+    expect(x).not.toMatch(/SVFROMDATE|SVTODATE/) // Tally ignores them for this request; none are sent
+    expect(x).not.toContain('GalaxyNewer')
+    expect(invoicesRequest({ alterAbove: 7 })).toContain('$AlterID &gt; 7')
   })
 })
 
-describe('diffWindow (rolling window)', () => {
-  const a = { id: 'a', date: '2026-12-01', party: 'A' }
-  const b = { id: 'b', date: '2026-12-10', party: 'B' }
-  const old = { id: 'old', date: '2026-01-05', party: 'Old' }
-  const prev = { a: 'fa', b: 'fb', old: 'fo' }
-  const dates = { a: '2026-12-01', b: '2026-12-10', old: '2026-01-05' }
-  it('removes only invoices inside the window; older ones (not asked for) are left alone', () => {
-    const w = diffWindow([a], prev, dates, '2026-11-01')
-    expect(w.removed).toEqual(['b'])
-    expect(Object.keys(w.next).sort()).toEqual(['a', 'old'])
-    expect(w.nextDates.old).toBe('2026-01-05')
-    expect(w.nextDates.b).toBeUndefined()
+describe('voucher fallbacks and probe report', () => {
+  const noGuidTag = `<ENVELOPE><COLLECTION><VOUCHER REMOTEID="abc-0000001" VCHTYPE="Sales" ACTION="Create"><DATE TYPE="Date">20261204</DATE><VOUCHERNUMBER TYPE="String">378</VOUCHERNUMBER><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME TYPE="String">Ashish Diwan</PARTYLEDGERNAME><ALTERID TYPE="Number"> 900</ALTERID>` +
+    `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Switch</STOCKITEMNAME><BILLEDQTY> 15.00 Nos</BILLEDQTY></ALLINVENTORYENTRIES.LIST></VOUCHER></COLLECTION></ENVELOPE>`
+  it('uses the REMOTEID attribute when there is no GUID tag, and reads tags that carry TYPE attributes', () => {
+    const [r] = parseInvoices(noGuidTag)
+    expect(r).toMatchObject({ voucherNo: '378', party: 'Ashish Diwan', date: '2026-12-04', items: [{ name: 'Switch', qty: 15, unit: 'Nos' }] })
+    expect(alterIds(noGuidTag)).toEqual([900])
   })
-  it('sends only what changed', () => {
-    const first = diffWindow([a, b], {}, {}, '2026-11-01')
-    expect(first.upserts).toHaveLength(2)
-    const again = diffWindow([a, { ...b, party: 'B2' }], first.next, first.nextDates, '2026-11-01')
-    expect(again.upserts).toEqual([{ ...b, party: 'B2' }])
-    expect(again.removed).toEqual([])
+  it('report lists tag names and the key values', async () => {
+    const { voucherReport } = await import('./lib.mjs')
+    const rep = voucherReport(noGuidTag)
+    expect(rep).toContain('tag names')
+    expect(rep).toContain('ALLINVENTORYENTRIES.LIST')
+    expect(rep).toContain('PARTYLEDGERNAME=Ashish Diwan')
+    expect(rep).toContain('first stock line: name=Switch qty=15.00 Nos')
+    expect(voucherReport('<ENVELOPE/>')).toMatch(/no Sales voucher/)
+  })
+})
+
+describe('bills vs ledgers cross-check', () => {
+  const bills = readBills(`<ENVELOPE>
+<BILLFIXED><BILLDATE>1-Apr-2026</BILLDATE><BILLREF>1</BILLREF><BILLPARTY>Acme</BILLPARTY></BILLFIXED><BILLCL>-1,000.00</BILLCL>
+<BILLFIXED><BILLDATE>2-Apr-2026</BILLDATE><BILLREF>2</BILLREF><BILLPARTY>Acme</BILLPARTY></BILLFIXED><BILLCL>-500.00</BILLCL>
+<BILLFIXED><BILLDATE>3-Apr-2026</BILLDATE><BILLREF>3</BILLREF><BILLPARTY>Zed</BILLPARTY></BILLFIXED><BILLCL>300.00</BILLCL>
+<BILLFIXED><BILLDATE>3-Apr-2026</BILLDATE><BILLREF>4</BILLREF><BILLPARTY>Ghost</BILLPARTY></BILLFIXED><BILLCL>-5.00</BILLCL></ENVELOPE>`)
+  const ledgers = readLedgers(`<ENVELOPE><LEDGER NAME="Acme"><PARENT>Sundry Debtors</PARENT><CLOSINGBALANCE>-1,500.00</CLOSINGBALANCE></LEDGER>
+<LEDGER NAME="Zed"><PARENT>Sundry Debtors</PARENT><CLOSINGBALANCE>-200.00</CLOSINGBALANCE></LEDGER>
+<LEDGER NAME="Idle"><PARENT>Sundry Debtors</PARENT><CLOSINGBALANCE>-40.00</CLOSINGBALANCE></LEDGER></ENVELOPE>`)
+  it('keeps the sign and the parent', () => {
+    expect(bills.map(b => b.signed)).toEqual([-1000, -500, 300, -5])
+    expect(ledgers[0]).toMatchObject({ name: 'Acme', parent: 'Sundry Debtors', signed: -1500 })
+  })
+  it('finds matches, differences (an advance), unknown parties and idle balances', () => {
+    const c = crossCheck(bills, ledgers)
+    expect(c.matched).toBe(1)
+    expect(c.mismatched).toEqual([{ party: 'Zed', billSum: 300, ledger: -200, diff: -500 }])
+    expect(c.noLedger.map(r => r.party)).toEqual(['Ghost'])
+    expect(c.ledgersWithoutBills.map(l => l.name)).toEqual(['Idle'])
   })
 })

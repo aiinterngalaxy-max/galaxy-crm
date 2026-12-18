@@ -63,3 +63,6 @@ render-server/test-*.mp4
 scripts/tally-sync/config.json
 scripts/tally-sync/state.json
 scripts/tally-sync/*.log
+scripts/tally-sync/probe-*.xml
+scripts/tally-sync/check-output.txt
+scripts/tally-sync/probe-output.txt

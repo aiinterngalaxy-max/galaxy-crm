@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 export const sha1 = s => createHash('sha1').update(s).digest('hex')
+const fingerprint = rec => sha1(JSON.stringify(Object.keys(rec).sort().map(k => [k, rec[k]])))
 
 // ── Requests (read-only: every one is a TALLYREQUEST "Export") ────────────────────────────────────────────
 
@@ -33,20 +34,20 @@ export function ledgersRequest(group, company) {
   }, company)
 }
 
-const tallyDate = iso => iso.replace(/-/g, '')
-
 /**
- * Sales vouchers (invoices) dated from..to (YYYY-MM-DD), with the fields the CRM keeps: client, date, number,
- * "Dispatched through" / dispatch doc no, and each stock line (item, its description line, quantity).
- * Amounts, addresses and tax/round-off ledger lines are deliberately not requested. `alterAbove` (optional) adds
- * an AlterID filter — used only by --probe until it has been verified on this Tally.
+ * Sales vouchers (invoices) with the fields the CRM keeps: client, date, number, "Dispatched through" / dispatch
+ * doc no, and each stock line (item, its description line, quantity). Amounts, addresses and tax/round-off ledger
+ * lines are deliberately not requested.
+ *
+ * Verified on a real TallyPrime: Tally ignores SVFROMDATE/SVTODATE for this collection and returns the whole
+ * current period, so no dates are sent. `alterAbove` (verified to filter correctly) limits the reply to vouchers
+ * created or edited since that AlterID — the normal 15-minute run; a full read is only needed once a day.
  */
-export function invoicesRequest({ company, from, to, alterAbove }) {
+export function invoicesRequest({ company, alterAbove }) {
   const name = 'GalaxyInvoices'
   const filters = ['GalaxyIsSales', ...(alterAbove != null ? ['GalaxyNewer'] : [])].join(', ')
   return envelope({
     header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
-    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
     desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
       `<FETCH>GUID, AlterID, Date, VoucherNumber, VoucherTypeName, PartyLedgerName, IsCancelled, IsOptional, ` +
       `BasicShippedBy, BasicShipDocumentNo, ` +
@@ -107,47 +108,78 @@ export function isoDate(s) {
  * (debit) is negative, so the magnitude is kept and the direction comes from which report was asked for.
  * The report is a flat run of <BILLFIXED> (date, ref, party) … <BILLCL> (pending) <BILLDUE> (due date).
  */
-export function parseBills(xml, kind) {
+export function readBills(xml) {
   const x = clean(xml)
   const out = []
   const re = /<BILLFIXED>([\s\S]*?)<\/BILLFIXED>([\s\S]*?)(?=<BILLFIXED>|<\/ENVELOPE>|$)/g
   for (const m of x.matchAll(re)) {
     const party = tag(m[1], 'BILLPARTY')
     const billRef = tag(m[1], 'BILLREF')
-    const pendingRaw = amount(tag(m[2], 'BILLCL'))
-    if (!party || !billRef || pendingRaw === undefined) continue
-    const billDate = isoDate(tag(m[1], 'BILLDATE'))
-    const dueDate = isoDate(tag(m[2], 'BILLDUE'))
-    const pending = Math.abs(pendingRaw)
+    const signed = amount(tag(m[2], 'BILLCL'))
+    if (!party || !billRef || signed === undefined) continue
+    out.push({ party, billRef, signed, billDate: isoDate(tag(m[1], 'BILLDATE')), dueDate: isoDate(tag(m[2], 'BILLDUE')) })
+  }
+  return out
+}
+
+export function parseBills(xml, kind) {
+  const out = []
+  for (const b of readBills(xml)) {
+    const pending = Math.abs(b.signed)
     if (pending === 0) continue
-    const rec = { kind, party, billRef, pending: Math.round(pending * 100) / 100 }
-    if (billDate) rec.billDate = billDate
-    if (dueDate) rec.dueDate = dueDate
-    rec.id = sha1(['bill', kind, party, billRef, billDate ?? ''].join('|'))
+    const rec = { kind, party: b.party, billRef: b.billRef, pending: Math.round(pending * 100) / 100 }
+    if (b.billDate) rec.billDate = b.billDate
+    if (b.dueDate) rec.dueDate = b.dueDate
+    rec.id = sha1(['bill', kind, b.party, b.billRef, b.billDate ?? ''].join('|'))
     out.push(rec)
   }
   return out
 }
 
 /** Ledger collection → { name, group, balance (always ≥ 0), side: 'Dr' | 'Cr' }. Tally exports debits as negative. */
-export function parseLedgers(xml, groupLabel) {
+export function readLedgers(xml) {
   const x = clean(xml)
   const out = []
   for (const m of x.matchAll(/<LEDGER\b([^>]*)>([\s\S]*?)<\/LEDGER>/g)) {
     const nameAttr = m[1].match(/NAME="([^"]*)"/)
     const name = decode(nameAttr ? nameAttr[1] : tag(m[2], 'NAME')).trim()
-    const raw = amount(tag(m[2], 'CLOSINGBALANCE'))
     if (!name) continue
-    const bal = raw ?? 0
-    out.push({
-      name,
-      group: groupLabel,
-      balance: Math.round(Math.abs(bal) * 100) / 100,
-      side: bal < 0 ? 'Dr' : 'Cr',
-      id: sha1(['ledger', name].join('|')),
-    })
+    const rawText = tag(m[2], 'CLOSINGBALANCE')
+    out.push({ name, parent: tag(m[2], 'PARENT'), signed: amount(rawText) ?? 0, rawText })
   }
   return out
+}
+
+export function parseLedgers(xml, groupLabel) {
+  return readLedgers(xml).map(l => ({
+    name: l.name,
+    group: groupLabel,
+    balance: Math.round(Math.abs(l.signed) * 100) / 100,
+    side: l.signed < 0 ? 'Dr' : 'Cr',
+    id: sha1(['ledger', l.name].join('|')),
+  }))
+}
+
+/**
+ * Cross-check bills against ledger balances. For each party the signed sum of its pending bills should equal its
+ * ledger's closing balance (same sign convention: debit negative). Differences mean on-account receipts/advances,
+ * opening balances without a bill, or a mixed-up sign. Pure; used by `node sync.mjs --check`.
+ */
+export function crossCheck(bills, ledgers) {
+  const r2 = n => Math.round(n * 100) / 100
+  const sumBy = new Map()
+  for (const b of bills) sumBy.set(b.party, r2((sumBy.get(b.party) ?? 0) + b.signed))
+  const byName = new Map(ledgers.map(l => [l.name, l]))
+  const rows = []
+  for (const [party, billSum] of sumBy) {
+    const l = byName.get(party)
+    rows.push({ party, billSum, ledger: l ? r2(l.signed) : null, diff: l ? r2(l.signed - billSum) : null })
+  }
+  const matched = rows.filter(r => r.diff !== null && Math.abs(r.diff) < 0.01).length
+  const mismatched = rows.filter(r => r.diff !== null && Math.abs(r.diff) >= 0.01).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
+  const noLedger = rows.filter(r => r.diff === null)
+  const billParties = new Set(sumBy.keys())
+  return { parties: rows.length, matched, mismatched, noLedger, ledgersWithoutBills: ledgers.filter(l => Math.abs(l.signed) >= 0.01 && !billParties.has(l.name)) }
 }
 
 export function parseCompanies(xml) {
@@ -178,10 +210,10 @@ export function quantity(s) {
  */
 export function parseInvoices(xml) {
   const out = []
-  for (const m of clean(xml).matchAll(/<VOUCHER\b[^>]*>([\s\S]*?)<\/VOUCHER>/g)) {
-    const v = m[1]
+  for (const m of clean(xml).matchAll(/<VOUCHER\b([^>]*)>([\s\S]*?)<\/VOUCHER>/g)) {
+    const v = m[2]
     if (/^yes$/i.test(tag(v, 'ISCANCELLED')) || /^yes$/i.test(tag(v, 'ISOPTIONAL'))) continue
-    const guid = tag(v, 'GUID')
+    const guid = tag(v, 'GUID') || (m[1].match(/REMOTEID="([^"]+)"/) ?? [])[1] || ''
     const date = isoDate(tag(v, 'DATE'))
     const party = tag(v, 'PARTYLEDGERNAME')
     const items = []
@@ -208,28 +240,33 @@ export function parseInvoices(xml) {
   return out
 }
 
-/** AlterIDs found in a voucher export (for --probe). */
-export const alterIds = xml => [...clean(xml).matchAll(/<ALTERID>\s*(\d+)\s*<\/ALTERID>/gi)].map(m => Number(m[1]))
-
-/** Calendar-month chunks covering from..to (YYYY-MM-DD, inclusive), so a first load never asks Tally for a year at once. */
-export function monthRanges(from, to) {
-  const out = []
-  let [y, m, d] = from.split('-').map(Number)
-  const pad = n => String(n).padStart(2, '0')
-  for (;;) {
-    const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
-    const start = `${y}-${pad(m)}-${pad(d)}`
-    const end = `${y}-${pad(m)}-${pad(last)}`
-    if (end >= to) { out.push({ from: start, to }); return out }
-    out.push({ from: start, to: end })
-    m++; d = 1
-    if (m > 12) { m = 1; y++ }
+/**
+ * Text report for --probe about the first Sales voucher in a reply: which tag names Tally used (names only, no
+ * data) and the values of the few fields we keep. Lets us see exactly where client / dispatch / stock lines live.
+ */
+export function voucherReport(xml) {
+  for (const m of clean(xml).matchAll(/<VOUCHER\b([^>]*)>([\s\S]*?)<\/VOUCHER>/g)) {
+    const [, attrs, v] = m
+    if (!/VCHTYPE="Sales"/.test(attrs) && tag(v, 'VOUCHERTYPENAME') !== 'Sales') continue
+    const names = [...new Set([...v.matchAll(/<([A-Z][A-Z0-9]*(?:\.[A-Z0-9]+)*)\b/g)].map(x => x[1]))]
+    const lists = {}
+    for (const e of v.matchAll(/<((?:ALL)?INVENTORYENTRIES\.LIST)\b/g)) lists[e[1]] = (lists[e[1]] ?? 0) + 1
+    const first = v.match(/<((?:ALL)?INVENTORYENTRIES\.LIST)\b[^>]*>([\s\S]*?)<\/\1>/)
+    const val = k => tag(v, k) || '(not present)'
+    return [
+      `voucher attributes: ${attrs.trim()}`,
+      `tag names (${names.length}): ${names.slice(0, 250).join(', ')}`,
+      `stock-line containers: ${JSON.stringify(lists)}`,
+      `GUID=${val('GUID')}  ALTERID=${val('ALTERID')}  DATE=${val('DATE')}  VOUCHERNUMBER=${val('VOUCHERNUMBER')}`,
+      `PARTYLEDGERNAME=${val('PARTYLEDGERNAME')}  BASICSHIPPEDBY=${val('BASICSHIPPEDBY')}  BASICSHIPDOCUMENTNO=${val('BASICSHIPDOCUMENTNO')}`,
+      first ? `first stock line: name=${tag(first[2], 'STOCKITEMNAME') || '(none)'} qty=${tag(first[2], 'BILLEDQTY') || tag(first[2], 'ACTUALQTY') || '(none)'} description=${tag(first[2], 'BASICUSERDESCRIPTION') || '(none)'}` : 'first stock line: NONE FOUND in this voucher',
+    ].join('\n')
   }
+  return 'no Sales voucher found in this reply'
 }
 
-// ── Change detection ──────────────────────────────────────────────────────────────────────────────────
-
-const fingerprint = rec => sha1(JSON.stringify(Object.keys(rec).sort().map(k => [k, rec[k]])))
+/** AlterIDs found in a voucher export. */
+export const alterIds = xml => [...clean(xml).matchAll(/<ALTERID(?:\s[^>]*)?>\s*(\d+)\s*<\/ALTERID>/gi)].map(m => Number(m[1]))
 
 /**
  * Compare this run's records with the last run's (`prev`: { id: fingerprint }). Returns what to send and the
@@ -247,18 +284,5 @@ export function diff(records, prev) {
   return { upserts, removed, next, allIds: Object.keys(next) }
 }
 
-/**
- * Like diff(), for a rolling window: only records dated on/after `from` can be reported as removed, because
- * older ones were simply not asked for this time. `dates` maps id → date for everything already sent.
- */
-export function diffWindow(records, prev, dates, from) {
-  const d = diff(records, prev)
-  const removed = d.removed.filter(id => (dates[id] ?? '') >= from)
-  const gone = new Set(removed)
-  const keep = {}
-  const nextDates = {}
-  for (const id of Object.keys(prev)) if (!(id in d.next) && !gone.has(id)) keep[id] = prev[id]
-  for (const id of Object.keys(dates)) if (!gone.has(id)) nextDates[id] = dates[id]
-  for (const r of records) nextDates[r.id] = r.date
-  return { upserts: d.upserts, removed, next: { ...keep, ...d.next }, nextDates, allIds: d.allIds }
-}
+/** Highest AlterID in a voucher export (0 if none): remembered so the next run asks only for newer vouchers. */
+export const maxAlterId = xml => alterIds(xml).reduce((m, n) => (n > m ? n : m), 0)

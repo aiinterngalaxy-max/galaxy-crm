@@ -42,9 +42,10 @@ It reads the last 14 days of sales invoices (read-only, sends nothing) and print
 invoice (to confirm Tally's tag names on your version) and whether Tally honours the date range and the AlterID filter.
 Send me that output if anything is empty or looks off.
 
-**4c. Load past invoices:** `node sync.mjs --once --backfill-from=2026-04-01` loads from that date month by month
-(then normal runs keep a rolling `invoiceWindowDays`, default 45, current). The free Firestore tier allows 20,000
-writes a day, so for very large histories load in slices (e.g. one quarter per day).
+**4c. Past invoices:** nothing to do. The first real run reads every Sales invoice in the company's current period (Tally
+ignores date filters for this request, so no date range is needed), then later runs ask Tally only for invoices whose
+AlterID is higher than the last one seen. The free Firestore tier allows 20,000 writes a day; if you have more than that
+in one period, tell me and I'll add a slicing option.
 
 **5. Run it for real, and keep it running:** `node sync.mjs --once` once to load everything, then in Windows
 Task Scheduler create a task *At log on* (and *Run whether user is logged on or not* if Tally is a service) that runs
@@ -55,9 +56,10 @@ Task Scheduler create a task *At log on* (and *Run whether user is logged on or 
 
 - Sends only what changed since the last run (state kept in `state.json`), so Firestore usage stays tiny.
 - Once a day (or `--full`) it reconciles: bills paid/removed in Tally disappear from the CRM.
-- Invoices are re-read for a rolling window (default last 45 days) and only changed ones are sent, so an edit to a
-  recent invoice is picked up and a deleted/cancelled one is removed. Invoices older than the window are left alone;
-  to refresh them run `--backfill-from=<date>` again. Invoices are matched by Tally's internal ID, not invoice number.
+- Invoices: every 15 minutes only new or edited invoices are requested (Tally's AlterID counter goes up on every
+  edit, verified on this installation). Deleted or cancelled invoices can't be seen that way, so the daily full run
+  (or `--full`) re-reads all and removes any the CRM has but Tally no longer does. Invoices are matched by Tally's
+  internal ID, not invoice number.
 - If Tally is closed or unreachable it tells the CRM, which shows "Tally is closed on the office PC".
 - If Tally suddenly returns zero rows after having data (usually: company not loaded) it skips instead of wiping the CRM.
 - The CRM shows an amber badge after 45 min without a report and a red warning after 3 h.
