@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 export const sha1 = s => createHash('sha1').update(s).digest('hex')
+const fingerprint = rec => sha1(JSON.stringify(Object.keys(rec).sort().map(k => [k, rec[k]])))
 
 // ── Requests (read-only: every one is a TALLYREQUEST "Export") ────────────────────────────────────────────
 
@@ -33,20 +34,20 @@ export function ledgersRequest(group, company) {
   }, company)
 }
 
-const tallyDate = iso => iso.replace(/-/g, '')
-
 /**
- * Sales vouchers (invoices) dated from..to (YYYY-MM-DD), with the fields the CRM keeps: client, date, number,
- * "Dispatched through" / dispatch doc no, and each stock line (item, its description line, quantity).
- * Amounts, addresses and tax/round-off ledger lines are deliberately not requested. `alterAbove` (optional) adds
- * an AlterID filter — used only by --probe until it has been verified on this Tally.
+ * Sales vouchers (invoices) with the fields the CRM keeps: client, date, number, "Dispatched through" / dispatch
+ * doc no, and each stock line (item, its description line, quantity). Amounts, addresses and tax/round-off ledger
+ * lines are deliberately not requested.
+ *
+ * Verified on a real TallyPrime: Tally ignores SVFROMDATE/SVTODATE for this collection and returns the whole
+ * current period, so no dates are sent. `alterAbove` (verified to filter correctly) limits the reply to vouchers
+ * created or edited since that AlterID — the normal 15-minute run; a full read is only needed once a day.
  */
-export function invoicesRequest({ company, from, to, alterAbove }) {
+export function invoicesRequest({ company, alterAbove }) {
   const name = 'GalaxyInvoices'
   const filters = ['GalaxyIsSales', ...(alterAbove != null ? ['GalaxyNewer'] : [])].join(', ')
   return envelope({
     header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
-    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
     desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
       `<FETCH>GUID, AlterID, Date, VoucherNumber, VoucherTypeName, PartyLedgerName, IsCancelled, IsOptional, ` +
       `BasicShippedBy, BasicShipDocumentNo, ` +
@@ -55,37 +56,6 @@ export function invoicesRequest({ company, from, to, alterAbove }) {
       `<SYSTEM TYPE="Formulae" NAME="GalaxyIsSales">$$IsSales:$VoucherTypeName</SYSTEM>` +
       (alterAbove != null ? `<SYSTEM TYPE="Formulae" NAME="GalaxyNewer">$AlterID &gt; ${Number(alterAbove)}</SYSTEM>` : '') +
       `</TDLMESSAGE></TDL>`,
-  }, company)
-}
-
-/** Plainest possible voucher list (no stock lines): tells us whether a basic Voucher collection works at all. */
-export function vouchersBasicRequest({ company, from, to }) {
-  const name = 'GalaxyVouchersBasic'
-  return envelope({
-    header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
-    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
-    desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
-      `<FETCH>GUID, AlterID, Date, VoucherNumber, VoucherTypeName, PartyLedgerName</FETCH></COLLECTION></TDLMESSAGE></TDL>`,
-  }, company)
-}
-
-/** Tally's own Day Book report, exploded so each voucher comes with its stock lines. */
-export function dayBookRequest({ company, from, to }) {
-  return envelope({
-    header: `<TYPE>Data</TYPE><ID>Day Book</ID>`,
-    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE><EXPLODEFLAG>Yes</EXPLODEFLAG>`,
-  }, company)
-}
-
-/** Diagnostic only: every field of each voucher (big replies — keep the date range short). */
-export function invoicesAllFieldsRequest({ company, from, to }) {
-  const name = 'GalaxyInvoicesAll'
-  return envelope({
-    header: `<TYPE>Collection</TYPE><ID>${name}</ID>`,
-    vars: `<SVFROMDATE>${tallyDate(from)}</SVFROMDATE><SVTODATE>${tallyDate(to)}</SVTODATE>`,
-    desc: `<TDL><TDLMESSAGE><COLLECTION NAME="${name}" ISMODIFY="No"><TYPE>Voucher</TYPE>` +
-      `<NATIVEMETHOD>*</NATIVEMETHOD><FILTERS>GalaxyIsSales</FILTERS></COLLECTION>` +
-      `<SYSTEM TYPE="Formulae" NAME="GalaxyIsSales">$$IsSales:$VoucherTypeName</SYSTEM></TDLMESSAGE></TDL>`,
   }, company)
 }
 
@@ -264,28 +234,8 @@ export function voucherReport(xml) {
   return 'no Sales voucher found in this reply'
 }
 
-/** AlterIDs found in a voucher export (for --probe). */
+/** AlterIDs found in a voucher export. */
 export const alterIds = xml => [...clean(xml).matchAll(/<ALTERID(?:\s[^>]*)?>\s*(\d+)\s*<\/ALTERID>/gi)].map(m => Number(m[1]))
-
-/** Calendar-month chunks covering from..to (YYYY-MM-DD, inclusive), so a first load never asks Tally for a year at once. */
-export function monthRanges(from, to) {
-  const out = []
-  let [y, m, d] = from.split('-').map(Number)
-  const pad = n => String(n).padStart(2, '0')
-  for (;;) {
-    const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
-    const start = `${y}-${pad(m)}-${pad(d)}`
-    const end = `${y}-${pad(m)}-${pad(last)}`
-    if (end >= to) { out.push({ from: start, to }); return out }
-    out.push({ from: start, to: end })
-    m++; d = 1
-    if (m > 12) { m = 1; y++ }
-  }
-}
-
-// ── Change detection ──────────────────────────────────────────────────────────────────────────────────
-
-const fingerprint = rec => sha1(JSON.stringify(Object.keys(rec).sort().map(k => [k, rec[k]])))
 
 /**
  * Compare this run's records with the last run's (`prev`: { id: fingerprint }). Returns what to send and the
@@ -303,18 +253,5 @@ export function diff(records, prev) {
   return { upserts, removed, next, allIds: Object.keys(next) }
 }
 
-/**
- * Like diff(), for a rolling window: only records dated on/after `from` can be reported as removed, because
- * older ones were simply not asked for this time. `dates` maps id → date for everything already sent.
- */
-export function diffWindow(records, prev, dates, from) {
-  const d = diff(records, prev)
-  const removed = d.removed.filter(id => (dates[id] ?? '') >= from)
-  const gone = new Set(removed)
-  const keep = {}
-  const nextDates = {}
-  for (const id of Object.keys(prev)) if (!(id in d.next) && !gone.has(id)) keep[id] = prev[id]
-  for (const id of Object.keys(dates)) if (!gone.has(id)) nextDates[id] = dates[id]
-  for (const r of records) nextDates[r.id] = r.date
-  return { upserts: d.upserts, removed, next: { ...keep, ...d.next }, nextDates, allIds: d.allIds }
-}
+/** Highest AlterID in a voucher export (0 if none): remembered so the next run asks only for newer vouchers. */
+export const maxAlterId = xml => alterIds(xml).reduce((m, n) => (n > m ? n : m), 0)

@@ -66,7 +66,7 @@ describe('diff', () => {
 // ── Invoices ─────────────────────────────────────────────────────────────────────────────────────────────
 // Modelled on real invoices 378 (Courier, 8 stock lines + "GST Apply" + round-off ledger lines), 360/374 (no
 // dispatch) and 379 (Self). The XML tag names are the documented Tally ones; confirm them with `--probe`.
-import { parseInvoices, alterIds, quantity, monthRanges, diffWindow, invoicesRequest } from './lib.mjs'
+import { parseInvoices, alterIds, maxAlterId, quantity, invoicesRequest } from './lib.mjs'
 
 const line = (name, qty, desc) => `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${name}</STOCKITEMNAME>` +
   (desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${desc}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : '') +
@@ -113,42 +113,22 @@ describe('invoice parsing', () => {
     expect(parseInvoices(INV360)[0].id).toBe(r[2].id)
     expect(new Set(r.map(x => x.id)).size).toBe(3)
   })
-  it('alter ids, quantities, month chunks', () => {
+  it('alter ids and quantities', () => {
     expect(alterIds(INV378 + INV379)).toEqual([900, 905])
+    expect(maxAlterId(INV378 + INV379)).toBe(905)
+    expect(maxAlterId('<ENVELOPE/>')).toBe(0)
     expect(quantity('6.00 Nos.')).toEqual({ qty: 6, unit: 'Nos' })
     expect(quantity('abc')).toBeUndefined()
-    expect(monthRanges('2026-10-15', '2026-12-16')).toEqual([
-      { from: '2026-10-15', to: '2026-10-31' }, { from: '2026-11-01', to: '2026-11-30' }, { from: '2026-12-01', to: '2026-12-16' }])
   })
   it('request asks for dispatch + stock lines but never amounts or addresses', () => {
-    const x = invoicesRequest({ from: '2026-12-01', to: '2026-12-16' })
+    const x = invoicesRequest({})
     expect(x).toContain('BasicShippedBy')
     expect(x).toContain('AllInventoryEntries.StockItemName')
     expect(x).not.toMatch(/Amount|Address|Rate/i)
     expect(x).toContain('<TALLYREQUEST>Export</TALLYREQUEST>')
-    expect(invoicesRequest({ from: '2026-12-01', to: '2026-12-16', alterAbove: 7 })).toContain('$AlterID &gt; 7')
-  })
-})
-
-describe('diffWindow (rolling window)', () => {
-  const a = { id: 'a', date: '2026-12-01', party: 'A' }
-  const b = { id: 'b', date: '2026-12-10', party: 'B' }
-  const old = { id: 'old', date: '2026-01-05', party: 'Old' }
-  const prev = { a: 'fa', b: 'fb', old: 'fo' }
-  const dates = { a: '2026-12-01', b: '2026-12-10', old: '2026-01-05' }
-  it('removes only invoices inside the window; older ones (not asked for) are left alone', () => {
-    const w = diffWindow([a], prev, dates, '2026-11-01')
-    expect(w.removed).toEqual(['b'])
-    expect(Object.keys(w.next).sort()).toEqual(['a', 'old'])
-    expect(w.nextDates.old).toBe('2026-01-05')
-    expect(w.nextDates.b).toBeUndefined()
-  })
-  it('sends only what changed', () => {
-    const first = diffWindow([a, b], {}, {}, '2026-11-01')
-    expect(first.upserts).toHaveLength(2)
-    const again = diffWindow([a, { ...b, party: 'B2' }], first.next, first.nextDates, '2026-11-01')
-    expect(again.upserts).toEqual([{ ...b, party: 'B2' }])
-    expect(again.removed).toEqual([])
+    expect(x).not.toMatch(/SVFROMDATE|SVTODATE/) // Tally ignores them for this request; none are sent
+    expect(x).not.toContain('GalaxyNewer')
+    expect(invoicesRequest({ alterAbove: 7 })).toContain('$AlterID &gt; 7')
   })
 })
 
