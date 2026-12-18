@@ -6,6 +6,7 @@
 //   node sync.mjs --dry-run    read Tally and print what WOULD be sent; sends nothing
 //   node sync.mjs --raw        print Tally's raw XML replies (to debug a parser against your company)
 //   node sync.mjs --full       also reconcile: remove from the CRM anything no longer in Tally
+//   node sync.mjs --check      read-only cross-check of bills vs ledger balances (writes check-output.txt)
 //   node sync.mjs --probe      read-only check of this Tally: invoice tag names + whether the AlterID filter works
 //
 // Read-only towards Tally: it only ever sends "Export" requests. Needs Node 18+. No npm install.
@@ -14,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   billsRequest, ledgersRequest, companiesRequest, invoicesRequest, parseBills, parseLedgers, parseCompanies,
-  parseInvoices, alterIds, maxAlterId, voucherReport, tallyError, diff,
+  parseInvoices, alterIds, maxAlterId, voucherReport, tallyError, diff, readBills, readLedgers, crossCheck,
 } from './lib.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -22,7 +23,8 @@ const args = new Set(process.argv.slice(2))
 const DRY = args.has('--dry-run')
 const RAW = args.has('--raw')
 const PROBE = args.has('--probe')
-const ONCE = args.has('--once') || DRY || RAW || PROBE
+const CHECK = args.has('--check')
+const ONCE = args.has('--once') || DRY || RAW || PROBE || CHECK
 
 const cfgPath = join(here, 'config.json')
 if (!existsSync(cfgPath)) { console.error('config.json not found — copy config.example.json to config.json and fill it in.'); process.exit(1) }
@@ -34,7 +36,7 @@ const cfg = {
   ...JSON.parse(readFileSync(cfgPath, 'utf8')),
 }
 const secret = process.env.TALLY_SYNC_SECRET || cfg.secret
-if (!DRY && !RAW && !PROBE && (!cfg.crmUrl || !secret)) { console.error('config.json needs crmUrl and secret (or env TALLY_SYNC_SECRET).'); process.exit(1) }
+if (!DRY && !RAW && !PROBE && !CHECK && (!cfg.crmUrl || !secret)) { console.error('config.json needs crmUrl and secret (or env TALLY_SYNC_SECRET).'); process.exit(1) }
 
 const statePath = join(here, 'state.json')
 const loadState = () => (existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {})
@@ -103,6 +105,55 @@ async function probe() {
   console.log('\nSaved a copy to probe-output.txt')
 }
 
+/** Read-only: how do outstanding bills and ledger balances relate? Prints facts only; sends nothing to the CRM. */
+async function check() {
+  const lines = []
+  const out = t => { console.log(t); lines.push(t) }
+  const inr = n => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const sum = a => a.reduce((t, n) => t + n, 0)
+  const bills = { receivable: readBills(await tally(billsRequest('receivable', cfg.company))), payable: readBills(await tally(billsRequest('payable', cfg.company))) }
+  const ledgers = {}
+  for (const g of cfg.ledgerGroups) ledgers[g] = readLedgers(await tally(ledgersRequest(g, cfg.company)))
+
+  out('=== 1. Bills (signed: Tally exports debit as negative) ===')
+  for (const k of ['receivable', 'payable']) {
+    const b = bills[k]
+    const neg = b.filter(x => x.signed < 0), pos = b.filter(x => x.signed > 0)
+    out(`${k}: ${b.length} bills | negative (debit): ${neg.length}, total ${inr(sum(neg.map(x => x.signed)))} | positive (credit): ${pos.length}, total ${inr(sum(pos.map(x => x.signed)))}`)
+    out(`   net ${inr(sum(b.map(x => x.signed)))}   what the CRM shows today (sum of absolute values): ${inr(sum(b.map(x => Math.abs(x.signed))))}`)
+    const wrong = k === 'receivable' ? pos : neg
+    out(`   bills with the OPPOSITE sign to a normal ${k} (advances / credit notes): ${wrong.length}`)
+    for (const x of wrong.slice(0, 8)) out(`      ${x.party} | ${x.billRef} | ${x.billDate ?? ''} | ${inr(x.signed)}`)
+  }
+
+  out('\n=== 2. Ledgers per requested group ===')
+  const seen = new Map()
+  for (const [g, list] of Object.entries(ledgers)) {
+    const parents = {}
+    for (const l of list) parents[l.parent || '(none)'] = (parents[l.parent || '(none)'] ?? 0) + 1
+    const dr = list.filter(l => l.signed < 0), cr = list.filter(l => l.signed > 0)
+    out(`${g}: ${list.length} ledgers | Dr ${dr.length} = ${inr(-sum(dr.map(l => l.signed)) || 0)} | Cr ${cr.length} = ${inr(sum(cr.map(l => l.signed)))}`)
+    out(`   actual PARENT values Tally reports: ${JSON.stringify(parents)}`)
+    const suffixed = list.filter(l => /\s(Dr|Cr)\s*$/i.test(l.rawText)).length
+    if (suffixed) out(`   !! ${suffixed} balances carry a Dr/Cr suffix: side would be read wrongly`)
+    for (const l of list) seen.set(l.name, (seen.get(l.name) ?? 0) + 1)
+  }
+  const dups = [...seen].filter(([, n]) => n > 1)
+  out(`ledgers returned under more than one group: ${dups.length}${dups.length ? ' e.g. ' + dups.slice(0, 5).map(d => d[0]).join(', ') : ''}`)
+
+  out('\n=== 3. Cross-check: each party\'s bills vs its ledger balance ===')
+  for (const [k, group] of [['receivable', 'Sundry Debtors'], ['payable', 'Sundry Creditors']]) {
+    if (!ledgers[group]) { out(`${k}: group "${group}" not in ledgerGroups, skipped`); continue }
+    const c = crossCheck(bills[k], ledgers[group])
+    out(`${k}: ${c.parties} parties with bills | bills add up to the ledger: ${c.matched} | differ: ${c.mismatched.length} | no ledger of that name: ${c.noLedger.length} | ledger has a balance but no bills: ${c.ledgersWithoutBills.length}`)
+    for (const r of c.mismatched.slice(0, 12)) out(`   differs: ${r.party} | bills ${inr(r.billSum)} | ledger ${inr(r.ledger)} | gap ${inr(r.diff)}`)
+    for (const r of c.noLedger.slice(0, 5)) out(`   no ledger: ${r.party}`)
+    for (const l of c.ledgersWithoutBills.slice(0, 5)) out(`   balance but no bills: ${l.name} ${inr(l.signed)}`)
+  }
+  writeFileSync(join(here, 'check-output.txt'), lines.join('\n'))
+  console.log('\nSaved a copy to check-output.txt')
+}
+
 async function collect(incrementalFrom) {
   const company = cfg.company || parseCompanies(await tally(companiesRequest()))[0] || ''
   const bills = [
@@ -169,6 +220,7 @@ async function runOnce() {
 }
 
 async function main() {
+  if (CHECK) { try { await check() } catch (e) { console.error('Check failed:', e.message) } return }
   if (PROBE) { try { await probe() } catch (e) { console.error('Probe failed:', e.message) } return }
   for (;;) {
     try { await runOnce() } catch (e) { log('sync failed:', e.message) }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseBills, parseLedgers, parseCompanies, isoDate, amount, diff, tallyError, billsRequest, ledgersRequest } from './lib.mjs'
+import { readBills, readLedgers, crossCheck, parseBills, parseLedgers, parseCompanies, isoDate, amount, diff, tallyError, billsRequest, ledgersRequest } from './lib.mjs'
 
 const BILLS = `<ENVELOPE>
 <BILLFIXED><BILLDATE>1-Apr-2026</BILLDATE><BILLREF>INV/001</BILLREF><BILLPARTY>Acme &amp; Co</BILLPARTY></BILLFIXED>
@@ -148,5 +148,27 @@ describe('voucher fallbacks and probe report', () => {
     expect(rep).toContain('PARTYLEDGERNAME=Ashish Diwan')
     expect(rep).toContain('first stock line: name=Switch qty=15.00 Nos')
     expect(voucherReport('<ENVELOPE/>')).toMatch(/no Sales voucher/)
+  })
+})
+
+describe('bills vs ledgers cross-check', () => {
+  const bills = readBills(`<ENVELOPE>
+<BILLFIXED><BILLDATE>1-Apr-2026</BILLDATE><BILLREF>1</BILLREF><BILLPARTY>Acme</BILLPARTY></BILLFIXED><BILLCL>-1,000.00</BILLCL>
+<BILLFIXED><BILLDATE>2-Apr-2026</BILLDATE><BILLREF>2</BILLREF><BILLPARTY>Acme</BILLPARTY></BILLFIXED><BILLCL>-500.00</BILLCL>
+<BILLFIXED><BILLDATE>3-Apr-2026</BILLDATE><BILLREF>3</BILLREF><BILLPARTY>Zed</BILLPARTY></BILLFIXED><BILLCL>300.00</BILLCL>
+<BILLFIXED><BILLDATE>3-Apr-2026</BILLDATE><BILLREF>4</BILLREF><BILLPARTY>Ghost</BILLPARTY></BILLFIXED><BILLCL>-5.00</BILLCL></ENVELOPE>`)
+  const ledgers = readLedgers(`<ENVELOPE><LEDGER NAME="Acme"><PARENT>Sundry Debtors</PARENT><CLOSINGBALANCE>-1,500.00</CLOSINGBALANCE></LEDGER>
+<LEDGER NAME="Zed"><PARENT>Sundry Debtors</PARENT><CLOSINGBALANCE>-200.00</CLOSINGBALANCE></LEDGER>
+<LEDGER NAME="Idle"><PARENT>Sundry Debtors</PARENT><CLOSINGBALANCE>-40.00</CLOSINGBALANCE></LEDGER></ENVELOPE>`)
+  it('keeps the sign and the parent', () => {
+    expect(bills.map(b => b.signed)).toEqual([-1000, -500, 300, -5])
+    expect(ledgers[0]).toMatchObject({ name: 'Acme', parent: 'Sundry Debtors', signed: -1500 })
+  })
+  it('finds matches, differences (an advance), unknown parties and idle balances', () => {
+    const c = crossCheck(bills, ledgers)
+    expect(c.matched).toBe(1)
+    expect(c.mismatched).toEqual([{ party: 'Zed', billSum: 300, ledger: -200, diff: -500 }])
+    expect(c.noLedger.map(r => r.party)).toEqual(['Ghost'])
+    expect(c.ledgersWithoutBills.map(l => l.name)).toEqual(['Idle'])
   })
 })
