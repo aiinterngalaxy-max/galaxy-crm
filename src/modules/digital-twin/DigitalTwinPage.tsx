@@ -9,7 +9,7 @@ import {
 } from '../../lib/firebase'
 import { describeFirestoreError } from '../../lib/errorMessage'
 import { cn } from '../../lib/utils'
-import { DT_KB, DT_CATEGORY_LABEL, type DTCategory, type DTEntry } from '../../data/digitalTwinKB'
+import { DT_KB, DT_CATEGORY_LABEL, DT_BASIS_LABEL, type DTCategory, type DTEntry } from '../../data/digitalTwinKB'
 import { retrieve, buildSystemPrompt, parseReply, entryFromAnswered, tokenize } from '../../lib/digitalTwin'
 import toast from 'react-hot-toast'
 
@@ -43,6 +43,8 @@ const SUGGESTED = [
   'What is the difference between Elysia and Vitrum?',
   'How do I book the site visit?',
   'What happens in year 3 if a panel fails?',
+  'Draft a reply: the client says my quote is higher than another vendor',
+  'A lead has gone quiet after the quote. What do I do?',
 ]
 
 const COLLECTION = 'dtQuestions'
@@ -345,7 +347,9 @@ function PlaybookTab({ knowledge }: { knowledge: DTEntry[] }) {
                 {openId === e.id && (
                   <div className="mt-2 space-y-2">
                     <p className="text-sm text-gray-300 whitespace-pre-wrap">{e.answer}</p>
-                    <p className="text-[11px] text-gray-600">Source: {e.source}</p>
+                    <p className="text-[11px] text-gray-600">
+                      {DT_BASIS_LABEL[e.basis ?? 'script']} · Source: {e.source}
+                    </p>
                   </div>
                 )}
               </div>
