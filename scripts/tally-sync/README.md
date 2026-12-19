@@ -47,10 +47,18 @@ ignores date filters for this request, so no date range is needed), then later r
 AlterID is higher than the last one seen. The free Firestore tier allows 20,000 writes a day; if you have more than that
 in one period, tell me and I'll add a slicing option.
 
-**5. Run it for real, and keep it running:** `node sync.mjs --once` once to load everything, then in Windows
-Task Scheduler create a task *At log on* (and *Run whether user is logged on or not* if Tally is a service) that runs
-`node sync.mjs` in this folder; it loops every `intervalMinutes`. Logs go to the console; to keep a file, run
-`node sync.mjs >> sync.log 2>&1`.
+**5. Run it for real:** `node sync.mjs --once` once to load everything. Check Accounts → Tally in the CRM.
+
+**6. Keep it running permanently (Windows):**
+1. Put this folder somewhere stable, e.g. `C:\tally-sync` (not Downloads), with your `config.json` in it.
+2. Close any open `node sync.mjs` window.
+3. Double-click `install-service.bat`. It registers a scheduled task "Tally CRM sync" that starts at every log-in, runs
+   hidden, writes to `sync.log`, restarts itself if it stops, and is re-checked every 30 minutes (never run twice).
+4. Check the CRM badge says "Last synced just now". To remove it, double-click `uninstall-service.bat`.
+
+The PC must be on and logged in, with Tally open on the company, during working hours. In Tally, set the company to load
+automatically at start-up (Tally's Settings → Startup; the wording varies by version) and put Tally in the Windows
+Startup folder so it comes back after a reboot. Turn off sleep for this PC in Windows power settings.
 
 ## Behaviour
 
