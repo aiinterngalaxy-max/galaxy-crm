@@ -515,6 +515,7 @@ export function LeadDetail() {
             <span
               data-tour="ai-score"
               title={getLeadScoreBreakdown({
+                status: lead.status,
                 source: lead.source,
                 estimatedBudget: lead.estimatedBudget,
                 floorPlanUrl: lead.floorPlanUrl,

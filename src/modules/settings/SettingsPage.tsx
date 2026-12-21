@@ -704,6 +704,7 @@ function LeadScoreMaintenance() {
         const demoGiven = cur.demoGiven || ['demo', 'floor_plan', 'quote_sent', 'won'].includes(cur.status)
 
         const aiScore = calculateLeadScore({
+          status: cur.status,
           source: cur.source,
           estimatedBudget: cur.estimatedBudget,
           floorPlanUrl: cur.floorPlanUrl,

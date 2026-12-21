@@ -17,6 +17,7 @@ export async function recalcLeadScore(leadId: string, patch: Partial<Lead> = {})
 
   const lead = { ...(snap.data() as Lead), ...patch }
   const aiScore = calculateLeadScore({
+    status: lead.status,
     source: lead.source,
     estimatedBudget: lead.estimatedBudget,
     floorPlanUrl: lead.floorPlanUrl,
@@ -28,7 +29,7 @@ export async function recalcLeadScore(leadId: string, patch: Partial<Lead> = {})
   if (aiScore !== lead.aiScore) {
     await updateDoc(doc(db, 'leads', leadId), {
       aiScore,
-      aiScoreNote: 'Auto-scored from source, budget, demo, quotes and calls.',
+      aiScoreNote: 'Auto-scored from stage, source, budget, demo, quotes and calls.',
       updatedAt: serverTimestamp(),
     })
   }
