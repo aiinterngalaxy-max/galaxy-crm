@@ -193,7 +193,9 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       const assignedUser = bdUsers.find(u => u.id === data.assignedTo)
       const selectedPartner = partners.find(p => p.id === data.partnerId)
 
+      const initialStatus = inferStatusFromNote(data.notes, 'new') ?? 'new'
       const aiScore = calculateLeadScore({
+        status: initialStatus,
         source: data.source,
         estimatedBudget: data.estimatedBudget,
         demoGiven: data.demoGiven,
@@ -205,7 +207,7 @@ export function LeadForm({ onSuccess, onCancel, defaultValues }: LeadFormProps) 
       const leadRef = await addDoc(collection(db, 'leads'), stripUndefined({
         leadCode,
         // A note like "not required" / "connected" on a brand-new lead sets its status straight away.
-        status: inferStatusFromNote(data.notes, 'new') ?? 'new',
+        status: initialStatus,
         flaggedNegative: detectNegativeNote(data.notes),
         businessType: data.businessType,
         source: data.source,

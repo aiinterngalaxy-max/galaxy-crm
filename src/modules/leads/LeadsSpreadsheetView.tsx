@@ -894,6 +894,7 @@ function NewLeadRow({ canEdit }: { canEdit: boolean }) {
       const leadCode = await nextLeadCode()
       const demoGiven = status === 'demo'
       const aiScore = calculateLeadScore({
+        status,
         source,
         estimatedBudget: budget ? Number(budget) : undefined,
         demoGiven,
