@@ -677,9 +677,8 @@ function QuoteLinksExport() {
 
 // One-time (re-runnable) backfill for lead scores. aiScore used to be written only
 // at lead creation, so existing leads never reflected a demo, quote or call. This
-// counts each lead's 'call' activities into the denormalized callCount and rescores
-// from the current formula. Reads every lead's activities subcollection once —
-// acceptable as a manual maintenance action, not something a page load may do.
+// rescores every lead from the current formula (stage + source). One read of the
+// leads collection — a manual maintenance action, not something a page load may do.
 function LeadScoreMaintenance() {
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -697,28 +696,13 @@ function LeadScoreMaintenance() {
         const l = leadSnap.docs[i]
         const cur = l.data() as Lead
 
-        const acts = await getDocs(collection(db, 'leads', l.id, 'activities'))
-        const callCount = acts.docs.filter(d => d.data().type === 'call').length
+        // Score is base 10 + source bonus + current stage, so no activity reads are needed.
+        const aiScore = calculateLeadScore({ status: cur.status, source: cur.source })
 
-        // A lead that reached Demo or beyond has had its site visit.
-        const demoGiven = cur.demoGiven || ['demo', 'floor_plan', 'quote_sent', 'won'].includes(cur.status)
-
-        const aiScore = calculateLeadScore({
-          status: cur.status,
-          source: cur.source,
-          estimatedBudget: cur.estimatedBudget,
-          floorPlanUrl: cur.floorPlanUrl,
-          demoGiven,
-          quoteCount: cur.quoteDocuments?.length ?? 0,
-          callCount,
-        })
-
-        if (cur.aiScore !== aiScore || cur.callCount !== callCount || cur.demoGiven !== demoGiven) {
+        if (cur.aiScore !== aiScore) {
           await updateDoc(doc(db, 'leads', l.id), {
             aiScore,
-            callCount,
-            demoGiven,
-            aiScoreNote: 'Auto-scored from source, budget, demo, quotes and calls.',
+            aiScoreNote: 'Auto-scored from stage and source.',
           })
           updated++
         }
@@ -741,9 +725,9 @@ function LeadScoreMaintenance() {
         <h3 className="text-sm font-semibold text-gray-200">Lead scores</h3>
       </div>
       <p className="text-xs text-gray-500 mb-4">
-        Recount each lead's calls and rescore it from source, budget, demo, quotes and
-        floor plan. Run once after the scoring change — existing leads keep the score they
-        were created with until this runs. Most scores will move.
+        Rescore every lead from its current stage and source (10 + source bonus + stage;
+        Confirm = 100, Not Required = 0). Run once after the scoring change — existing leads
+        keep their old score until this runs. Most scores will move.
       </p>
       <Button onClick={recompute} loading={running} size="sm">
         Recompute lead scores
