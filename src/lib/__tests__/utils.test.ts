@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   calculateLeadScore,
   getLeadScoreBreakdown,
+  getLeadFlagColor,
   canAccess,
   formatCurrency,
   formatCurrencyShort,
@@ -74,6 +75,22 @@ describe('getLeadScoreBreakdown', () => {
       const total = getLeadScoreBreakdown(lead).reduce((s, r) => s + r.points, 0)
       expect(total).toBe(calculateLeadScore(lead))
     }
+  })
+})
+
+// ─── getLeadFlagColor ──────────────────────────────────────────────────────────
+
+describe('getLeadFlagColor', () => {
+  it('shows green for a Confirm lead', () => {
+    expect(getLeadFlagColor({ status: 'won' } as any)).toBe('green')
+  })
+
+  it('Confirm stays green even with an old negative note', () => {
+    expect(getLeadFlagColor({ status: 'won', flaggedNegative: true } as any)).toBe('green')
+  })
+
+  it('Not Required stays red', () => {
+    expect(getLeadFlagColor({ status: 'lost' } as any)).toBe('red')
   })
 })
 

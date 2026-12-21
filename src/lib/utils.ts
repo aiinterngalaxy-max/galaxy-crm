@@ -389,6 +389,8 @@ export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string;
 /**
  * The single color a lead's row should show across every list view, most
  * important signal first:
+ * - green: status is "won" (shown as "Confirm") — the last stage, so it beats every
+ *   other signal, including an old negative note.
  * - red: status is "lost" (shown elsewhere as the "Not Required" badge), or
  *   the latest note reads negative (see detectNegativeNote) — always wins.
  * - orange: a follow-up is due now (today or overdue).
@@ -397,9 +399,10 @@ export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string;
  * - null: nothing to flag.
  */
 export function getLeadFlagColor(lead: Pick<Lead, 'flaggedNegative' | 'nextFollowUp' | 'status' | 'demoGiven'>): LeadFlagColor | null {
+  if (lead.status === 'won') return 'green'
   if (lead.flaggedNegative || lead.status === 'lost') return 'red'
 
-  if (lead.nextFollowUp && lead.status !== 'won') {
+  if (lead.nextFollowUp) {
     const ts = lead.nextFollowUp as any
     const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : new Date(ts).getTime()
     if (!isNaN(ms)) {
