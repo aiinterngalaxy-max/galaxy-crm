@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { computeStatus, dispatchPatch, returnPatch } from '../dispatch'
 import {
   challanNumber, cleanLine, groupByOrderLine, lineProblem, linesFromOrder, overOrder, printDate, qtyLabel, totalQty,
-  canEditChallans, canIssueChallans, challanSearchFields, type Challan, type ChallanLine,
+  canEditChallans, canIssueChallans, challanSearchFields, filterClients, stepQty, type Challan, type ChallanLine,
 } from '../../modules/accounts/challan'
 import { renderChallanHtml } from '../../modules/accounts/challanPrint'
 import type { OrderLine } from '../../modules/accounts/shipments'
@@ -121,5 +121,26 @@ describe('challan print', () => {
   })
   it('is searchable by number, client and product', () => {
     expect(challanSearchFields(c).join(' ')).toMatch(/CH-0001.*Naad.*Plastic Frame/s)
+  })
+})
+
+describe('client search and quantity stepper', () => {
+  const clients = ['Naad Saiyed', 'Ms Nicole', 'Mr. Ajit Mandhare', 'Dr Chitra Dound', 'Saiyed Traders'].map((name, i) => ({ id: String(i), name }))
+  it('finds clients by any part of the name, names starting with it first', () => {
+    expect(filterClients(clients, 'saiyed').map(c => c.name)).toEqual(['Saiyed Traders', 'Naad Saiyed'])
+    expect(filterClients(clients, '  NICOLE ').map(c => c.name)).toEqual(['Ms Nicole'])
+    expect(filterClients(clients, 'zzz')).toEqual([])
+  })
+  it('an empty search shows the first clients, cut at the limit', () => {
+    expect(filterClients(clients, '', 2)).toHaveLength(2)
+    expect(filterClients(clients, '')).toHaveLength(5)
+  })
+  it('+ adds one, − takes one off but stops at 1', () => {
+    expect(stepQty(3, 1)).toBe(4)
+    expect(stepQty(3, -1)).toBe(2)
+    expect(stepQty(1, -1)).toBe(1)
+    expect(stepQty(0.5, -1)).toBe(0.5)
+    expect(stepQty(2.5, -1)).toBe(1.5)
+    expect(stepQty(NaN, 1)).toBe(1)
   })
 })
