@@ -36,7 +36,7 @@ vi.mock('../firebase', () => {
   }
 })
 
-import { issueChallan, cancelChallan, saveDraft } from '../../modules/accounts/challanStore'
+import { issueChallan, cancelChallan, saveDraft, StockShortError } from '../../modules/accounts/challanStore'
 
 const who = { uid: 'u1', name: 'Dev' }
 const inv = (o: Record<string, unknown> = {}) => ({ itemCode: 'SW1', itemName: 'Switch', openingStock: 10, importedQty: 0, issuedQty: 0, closingStock: 10, reorderLevel: 2, ...o })
@@ -148,5 +148,68 @@ describe('challan issue / cancel', () => {
     expect(store.get(`challans/${id}`)).toMatchObject({ status: 'issued' })
     expect(store.get('inventory/i1')).toMatchObject({ closingStock: 10 })
     await expect(saveDraft(null, { date: '2026-12-05', customerName: '', lines: [] } as never, who)).rejects.toThrow()
+  })
+})
+
+describe('issuing while stock is not loaded yet', () => {
+  it('a short issue lists everything that is short, by item code, and changes nothing', async () => {
+    store.set('inventory/i1', inv({ closingStock: 0, openingStock: 0 }))
+    const id = await draft(4)
+    const err = await issueChallan(id, who, noSheet).catch(e => e)
+    expect(err).toBeInstanceOf(StockShortError)
+    expect(err.shortages).toEqual([{ name: 'SW1', have: 0, qty: 4, sheet: false }])
+    expect(err.message).toBe('Only 0 × SW1 in stock.')
+    expect(store.get(`challans/${id}`)).toMatchObject({ status: 'draft' })
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 0 })
+    expect(store.has('counters/challan')).toBe(false)
+  })
+
+  it('"issue anyway" numbers it and marks it delivered but never touches or goes below zero on stock', async () => {
+    store.set('inventory/i1', inv({ closingStock: 0, openingStock: 0 }))
+    const id = await draft(4)
+    expect(await issueChallan(id, who, noSheet, { allowShort: true })).toBe('CH-0001')
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 4 })
+    expect(store.get('inventory/i1')).toMatchObject({ closingStock: 0, issuedQty: 0 })
+    expect([...store].some(([k]) => k.startsWith('stockTransactions/'))).toBe(false)
+    expect((store.get(`challans/${id}`) as { applied: { stockSkipped?: boolean }[] }).applied[0].stockSkipped).toBe(true)
+  })
+
+  it('cancelling such a challan restores the order line and returns no stock that was never taken', async () => {
+    store.set('inventory/i1', inv({ closingStock: 0, openingStock: 0 }))
+    const id = await draft(4)
+    await issueChallan(id, who, noSheet, { allowShort: true })
+    expect((await cancelChallan(id, 'redo', who)).sheetItems).toEqual([])
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 0, orderedQty: 10, addedQty: 0 })
+    expect(store.get('inventory/i1')).toMatchObject({ closingStock: 0, importedQty: 0 })
+  })
+
+  it('mixes: lines with enough stock are still deducted, only the short one is skipped', async () => {
+    store.set('inventory/i2', inv({ itemCode: 'T1E', itemName: 'Panel', closingStock: 0, openingStock: 0 }))
+    store.set('projects/p1/orderItems/o2', orderItem({ itemId: 'i2', itemCode: 'T1E', itemName: 'Panel', orderedQty: 2 }))
+    const id = await saveDraft(null, { date: '2026-12-05', customerName: 'Naad', lines: [
+      { key: 'a', name: 'Switch', qty: 3, unit: 'Nos', projectId: 'p1', orderItemId: 'o1' },
+      { key: 'b', name: 'Panel', qty: 2, unit: 'Nos', projectId: 'p1', orderItemId: 'o2' },
+    ] } as never, who)
+    await expect(issueChallan(id, who, noSheet)).rejects.toThrow(/Only 0 × T1E/)
+    await issueChallan(id, who, noSheet, { allowShort: true })
+    expect(store.get('inventory/i1')).toMatchObject({ issuedQty: 3, closingStock: 7 })
+    expect(store.get('inventory/i2')).toMatchObject({ closingStock: 0, issuedQty: 0 })
+    expect(store.get('projects/p1/orderItems/o2')).toMatchObject({ deliveredQty: 2 })
+  })
+
+  it('an order item with no inventory record counts as no stock, and can still be issued anyway', async () => {
+    store.set('projects/p1/orderItems/o1', orderItem({ itemId: undefined }))
+    const id = await draft(2)
+    await expect(issueChallan(id, who, noSheet)).rejects.toBeInstanceOf(StockShortError)
+    await issueChallan(id, who, noSheet, { allowShort: true })
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 2 })
+  })
+
+  it('SO-sheet shortages are reported as such and also allowed through', async () => {
+    const id = await draft(4)
+    const err = await issueChallan(id, who, () => 1).catch(e => e)
+    expect(err.message).toBe('Only 1 × SW1 in stock (SO sheet).')
+    await issueChallan(id, who, () => 1, { allowShort: true })
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 4 })
   })
 })

@@ -16,7 +16,7 @@ import {
   lineProblem, overOrder, printDate, qtyLabel, todayISO, totalQty,
   type Challan, type ChallanLine, type ChallanStatus,
 } from './challan'
-import { cancelChallan, deleteDraft, issueChallan, saveDraft, type ChallanDraft } from './challanStore'
+import { cancelChallan, deleteDraft, issueChallan, saveDraft, StockShortError, type ChallanDraft, type Shortage } from './challanStore'
 import { printChallan } from './printChallan'
 
 /**
@@ -41,6 +41,8 @@ async function loadCustomers(): Promise<CustomerOption[]> {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** Returned by an action that has not finished and wants the editor to stay open. */
+const KEEP_OPEN = '__keep_open__'
 let keySeq = 0
 const newKey = () => `n${Date.now().toString(36)}${keySeq++}`
 
@@ -148,6 +150,9 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
   const [destination, setDestination] = useState(challan?.destination ?? '')
   const [deliveryNote, setDeliveryNote] = useState(challan?.deliveryNote ?? '')
   const [remarks, setRemarks] = useState(challan?.remarks ?? '')
+  // Once a new challan is saved as a draft it keeps that id, so a failed issue and a retry never makes a second draft.
+  const [savedId, setSavedId] = useState<string | null>(challan?.id ?? null)
+  const [short, setShort] = useState<Shortage[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [reason, setReason] = useState('')
@@ -216,6 +221,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
     setBusy(true)
     try {
       const msg = await fn()
+      if (msg === KEEP_OPEN) return
       toast.success(msg || what)
       onClose()
     } catch (e) {
@@ -223,11 +229,17 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
     } finally { setBusy(false) }
   }
 
-  const save = () => run('Draft saved', async () => { await saveDraft(challan?.id ?? null, draft(), actor) })
-  const saveAndIssue = () => run('Issued', async () => {
-    const id = await saveDraft(challan?.id ?? null, draft(), actor)
-    const number = await issueChallan(id, actor, soStock.lookup)
-    return `Challan ${number} issued — stock and delivered quantities updated`
+  const save = () => run('Draft saved', async () => { await saveDraft(savedId, draft(), actor) })
+  const saveAndIssue = (allowShort = false) => run('Issued', async () => {
+    const id = await saveDraft(savedId, draft(), actor)
+    setSavedId(id)
+    try {
+      const number = await issueChallan(id, actor, soStock.lookup, { allowShort })
+      return `Challan ${number} issued${allowShort ? ' — stock not deducted for the short items' : ' — stock and delivered quantities updated'}`
+    } catch (e) {
+      if (e instanceof StockShortError) { setShort(e.shortages); return KEEP_OPEN }
+      throw e
+    }
   })
   const remove = () => run('Draft deleted', async () => { if (challan) await deleteDraft(challan.id) })
   const cancel = () => run('Cancelled', async () => {
@@ -351,6 +363,23 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
           </div>
         )}
 
+        {short && (
+          <div className="space-y-2 rounded-lg border border-amber-500/40 p-3">
+            <p className="text-sm text-amber-300">The recorded stock does not cover this challan:</p>
+            <ul className="text-sm text-gray-200 list-disc pl-5">
+              {short.map(x => <li key={x.name}>{x.name}: sending {x.qty}, {x.have} in stock{x.sheet ? ' (SO sheet)' : ''}</li>)}
+            </ul>
+            <p className="text-xs text-gray-400">
+              “Issue anyway” marks these as delivered on the order and numbers the challan, but leaves their stock record alone (it never goes negative).
+              Use it while stock is still being loaded. The challan is saved as a draft until you choose.
+            </p>
+            <div className="flex gap-2 justify-end">
+              <Button size="sm" variant="ghost" onClick={() => setShort(null)}>Back</Button>
+              <Button size="sm" loading={busy} onClick={() => saveAndIssue(true)}>Issue anyway</Button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 justify-end border-t border-gray-800 pt-3">
           {problem && !readOnly && <span className="mr-auto text-xs text-amber-400">{problem}</span>}
           {challan && <Button variant="secondary" icon={<Printer className="w-4 h-4" />} onClick={() => printChallan({ ...challan, ...draft(), totalQty: totalQty(lines) } as Challan)}>Print</Button>}
@@ -359,7 +388,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
           )}
           {challan?.status === 'draft' && canEdit && <Button variant="ghost" icon={<Trash2 className="w-4 h-4" />} loading={busy} onClick={remove}>Delete draft</Button>}
           {!readOnly && <Button variant="secondary" icon={<FileText className="w-4 h-4" />} loading={busy} disabled={!!problem || !customerName.trim()} onClick={save}>Save draft</Button>}
-          {!readOnly && canIssue && <Button loading={busy} disabled={!!problem || !customerName.trim()} onClick={saveAndIssue}>Save & issue</Button>}
+          {!readOnly && canIssue && <Button loading={busy} disabled={!!problem || !customerName.trim()} onClick={() => saveAndIssue()}>Save & issue</Button>}
         </div>
         {!readOnly && !canIssue && <p className="text-xs text-gray-500 text-right">Drafts are saved here; a dept head or management issues the challan (that is what takes the stock out).</p>}
       </div>
