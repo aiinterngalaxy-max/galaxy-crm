@@ -92,11 +92,6 @@ export function TallyPage() {
         </div>
       </div>
 
-      {fresh === 'dead' && (
-        <p className="text-sm rounded-lg border border-red-500/40 text-red-300 px-3 py-2">
-          The sync hasn't reported for over 3 hours — figures below may be out of date. Check that the Tally PC is on and the sync agent is running.
-        </p>
-      )}
       {status?.tallyUp === false && status.message && <p className="text-xs text-amber-400">{status.message}</p>}
       {error && <p className="text-sm rounded-lg border border-red-500/40 text-red-300 px-3 py-2">{error}</p>}
 
