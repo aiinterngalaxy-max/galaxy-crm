@@ -17,6 +17,7 @@ async function fetchOrderLines(customerId: string): Promise<OrderLine[]> {
     return items.docs.map(o => ({
       projectId: p.id,
       projectTitle: title,
+      projectCode: p.data().projectCode ? String(p.data().projectCode) : undefined,
       orderItemId: o.id,
       name: String(o.data().itemName || o.data().itemCode || 'Item'),
       ordered: Number(o.data().orderedQty) || 0,

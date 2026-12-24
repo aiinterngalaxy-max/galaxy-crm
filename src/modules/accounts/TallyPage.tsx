@@ -8,9 +8,10 @@ import {
   ago, freshness, invoiceSearchFields, NOT_RECORDED, qtyLabel, searchRows, totalQty, viaOf,
   type TallyInvoice, type TallyLedger, type TallyStatus,
 } from './tallyView'
+import { ChallanTab } from './ChallanTab'
 
 /**
- * Accounts > Tally — a read-only mirror of Tally Prime: sales invoices (who, when, which products and how many,
+ * Accounts > Tally — a read-only mirror of Tally Prime (plus the CRM's own delivery challans): sales invoices (who, when, which products and how many,
  * how it was sent) and ledger balances.
  * Nothing here writes: the sync agent on the Tally PC pushes through api/tally-sync.ts and the rules deny
  * all client writes. Cost: one listener per tab (capped), so opening the page is at most LIMIT reads per
@@ -19,7 +20,7 @@ import {
 const LIMIT = 3000
 const INVOICE_PAGE = 300 // newest first; "Show more" raises it by this much
 
-type Tab = 'invoices' | 'balances'
+type Tab = 'invoices' | 'challan' | 'balances'
 const inr = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n)
 const show = (d?: string) => {
   if (!d) return '–'
@@ -34,7 +35,7 @@ const FRESH_STYLE = {
 export function TallyPage() {
   const [params, setParams] = useSearchParams()
   const t = params.get('tab')
-  const tab: Tab = t === 'balances' ? 'balances' : 'invoices'
+  const tab: Tab = t === 'balances' ? 'balances' : t === 'challan' ? 'challan' : 'invoices'
   const [status, setStatus] = useState<TallyStatus | null>(null)
   const [invoices, setInvoices] = useState<TallyInvoice[] | null>(null)
   const [invLimit, setInvLimit] = useState(INVOICE_PAGE)
@@ -82,7 +83,7 @@ export function TallyPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">Tally</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Read-only copy of {status?.company || 'Tally'} · invoices and ledger balances</p>
+          <p className="text-sm text-gray-500 mt-0.5">Read-only copy of {status?.company || 'Tally'} · invoices and ledger balances, plus delivery challans made here</p>
         </div>
         <div className={cn('flex items-center gap-2 text-xs rounded-full px-3 py-1.5', FRESH_STYLE[fresh])}>
           <RefreshCw className="w-3.5 h-3.5" />
@@ -100,7 +101,7 @@ export function TallyPage() {
       {error && <p className="text-sm rounded-lg border border-red-500/40 text-red-300 px-3 py-2">{error}</p>}
 
       <div role="tablist" className="flex gap-1 border-b border-gray-800">
-        {([['invoices', 'Invoices'], ['balances', 'Ledger balances']] as const).map(([id, label]) => (
+        {([['invoices', 'Invoices'], ['challan', 'Challan'], ['balances', 'Ledger balances']] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id}
             onClick={() => { setQ(''); setParams(id === 'invoices' ? {} : { tab: id }, { replace: true }) }}
             className={cn('px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors',
@@ -112,11 +113,13 @@ export function TallyPage() {
 
       <div className="relative max-w-sm">
         <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder={tab === 'invoices' ? 'Search client, product, invoice no. or how sent' : 'Search ledger or group'}
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder={tab === 'invoices' ? 'Search client, product, invoice no. or how sent' : tab === 'challan' ? 'Search challan no., client, product or how sent' : 'Search ledger or group'}
           className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-gray-900 border border-gray-800 text-gray-100" />
       </div>
 
-      {tab === 'invoices' ? (
+      {tab === 'challan' ? (
+        <ChallanTab q={q} />
+      ) : tab === 'invoices' ? (
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <label className="text-gray-400">Sent via

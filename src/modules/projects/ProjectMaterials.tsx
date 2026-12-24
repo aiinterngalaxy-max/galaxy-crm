@@ -7,11 +7,12 @@ import {
   serverTimestamp, runTransaction, getDocs, writeBatch, arrayUnion, increment,
 } from '../../lib/firebase'
 import { ColorsModal, emptyColorSelections, type ColorSelections } from './ColorsModal'
-import type { InventoryItem, StockStatus } from '../../types'
+import type { InventoryItem } from '../../types'
 import { formatCurrency } from '../../lib/utils'
 import toast from 'react-hot-toast'
 import { cn } from '../../lib/utils'
 import { closingOf, movementStamp } from '../../lib/stock'
+import { computeStatus, dispatchPatch } from '../../lib/dispatch'
 import { extractQuotationPdf, dimensionToFeet, type Dimension, type QuotationExtractionResult, type QuotationItem } from '../../lib/quotationPdfExtraction'
 import { QuotationReviewModal } from './QuotationReviewModal'
 import { fetchSoSheet } from '../../lib/soSheetParse'
@@ -142,12 +143,6 @@ function calcCurtainLines(row: MappingRow): Array<{ itemCode: string; qty: numbe
   return lines
 }
 
-function computeStatus(closing: number, reorder: number): StockStatus {
-  if (closing <= 0) return 'out_of_stock'
-  if (closing <= reorder) return 'low_stock'
-  return 'in_stock'
-}
-
 // ─── Elysia module/code generation (mirrors InventoryPage.tsx's Add Item logic) ──
 
 const ELYSIA_SWITCH_MODULES = ['1T', '2T', '3T', '4T', 'D/T Knob', 'Music Knob', '4T LCD', '6T', '8T', 'Multifunctional Switch', 'Multifunctional Type-C']
@@ -223,14 +218,6 @@ const PANEL_DICTIONARY: Record<string, string> = {
   [normalizePanelName('Flexi Wired Charger USB + C')]: 'Apple Wire Socket',
   [normalizePanelName('Wired Charger (USB + C)')]: 'Apple Wire Socket',
   // "Galaxy Intelligent Fan Controller With 1 Switch" intentionally left unmapped for now.
-}
-
-// Dispatching more than the quotation quantity is allowed: the extra shows beside Ordered as "+N" and is
-// simply overwritten (recomputed) on every dispatch — extra = delivered beyond the quotation qty.
-function dispatchPatch(order: OrderItem, newDelivered: number) {
-  const base = order.orderedQty - (order.addedQty ?? 0)
-  const added = Math.max(order.addedQty ?? 0, newDelivered - base, 0)
-  return { deliveredQty: newDelivered, orderedQty: base + added, addedQty: added }
 }
 
 interface ProjectMaterialsProps {

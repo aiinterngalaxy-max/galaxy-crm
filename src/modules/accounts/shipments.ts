@@ -167,6 +167,8 @@ export interface ShipmentProduct {
 export interface OrderLine {
   projectId: string
   projectTitle: string
+  /** The CRM project code, printed as the Buyer's Order No. on a challan. */
+  projectCode?: string
   orderItemId: string
   name: string
   ordered: number
