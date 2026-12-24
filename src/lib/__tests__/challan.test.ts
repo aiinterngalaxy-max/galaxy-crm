@@ -5,6 +5,7 @@ import {
   canEditChallans, canIssueChallans, challanSearchFields, filterClients, stepQty, type Challan, type ChallanLine,
 } from '../../modules/accounts/challan'
 import { renderChallanHtml } from '../../modules/accounts/challanPrint'
+import { printableHtml } from '../../modules/accounts/printChallan'
 import type { OrderLine } from '../../modules/accounts/shipments'
 
 const order = (o: Partial<OrderLine> & { orderItemId: string }): OrderLine =>
@@ -147,5 +148,17 @@ describe('client search and quantity stepper', () => {
     expect(stepQty(0.5, -1)).toBe(0.5)
     expect(stepQty(2.5, -1)).toBe(1.5)
     expect(stepQty(NaN, 1)).toBe(1)
+  })
+})
+
+describe('printing', () => {
+  it('the page prints itself, so the CRM tab never has to call print()', () => {
+    const out = printableHtml('<html><body><p>x</p></body></html>')
+    expect(out).toContain('window.print()')
+    expect(out.indexOf('<script>')).toBeLessThan(out.indexOf('</body>'))
+    expect(out.match(/<script>/g)).toHaveLength(1)
+  })
+  it('still works on a page with no closing body tag', () => {
+    expect(printableHtml('<p>x</p>')).toContain('window.print()')
   })
 })
