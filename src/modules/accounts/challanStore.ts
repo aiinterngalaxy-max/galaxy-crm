@@ -55,7 +55,14 @@ export async function saveDraft(id: string | null, d: ChallanDraft, who: Actor):
   return ref.id
 }
 
-export async function deleteDraft(id: string): Promise<void> {
+/**
+ * Delete a draft, or a cancelled challan (its stock and delivered quantities were already put back when it was
+ * cancelled). An issued challan is refused: cancel it first. The number of a deleted cancelled challan is not reused.
+ */
+export async function deleteChallan(id: string): Promise<void> {
+  const snap = await getDoc(doc(db, COLLECTION, id))
+  if (!snap.exists()) return
+  if ((snap.data() as Challan).status === 'issued') throw new Error('An issued challan has moved stock. Cancel it first, then delete it.')
   await deleteDoc(doc(db, COLLECTION, id))
 }
 

@@ -16,7 +16,7 @@ import {
   lineProblem, overOrder, printDate, qtyLabel, todayISO, totalQty,
   type Challan, type ChallanLine, type ChallanStatus,
 } from './challan'
-import { cancelChallan, deleteDraft, issueChallan, saveDraft, StockShortError, type ChallanDraft, type Shortage } from './challanStore'
+import { cancelChallan, deleteChallan, issueChallan, saveDraft, StockShortError, type ChallanDraft, type Shortage } from './challanStore'
 import { printChallan } from './printChallan'
 
 /**
@@ -155,6 +155,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
   const [short, setShort] = useState<Shortage[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [reason, setReason] = useState('')
 
   useEffect(() => {
@@ -241,7 +242,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
       throw e
     }
   })
-  const remove = () => run('Draft deleted', async () => { if (challan) await deleteDraft(challan.id) })
+  const remove = () => run(challan?.status === 'cancelled' ? 'Challan deleted' : 'Draft deleted', async () => { if (challan) await deleteChallan(challan.id) })
   const cancel = () => run('Cancelled', async () => {
     if (!challan) return
     const { sheetItems } = await cancelChallan(challan.id, reason, actor)
@@ -354,7 +355,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
 
         {cancelling && (
           <div className="space-y-2 rounded-lg border border-red-500/40 p-3">
-            <p className="text-sm text-red-300">Cancelling puts the quantities back on the order and returns the stock. This cannot be undone.</p>
+            <p className="text-sm text-red-300">Cancelling puts the quantities back on the order and returns the stock. This cannot be undone. Once cancelled, the challan can be deleted.</p>
             <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason" className={input} />
             <div className="flex gap-2 justify-end">
               <Button size="sm" variant="ghost" onClick={() => setCancelling(false)}>Keep challan</Button>
@@ -380,13 +381,28 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
           </div>
         )}
 
+        {deleting && challan && (
+          <div className="space-y-2 rounded-lg border border-red-500/40 p-3">
+            <p className="text-sm text-red-300">
+              Delete {challan.number ? `${challan.number} for ${challan.customerName}` : `this draft for ${challan.customerName}`}? This cannot be undone.
+              {challan.status === 'cancelled' && ' Its number is not reused, so the challan numbers will skip it.'}
+            </p>
+            <div className="flex gap-2 justify-end">
+              <Button size="sm" variant="ghost" onClick={() => setDeleting(false)}>Keep it</Button>
+              <Button size="sm" variant="danger" loading={busy} onClick={remove}>Delete</Button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 justify-end border-t border-gray-800 pt-3">
           {problem && !readOnly && <span className="mr-auto text-xs text-amber-400">{problem}</span>}
           {challan && <Button variant="secondary" icon={<Printer className="w-4 h-4" />} onClick={() => printChallan({ ...challan, ...draft(), totalQty: totalQty(lines) } as Challan)}>Print</Button>}
           {challan?.status === 'issued' && canIssue && !cancelling && (
             <Button variant="danger" icon={<Ban className="w-4 h-4" />} onClick={() => setCancelling(true)}>Cancel challan</Button>
           )}
-          {challan?.status === 'draft' && canEdit && <Button variant="ghost" icon={<Trash2 className="w-4 h-4" />} loading={busy} onClick={remove}>Delete draft</Button>}
+          {((challan?.status === 'draft' && canEdit) || (challan?.status === 'cancelled' && canIssue)) && !deleting && (
+            <Button variant="ghost" icon={<Trash2 className="w-4 h-4" />} onClick={() => setDeleting(true)}>{challan.status === 'draft' ? 'Delete draft' : 'Delete challan'}</Button>
+          )}
           {!readOnly && <Button variant="secondary" icon={<FileText className="w-4 h-4" />} loading={busy} disabled={!!problem || !customerName.trim()} onClick={save}>Save draft</Button>}
           {!readOnly && canIssue && <Button loading={busy} disabled={!!problem || !customerName.trim()} onClick={() => saveAndIssue()}>Save & issue</Button>}
         </div>

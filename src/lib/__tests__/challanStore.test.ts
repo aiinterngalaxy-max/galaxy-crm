@@ -36,7 +36,7 @@ vi.mock('../firebase', () => {
   }
 })
 
-import { issueChallan, cancelChallan, saveDraft, StockShortError } from '../../modules/accounts/challanStore'
+import { issueChallan, cancelChallan, saveDraft, deleteChallan, StockShortError } from '../../modules/accounts/challanStore'
 
 const who = { uid: 'u1', name: 'Dev' }
 const inv = (o: Record<string, unknown> = {}) => ({ itemCode: 'SW1', itemName: 'Switch', openingStock: 10, importedQty: 0, issuedQty: 0, closingStock: 10, reorderLevel: 2, ...o })
@@ -211,5 +211,38 @@ describe('issuing while stock is not loaded yet', () => {
     expect(err.message).toBe('Only 1 × SW1 in stock (SO sheet).')
     await issueChallan(id, who, () => 1, { allowShort: true })
     expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 4 })
+  })
+})
+
+describe('deleting challans', () => {
+  it('deletes a draft', async () => {
+    const id = await draft(2)
+    await deleteChallan(id)
+    expect(store.has(`challans/${id}`)).toBe(false)
+  })
+
+  it('refuses an issued challan and leaves stock and the order alone', async () => {
+    const id = await draft(2)
+    await issueChallan(id, who, noSheet)
+    await expect(deleteChallan(id)).rejects.toThrow(/Cancel it first/)
+    expect(store.has(`challans/${id}`)).toBe(true)
+    expect(store.get('inventory/i1')).toMatchObject({ closingStock: 8 })
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 2 })
+  })
+
+  it('deletes a cancelled challan without touching stock again, and its number is not reused', async () => {
+    const id = await draft(2)
+    await issueChallan(id, who, noSheet)
+    await cancelChallan(id, 'mistake', who)
+    await deleteChallan(id)
+    expect(store.has(`challans/${id}`)).toBe(false)
+    expect(store.get('inventory/i1')).toMatchObject({ closingStock: 10 })
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 0 })
+    const next = await draft(1)
+    expect(await issueChallan(next, who, noSheet)).toBe('CH-0002')
+  })
+
+  it('deleting something that is already gone is harmless', async () => {
+    await expect(deleteChallan('missing')).resolves.toBeUndefined()
   })
 })
