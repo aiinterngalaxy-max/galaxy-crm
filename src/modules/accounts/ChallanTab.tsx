@@ -338,7 +338,11 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
                       className={cn(input, 'flex-1 min-w-[9rem]')} />
                     <div className="w-36 shrink-0">
                       <QtyStepper value={l.qty} onChange={n => setLine(l.key, { qty: n })} disabled={readOnly} whole={!!l.orderItemId} />
-                      {o && <span className={cn('block text-[11px] mt-0.5 text-center', o.extra ? 'text-amber-400' : 'text-gray-500')}>{o.extra ? `+${o.extra} beyond the order` : `${o.open} open`}</span>}
+                      {o && (
+                        <span className={cn('block text-[11px] mt-0.5 text-center', o.extra ? 'text-amber-400' : o.short ? 'text-sky-400' : 'text-gray-500')}>
+                          {o.extra ? `+${o.extra} beyond the order` : o.short ? `−${o.short} below the order` : `${o.open} open`}
+                        </span>
+                      )}
                     </div>
                     <input value={l.unit} onChange={e => setLine(l.key, { unit: e.target.value })} disabled={readOnly} aria-label="Unit"
                       className={cn(input, 'w-20 shrink-0 text-center')} />

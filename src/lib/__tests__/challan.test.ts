@@ -68,7 +68,12 @@ describe('challan lines', () => {
   })
   it('flags a line that goes beyond what is open', () => {
     const m = overOrder([line({ qty: 8, projectId: 'p1', orderItemId: 'a' })], [order({ orderItemId: 'a', ordered: 10, delivered: 4 })])
-    expect(m.get('p1/a')).toEqual({ open: 6, extra: 2 })
+    expect(m.get('p1/a')).toEqual({ open: 6, extra: 2, short: 0 })
+  })
+  it('sending less than is open reports how much is left out', () => {
+    const o = [order({ orderItemId: 'a', ordered: 10, delivered: 4 })]
+    expect(overOrder([line({ qty: 4, projectId: 'p1', orderItemId: 'a' })], o).get('p1/a')).toEqual({ open: 6, extra: 0, short: 2 })
+    expect(overOrder([line({ qty: 6, projectId: 'p1', orderItemId: 'a' })], o).get('p1/a')).toEqual({ open: 6, extra: 0, short: 0 })
   })
   it('totals without float noise and cleans lines for saving', () => {
     expect(totalQty([line({ qty: 0.1 }), line({ qty: 0.2 })])).toBe(0.3)

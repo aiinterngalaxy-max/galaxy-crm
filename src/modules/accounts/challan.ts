@@ -125,13 +125,17 @@ export function groupByOrderLine(lines: ChallanLine[]): { projectId: string; ord
   return [...out.values()]
 }
 
-/** For each order-linked line: how much is open, and how much of this challan goes beyond it (shown as "+N extra"). */
-export function overOrder(lines: ChallanLine[], orderLines: OrderLine[]): Map<string, { open: number; extra: number }> {
+/**
+ * For each order-linked line: how much is open, how much of this challan goes beyond it (shown as "+N beyond the
+ * order") and how much of the open quantity this challan leaves out (shown as "−N below the order").
+ */
+export function overOrder(lines: ChallanLine[], orderLines: OrderLine[]): Map<string, { open: number; extra: number; short: number }> {
   const open = new Map(orderLines.map(o => [lineKey(o), openQty(o)]))
-  const out = new Map<string, { open: number; extra: number }>()
+  const out = new Map<string, { open: number; extra: number; short: number }>()
+  const round = (n: number) => Math.round(n * 100) / 100
   for (const g of groupByOrderLine(lines)) {
     const o = open.get(lineKey(g))
-    if (o !== undefined) out.set(lineKey(g), { open: o, extra: Math.max(0, g.qty - o) })
+    if (o !== undefined) out.set(lineKey(g), { open: o, extra: round(Math.max(0, g.qty - o)), short: round(Math.max(0, o - g.qty)) })
   }
   return out
 }
