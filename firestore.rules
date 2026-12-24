@@ -367,6 +367,26 @@ service cloud.firestore {
       allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
       allow write: if false;
     }
+    // Delivery challans made in Accounts → Tally → Challan. Drafts are edited by accounts and above; issuing and
+    // cancelling also move order-line quantities and stock, so those transitions are limited to the roles that can
+    // write orderItems and inventory (an issued challan can never be edited or deleted, only cancelled).
+    match /challans/{challanId} {
+      allow read: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+      allow create: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head']
+        && request.resource.data.status == 'draft';
+      allow update: if isAuth() && (
+        (resource.data.status == 'draft' && request.resource.data.status == 'draft'
+          && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'])
+        || (getRole() in ['super_admin', 'management', 'dept_head']
+          && ((resource.data.status == 'draft' && request.resource.data.status == 'issued')
+            || (resource.data.status == 'issued' && request.resource.data.status == 'cancelled'))));
+      allow delete: if isAuth() && resource.data.status == 'draft'
+        && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
+    }
+    // Running number for challans (CH-0001, ...): read and bumped inside the issue transaction.
+    match /counters/{counterId} {
+      allow read, write: if isAuth() && counterId == 'challan' && getRole() in ['super_admin', 'management', 'dept_head'];
+    }
     match /accountDocuments/{docId} {
       allow read, write: if isAuth() && getRole() in ['super_admin', 'management', 'accounts', 'dept_head'];
     }
