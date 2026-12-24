@@ -43,6 +43,8 @@ export interface AppliedLine {
   qty: number
   /** Stock lives in the SO sheet, so inventory was not touched. */
   sheet: boolean
+  /** Issued without enough recorded stock ("Issue anyway"): inventory was not touched, so cancelling returns none. */
+  stockSkipped?: boolean
 }
 
 export interface Challan {
