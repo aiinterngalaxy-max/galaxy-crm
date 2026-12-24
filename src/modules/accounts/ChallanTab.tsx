@@ -12,12 +12,14 @@ import { loadOrderLines } from './orderLines'
 import { openQty, type OrderLine } from './shipments'
 import { searchRows } from './tallyView'
 import {
-  canEditChallans, canIssueChallans, challanSearchFields, DISPATCH_PRESETS, lineFromOrderLine, linesFromOrder,
+  canEditChallans, canIssueChallans, challanSearchFields, lineFromOrderLine, linesFromOrder,
   lineProblem, overOrder, printDate, qtyLabel, todayISO, totalQty,
-  type Challan, type ChallanLine, type ChallanStatus,
+  type Challan, type ChallanLine, type ChallanStatus, type CustomerOption,
 } from './challan'
 import { cancelChallan, deleteChallan, issueChallan, saveDraft, StockShortError, type ChallanDraft, type Shortage } from './challanStore'
 import { printChallan } from './printChallan'
+import { ClientPicker } from './ClientPicker'
+import { QtyStepper } from './QtyStepper'
 
 /**
  * Accounts > Tally > Challan — delivery challans made here, not in Tally. Pick the client, the order lines that are
@@ -30,8 +32,6 @@ const STATUS_STYLE: Record<ChallanStatus, string> = {
   cancelled: 'bg-red-500/15 text-red-400',
 }
 const input = 'w-full rounded-lg bg-gray-900 border border-gray-800 px-2.5 py-1.5 text-sm text-gray-100 placeholder:text-gray-600'
-
-interface CustomerOption { id: string; name: string; address?: string }
 
 async function loadCustomers(): Promise<CustomerOption[]> {
   const snap = await getDocs(query(collection(db, 'customers'), limit(1000)))
@@ -187,11 +187,17 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
   }, [orderLines])
   const project = projects.find(p => p.id === projectId)
 
-  const pickCustomer = (id: string) => {
-    const c = customers.find(x => x.id === id)
-    setCustomerId(id)
-    setCustomerName(c?.name ?? '')
-    setCustomerAddress(c?.address ?? '')
+  const pickCustomer = (c: CustomerOption) => {
+    setCustomerId(c.id)
+    setCustomerName(c.name)
+    setCustomerAddress(c.address ?? '')
+    setProjectId('')
+    setLines([])
+  }
+  const clearCustomer = () => {
+    setCustomerId('')
+    setCustomerName('')
+    setCustomerAddress('')
     setProjectId('')
     setLines([])
   }
@@ -261,15 +267,12 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
           <p className="text-sm rounded-lg border border-red-500/40 text-red-300 px-3 py-2">Cancelled{challan.cancelReason ? `: ${challan.cancelReason}` : ''}</p>
         )}
         <div className="grid sm:grid-cols-2 gap-3">
-          <label className="text-xs text-gray-400">Client
+          <div className="text-xs text-gray-400">Client
             {readOnly
               ? <div className="mt-1 text-sm text-gray-100">{customerName}</div>
-              : <select value={customerId} onChange={e => pickCustomer(e.target.value)} className={cn(input, 'mt-1')}>
-                  <option value="">Select client…</option>
-                  {customerId && !customers.some(c => c.id === customerId) && <option value={customerId}>{customerName}</option>}
-                  {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>}
-          </label>
+              : <ClientPicker customers={customers} value={customerName} onPick={pickCustomer} onClear={clearCustomer}
+                  onCreated={c => setCustomers(list => [...list, c].sort((x, y) => x.name.localeCompare(y.name)))} />}
+          </div>
           <label className="text-xs text-gray-400">Project / order
             {readOnly
               ? <div className="mt-1 text-sm text-gray-100">{challan?.projectCode || challan?.projectTitle || '–'}</div>
@@ -283,14 +286,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
             <input type="date" value={date} onChange={e => setDate(e.target.value)} disabled={readOnly} className={cn(input, 'mt-1')} />
           </label>
           <label className="text-xs text-gray-400">Dispatched through
-            <input value={dispatchedThrough} onChange={e => setDispatchedThrough(e.target.value)} disabled={readOnly} placeholder="Self, Courier, By Majid…" className={cn(input, 'mt-1')} />
-            {!readOnly && (
-              <span className="flex gap-1 mt-1">
-                {DISPATCH_PRESETS.map(p => (
-                  <button key={p} type="button" onClick={() => setDispatchedThrough(p)} className="text-[11px] rounded-md bg-gray-800 text-gray-300 px-2 py-0.5 hover:bg-gray-700">{p.trim()}</button>
-                ))}
-              </span>
-            )}
+            <input value={dispatchedThrough} onChange={e => setDispatchedThrough(e.target.value)} disabled={readOnly} className={cn(input, 'mt-1')} />
           </label>
           <label className="text-xs text-gray-400">Dispatch doc no. / tracking
             <input value={dispatchDocNo} onChange={e => setDispatchDocNo(e.target.value)} disabled={readOnly} className={cn(input, 'mt-1')} />
@@ -324,24 +320,29 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
             {lines.length === 0 && <p className="px-3 py-4 text-sm text-gray-500">{customerId || challan ? 'No products yet.' : 'Pick a client to load their order.'}</p>}
             {lines.map(l => {
               const o = l.orderItemId && l.projectId ? over.get(`${l.projectId}/${l.orderItemId}`) : undefined
+              const fixedName = readOnly || !!l.orderItemId
               return (
-                <div key={l.key} className="grid grid-cols-12 gap-2 p-2 items-start">
-                  <div className="col-span-12 sm:col-span-5">
-                    <input value={l.name} onChange={e => setLine(l.key, { name: e.target.value })} disabled={readOnly || !!l.orderItemId} placeholder="Product" className={input} />
-                    {l.extra && <span className="text-[11px] text-amber-400">Not on the order</span>}
+                <div key={l.key} className="p-3 space-y-2">
+                  <div className="flex items-start gap-2">
+                    {fixedName
+                      ? <p className="flex-1 text-sm font-medium text-gray-100 break-words">{l.name}</p>
+                      : <input value={l.name} onChange={e => setLine(l.key, { name: e.target.value })} placeholder="Product" className={cn(input, 'flex-1')} />}
+                    {!readOnly && (
+                      <button type="button" title="Remove" onClick={() => setLines(ls => ls.filter(x => x.key !== l.key))}
+                        className="p-1.5 -mt-1 text-gray-500 hover:text-red-400"><Trash2 className="w-4 h-4" /></button>
+                    )}
                   </div>
-                  <input value={l.description ?? ''} onChange={e => setLine(l.key, { description: e.target.value })} disabled={readOnly} placeholder="Variant (e.g. Rose Gold)"
-                    className={cn(input, 'col-span-6 sm:col-span-3')} />
-                  <div className="col-span-3 sm:col-span-2">
-                    <input type="number" min={0} step={l.orderItemId ? 1 : 0.01} value={Number.isFinite(l.qty) ? l.qty : ''} disabled={readOnly}
-                      onChange={e => setLine(l.key, { qty: e.target.value === '' ? NaN : Number(e.target.value) })} className={cn(input, 'text-right tabular-nums')} />
-                    {o && <span className={cn('block text-[11px] mt-0.5', o.extra ? 'text-amber-400' : 'text-gray-500')}>{o.extra ? `+${o.extra} beyond the order` : `${o.open} open`}</span>}
+                  {l.extra && <span className="block text-[11px] text-amber-400">Not on the order</span>}
+                  <div className="flex flex-wrap items-start gap-2">
+                    <input value={l.description ?? ''} onChange={e => setLine(l.key, { description: e.target.value })} disabled={readOnly} placeholder="Variant (optional)"
+                      className={cn(input, 'flex-1 min-w-[9rem]')} />
+                    <div className="w-36 shrink-0">
+                      <QtyStepper value={l.qty} onChange={n => setLine(l.key, { qty: n })} disabled={readOnly} whole={!!l.orderItemId} />
+                      {o && <span className={cn('block text-[11px] mt-0.5 text-center', o.extra ? 'text-amber-400' : 'text-gray-500')}>{o.extra ? `+${o.extra} beyond the order` : `${o.open} open`}</span>}
+                    </div>
+                    <input value={l.unit} onChange={e => setLine(l.key, { unit: e.target.value })} disabled={readOnly} aria-label="Unit"
+                      className={cn(input, 'w-20 shrink-0 text-center')} />
                   </div>
-                  <input value={l.unit} onChange={e => setLine(l.key, { unit: e.target.value })} disabled={readOnly} className={cn(input, 'col-span-2 sm:col-span-1')} />
-                  {!readOnly && (
-                    <button type="button" title="Remove" onClick={() => setLines(ls => ls.filter(x => x.key !== l.key))}
-                      className="col-span-1 p-1.5 text-gray-500 hover:text-red-400 justify-self-end"><Trash2 className="w-4 h-4" /></button>
-                  )}
                 </div>
               )
             })}

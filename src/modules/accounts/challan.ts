@@ -167,4 +167,25 @@ export const cleanLine = (l: ChallanLine): ChallanLine => compact({
 export const challanSearchFields = (c: Challan): string[] =>
   [c.number ?? 'draft', c.customerName, c.projectCode ?? '', c.dispatchedThrough ?? '', c.remarks ?? '', ...c.lines.map(l => `${l.name} ${l.description ?? ''}`)]
 
-export const DISPATCH_PRESETS = ['Self', 'Courier', 'By '] as const
+export interface CustomerOption { id: string; name: string; address?: string }
+
+/** The clients that match what was typed: names starting with it first, then names containing it. */
+export function filterClients(list: CustomerOption[], text: string, limit = 60): CustomerOption[] {
+  const q = text.trim().toLowerCase()
+  if (!q) return list.slice(0, limit)
+  const starts: CustomerOption[] = []
+  const has: CustomerOption[] = []
+  for (const c of list) {
+    const n = c.name.toLowerCase()
+    if (n.startsWith(q)) starts.push(c)
+    else if (n.includes(q)) has.push(c)
+  }
+  return [...starts, ...has].slice(0, limit)
+}
+
+/** The quantity after pressing − or +. Never goes below 1 with the buttons; type a smaller number if you need one. */
+export function stepQty(qty: number, dir: 1 | -1): number {
+  const q = Number.isFinite(qty) ? qty : 0
+  if (dir === 1) return Math.round((q + 1) * 100) / 100
+  return q > 1 ? Math.max(1, Math.round((q - 1) * 100) / 100) : q
+}
