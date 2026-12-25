@@ -1,7 +1,7 @@
 # Tally → CRM sync agent
 
-Copies **sales invoices**, **outstanding bills** and **ledger balances** (Sundry Debtors/Creditors, Bank, Cash) from
-Tally Prime into the CRM (Accounts → Tally) every ~15 minutes. Read-only: it only sends Tally "Export" requests, and the CRM page
+Copies **sales invoices** and **ledger balances** (Sundry Debtors/Creditors, Bank, Cash) from
+Tally Prime into the CRM (outstanding bills are off by default: add `"send": ["invoices", "ledgers", "outstandings"]` to `config.json` to copy them too) (Accounts → Tally) every ~15 minutes. Read-only: it only sends Tally "Export" requests, and the CRM page
 cannot write anything back.
 
 Only these fields leave Tally — invoices: client, date, invoice no., "Dispatched through" (how it was sent) and dispatch
@@ -70,4 +70,4 @@ Startup folder so it comes back after a reboot. Turn off sleep for this PC in Wi
   internal ID, not invoice number.
 - If Tally is closed or unreachable it tells the CRM, which shows "Tally is closed on the office PC".
 - If Tally suddenly returns zero rows after having data (usually: company not loaded) it skips instead of wiping the CRM.
-- The CRM shows an amber badge after 45 min without a report and a red warning after 3 h.
+- The CRM's "Last synced" badge turns amber after 45 min without a report.
