@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Ban, FileText, Plus, Printer, Trash2 } from 'lucide-react'
+import { Ban, ClipboardList, FilePlus2, FileText, Plus, Printer, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { db, collection, getDocs, limit, onSnapshot, orderBy, query } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -12,9 +12,9 @@ import { loadOrderLines } from './orderLines'
 import { openQty, type OrderLine } from './shipments'
 import { searchRows } from './tallyView'
 import {
-  canEditChallans, canIssueChallans, challanSearchFields, lineFromOrderLine, linesFromOrder,
+  canEditChallans, canIssueChallans, challanSearchFields, challanSource, lineFromOrderLine, linesFromOrder,
   lineProblem, overOrder, printDate, qtyLabel, todayISO, totalQty,
-  type Challan, type ChallanLine, type ChallanStatus, type CustomerOption,
+  type Challan, type ChallanLine, type ChallanSource, type ChallanStatus, type CustomerOption,
 } from './challan'
 import { cancelChallan, deleteChallan, issueChallan, saveDraft, StockShortError, type ChallanDraft, type Shortage } from './challanStore'
 import { printChallan } from './printChallan'
@@ -51,7 +51,9 @@ export function ChallanTab({ q }: { q: string }) {
   const [rows, setRows] = useState<Challan[] | null>(null)
   const [error, setError] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | ChallanStatus>('all')
-  const [editing, setEditing] = useState<Challan | 'new' | null>(null)
+  const [editing, setEditing] = useState<Challan | null>(null)
+  const [choosing, setChoosing] = useState(false)
+  const [creating, setCreating] = useState<ChallanSource | null>(null)
 
   useEffect(() => onSnapshot(query(collection(db, 'challans'), orderBy('createdAt', 'desc'), limit(300)),
     s => setRows(s.docs.map(d => ({ ...(d.data() as Challan), id: d.id }))),
@@ -74,7 +76,7 @@ export function ChallanTab({ q }: { q: string }) {
           </select>
         </label>
         <span className="text-gray-500">{rows ? `${shown.length} challan${shown.length === 1 ? '' : 's'}` : ''}</span>
-        {canEdit && <Button className="ml-auto" size="sm" icon={<Plus className="w-4 h-4" />} onClick={() => setEditing('new')}>New challan</Button>}
+        {canEdit && <Button className="ml-auto" size="sm" icon={<Plus className="w-4 h-4" />} onClick={() => setChoosing(true)}>New challan</Button>}
       </div>
       {error && <p className="text-sm rounded-lg border border-red-500/40 text-red-300 px-3 py-2">{error}</p>}
 
@@ -112,13 +114,33 @@ export function ChallanTab({ q }: { q: string }) {
         </table>
       </div>
 
-      {editing && (
+      {choosing && (
+        <Modal open onClose={() => setChoosing(false)} title="New challan" size="lg">
+          <div className="grid sm:grid-cols-2 gap-3">
+            <button type="button" onClick={() => { setChoosing(false); setCreating('so') }}
+              className="text-left rounded-xl border border-gray-800 bg-gray-900 hover:border-yellow-500/60 p-4 space-y-2">
+              <ClipboardList className="w-5 h-5 text-yellow-400" />
+              <p className="font-medium text-gray-100">Create from SO</p>
+              <p className="text-xs text-gray-400">Pick a client and the products still open on their order load in. Change, remove or add to them. Issuing marks them delivered and takes the stock out.</p>
+            </button>
+            <button type="button" onClick={() => { setChoosing(false); setCreating('new') }}
+              className="text-left rounded-xl border border-gray-800 bg-gray-900 hover:border-yellow-500/60 p-4 space-y-2">
+              <FilePlus2 className="w-5 h-5 text-yellow-400" />
+              <p className="font-medium text-gray-100">Create new</p>
+              <p className="text-xs text-gray-400">A blank challan. The order's products are not loaded; add the products yourself. Issuing only numbers it and changes no order or stock.</p>
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {(editing || creating) && (
         <ChallanEditor
-          challan={editing === 'new' ? null : editing}
+          challan={editing}
+          mode={editing ? challanSource(editing) : creating ?? 'so'}
           actor={{ uid: user?.id ?? '', name: user?.name ?? '' }}
           canEdit={canEdit}
           canIssue={canIssueChallans(role)}
-          onClose={() => setEditing(null)}
+          onClose={() => { setEditing(null); setCreating(null) }}
         />
       )}
     </div>
@@ -127,13 +149,15 @@ export function ChallanTab({ q }: { q: string }) {
 
 interface EditorProps {
   challan: Challan | null
+  mode: ChallanSource
   actor: { uid: string; name: string }
   canEdit: boolean
   canIssue: boolean
   onClose: () => void
 }
 
-function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorProps) {
+function ChallanEditor({ challan, mode, actor, canEdit, canIssue, onClose }: EditorProps) {
+  const fromSo = mode === 'so'
   const locked = !!challan && challan.status !== 'draft'
   const soStock = useSoStock()
   const [customers, setCustomers] = useState<CustomerOption[]>([])
@@ -165,7 +189,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
 
   // Open order lines of the chosen client.
   useEffect(() => {
-    if (locked || !customerId) { setOrderLines([]); return }
+    if (locked || !fromSo || !customerId) { setOrderLines([]); return }
     let stop = false
     setLoadingLines(true)
     // fresh: a challan issued a minute ago must already have reduced what is open
@@ -174,7 +198,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
       .catch(e => toast.error(`Could not load the order: ${describeFirestoreError(e, 'unknown error')}`))
       .finally(() => { if (!stop) setLoadingLines(false) })
     return () => { stop = true }
-  }, [customerId, locked])
+  }, [customerId, locked, fromSo])
 
   const projects = useMemo(() => {
     const m = new Map<string, { id: string; title: string; code?: string; open: number }>()
@@ -207,7 +231,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
   }
   // A client with exactly one project with something open: load it straight away (new challans only).
   useEffect(() => {
-    if (locked || challan || projectId || lines.length > 0 || projects.length !== 1) return
+    if (locked || !fromSo || challan || projectId || lines.length > 0 || projects.length !== 1) return
     pickProject(projects[0].id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projects])
@@ -219,7 +243,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
   const problem = lineProblem(lines)
 
   const draft = (): ChallanDraft => ({
-    date, customerId: customerId || undefined, customerName, customerAddress, projectId: projectId || undefined,
+    source: mode, date, customerId: customerId || undefined, customerName, customerAddress, projectId: projectId || undefined,
     projectCode: project?.code ?? challan?.projectCode, projectTitle: project?.title ?? challan?.projectTitle,
     deliveryNote, dispatchDocNo, dispatchedThrough, destination, remarks, lines,
   })
@@ -242,6 +266,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
     setSavedId(id)
     try {
       const number = await issueChallan(id, actor, soStock.lookup, { allowShort })
+      if (!fromSo) return `Challan ${number} issued`
       return `Challan ${number} issued${allowShort ? ' — stock not deducted for the short items' : ' — stock and delivered quantities updated'}`
     } catch (e) {
       if (e instanceof StockShortError) { setShort(e.shortages); return KEEP_OPEN }
@@ -257,7 +282,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
       : 'Challan cancelled — stock and delivered quantities restored'
   })
 
-  const title = challan ? `${challan.number ?? 'Draft challan'} · ${challan.customerName}` : 'New challan'
+  const title = challan ? `${challan.number ?? 'Draft challan'} · ${challan.customerName}` : fromSo ? 'New challan from SO' : 'New challan'
   const readOnly = locked || !canEdit
 
   return (
@@ -273,15 +298,17 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
               : <ClientPicker customers={customers} value={customerName} onPick={pickCustomer} onClear={clearCustomer}
                   onCreated={c => setCustomers(list => [...list, c].sort((x, y) => x.name.localeCompare(y.name)))} />}
           </div>
+          {fromSo && (
           <label className="text-xs text-gray-400">Project / order
-            {readOnly
-              ? <div className="mt-1 text-sm text-gray-100">{challan?.projectCode || challan?.projectTitle || '–'}</div>
-              : <select value={projectId} onChange={e => pickProject(e.target.value)} disabled={!customerId || loadingLines} className={cn(input, 'mt-1')}>
-                  <option value="">{loadingLines ? 'Loading order…' : projects.length ? 'Choose a project…' : customerId ? 'No open order lines — add products by hand' : 'Pick a client first'}</option>
-                  {projectId && !project && <option value={projectId}>{challan?.projectCode || challan?.projectTitle}</option>}
-                  {projects.map(p => <option key={p.id} value={p.id}>{p.code ? `${p.code} · ` : ''}{p.title} ({p.open} to send)</option>)}
-                </select>}
-          </label>
+              {readOnly
+                ? <div className="mt-1 text-sm text-gray-100">{challan?.projectCode || challan?.projectTitle || '–'}</div>
+                : <select value={projectId} onChange={e => pickProject(e.target.value)} disabled={!customerId || loadingLines} className={cn(input, 'mt-1')}>
+                    <option value="">{loadingLines ? 'Loading order…' : projects.length ? 'Choose a project…' : customerId ? 'No open order lines — add products by hand' : 'Pick a client first'}</option>
+                    {projectId && !project && <option value={projectId}>{challan?.projectCode || challan?.projectTitle}</option>}
+                    {projects.map(p => <option key={p.id} value={p.id}>{p.code ? `${p.code} · ` : ''}{p.title} ({p.open} to send)</option>)}
+                  </select>}
+            </label>
+          )}
           <label className="text-xs text-gray-400">Date
             <input type="date" value={date} onChange={e => setDate(e.target.value)} disabled={readOnly} className={cn(input, 'mt-1')} />
           </label>
@@ -304,7 +331,7 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
             <span className="text-xs text-gray-400">Products</span>
             {!readOnly && (
               <div className="flex gap-2">
-                {addable.length > 0 && (
+                {fromSo && addable.length > 0 && (
                   <select value="" onChange={e => { const l = orderLines.find(o => o.orderItemId === e.target.value); if (l) setLines(ls => [...ls, lineFromOrderLine(l)]) }}
                     className="rounded-lg bg-gray-900 border border-gray-800 px-2 py-1 text-xs text-gray-100 max-w-[14rem]">
                     <option value="">Add from the order…</option>
@@ -312,12 +339,12 @@ function ChallanEditor({ challan, actor, canEdit, canIssue, onClose }: EditorPro
                   </select>
                 )}
                 <Button size="sm" variant="secondary" icon={<Plus className="w-3.5 h-3.5" />}
-                  onClick={() => setLines(ls => [...ls, { key: newKey(), name: '', qty: 1, unit: 'Nos', extra: true }])}>Other product</Button>
+                  onClick={() => setLines(ls => [...ls, { key: newKey(), name: '', qty: 1, unit: 'Nos', ...(fromSo ? { extra: true } : {}) }])}>{fromSo ? 'Other product' : 'Add product'}</Button>
               </div>
             )}
           </div>
           <div className="rounded-lg border border-gray-800 divide-y divide-gray-800">
-            {lines.length === 0 && <p className="px-3 py-4 text-sm text-gray-500">{customerId || challan ? 'No products yet.' : 'Pick a client to load their order.'}</p>}
+            {lines.length === 0 && <p className="px-3 py-4 text-sm text-gray-500">{!fromSo ? 'No products yet. Use “Add product”.' : customerId || challan ? 'No products yet.' : 'Pick a client to load their order.'}</p>}
             {lines.map(l => {
               const o = l.orderItemId && l.projectId ? over.get(`${l.projectId}/${l.orderItemId}`) : undefined
               const fixedName = readOnly || !!l.orderItemId
