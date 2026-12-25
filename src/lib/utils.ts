@@ -77,8 +77,8 @@ export const LEAD_STATUS_CONFIG: Record<LeadStatus, { label: string; color: stri
   new:         { label: 'New',           color: 'text-blue-400',   bg: 'bg-blue-900/30' },
   contacted:   { label: 'Contacted',     color: 'text-cyan-400',   bg: 'bg-cyan-900/30' },
   qualified:   { label: 'Qualified',     color: 'text-indigo-400', bg: 'bg-indigo-900/30' },
-  demo:        { label: 'Demo',          color: 'text-purple-400', bg: 'bg-purple-900/30' },
   floor_plan:  { label: 'Floor Plan',    color: 'text-violet-400', bg: 'bg-violet-900/30' },
+  demo:        { label: 'Demo',          color: 'text-purple-400', bg: 'bg-purple-900/30' },
   quote_sent:  { label: 'Quote Sent',    color: 'text-yellow-400', bg: 'bg-yellow-900/30' },
   won:         { label: 'Confirm',        color: 'text-green-400',  bg: 'bg-green-900/30' },
   lost:        { label: 'Not Required',  color: 'text-red-400',    bg: 'bg-red-900/30' },
@@ -238,53 +238,57 @@ export function getMonthLabel(value: Timestamp | Date | string | undefined | nul
 
 // ─── Lead scoring ──────────────────────────────────────────────────────────────
 //
-// The score answers "how far has this lead actually moved?", so what the lead has
-// *done* (demo, quotes, calls) outweighs where it came from. Weights are tuned so
-// a fully progressed lead lands near 100 without any single factor dominating.
+// Score = base 10 + source bonus + pipeline stage. It is worked out fresh from the
+// lead's *current* stage every time (nothing accumulates), so moving a lead back a
+// stage takes the points back off.
 //
-//   base                                    10
-//   source                                0–15
-//   budget                                0–15
-//   floor plan uploaded                     10
-//   demo / site visit done                  25
-//   quotes sent          4 each, max 3    0–12
-//   calls logged         3 each, max 5    0–15
+//   base                         10
+//   source bonus                 0–8   (see SOURCE_SCORE)
+//   stage (Status dropdown)      0–75  (see STATUS_SCORE)
+//   Confirm (won)                always 100 — the last step
+//   Not Required (lost)          always 0
 //
-// Anything above 100 is clamped.
+// Before Confirm the best case is 10 + 8 + 75 = 93, so nothing needs capping.
 
 const SOURCE_SCORE: Record<string, number> = {
-  referral:   15,
-  partner:    12,
-  breville:   12,
-  google_ads:  9,
-  linkedin:    7,
-  meta_ads:    6,
-  instagram:   6,
-  facebook:    6,
-  justdial:    4,
-  indiamart:   4,
-  cold_call:   2,
-  other:       0,
+  partner:    8,
+  breville:   8,
+  justdial:   7,
+  indiamart:  7,
+  meta_ads:   6,
+  instagram:  6,
+  facebook:   6,
+  google_ads: 5,
+  linkedin:   4,
+  cold_call:  3,
+  referral:   2,
+  other:      0,
 }
 
-export const LEAD_SCORE_WEIGHTS = {
-  base: 10,
-  floorPlan: 10,
-  demo: 25,
-  perQuote: 4,
-  maxQuotes: 3,
-  perCall: 3,
-  maxCalls: 5,
-} as const
+export const LEAD_SCORE_BASE = 10
+export const LEAD_SCORE_MAX = 100
+
+// Points added by the stage the lead is currently in. Each step forward is +15 from
+// the one before. 'won' ("Confirm") and 'lost' ("Not Required") are handled separately.
+export const STATUS_SCORE: Record<string, number> = {
+  new:         0,
+  contacted:  15,
+  qualified:  30,
+  floor_plan: 45,
+  demo:       60,
+  quote_sent: 75,
+}
 
 export interface LeadScoreInput {
+  /** Pipeline stage — the Status dropdown. */
+  status?: string
   source?: string
+  // Budget, floor plan, demo flag, quote and call counts no longer score — the stage
+  // already says how far the lead has got. Callers may still pass them; they're ignored.
   estimatedBudget?: number
   floorPlanUrl?: string
   demoGiven?: boolean
-  /** Number of quote documents attached to the lead. */
   quoteCount?: number
-  /** Number of 'call' activities logged against the lead. */
   callCount?: number
 }
 
@@ -295,34 +299,29 @@ export interface LeadScoreBreakdown {
 }
 
 export function getLeadScoreBreakdown(lead: LeadScoreInput): LeadScoreBreakdown[] {
-  const w = LEAD_SCORE_WEIGHTS
-  const rows: LeadScoreBreakdown[] = [{ label: 'Base', points: w.base }]
+  const status = lead.status ?? 'new'
+  const stageLabel = LEAD_STATUS_CONFIG[status as LeadStatus]?.label ?? status
 
+  if (status === 'lost') return [{ label: `Stage: ${stageLabel}`, points: 0 }]
+
+  const rows: LeadScoreBreakdown[] = [{ label: 'Base', points: LEAD_SCORE_BASE }]
   const src = SOURCE_SCORE[lead.source ?? 'other'] ?? 0
   if (src) rows.push({ label: `Source: ${(lead.source ?? 'other').replace('_', ' ')}`, points: src })
 
-  const budget = lead.estimatedBudget ?? 0
-  const budgetPts = budget >= 500000 ? 15 : budget >= 200000 ? 8 : budget >= 100000 ? 4 : 0
-  if (budgetPts) rows.push({ label: 'Budget', points: budgetPts })
+  if (status === 'won') {
+    const sofar = rows.reduce((sum, r) => sum + r.points, 0)
+    rows.push({ label: `Stage: ${stageLabel} (final step)`, points: LEAD_SCORE_MAX - sofar })
+    return rows
+  }
 
-  if (lead.floorPlanUrl) rows.push({ label: 'Floor plan uploaded', points: w.floorPlan })
-  if (lead.demoGiven) rows.push({ label: 'Demo / site visit done', points: w.demo })
-
-  // Clamped low as well as high: callCount is denormalised and decremented when an
-  // activity stops being a call, so a drifted negative must score zero rather than
-  // subtracting points and printing "Calls logged (-1)".
-  const quotes = Math.max(0, Math.min(lead.quoteCount ?? 0, w.maxQuotes))
-  if (quotes) rows.push({ label: `Quotes sent (${quotes})`, points: quotes * w.perQuote })
-
-  const calls = Math.max(0, Math.min(lead.callCount ?? 0, w.maxCalls))
-  if (calls) rows.push({ label: `Calls logged (${calls})`, points: calls * w.perCall })
-
+  const stage = STATUS_SCORE[status] ?? 0
+  if (stage) rows.push({ label: `Stage: ${stageLabel}`, points: stage })
   return rows
 }
 
 export function calculateLeadScore(lead: LeadScoreInput): number {
   const total = getLeadScoreBreakdown(lead).reduce((sum, r) => sum + r.points, 0)
-  return Math.min(100, total)
+  return Math.max(0, Math.min(LEAD_SCORE_MAX, total))
 }
 
 /**
@@ -390,6 +389,8 @@ export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string;
 /**
  * The single color a lead's row should show across every list view, most
  * important signal first:
+ * - green: status is "won" (shown as "Confirm") — the last stage, so it beats every
+ *   other signal, including an old negative note.
  * - red: status is "lost" (shown elsewhere as the "Not Required" badge), or
  *   the latest note reads negative (see detectNegativeNote) — always wins.
  * - orange: a follow-up is due now (today or overdue).
@@ -398,9 +399,10 @@ export const LEAD_FLAG_COLOR_STYLES: Record<LeadFlagColor, { borderLeft: string;
  * - null: nothing to flag.
  */
 export function getLeadFlagColor(lead: Pick<Lead, 'flaggedNegative' | 'nextFollowUp' | 'status' | 'demoGiven'>): LeadFlagColor | null {
+  if (lead.status === 'won') return 'green'
   if (lead.flaggedNegative || lead.status === 'lost') return 'red'
 
-  if (lead.nextFollowUp && lead.status !== 'won') {
+  if (lead.nextFollowUp) {
     const ts = lead.nextFollowUp as any
     const ms = ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : new Date(ts).getTime()
     if (!isNaN(ms)) {

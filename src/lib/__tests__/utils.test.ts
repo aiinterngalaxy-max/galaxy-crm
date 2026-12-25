@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   calculateLeadScore,
   getLeadScoreBreakdown,
+  getLeadFlagColor,
   canAccess,
   formatCurrency,
   formatCurrencyShort,
@@ -14,107 +15,50 @@ import type { UserRole } from '../../types'
 // ─── calculateLeadScore ────────────────────────────────────────────────────────
 
 describe('calculateLeadScore', () => {
-  it('returns base score of 10 for empty lead', () => {
+  it('scores a brand-new lead with no source bonus at 10', () => {
     expect(calculateLeadScore({})).toBe(10)
+    expect(calculateLeadScore({ status: 'new', source: 'other' })).toBe(10)
   })
 
-  it('adds source bonus — referral is highest (15)', () => {
-    expect(calculateLeadScore({ source: 'referral' })).toBe(25)
+  it.each([
+    ['referral', 12], ['cold_call', 13], ['linkedin', 14], ['google_ads', 15],
+    ['meta_ads', 16], ['instagram', 16], ['facebook', 16],
+    ['justdial', 17], ['indiamart', 17], ['partner', 18], ['breville', 18], ['other', 10],
+  ])('new lead from %s scores %i', (source, expected) => {
+    expect(calculateLeadScore({ status: 'new', source })).toBe(expected)
   })
 
-  it('adds source bonus — partner (12)', () => {
-    expect(calculateLeadScore({ source: 'partner' })).toBe(22)
+  it('adds 15 per stage, Floor Plan before Demo', () => {
+    const at = (status: string) => calculateLeadScore({ status, source: 'referral' })
+    expect(['new', 'contacted', 'qualified', 'floor_plan', 'demo', 'quote_sent'].map(at))
+      .toEqual([12, 27, 42, 57, 72, 87])
   })
 
-  it('adds source bonus — cold_call is lowest (2)', () => {
-    expect(calculateLeadScore({ source: 'cold_call' })).toBe(12)
+  it('Google Ads walk-through never passes 100 before Confirm', () => {
+    const at = (status: string) => calculateLeadScore({ status, source: 'google_ads' })
+    expect(['new', 'contacted', 'qualified', 'floor_plan', 'demo', 'quote_sent'].map(at))
+      .toEqual([15, 30, 45, 60, 75, 90])
   })
 
-  it('unknown source adds 0', () => {
-    expect(calculateLeadScore({ source: 'unknown_source' })).toBe(10)
+  it('Confirm is always exactly 100, whatever the source', () => {
+    for (const source of ['referral', 'partner', 'google_ads', 'other', undefined]) {
+      expect(calculateLeadScore({ status: 'won', source })).toBe(100)
+    }
   })
 
-  it('adds 15 for budget >= 5L', () => {
-    expect(calculateLeadScore({ estimatedBudget: 500000 })).toBe(25)
+  it('Not Required drops the score to 0', () => {
+    expect(calculateLeadScore({ status: 'lost', source: 'partner' })).toBe(0)
   })
 
-  it('adds 8 for budget >= 2L', () => {
-    expect(calculateLeadScore({ estimatedBudget: 200000 })).toBe(18)
+  it('is recomputed from the current stage, so moving back removes points', () => {
+    expect(calculateLeadScore({ status: 'quote_sent', source: 'referral' })).toBe(87)
+    expect(calculateLeadScore({ status: 'contacted', source: 'referral' })).toBe(27)
   })
 
-  it('adds 4 for budget >= 1L', () => {
-    expect(calculateLeadScore({ estimatedBudget: 100000 })).toBe(14)
-  })
-
-  it('adds 0 for budget below 1L', () => {
-    expect(calculateLeadScore({ estimatedBudget: 50000 })).toBe(10)
-  })
-
-  it('adds 10 for floor plan URL', () => {
-    expect(calculateLeadScore({ floorPlanUrl: 'https://example.com/plan.jpg' })).toBe(20)
-  })
-
-  // ─── progress factors ───────────────────────────────────────────────────────
-
-  it('adds 25 for a completed demo / site visit', () => {
-    expect(calculateLeadScore({ demoGiven: true })).toBe(35)
-  })
-
-  it('adds 4 per quote sent', () => {
-    expect(calculateLeadScore({ quoteCount: 1 })).toBe(14)
-    expect(calculateLeadScore({ quoteCount: 2 })).toBe(18)
-  })
-
-  it('caps quote credit at 3 quotes (12 points)', () => {
-    expect(calculateLeadScore({ quoteCount: 3 })).toBe(22)
-    expect(calculateLeadScore({ quoteCount: 9 })).toBe(22)
-  })
-
-  it('adds 3 per call logged', () => {
-    expect(calculateLeadScore({ callCount: 1 })).toBe(13)
-    expect(calculateLeadScore({ callCount: 2 })).toBe(16)
-  })
-
-  it('caps call credit at 5 calls (15 points)', () => {
-    expect(calculateLeadScore({ callCount: 5 })).toBe(25)
-    expect(calculateLeadScore({ callCount: 40 })).toBe(25)
-  })
-
-  // callCount is denormalised and can be decremented when an activity stops being
-  // a call, so a drifted negative must not subtract points.
-  it('treats a negative call or quote count as zero', () => {
-    expect(calculateLeadScore({ callCount: -3 })).toBe(10)
-    expect(calculateLeadScore({ quoteCount: -2 })).toBe(10)
-    expect(getLeadScoreBreakdown({ callCount: -3 }).map(r => r.label)).toEqual(['Base'])
-  })
-
-  it('ranks a progressed lead above a cold high-budget one', () => {
-    const cold = calculateLeadScore({ source: 'referral', estimatedBudget: 500000 })
-    const progressed = calculateLeadScore({ source: 'indiamart', demoGiven: true, quoteCount: 2, callCount: 3 })
-    expect(progressed).toBeGreaterThan(cold)
-  })
-
-  it('caps at 100 for a fully progressed lead', () => {
-    const score = calculateLeadScore({
-      source: 'referral',
-      estimatedBudget: 1000000,
-      floorPlanUrl: 'https://example.com/plan.jpg',
-      demoGiven: true,
-      quoteCount: 5,
-      callCount: 9,
-    })
-    expect(score).toBe(100)
-  })
-
-  it('sums every factor without clamping when under 100', () => {
-    // base 10 + indiamart 4 + budget>=1L 4 + demo 25 + 2 quotes 8 + 3 calls 9 = 60
+  it('ignores budget, floor plan, demo flag, quotes and calls', () => {
     expect(calculateLeadScore({
-      source: 'indiamart',
-      estimatedBudget: 100000,
-      demoGiven: true,
-      quoteCount: 2,
-      callCount: 3,
-    })).toBe(60)
+      status: 'new', estimatedBudget: 1000000, floorPlanUrl: 'x', demoGiven: true, quoteCount: 5, callCount: 9,
+    })).toBe(10)
   })
 })
 
@@ -125,21 +69,28 @@ describe('getLeadScoreBreakdown', () => {
     expect(getLeadScoreBreakdown({})).toEqual([{ label: 'Base', points: 10 }])
   })
 
-  it('omits factors that scored nothing', () => {
-    const labels = getLeadScoreBreakdown({ source: 'other', estimatedBudget: 500 }).map(r => r.label)
-    expect(labels).toEqual(['Base'])
+  it('breakdown total equals the score for every stage', () => {
+    for (const status of ['new', 'contacted', 'qualified', 'floor_plan', 'demo', 'quote_sent', 'won', 'lost']) {
+      const lead = { status, source: 'partner' }
+      const total = getLeadScoreBreakdown(lead).reduce((s, r) => s + r.points, 0)
+      expect(total).toBe(calculateLeadScore(lead))
+    }
+  })
+})
+
+// ─── getLeadFlagColor ──────────────────────────────────────────────────────────
+
+describe('getLeadFlagColor', () => {
+  it('shows green for a Confirm lead', () => {
+    expect(getLeadFlagColor({ status: 'won' } as any)).toBe('green')
   })
 
-  it('breakdown total equals the score', () => {
-    const lead = { source: 'referral', estimatedBudget: 200000, demoGiven: true, quoteCount: 2, callCount: 4 }
-    const total = getLeadScoreBreakdown(lead).reduce((s, r) => s + r.points, 0)
-    expect(total).toBe(calculateLeadScore(lead))
+  it('Confirm stays green even with an old negative note', () => {
+    expect(getLeadFlagColor({ status: 'won', flaggedNegative: true } as any)).toBe('green')
   })
 
-  it('reflects the capped counts in its labels', () => {
-    const rows = getLeadScoreBreakdown({ quoteCount: 7, callCount: 8 })
-    expect(rows.find(r => r.label.startsWith('Quotes'))).toEqual({ label: 'Quotes sent (3)', points: 12 })
-    expect(rows.find(r => r.label.startsWith('Calls'))).toEqual({ label: 'Calls logged (5)', points: 15 })
+  it('Not Required stays red', () => {
+    expect(getLeadFlagColor({ status: 'lost' } as any)).toBe('red')
   })
 })
 
