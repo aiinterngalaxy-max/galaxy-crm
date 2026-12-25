@@ -151,6 +151,20 @@ describe('challan issue / cancel', () => {
   })
 })
 
+describe('a challan made new, with no order behind it', () => {
+  it('keeps its source, gets a number when issued, and changes no order line or stock', async () => {
+    const id = await saveDraft(null, {
+      source: 'new', date: '2026-12-05', customerName: 'Walk-in', lines: [{ key: 'z', name: 'Cable', qty: 4, unit: 'm' }],
+    } as never, who)
+    expect(store.get(`challans/${id}`)).toMatchObject({ status: 'draft', source: 'new' })
+    expect(await issueChallan(id, who, noSheet)).toBe('CH-0001')
+    expect(store.get(`challans/${id}`)).toMatchObject({ status: 'issued', source: 'new', totalQty: 4 })
+    expect(store.get('projects/p1/orderItems/o1')).toMatchObject({ deliveredQty: 0 })
+    expect(store.get('inventory/i1')).toMatchObject({ closingStock: 10, issuedQty: 0 })
+    expect([...store.keys()].some(k => k.startsWith('stockTransactions/'))).toBe(false)
+  })
+})
+
 describe('issuing while stock is not loaded yet', () => {
   it('a short issue lists everything that is short, by item code, and changes nothing', async () => {
     store.set('inventory/i1', inv({ closingStock: 0, openingStock: 0 }))

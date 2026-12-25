@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { computeStatus, dispatchPatch, returnPatch } from '../dispatch'
 import {
   challanNumber, cleanLine, groupByOrderLine, lineProblem, linesFromOrder, overOrder, printDate, qtyLabel, totalQty,
-  canEditChallans, canIssueChallans, challanSearchFields, filterClients, stepQty, type Challan, type ChallanLine,
+  canEditChallans, canIssueChallans, challanSearchFields, challanSource, filterClients, stepQty, type Challan, type ChallanLine,
 } from '../../modules/accounts/challan'
 import { renderChallanHtml } from '../../modules/accounts/challanPrint'
 import { printableHtml } from '../../modules/accounts/printChallan'
@@ -160,5 +160,15 @@ describe('printing', () => {
   })
   it('still works on a page with no closing body tag', () => {
     expect(printableHtml('<p>x</p>')).toContain('window.print()')
+  })
+})
+
+describe('challan source', () => {
+  it('uses what was saved, and works it out for older challans', () => {
+    expect(challanSource({ source: 'new', projectId: 'p1', lines: [] })).toBe('new')
+    expect(challanSource({ source: 'so', lines: [] })).toBe('so')
+    expect(challanSource({ projectId: 'p1', lines: [] })).toBe('so')
+    expect(challanSource({ lines: [line({ projectId: 'p1', orderItemId: 'a' })] })).toBe('so')
+    expect(challanSource({ lines: [line({ extra: true })] })).toBe('new')
   })
 })

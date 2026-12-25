@@ -47,9 +47,16 @@ export interface AppliedLine {
   stockSkipped?: boolean
 }
 
+/**
+ * How a challan was made. 'so': from a client's open order lines (issuing marks them delivered and takes stock out).
+ * 'new': written by hand with no order behind it (issuing only numbers it; no order line or stock is touched).
+ */
+export type ChallanSource = 'so' | 'new'
+
 export interface Challan {
   id: string
   status: ChallanStatus
+  source?: ChallanSource
   /** CH-0001. Handed out when the challan is issued, so drafts never burn a number. */
   number?: string
   seq?: number
@@ -75,6 +82,12 @@ export interface Challan {
   createdAt?: unknown
   issuedAt?: unknown
   cancelledAt?: unknown
+}
+
+/** Challans saved before 'source' existed count as from the order when they point at one. */
+export function challanSource(c: Pick<Challan, 'source' | 'projectId' | 'lines'>): ChallanSource {
+  if (c.source) return c.source
+  return c.projectId || c.lines.some(l => l.orderItemId) ? 'so' : 'new'
 }
 
 export const challanNumber = (seq: number) => `CH-${String(seq).padStart(4, '0')}`

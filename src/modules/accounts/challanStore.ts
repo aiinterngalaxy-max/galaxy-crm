@@ -32,6 +32,7 @@ export async function saveDraft(id: string | null, d: ChallanDraft, who: Actor):
   const lines = d.lines.map(cleanLine)
   const body = compact({
     status: 'draft' as const,
+    source: d.source,
     date: d.date,
     customerId: d.customerId,
     customerName: d.customerName.trim(),
