@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Ban, ClipboardList, FilePlus2, FileText, Plus, Printer, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { db, collection, getDocs, limit, onSnapshot, orderBy, query } from '../../lib/firebase'
@@ -19,6 +19,9 @@ import {
 import { cancelChallan, deleteChallan, issueChallan, saveDraft, StockShortError, type ChallanDraft, type Shortage } from './challanStore'
 import { printChallan } from './printChallan'
 import { ClientPicker } from './ClientPicker'
+import { ProductNameInput } from './ProductNameInput'
+import { catalogOptions, loadProductOptions } from './productOptions'
+import type { ProductOption } from './productSuggest'
 import { QtyStepper } from './QtyStepper'
 
 /**
@@ -161,6 +164,14 @@ function ChallanEditor({ challan, mode, actor, canEdit, canIssue, onClose }: Edi
   const locked = !!challan && challan.status !== 'draft'
   const soStock = useSoStock()
   const [customers, setCustomers] = useState<CustomerOption[]>([])
+  // Items to suggest while typing a product; read only when a product box is first used.
+  const [products, setProducts] = useState<ProductOption[]>(() => catalogOptions())
+  const productsAsked = useRef(false)
+  const loadProducts = () => {
+    if (productsAsked.current) return
+    productsAsked.current = true
+    loadProductOptions().then(setProducts).catch(e => toast.error(`Could not load the stock items to suggest (the catalog still works): ${describeFirestoreError(e, 'unknown error')}`))
+  }
   const [customerId, setCustomerId] = useState(challan?.customerId ?? '')
   const [customerName, setCustomerName] = useState(challan?.customerName ?? '')
   const [customerAddress, setCustomerAddress] = useState(challan?.customerAddress ?? '')
@@ -353,7 +364,9 @@ function ChallanEditor({ challan, mode, actor, canEdit, canIssue, onClose }: Edi
                   <div className="flex items-start gap-2">
                     {fixedName
                       ? <p className="flex-1 text-sm font-medium text-gray-100 break-words">{l.name}</p>
-                      : <input value={l.name} onChange={e => setLine(l.key, { name: e.target.value })} placeholder="Product" className={cn(input, 'flex-1')} />}
+                      : <ProductNameInput value={l.name} options={products} onFirstUse={loadProducts} placeholder="Type to find a product"
+                          onChange={name => setLine(l.key, { name })}
+                          onPick={p => setLine(l.key, { name: p.name })} className={cn(input, 'w-full')} />}
                     {!readOnly && (
                       <button type="button" title="Remove" onClick={() => setLines(ls => ls.filter(x => x.key !== l.key))}
                         className="p-1.5 -mt-1 text-gray-500 hover:text-red-400"><Trash2 className="w-4 h-4" /></button>
