@@ -30,6 +30,41 @@ describe('digital twin retrieval', () => {
   })
 })
 
+describe('Krish profile entries are retrievable', () => {
+  it('finds the real objection order and the never-discount rule', () => {
+    expect(top('client says my quote is higher than another vendor')[0]).toBe('obj-too-expensive')
+    expect(top('client is asking for a discount')).toContain('obj-ask-for-discount')
+    expect(top('client wants to reduce the quote and cut the budget')).toContain('obj-cut-the-quote')
+  })
+
+  it('finds how he writes, explains and follows up', () => {
+    expect(top('how does Krish write to clients on whatsapp')[0]).toBe('style-client-messages')
+    expect(top('lead has gone quiet after the quote')[0]).toBe('proc-lead-quiet')
+    expect(top('alexa will not discover the switch')[0]).toBe('tech-alexa-workaround')
+    expect(top('what does the warranty not cover, surge or water')[0]).toBe('tech-warranty-scope')
+  })
+
+  it('never lets an entry tell the team to offer a discount or quote advance as policy', () => {
+    const adv = DT_KB.find(e => e.id === 'proc-ask-advance')!
+    expect(adv.answer).toMatch(/do not quote an advance percentage/i)
+    const draft = DT_KB.find(e => e.id === 'style-draft-rules')!
+    expect(draft.answer).toMatch(/never a discount/i)
+  })
+
+  it('drops the unverified comparative claims', () => {
+    const blob = JSON.stringify(DT_KB)
+    expect(blob).not.toContain('15–30%')
+    expect(blob.toLowerCase()).not.toContain('nobody else in mumbai')
+  })
+
+  it('tells the model how to write a client draft in his voice', () => {
+    const p = buildSystemPrompt(retrieve('draft a reply to a client who says the quote is higher'))
+    expect(p).toContain('DRAFT:')
+    expect(p).toContain('UNVALIDATED VOICE')
+    expect(p).toContain('No markdown')
+  })
+})
+
 describe('digital twin knowledge base hygiene', () => {
   it('has unique ids and non-empty fields', () => {
     const ids = DT_KB.map(e => e.id)
@@ -43,7 +78,8 @@ describe('digital twin knowledge base hygiene', () => {
 
   it('contains no management-only financials (this file ships to every role)', () => {
     const blob = JSON.stringify(DT_KB).toLowerCase()
-    for (const banned of ['ebitda', 'valuation', 'salary', 'salaries', 'upi', 'account holder', 'amc', 'margin', 'breakeven']) {
+    for (const banned of ['ebitda', 'valuation', 'salary', 'salaries', 'upi', 'account holder', 'amc', 'margin', 'breakeven',
+      'landed', 'markup', 'payroll', 'headcount', 'franchise', 'distributor', 'cash coverage', 'indian clients']) {
       expect(blob).not.toContain(banned)
     }
   })
