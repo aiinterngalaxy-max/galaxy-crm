@@ -7,6 +7,7 @@
 //   node sync.mjs --raw        print Tally's raw XML replies (to debug a parser against your company)
 //   node sync.mjs --full       also reconcile: remove from the CRM anything no longer in Tally
 //   node sync.mjs --check      read-only cross-check of bills vs ledger balances (writes check-output.txt)
+//   node sync.mjs --accept-company  after Tally's open company changed on purpose: switch the CRM over to it (full re-sync)
 //   node sync.mjs --probe      read-only check of this Tally: invoice tag names + whether the AlterID filter works
 //
 // Read-only towards Tally: it only ever sends "Export" requests. Needs Node 18+. No npm install.
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import {
   billsRequest, ledgersRequest, companiesRequest, invoicesRequest, parseBills, parseLedgers, parseCompanies,
   parseInvoices, alterIds, maxAlterId, voucherReport, tallyError, diff, readBills, readLedgers, crossCheck, syncKinds,
+  currentCompanyRequest, parseCurrentCompany, companyGuard,
 } from './lib.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -24,6 +26,7 @@ const DRY = args.has('--dry-run')
 const RAW = args.has('--raw')
 const PROBE = args.has('--probe')
 const CHECK = args.has('--check')
+const ACCEPT = args.has('--accept-company')
 const ONCE = args.has('--once') || DRY || RAW || PROBE || CHECK
 
 const cfgPath = join(here, 'config.json')
@@ -155,8 +158,8 @@ async function check() {
   console.log('\nSaved a copy to check-output.txt')
 }
 
-async function collect(incrementalFrom) {
-  const company = cfg.company || parseCompanies(await tally(companiesRequest()))[0] || ''
+async function collect(incrementalFrom, actual) {
+  const company = cfg.company || actual || parseCompanies(await tally(companiesRequest()))[0] || ''
   const kinds = syncKinds(cfg.send)
   const bills = kinds.includes('outstandings') ? [
     ...parseBills(await tally(billsRequest('receivable', cfg.company)), 'receivable'),
@@ -170,17 +173,30 @@ async function collect(incrementalFrom) {
   return { company, outstandings: bills, ledgers: [...seen.values()], invoices: inv.records, maxAlter: inv.maxAlter }
 }
 
+const todayYmd = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}` }
+
 async function runOnce() {
   const state = loadState()
-  const fullDue = args.has('--full') || !state.lastFullMs || Date.now() - state.lastFullMs > 24 * 3600_000
+  const report = async (tallyUp, message) => {
+    if (!DRY && !RAW) await post({ kind: 'heartbeat', company: cfg.company || state.company || '', tallyUp, message: String(message).slice(0, 200) }).catch(x => log('heartbeat failed:', x.message))
+  }
+  // Whose data is Tally about to hand over? It follows the company selected in Tally, whatever config.json says.
+  let actual = ''
+  try { actual = parseCurrentCompany(await tally(currentCompanyRequest(todayYmd()))) } catch (e) {
+    log('Tally not reachable:', e.message)
+    return report(false, e.message)
+  }
+  const guard = companyGuard({ pinned: cfg.company, actual, remembered: state.company, accept: ACCEPT })
+  if (guard.action === 'refuse') { log(guard.message); return report(false, guard.message) }
+  if (guard.changed) log(`Company changed from "${state.company}" to "${actual}": doing a full re-sync`)
+  const fullDue = args.has('--full') || guard.changed || !state.lastFullMs || Date.now() - state.lastFullMs > 24 * 3600_000
   let data
   // Normal runs ask Tally only for invoices created/edited since the last AlterID; the daily full run reads them all
   // (and is what notices deleted/cancelled invoices).
   const incremental = !fullDue && Number.isFinite(state.lastAlterId) ? state.lastAlterId : undefined
-  try { data = await collect(incremental) } catch (e) {
+  try { data = await collect(incremental, actual) } catch (e) {
     log('Tally not reachable:', e.message)
-    if (!DRY && !RAW) await post({ kind: 'heartbeat', company: cfg.company, tallyUp: false, message: String(e.message).slice(0, 200) }).catch(x => log('heartbeat failed:', x.message))
-    return
+    return report(false, e.message)
   }
   state.prev ??= {}
   const kinds = syncKinds(cfg.send)
@@ -217,7 +233,9 @@ async function runOnce() {
     state.prev[kind] = next
     reconciled = reconciled || fullDue
   }
-  if (!DRY && !RAW && data.maxAlter > 0) state.lastAlterId = Math.max(state.lastAlterId ?? 0, data.maxAlter)
+  // A full read sees every invoice, so its highest AlterID is the truth (it may be lower than before if the company changed).
+  if (!DRY && !RAW && data.maxAlter > 0) state.lastAlterId = fullDue ? data.maxAlter : Math.max(state.lastAlterId ?? 0, data.maxAlter)
+  if (!DRY && !RAW && actual) state.company = actual
   if (!DRY && !RAW) {
     await post({ kind: 'heartbeat', company: data.company, totals, tallyUp: true })
     if (reconciled) state.lastFullMs = Date.now()

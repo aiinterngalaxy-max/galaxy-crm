@@ -88,7 +88,7 @@ export function TallyPage() {
         <div className={cn('flex items-center gap-2 text-xs rounded-full px-3 py-1.5', FRESH_STYLE[fresh])}>
           <RefreshCw className="w-3.5 h-3.5" />
           {fresh === 'never' ? 'Not synced yet' : `Last synced ${ago(status?.lastSeenMs, now)}`}
-          {status && status.tallyUp === false && ' · Tally is closed on the office PC'}
+          {status && status.tallyUp === false && (status.message?.startsWith('Sync paused') ? ' · Sync paused' : ' · Tally is closed on the office PC')}
         </div>
       </div>
 

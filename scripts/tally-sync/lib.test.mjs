@@ -66,7 +66,7 @@ describe('diff', () => {
 // ── Invoices ─────────────────────────────────────────────────────────────────────────────────────────────
 // Modelled on real invoices 378 (Courier, 8 stock lines + "GST Apply" + round-off ledger lines), 360/374 (no
 // dispatch) and 379 (Self). The XML tag names are the documented Tally ones; confirm them with `--probe`.
-import { parseInvoices, alterIds, maxAlterId, quantity, invoicesRequest, syncKinds } from './lib.mjs'
+import { parseInvoices, alterIds, maxAlterId, quantity, invoicesRequest, syncKinds, currentCompanyRequest, parseCurrentCompany, sameCompany, companyGuard } from './lib.mjs'
 
 const line = (name, qty, desc) => `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${name}</STOCKITEMNAME>` +
   (desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${desc}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : '') +
@@ -179,5 +179,46 @@ describe('what the agent sends', () => {
     expect(syncKinds(['invoices'])).toEqual(['invoices'])
     expect(syncKinds(['invoices', 'ledgers', 'outstandings'])).toEqual(['outstandings', 'ledgers', 'invoices'])
     expect(syncKinds(['nonsense'])).toEqual([])
+  })
+})
+
+describe('which company is Tally answering for', () => {
+  it('asks a one-day Day Book without naming a company, so Tally answers for the selected one', () => {
+    const x = currentCompanyRequest('20261225')
+    expect(x).toContain('<ID>Day Book</ID>')
+    expect(x).toContain('<SVFROMDATE>20261225</SVFROMDATE><SVTODATE>20261225</SVTODATE>')
+    expect(x).not.toContain('SVCURRENTCOMPANY')
+  })
+  it('reads the echoed company name, entities decoded, and returns empty when the reply does not say', () => {
+    expect(parseCurrentCompany('<ENVELOPE><DESC><STATICVARIABLES><SVCURRENTCOMPANY>Galaxy Home Automation * * *</SVCURRENTCOMPANY></STATICVARIABLES></DESC></ENVELOPE>')).toBe('Galaxy Home Automation * * *')
+    expect(parseCurrentCompany('<SVCURRENTCOMPANY> Smith &amp; Sons </SVCURRENTCOMPANY>')).toBe('Smith & Sons')
+    expect(parseCurrentCompany('<ENVELOPE></ENVELOPE>')).toBe('')
+  })
+  it('compares names ignoring case and spacing, but not asterisks', () => {
+    expect(sameCompany('Galaxy  Home Automation * * *', ' galaxy home automation * * * ')).toBe(true)
+    expect(sameCompany('Galaxy Home Automation *', 'Galaxy Home Automation * * *')).toBe(false)
+  })
+  const STAR = 'Galaxy Home Automation * * *'
+  it('a company named in config.json must be the one open in Tally', () => {
+    expect(companyGuard({ pinned: STAR, actual: STAR })).toEqual({ action: 'ok', changed: false })
+    const g = companyGuard({ pinned: STAR, actual: 'Galaxy Home Automation LLP', remembered: STAR, accept: true })
+    expect(g.action).toBe('refuse') // --accept-company does not override a name written in config.json
+    expect(g.message).toMatch(/^Sync paused: .*"Galaxy Home Automation \* \* \*".*"Galaxy Home Automation LLP"/)
+    expect(g.message.length).toBeLessThan(200)
+  })
+  it('with no company in config.json, a switch pauses until accepted, and then forces a full re-sync', () => {
+    const g = companyGuard({ actual: 'Galaxy Home Automation LLP', remembered: STAR })
+    expect(g.action).toBe('refuse')
+    expect(g.message).toContain('--accept-company')
+    expect(g.message.length).toBeLessThan(220)
+    expect(companyGuard({ actual: 'Galaxy Home Automation LLP', remembered: STAR, accept: true })).toEqual({ action: 'ok', changed: true })
+  })
+  it('first run, same company, and an unreadable reply never block the sync', () => {
+    expect(companyGuard({ actual: STAR })).toEqual({ action: 'ok', changed: false })
+    expect(companyGuard({ actual: STAR, remembered: STAR })).toEqual({ action: 'ok', changed: false })
+    expect(companyGuard({ pinned: STAR, actual: '', remembered: 'Other' })).toEqual({ action: 'ok', changed: false })
+  })
+  it('changing the company in config.json (and selecting it) counts as a change, so it re-syncs fully', () => {
+    expect(companyGuard({ pinned: 'B Co', actual: 'B Co', remembered: 'A Co' })).toEqual({ action: 'ok', changed: true })
   })
 })

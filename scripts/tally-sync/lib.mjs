@@ -67,6 +67,17 @@ export function companiesRequest() {
   })
 }
 
+/**
+ * A one-day Day Book with no company named. Tally answers for the company that is *selected* in it (a bad or unopened
+ * name in config.json is silently ignored) and echoes that company's name in SVCURRENTCOMPANY, so this is how the
+ * agent finds out whose data it is about to copy.
+ */
+export function currentCompanyRequest(day) {
+  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>Day Book</ID></HEADER>` +
+    `<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>` +
+    `<SVFROMDATE>${day}</SVFROMDATE><SVTODATE>${day}</SVTODATE></STATICVARIABLES></DESC></BODY></ENVELOPE>`
+}
+
 // ── Reading replies ───────────────────────────────────────────────────────────────────────────────────
 
 /** Tally can emit characters XML forbids (&#4; and friends); drop them, then decode the common entities. */
@@ -295,4 +306,35 @@ export const SYNC_KINDS = ['outstandings', 'ledgers', 'invoices']
 export function syncKinds(send) {
   const want = Array.isArray(send) ? send : ['invoices', 'ledgers']
   return SYNC_KINDS.filter(k => want.includes(k))
+}
+
+// ── Which company is Tally answering for? ───────────────────────────────────────────────────────────────
+
+/** The company named in a reply's SVCURRENTCOMPANY, or '' when the reply doesn't say. */
+export function parseCurrentCompany(xml) {
+  const m = clean(xml).match(/<SVCURRENTCOMPANY>([\s\S]*?)<\/SVCURRENTCOMPANY>/)
+  return m ? decode(m[1]).trim() : ''
+}
+
+const squash = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+export const sameCompany = (a, b) => squash(a) === squash(b)
+
+/**
+ * Decides whether it is safe to copy what Tally returns now. Tally follows the company that is selected in it, so:
+ *  - a company named in config.json must be the selected one, else the sync pauses (never copies another company);
+ *  - with none named, a switch from the company the CRM was last synced from pauses the sync too, unless `accept`;
+ *  - when it does go ahead after a change, `changed` makes the agent do a full re-sync and forget its AlterID.
+ * If Tally doesn't say which company answered, it can't be checked, so the sync goes ahead as before.
+ */
+export function companyGuard({ pinned = '', actual = '', remembered, accept = false }) {
+  if (!actual) return { action: 'ok', changed: false }
+  const pin = String(pinned).trim()
+  if (pin && !sameCompany(pin, actual)) {
+    return { action: 'refuse', message: `Sync paused: config.json says "${pin}" but Tally has "${actual}" open. Select "${pin}" in Tally.` }
+  }
+  const changed = !!remembered && !sameCompany(remembered, actual)
+  if (changed && !pin && !accept) {
+    return { action: 'refuse', message: `Sync paused: Tally now has "${actual}" open but the CRM data is from "${remembered}". Select "${remembered}" again, or run: node sync.mjs --once --accept-company` }
+  }
+  return { action: 'ok', changed }
 }
