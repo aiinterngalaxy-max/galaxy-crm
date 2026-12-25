@@ -66,7 +66,7 @@ describe('diff', () => {
 // ── Invoices ─────────────────────────────────────────────────────────────────────────────────────────────
 // Modelled on real invoices 378 (Courier, 8 stock lines + "GST Apply" + round-off ledger lines), 360/374 (no
 // dispatch) and 379 (Self). The XML tag names are the documented Tally ones; confirm them with `--probe`.
-import { parseInvoices, alterIds, maxAlterId, quantity, invoicesRequest } from './lib.mjs'
+import { parseInvoices, alterIds, maxAlterId, quantity, invoicesRequest, syncKinds } from './lib.mjs'
 
 const line = (name, qty, desc) => `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${name}</STOCKITEMNAME>` +
   (desc ? `<BASICUSERDESCRIPTION.LIST TYPE="String"><BASICUSERDESCRIPTION>${desc}</BASICUSERDESCRIPTION></BASICUSERDESCRIPTION.LIST>` : '') +
@@ -170,5 +170,14 @@ describe('bills vs ledgers cross-check', () => {
     expect(c.mismatched).toEqual([{ party: 'Zed', billSum: 300, ledger: -200, diff: -500 }])
     expect(c.noLedger.map(r => r.party)).toEqual(['Ghost'])
     expect(c.ledgersWithoutBills.map(l => l.name)).toEqual(['Idle'])
+  })
+})
+
+describe('what the agent sends', () => {
+  it('is invoices and ledgers unless config.json says otherwise', () => {
+    expect(syncKinds(undefined)).toEqual(['ledgers', 'invoices'])
+    expect(syncKinds(['invoices'])).toEqual(['invoices'])
+    expect(syncKinds(['invoices', 'ledgers', 'outstandings'])).toEqual(['outstandings', 'ledgers', 'invoices'])
+    expect(syncKinds(['nonsense'])).toEqual([])
   })
 })

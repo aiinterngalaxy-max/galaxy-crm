@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   billsRequest, ledgersRequest, companiesRequest, invoicesRequest, parseBills, parseLedgers, parseCompanies,
-  parseInvoices, alterIds, maxAlterId, voucherReport, tallyError, diff, readBills, readLedgers, crossCheck,
+  parseInvoices, alterIds, maxAlterId, voucherReport, tallyError, diff, readBills, readLedgers, crossCheck, syncKinds,
 } from './lib.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -33,6 +33,7 @@ const cfg = {
   company: '',
   intervalMinutes: 15,
   ledgerGroups: ['Sundry Debtors', 'Sundry Creditors', 'Bank Accounts', 'Cash-in-Hand'],
+  send: ['invoices', 'ledgers'], // add 'outstandings' to copy outstanding bills too
   ...JSON.parse(readFileSync(cfgPath, 'utf8')),
 }
 const secret = process.env.TALLY_SYNC_SECRET || cfg.secret
@@ -156,15 +157,16 @@ async function check() {
 
 async function collect(incrementalFrom) {
   const company = cfg.company || parseCompanies(await tally(companiesRequest()))[0] || ''
-  const bills = [
+  const kinds = syncKinds(cfg.send)
+  const bills = kinds.includes('outstandings') ? [
     ...parseBills(await tally(billsRequest('receivable', cfg.company)), 'receivable'),
     ...parseBills(await tally(billsRequest('payable', cfg.company)), 'payable'),
-  ]
+  ] : []
   const ledgers = []
-  for (const g of cfg.ledgerGroups) ledgers.push(...parseLedgers(await tally(ledgersRequest(g, cfg.company)), g))
+  if (kinds.includes('ledgers')) for (const g of cfg.ledgerGroups) ledgers.push(...parseLedgers(await tally(ledgersRequest(g, cfg.company)), g))
   // A ledger can sit under two requested groups' trees; keep one row per ledger.
   const seen = new Map(ledgers.map(l => [l.id, l]))
-  const inv = await fetchInvoices(incrementalFrom)
+  const inv = kinds.includes('invoices') ? await fetchInvoices(incrementalFrom) : { records: [], maxAlter: 0 }
   return { company, outstandings: bills, ledgers: [...seen.values()], invoices: inv.records, maxAlter: inv.maxAlter }
 }
 
@@ -181,9 +183,13 @@ async function runOnce() {
     return
   }
   state.prev ??= {}
-  const totals = { outstandings: data.outstandings.length, ledgers: data.ledgers.length }
+  const kinds = syncKinds(cfg.send)
+  const totals = {
+    ...(kinds.includes('outstandings') ? { outstandings: data.outstandings.length } : {}),
+    ...(kinds.includes('ledgers') ? { ledgers: data.ledgers.length } : {}),
+  }
   let reconciled = false
-  for (const kind of ['outstandings', 'ledgers', 'invoices']) {
+  for (const kind of kinds) {
     const isInv = kind === 'invoices'
     const records = data[kind]
     const prev = state.prev[kind] ?? {}

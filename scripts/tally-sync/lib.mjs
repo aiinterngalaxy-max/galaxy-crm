@@ -286,3 +286,13 @@ export function diff(records, prev) {
 
 /** Highest AlterID in a voucher export (0 if none): remembered so the next run asks only for newer vouchers. */
 export const maxAlterId = xml => alterIds(xml).reduce((m, n) => (n > m ? n : m), 0)
+
+/**
+ * What the agent copies to the CRM. Invoices and ledger balances by default; outstanding bills are off because the
+ * CRM no longer shows them. `send` in config.json can name any of 'invoices', 'ledgers', 'outstandings'.
+ */
+export const SYNC_KINDS = ['outstandings', 'ledgers', 'invoices']
+export function syncKinds(send) {
+  const want = Array.isArray(send) ? send : ['invoices', 'ledgers']
+  return SYNC_KINDS.filter(k => want.includes(k))
+}
