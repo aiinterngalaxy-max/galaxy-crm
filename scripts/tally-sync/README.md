@@ -60,6 +60,17 @@ The PC must be on and logged in, with Tally open on the company, during working 
 automatically at start-up (Tally's Settings → Startup; the wording varies by version) and put Tally in the Windows
 Startup folder so it comes back after a reboot. Turn off sleep for this PC in Windows power settings.
 
+## Which company is copied
+
+Tally answers for the company that is **selected** in it (a name in `config.json` that doesn't match is silently ignored by
+Tally). So before every run the agent asks Tally which company it will answer for, and:
+- with `"company"` set in `config.json`, it only syncs while that exact company is the open one, otherwise it pauses and the
+  CRM's Tally page shows "Sync paused: … Select "<name>" in Tally";
+- with `"company"` empty, it remembers the company it last synced and pauses if a different one is opened. To switch on
+  purpose, run `node sync.mjs --once --accept-company` (it does a full re-sync and drops the old company's rows).
+
+The exact company name appears in the CRM subtitle ("Read-only copy of …") and in the pause message.
+
 ## Behaviour
 
 - Sends only what changed since the last run (state kept in `state.json`), so Firestore usage stays tiny.
