@@ -15,7 +15,12 @@ export function printableHtml(html: string): string {
  * print dialog was closed, and sometimes after it.
  */
 export function printChallan(c: Challan) {
-  const url = URL.createObjectURL(new Blob([printableHtml(renderChallanHtml(c))], { type: 'text/html' }))
+  openHtmlTab(printableHtml(renderChallanHtml(c)))
+}
+
+/** Opens a complete HTML page in its own tab (opened with noopener, so it shares nothing with the CRM tab). */
+export function openHtmlTab(html: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
   const a = document.createElement('a')
   a.href = url
   a.target = '_blank'

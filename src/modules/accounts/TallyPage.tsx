@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, RefreshCw, Search } from 'lucide-react'
 import { db, collection, doc, limit, onSnapshot, orderBy, query } from '../../lib/firebase'
 import { cn } from '../../lib/utils'
 import { describeFirestoreError } from '../../lib/errorMessage'
@@ -9,6 +9,8 @@ import {
   type TallyInvoice, type TallyLedger, type TallyStatus,
 } from './tallyView'
 import { ChallanTab } from './ChallanTab'
+import { renderInvoiceHtml } from './invoicePrint'
+import { openHtmlTab } from './printChallan'
 
 /**
  * Accounts > Tally — a read-only mirror of Tally Prime (plus the CRM's own delivery challans): sales invoices (who, when, which products and how many,
@@ -131,6 +133,7 @@ export function TallyPage() {
                 <tr>
                   <th className="w-8" />
                   {['Date', 'Invoice', 'Client', 'Sent via', 'Items'].map(h => <th key={h} className="px-3 py-2 font-medium text-left">{h}</th>)}
+                  <th className="px-3 py-2 font-medium text-right">View</th>
                 </tr>
               </thead>
               <tbody>
@@ -143,11 +146,18 @@ export function TallyPage() {
                       <td className="px-3 py-2">{inv.party}</td>
                       <td className={cn('px-3 py-2', viaOf(inv) === NOT_RECORDED && 'text-gray-600')}>{viaOf(inv)}{inv.dispatchDocNo ? <span className="text-gray-500"> · {inv.dispatchDocNo}</span> : null}</td>
                       <td className="px-3 py-2 text-gray-400">{inv.items.length} product{inv.items.length === 1 ? '' : 's'} · {totalQty(inv)} units</td>
+                      <td className="px-3 py-2 text-right">
+                        <button type="button" title="Open this invoice as a readable page (print or save as PDF)" aria-label={`View invoice ${inv.voucherNo}`}
+                          onClick={e => { e.stopPropagation(); openHtmlTab(renderInvoiceHtml(inv, status?.company)) }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border border-gray-700 text-gray-300 hover:bg-gray-800">
+                          <FileText className="w-3.5 h-3.5" /> View
+                        </button>
+                      </td>
                     </tr>
                     {open === inv.id && (
                       <tr className="border-b border-gray-900 bg-gray-900/40">
                         <td />
-                        <td colSpan={5} className="px-3 py-2">
+                        <td colSpan={6} className="px-3 py-2">
                           <ul className="space-y-1">
                             {inv.items.map((it, i) => (
                               <li key={i} className="flex justify-between gap-4 max-w-xl">
@@ -161,7 +171,7 @@ export function TallyPage() {
                     )}
                   </Fragment>
                 ))}
-                {invoiceRows.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-gray-500">{invoices === null ? 'Loading…' : 'No invoices match.'}</td></tr>}
+                {invoiceRows.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-gray-500">{invoices === null ? 'Loading…' : 'No invoices match.'}</td></tr>}
               </tbody>
             </table>
           </div>
