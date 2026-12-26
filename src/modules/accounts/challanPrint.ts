@@ -7,11 +7,11 @@ export const COMPANY = {
   contact: 'Contact : 8363351704,7718882898',
 }
 
-const esc = (s: unknown) =>
+export const esc = (s: unknown) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 const multiline = (s: unknown) => esc(s).replace(/\r?\n/g, '<br>')
 
-const CSS = `
+export const CSS = `
 @page { size: A4; margin: 10mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 11px; }
